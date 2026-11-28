@@ -1,30 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!--
-    Weft 应用图标（设计源文件）。
-
-    意象：一张细网格，其中一格亮起，格里是艺术体的希腊字母 π。
-    - 网格 = 工程/代码的经纬结构；
-    - 亮起的一格 = 此刻正在工作的那一处；
-    - π = 内核（Pi），也是「一个常数」，不喧哗但恒在。
-
-    约束：只用几何与渐变，不用滤镜与字体（需要跨渲染器一致、
-    并且能靠 ImageMagick 正确栅格化为 16px 图标）。
-  -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1c2129"/>
-      <stop offset="1" stop-color="#0b0e12"/>
+      <stop offset="0" stop-color="#1c2129"/><stop offset="1" stop-color="#0b0e12"/>
     </linearGradient>
     <linearGradient id="cell" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F2EEE4"/>
-      <stop offset="1" stop-color="#DFD8C9"/>
+      <stop offset="0" stop-color="#F2EEE4"/><stop offset="1" stop-color="#DFD8C9"/>
     </linearGradient>
   </defs>
 
-  <!-- 底板：圆角方形，深石墨渐变（macOS 图标半径约 22%） -->
   <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg)"/>
 
-  <!-- 网格：3×3，非对称留白，避免像表格 -->
   <g stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="5" stroke-linecap="round">
     <line x1="176" y1="400" x2="848" y2="400"/>
     <line x1="176" y1="624" x2="848" y2="624"/>
@@ -32,16 +17,18 @@
     <line x1="624" y1="176" x2="624" y2="848"/>
   </g>
 
-  <!-- 亮起的那一格：中心格 -->
+  <!-- 缆线先画：从亮格底部穿出，向右下延伸后收平 -->
+  <path d="M568 668 C 574 722 612 752 674 756 L 776 756"
+        stroke="#EDE9DF" stroke-width="30" stroke-linecap="round" fill="none"/>
+
   <rect x="384" y="384" width="256" height="256" rx="46" ry="46" fill="url(#cell)"/>
 
-  <!-- 艺术体 π：微拱的横梁 + 外撇的左腿 + 底部回勾的右腿 -->
+  <!-- 接头：跨在亮格底边的深色套环 -->
+  <rect x="546" y="604" width="44" height="66" rx="14" ry="14" fill="#12161C"/>
+
   <g stroke="#12161C" stroke-width="30" stroke-linecap="round" fill="none">
-    <!-- 横梁：中间略高，两端下垂，做出书写感 -->
     <path d="M444 487 Q512 468 580 487"/>
-    <!-- 左腿：向外微撇，落笔略短于右腿 -->
     <path d="M492 484 L482 574"/>
-    <!-- 右腿：下段外弯，收笔回勾 -->
-    <path d="M536 484 C540 520 546 548 566 574"/>
+    <path d="M536 484 L548 606"/>
   </g>
 </svg>

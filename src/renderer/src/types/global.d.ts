@@ -7,7 +7,7 @@
  * 注意：这些声明只描述**类型**，运行时能力全部由 preload 提供。
  */
 
-import type { ConfigApi, PiApi, WindowApi } from "@shared/types";
+import type { ConfigApi, PiApi, WindowApi, WorkspaceApi } from "@shared/types";
 
 /** 快捷操作桥：不接收任何参数，路径由主进程解析。 */
 export interface SystemApi {
@@ -33,6 +33,8 @@ declare global {
     windowApi: WindowApi;
     /** 快捷操作（终端 / 文件管理器）。 */
     systemApi: SystemApi;
+    /** 工作区选择与校验（§7.10）。 */
+    workspaceApi: WorkspaceApi;
   }
 }
 

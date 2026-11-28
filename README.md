@@ -1,9 +1,9 @@
-# Weft
+# Pi Cable
 
-> weft /wɛft/ — 织布时横穿经线的那根纬线。经线是既有代码，纬线是你新加的那一段。
+> 缆线 —— 一端是你，一端是 Pi，中间这段是给信号走的路。
 
 用 **Electron + React** 为 [Pi coding agent](https://github.com/earendil-works/pi) 做的桌面图形界面。
-仓库与目录名仍沿用 `pi-agent-gui`，应用名是 **Weft**。
+仓库与目录名仍沿用 `pi-agent-gui`，应用名是 **Pi Cable**。
 
 需求与实现规范以 [AGENTS.md](./AGENTS.md) 为唯一权威来源；本文件只讲「怎么跑起来」。
 
@@ -13,6 +13,8 @@
 - **工具调用透明**：`bash` / `read` / `edit` / `write` 的参数、输出、耗时一览无余。
 - **差异审查**：`edit` 的改动以 unified diff 展示（行号、增删统计）；`write` 展示写入内容。
 - **会话管理**：按 **Workspace 分组**列出历史会话（当前项目置顶自动展开），新建/切换/重命名。
+- **多项目切换**：「新建会话」可指定在当前项目、其他历史项目，或新建一个项目文件夹；
+  从桌面启动时若定位不到项目，会先让你选一次（不会在家目录乱建会话）。
 - **无边框窗口**：自绘标题栏（可拖拽、双击最大化、平台自适应窗口按钮），无系统菜单栏。
 - **设置页**：外观（主题/字号）、后端（pi 路径/会话目录/工作目录）、模型（默认模型/思考等级/附加系统指令）、交互（发送键/Esc/默认展开）。
 - **快捷操作**：标题栏 workspace 菜单可直接在终端或文件管理器打开当前项目；`{}` 按钮查看生效的 System Prompt。
@@ -64,8 +66,8 @@ npm run dev:no-sandbox   # 同上，关闭 Chromium 沙箱（SUID sandbox 未配
 
 | 内容 | 路径 |
 |---|---|
-| 应用配置 | `~/.config/Weft/config.json`（Linux；由主进程原子写入） |
-| 附加系统指令 | `~/.config/Weft/system-prompt-append.md`（为空则该功能关闭） |
+| 应用配置 | `~/.config/Pi Cable/config.json`（Linux；由主进程原子写入） |
+| 附加系统指令 | `~/.config/Pi Cable/system-prompt-append.md`（为空则该功能关闭） |
 | 会话文件 | `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`（Pi 自身管理） |
 
 优先级：环境变量（`PI_GUI_PI_PATH` / `PI_GUI_SESSION_DIR`）> 配置文件 > 内置默认值。

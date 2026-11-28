@@ -1,10 +1,10 @@
-# Weft 进度追踪
+# Pi Cable 进度追踪
 
 > 本文件是进度的唯一真源（规范见 AGENTS.md §14）。
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（应用更名为 Weft，新增图标与待办文档）
+最后更新：2026-11-29（应用定名 Pi Cable，图标随名称重设计）
 
 ---
 
@@ -15,9 +15,10 @@
 | M1 对话内核 | RPC 传输、流式归并、工具卡片、diff 视图、会话扫描与切换 | 已完成 |
 | M2 窗口与配置 | 无边框窗口、自绘标题栏、设置页、配置持久化 | 已完成 |
 | M3 快捷与状态 | workspace 快捷菜单、System Prompt 查看、运行统计 | 已完成 |
-| M4 品牌与资产 | 产品名 Weft、SVG 图标、多尺寸位图与 .ico、文档体系（PROGRESS/TODO） | 已完成 |
-| M5 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M6 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M4 品牌与资产 | 产品名 Pi Cable、以「插座 + 缆线」为意象的 SVG 图标、多尺寸位图与 .ico、文档体系 | 已完成 |
+| M5 新建会话与工作区 | 启动决议、三入口建会话、切切换过渡、`lastWorkspace` 同步（§7.10） | 已完成 |
+| M6 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
+| M7 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 
 ## 2. 验收记录
 
@@ -69,13 +70,30 @@
 
 | 需求 | 验证方式 | 结果 |
 |---|---|---|
-| 产品名与界面一致性 | 窗口标题、`document.title`、标题栏均显示 `Weft` | 通过 |
-| userData 目录随产品名变化 | 启动后出现 `~/.config/Weft`（由 `productName` 决定） | 通过 |
-| 图标 SVG 渲染正确 | Electron 栅格化后目视：深底圆角方块、3×3 网格、中心亮格含艺术体 π | 通过 |
-| 多尺寸清晰度 | 生成 16/24/32/48/64/128/256/512 并拼图比对，32px 仍可辨识 π | 通过 |
+| 产品名与界面一致性 | 窗口标题、`document.title`、标题栏均显示 `Pi Cable` | 通过 |
+| userData 目录随产品名变化 | 启动后出现 `~/.config/Pi Cable`（由 `productName` 决定） | 通过 |
+| 图标 SVG 渲染正确 | Electron 栅格化后目视：深底圆角方块、3×3 网格、中心亮格含艺术体 π、接头与缆线 | 通过 |
+| 多尺寸清晰度 | 生成 16/24/32/48/64/128/256/512 并拼图比对，32px 仍可辨识「插座 + 缆线」 | 通过 |
 | .ico 容器有效 | Pillow 读取确认含 7 个尺寸（16–256） | 通过 |
 | 图标生成可复现 | `npm run icons` 一条命令产出全部位图与 .ico | 通过 |
 | 待办文档 | `TODO.md` 按 P0–P4 排列，与 `PROGRESS.md` 的「未验证」项对应 | 通过 |
+
+### M5 新建会话与工作区（§7.10）
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 从 `$HOME`/`/` 启动不自动开会话 | 以 `cwd=/` 启动，`health().workspace` 为 `{path:null,source:"none"}`，界面显示选择项目引导页 | 通过 |
+| 引导页展示最近项目 | 注入空 `lastWorkspace` 后启动，引导页列出 5 个历史项目（含完整路径与相对时间） | 通过 |
+| 在历史项目新建会话 | 点引导页「pi-agent-gui」→ 新会话文件落在 `--home-monkey-projects-pi-agent-gui--` 桶，chip 与状态栏同步 | 通过 |
+| 从侧边栏切到其他项目新建 | 菜单 →「在其他项目新建」→ percho：新会话落在 `--home-monkey-projects-percho--`，`lastWorkspace` 更新为 percho | 通过 |
+| 切换后旧会话仍可切回 | 从 percho 切回 pi-agent-gui 的历史会话，3 条消息完整回填 | 通过 |
+| 新建目录可作 workspace | `workspaceApi.resolve('/tmp/pi-cable-ws-test')` 返回 `ok` 并 `mkdir -p`；在该目录建会话成功 | 通过 |
+| 相对路径被拒绝 | `resolve('../relative/path')` → 「请填写绝对路径（以 / 开头）」 | 通过 |
+| 不可写目录被拒绝 | `resolve('/etc/pi-cable-no-perm')` → 「无法创建目录：EACCES」 | 通过 |
+| 切换会话同步 workspace | 切到 percho 的会话后 `health().workspace` 与 `lastWorkspace` 同为 percho | 通过 |
+| `config.cwd` 不被临时切换污染 | 切换后 `config.backend.cwd` 仍为空 | 通过 |
+| 渲染层无法写 `lastWorkspace` | `config:set` 中该字段被显式剥离（代码路径），未做端到端复测 | 未验证 |
+| 目录选择对话框（`dialog.showOpenDialog`） | 需要人工点击原生对话框，自动化无法驱动 | 未验证 |
 
 ### 跨里程碑（工程质量）
 
@@ -102,7 +120,7 @@
 
 | 项 | 现状 | 处理 |
 |---|---|---|
-| userData 目录变更 | 产品名从 `pi-agent-gui` 改为 `Weft` 后，配置路径变为 `~/.config/Weft`，旧 `~/.config/pi-agent-gui/config.json` 不再读取 | 未迁移（仅主题与字号，重建成本极低）；如需保留可手工复制该文件 |
+| userData 目录变更 | 产品名从 `pi-agent-gui` 改为 `Pi Cable` 后，配置路径变为 `~/.config/Pi Cable`，旧 `~/.config/pi-agent-gui/config.json` 不再读取 | 未迁移（仅主题与字号，重建成本极低）；如需保留可手工复制该文件 |
 
 ### 技术债
 
@@ -117,7 +135,7 @@
 
 ## 4. 下一步
 
-跨里程碑的待办统一维护在 `TODO.md`（按 P0–P4 排列），此处只记本里程碑的收尾动作：
+跨里程碑的待办统一维护在 `TODO.md`（按 P0–P4 排列），此处只记当前里程碑的收尾动作：
 
-1. 按 §7.10 实现「新建会话与工作区」，完成后把 `TODO.md` 的 P1 全部移入上面的验收记录。
-2. 实现后补齐启动决议相关用例：从 `$HOME` 启动应进入选择项目引导页。
+1. 人工验证「目录选择对话框」在 Wayland 与 X11 下的表现（自动化无法驱动原生对话框）。
+2. 补测「渲染层写 `lastWorkspace` 被拒绝」的端到端用例。

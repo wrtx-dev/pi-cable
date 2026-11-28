@@ -5,10 +5,21 @@
  * 其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
  */
 
-import { Pencil, Plus } from "lucide-react";
+import { ChevronDown, FolderPlus, FolderTree, History, Pencil, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
 import { Button } from "@renderer/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@renderer/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -44,9 +55,12 @@ function readCollapsed(): Set<string> {
  * @param props.session 当前会话状态。
  * @param props.workspace 当前 workspace 绝对路径。
  * @param props.homeDir 家目录，用于分组名缩写与消歧。
- * @param props.onNew 新建会话。
+ * @param props.onNew 在当前项目新建会话。
  * @param props.onSwitch 切换会话。
  * @param props.onRename 重命名当前会话。
+ * @param props.onPickWorkspace 打开目录选择器，在选定目录新建会话（§7.10）。
+ * @param props.onNewInWorkspace 在指定历史项目新建会话（§7.10）。
+ * @param props.busy 正在切换 workspace 时禁用入口。
  */
 export function Sidebar({
   sessions,
@@ -56,6 +70,9 @@ export function Sidebar({
   onNew,
   onSwitch,
   onRename,
+  onPickWorkspace,
+  onNewInWorkspace,
+  busy,
 }: {
   sessions: SessionSummary[];
   session: SessionState | null;
@@ -64,6 +81,9 @@ export function Sidebar({
   onNew: () => Promise<void>;
   onSwitch: (path: string) => Promise<void>;
   onRename: (name: string) => Promise<void>;
+  onPickWorkspace: () => Promise<void>;
+  onNewInWorkspace: (path: string) => Promise<void>;
+  busy: boolean;
 }): JSX.Element {
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -82,6 +102,12 @@ export function Sidebar({
   );
 
   const { sessionCount } = summarizeGroups(groups);
+
+  /** 「在其他项目新建」的候选：排除当前 workspace，避免选到自己。 */
+  const workspaceGroups = useMemo(
+    () => groups.filter((group) => group.fullPath !== "" && group.fullPath !== workspace),
+    [groups, workspace],
+  );
 
   /**
    * 判断某组是否展开。
@@ -129,15 +155,72 @@ export function Sidebar({
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-background">
       <div className="px-3 py-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="w-full justify-start"
-          onClick={() => void onNew()}
-        >
-          <Plus className="size-3.5" />
-          新建会话
-        </Button>
+        {/*
+          「新建会话」必须展开菜单而不是直接开会话（§7.10）：
+          否则用户永远不会发现「在其他项目新建」与「新建项目文件夹」两条路。
+        */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full justify-between"
+              disabled={busy}
+            >
+              <span className="flex items-center gap-2">
+                <Plus className="size-3.5" />
+                新建会话
+              </span>
+              <ChevronDown className="size-3.5 opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+
+          <DropdownMenuContent align="start" className="w-64">
+            <DropdownMenuLabel>在当前项目新建</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => void onNew()}>
+              <FolderTree className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {workspace ? workspace.split("/").pop() || workspace : "未选择项目"}
+              </span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator />
+
+            {/* 其他项目：按 workspace 去重后列出，排除当前项目 */}
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={workspaceGroups.length === 0}>
+                <History className="size-3.5 shrink-0" />
+                在其他项目新建
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
+                {workspaceGroups.length === 0 ? (
+                  <div className="px-2 py-1.5 text-[0.6875rem] text-muted-foreground">
+                    还没有其他项目
+                  </div>
+                ) : (
+                  workspaceGroups.map((group) => (
+                    <DropdownMenuItem
+                      key={group.key}
+                      onSelect={() => void onNewInWorkspace(group.fullPath)}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs">{group.label}</span>
+                        <span className="block truncate font-mono text-[0.625rem] text-muted-foreground">
+                          {group.fullPath}
+                        </span>
+                      </span>
+                    </DropdownMenuItem>
+                  ))
+                )}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+
+            <DropdownMenuItem onSelect={() => void onPickWorkspace()}>
+              <FolderPlus className="size-3.5 shrink-0" />
+              新建项目文件夹…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">

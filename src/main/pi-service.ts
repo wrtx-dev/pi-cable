@@ -36,6 +36,7 @@ import type {
   ToolResultMessage,
   TransportStatus,
   Usage,
+  WorkspaceResolution,
 } from "../shared/types";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -43,6 +44,8 @@ import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
+import { resolveInitialWorkspace } from "./workspace";
+import { normalize, resolve as resolvePath } from "node:path";
 import type { SessionIndex } from "./session-index";
 
 /** 一条等待 `response` 记录的待办命令。 */
@@ -82,6 +85,15 @@ export class PiService {
 
   /** 当前活动的传输层；停止后为 null。 */
   private transport: PiTransport | null = null;
+
+  /**
+   * 当前子进程实际使用的 workspace（§7.10）。
+   *
+   * 为什么单独记：`start()` 允许临时覆盖 cwd（不写配置），此时
+   * 从配置推导出的 workspace 与真实运行目录不一致。
+   * 运行中报告状态必须以这个字段为准。
+   */
+  private activeWorkspace: WorkspaceResolution | null = null;
 
   /** 在途命令，按请求 id 索引。 */
   private readonly pending = new Map<string, PendingRequest>();
@@ -131,10 +143,11 @@ export class PiService {
    * 把 `get_state`、`get_messages`、`get_available_models`、
    * `get_available_thinking_levels` 四个请求合并，使首屏只需一轮往返。
    *
+   * @param options.cwd 临时覆盖工作目录（§7.10）。不写配置，仅本次启动生效。
    * @returns 用户在输入任何内容之前的界面所需全部数据。
    * @throws 进程无法启动或初始快照获取失败时抛出。
    */
-  async start(): Promise<StartResult> {
+  async start(options: { cwd?: string } = {}): Promise<StartResult> {
     await this.stop();
 
     this.setStatus({ phase: "starting" });
@@ -145,10 +158,15 @@ export class PiService {
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = (await this.appendPromptArgs()).slice();
 
-    const target: Target = {
-      kind: "local",
-      cwd: settings.backend.cwd.trim() || undefined,
-    };
+    // 工作目录决议（§7.10）：
+    // 1. 显式覆盖（切换 workspace，不写配置）；
+    // 2. 否则走统一决议（config.cwd → lastWorkspace → 进程 cwd）。
+    // 这里**必须**与 health() 用同一套决议，否则会出现
+    // 「界面显示项目 A、Pi 实际跑在目录 B」的错位。
+    const override = options.cwd?.trim();
+    const resolved = resolveInitialWorkspace(settings);
+    const effectiveCwd = override || resolved.path || undefined;
+    const target: Target = { kind: "local", cwd: effectiveCwd };
 
     // 先校验工作目录：`spawn` 在 cwd 不存在时同样报 ENOENT，
     // 若不预检会被误判成「找不到 pi」，把用户引向错误方向。
@@ -184,6 +202,12 @@ export class PiService {
       this.setStatus({ phase: "error", message });
       throw error;
     }
+
+    // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
+    // 覆盖来自「切换 workspace」，其语义就是上次使用的项目，故标为 last。
+    this.activeWorkspace = override
+      ? { path: normalize(resolvePath(override)), source: "last" }
+      : resolved;
 
     this.setStatus({ phase: "ready" });
 
@@ -251,6 +275,18 @@ export class PiService {
   }
 
   /**
+   * 记录运行态 workspace 已变更（用于 `switch_session` 切到其他项目的场景）。
+   *
+   * 这类切换不会重启子进程，Pi 自己换了 cwd；主进程必须同步记录，
+   * 否则 `health()` 仍会报旧目录，重启后也会回到错误项目。
+   *
+   * @param cwd 新的工作目录绝对路径。
+   */
+  noteWorkspace(cwd: string): void {
+    this.activeWorkspace = { path: normalize(resolvePath(cwd)), source: "last" };
+  }
+
+  /**
    * 重启子进程，让后端类配置生效（§7.6）。
    *
    * @returns 重启后的初始快照。
@@ -258,6 +294,27 @@ export class PiService {
   async restart(): Promise<StartResult> {
     await this.stop();
     return this.start();
+  }
+
+  /**
+   * 在指定工作目录启动并新建会话（§7.10）。
+   *
+   * 为什么必须重启：Pi 的 RPC 没有 `set_cwd`，会话的 cwd 在子进程启动时确定，
+   * `new_session` 只会在当前 cwd 里创建会话。因此切换 workspace 的代价就是一次重启。
+   *
+   * @param cwd 已校验的绝对路径（渲染层须先经 `workspaceApi.resolve`）。
+   * @returns 新会话的初始快照。
+   * @throws 目录非法或子进程启动失败时抛出。
+   */
+  async startInWorkspace(cwd: string): Promise<StartResult> {
+    const isDirectory = await stat(cwd).then(
+      (info) => info.isDirectory(),
+      () => false,
+    );
+    if (!isDirectory) throw new Error(`工作目录不存在：${cwd}`);
+
+    await this.stop();
+    return this.start({ cwd });
   }
 
   /**
@@ -273,6 +330,7 @@ export class PiService {
     }
 
     this.transport = null;
+    this.activeWorkspace = null;
     this.detachTransport();
 
     // 在等待进程退出之前就拒掉在途请求，
@@ -669,13 +727,20 @@ export class PiService {
     const sessionDir = this.sessionIndex.getRootDir();
     // 与 start() 保持同一套解析规则，否则界面显示的目录可能与实际运行目录不一致。
     const cwd = settings.backend.cwd.trim() || process.cwd();
+    // workspace 决议（§7.10）：path 为 null 时界面进入选择项目引导页。
+    // 运行中优先用实际记录的值；未运行时才按配置与进程目录推导。
+    const workspace =
+      this.transport?.isRunning() && this.activeWorkspace
+        ? this.activeWorkspace
+        : resolveInitialWorkspace(settings);
 
     if (this.transport?.isRunning()) {
-      return { ok: true, sessionDir, cwd, homeDir: homedir() };
+      return { ok: true, sessionDir, cwd: workspace.path ?? cwd, homeDir: homedir(), workspace };
     }
 
     // 用与传输层完全相同的启动器进行探测。
-    return runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
+    const report = await runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
+    return { ...report, workspace };
   }
 
   // -------------------------------------------------------------------------

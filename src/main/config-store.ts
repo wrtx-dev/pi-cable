@@ -60,6 +60,8 @@ export function defaultSettings(): AppSettings {
       piPath: "",
       sessionDir: "",
       cwd: "",
+      // 程序维护：首次启动时为空，成功切换 workspace 后由主进程写入（§7.10）。
+      lastWorkspace: "",
     },
     model: {
       defaultModel: null,
@@ -175,6 +177,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       piPath: asString(backend.piPath, defaults.backend.piPath).trim(),
       sessionDir: asString(backend.sessionDir, defaults.backend.sessionDir).trim(),
       cwd: asString(backend.cwd, defaults.backend.cwd).trim(),
+      lastWorkspace: asString(backend.lastWorkspace, defaults.backend.lastWorkspace).trim(),
     },
     model: {
       defaultModel,
@@ -307,11 +310,37 @@ export class ConfigStore {
    * @throws 写入磁盘失败时抛出，让调用方能看到「保存失败」。
    */
   async update(patch: AppSettingsPatch): Promise<ConfigSnapshot> {
-    this.settings = mergePatch(this.settings, patch);
+    // `lastWorkspace` 由程序维护（§7.10）：渲染层即使传了也要丢掉，
+    // 否则界面上的一个笔误就能把「上次使用的项目」改到任意路径。
+    const sanitized: AppSettingsPatch = {
+      ...patch,
+      backend: patch.backend ? { ...patch.backend, lastWorkspace: undefined } : undefined,
+    };
+    if (sanitized.backend && sanitized.backend.lastWorkspace === undefined) {
+      delete (sanitized.backend as { lastWorkspace?: unknown }).lastWorkspace;
+    }
+
+    this.settings = mergePatch(this.settings, sanitized);
     await this.persist();
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
     return snapshot;
+  }
+
+  /**
+   * 记录「上次成功使用的 workspace」。
+   *
+   * 只由主进程在 workspace 切换成功后调用，属于程序维护字段（§7.10）。
+   *
+   * @param path 已校验的绝对路径。
+   * @returns 无。
+   */
+  async setLastWorkspace(path: string): Promise<void> {
+    if (this.settings.backend.lastWorkspace === path) return;
+    this.settings = mergePatch(this.settings, { backend: { lastWorkspace: path } });
+    await this.persist();
+    const snapshot = this.snapshot();
+    for (const listener of this.listeners) listener(snapshot);
   }
 
   /**

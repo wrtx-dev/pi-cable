@@ -54,6 +54,8 @@ export async function runPiVersion(
             sessionDir,
             cwd,
             homeDir,
+            // 由 PiService.health() 覆盖为真实决议结果；probe 本身不读配置。
+            workspace: { path: null, source: "none" },
             message: missing
               ? `找不到 "pi" 可执行文件（"${exe}"）。请安装 Pi，或设置 PI_GUI_PI_PATH。`
               : `"${exe} --version" 执行失败：${(stderr || error.message).trim()}`,
@@ -68,6 +70,8 @@ export async function runPiVersion(
           sessionDir,
           cwd,
           homeDir,
+          // 同上：真实决议由调用方覆盖。
+          workspace: { path: null, source: "none" },
         });
       },
     );

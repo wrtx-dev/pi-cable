@@ -14,6 +14,7 @@ import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
+import { WorkspacePicker } from "@renderer/components/WorkspacePicker";
 import { TitleBar } from "@renderer/components/TitleBar";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -79,7 +80,7 @@ function HealthError({
 export function App(): JSX.Element {
   const controller = usePiAgent();
   const { settings } = useSettings();
-  const { chat, session, status, health, booting } = controller;
+  const { chat, session, status, health, booting, needsWorkspace, switching } = controller;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
   // 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时消失。
@@ -132,6 +133,39 @@ export function App(): JSX.Element {
   const restartPi = useCallback(async () => {
     await controller.restart();
   }, [controller]);
+
+  /** 选择项目时的错误文本（路径非法、不可写等）。 */
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  /**
+   * 在用户选定的路径上建会话（手输或历史项目）。
+   *
+   * 校验在主进程完成：这里只负责把错误显示出来，不自行判断路径合法性。
+   *
+   * @param path 用户给定或选择的路径。
+   */
+  const chooseWorkspace = useCallback(
+    async (path: string) => {
+      setWorkspaceError(null);
+      const resolved = await window.workspaceApi.resolve(path);
+      if (!resolved.ok) {
+        setWorkspaceError(resolved.error);
+        return;
+      }
+      await controller.newSessionIn(resolved.path);
+    },
+    [controller],
+  );
+
+  /**
+   * 打开目录选择器并进入所选项目。
+   */
+  const pickWorkspace = useCallback(async () => {
+    setWorkspaceError(null);
+    const picked = await window.workspaceApi.pick();
+    if (!picked) return;
+    await chooseWorkspace(picked);
+  }, [chooseWorkspace]);
 
   /**
    * 重新拉取模型列表。
@@ -208,7 +242,7 @@ export function App(): JSX.Element {
       <TitleBar
         view={view}
         sessionName={titleName}
-        workspace={workspace}
+        workspace={needsWorkspace ? undefined : workspace}
         sidebarCollapsed={sidebarCollapsed}
         streaming={chat.streaming}
         onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
@@ -230,6 +264,9 @@ export function App(): JSX.Element {
             onNew={controller.newSession}
             onSwitch={controller.switchSession}
             onRename={controller.renameSession}
+            onPickWorkspace={pickWorkspace}
+            onNewInWorkspace={chooseWorkspace}
+            busy={switching}
           />
         )}
 
@@ -260,22 +297,43 @@ export function App(): JSX.Element {
             </div>
           ) : null}
 
-          <ChatView
-            entries={chat.entries}
-            getToolRun={controller.getToolRun}
-            session={session}
-            workspace={workspace}
-            streaming={chat.streaming}
-          />
+          {needsWorkspace ? (
+            <WorkspacePicker
+              sessions={controller.sessions}
+              homeDir={health?.homeDir}
+              busy={switching}
+              error={workspaceError}
+              onPick={pickWorkspace}
+              onChoose={chooseWorkspace}
+            />
+          ) : switching ? (
+            <div className="flex flex-1 items-center justify-center">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+                正在切换项目…
+              </div>
+            </div>
+          ) : (
+            /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。 */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <ChatView
+                entries={chat.entries}
+                getToolRun={controller.getToolRun}
+                session={session}
+                workspace={workspace}
+                streaming={chat.streaming}
+              />
 
-          <Composer
-            onSend={controller.send}
-            onStop={controller.stop}
-            streaming={chat.streaming}
-            queued={chat.queue.followUp}
-            sendKey={settings?.interaction.sendKey ?? "enter"}
-            escStops={settings?.interaction.escStops ?? true}
-          />
+              <Composer
+                onSend={controller.send}
+                onStop={controller.stop}
+                streaming={chat.streaming}
+                queued={chat.queue.followUp}
+                sendKey={settings?.interaction.sendKey ?? "enter"}
+                escStops={settings?.interaction.escStops ?? true}
+              />
+            </div>
+          )}
         </main>
 
         {/* 设置页：整页覆盖右侧区域。 */}

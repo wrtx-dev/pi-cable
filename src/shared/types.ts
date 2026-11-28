@@ -396,6 +396,11 @@ export interface HealthReport {
    * 渲染进程运行在 sandbox 中，拿不到 `process.env`，必须由主进程提供。
    */
   homeDir: string;
+  /**
+   * 启动时的 workspace 决议结果（§7.10）。
+   * `path` 为 null 表示没有任何可信的工作目录，界面应进入选择项目引导页。
+   */
+  workspace: WorkspaceResolution;
   /** `ok` 为 false 时的原因说明。 */
   message?: string;
 }
@@ -431,6 +436,16 @@ export interface PiApi {
   stop(): Promise<void>;
   /** 重启子进程（stop → start），用于让后端类配置生效。 */
   restart(): Promise<StartResult>;
+  /**
+   * 在指定 workspace 重启子进程并新建会话（§7.10）。
+   *
+   * cwd 是**临时覆盖**：不写 `backend.cwd`（那是用户显式固定的设置），
+   * 只把 `backend.lastWorkspace` 更新为该路径。
+   *
+   * @param cwd 绝对路径；调用前应已通过 `workspaceApi.resolve` 校验。
+   * @throws 路径非法或子进程启动失败时抛出。
+   */
+  startInWorkspace(cwd: string): Promise<StartResult>;
 
   /** 发送消息；Pi 接受、排队或自行处理后即 resolve。 */
   prompt(message: string): Promise<PromptDisposition>;
@@ -540,6 +555,50 @@ export interface StartResult {
 }
 
 // ---------------------------------------------------------------------------
+// 工作区决议与选择（AGENTS.md §7.10）
+// ---------------------------------------------------------------------------
+
+/** workspace 路径的来源，用于在界面上解释「为什么是这里」。 */
+export type WorkspaceSource =
+  /** 用户在设置页显式固定的 `backend.cwd`。 */
+  | "config"
+  /** 上次成功使用的 workspace（程序自动记录）。 */
+  | "last"
+  /** 进程启动目录，仅当它「像个工作目录」时才采用。 */
+  | "process"
+  /** 没有任何可信来源，需要用户选择。 */
+  | "none";
+
+/** 启动时的 workspace 决议结果。 */
+export interface WorkspaceResolution {
+  /** 绝对路径；`source` 为 `none` 时为 null。 */
+  path: string | null;
+  /** 该路径的来源。 */
+  source: WorkspaceSource;
+}
+
+/** workspace 路径校验结果。 */
+export type WorkspaceResolveResult =
+  | { ok: true; /** 规范化后的绝对路径 */ path: string }
+  | { ok: false; /** 可直接展示给用户的中文原因 */ error: string };
+
+/**
+ * 工作区桥（`window.workspaceApi`）。
+ *
+ * 路径选择与校验全部在主进程完成：渲染层既不能凭空构造工作目录，
+ * 也不能绕过「必须是绝对路径且可写」的约束（§7.10、§10）。
+ */
+export interface WorkspaceApi {
+  /** 打开系统目录选择器（含「新建文件夹」），用户取消时返回 null。 */
+  pick(): Promise<string | null>;
+  /**
+   * 校验并准备一个目录：必须绝对路径；不存在则创建；必须可写。
+   * @param path 用户输入的路径。
+   */
+  resolve(path: string): Promise<WorkspaceResolveResult>;
+}
+
+// ---------------------------------------------------------------------------
 // 会话统计（docs/rpc-commands.md#get_session_stats，AGENTS.md §7.9）
 // ---------------------------------------------------------------------------
 
@@ -644,8 +703,13 @@ export interface BackendSettings {
   piPath: string;
   /** 会话根目录；空字符串表示 `~/.pi/agent/sessions`。 */
   sessionDir: string;
-  /** agent 工作目录；空字符串表示应用启动时的 cwd。 */
+  /** agent 工作目录；空字符串表示应用启动时的 cwd。设置页可编辑。 */
   cwd: string;
+  /**
+   * 上次成功使用的 workspace，由主进程自动维护（§7.10）。
+   * 设置页不暴露该字段；`config:set` 也会拒绝渲染层直接写入。
+   */
+  lastWorkspace: string;
 }
 
 /** 默认模型与思考等级。仅在新会话或重启后应用，不覆盖用户手动选择。 */

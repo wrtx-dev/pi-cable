@@ -128,6 +128,20 @@ export class SessionIndex {
   }
 
   /**
+   * 取某个会话文件所属的工作目录。
+   *
+   * 用于「切换到其他 workspace 的会话」之后同步运行态与 `lastWorkspace`（§7.10）：
+   * 此时 Pi 已经把 cwd 切到该会话的目录，主进程必须跟上，否则重启会回到旧项目。
+   *
+   * @param filePath 会话文件的绝对路径。
+   * @returns 该会话的 cwd；无法解析时返回 null。
+   */
+  async cwdForPath(filePath: string): Promise<string | null> {
+    const summary = await this.readSummary(filePath);
+    return summary?.cwd ?? null;
+  }
+
+  /**
    * 读取并解析一个会话文件，命中缓存时直接返回。
    *
    * 采用**流式全量扫描**而不是固定窗口读取：会话名的 `session_info` 记录

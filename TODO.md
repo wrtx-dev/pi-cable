@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-11-29
+> 最后更新：2026-11-29（P1 新建会话与工作区已完成，见 PROGRESS.md M5）
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
@@ -13,18 +13,7 @@
 | 错误边界可用性 | `ErrorBoundary` 只写了没验 | 在渲染层人为 `throw new Error()`，确认显示错误页而非白屏，且「重载界面」可用 |
 | 打开文件夹 | `shell.openPath` 路径从未真正执行 | 点击 workspace 菜单「在文件管理器中打开」，确认文件管理器定位到该目录 |
 | 环境变量覆盖只读 | 代码有分支，未在真实环境变量下复测 | 以 `PI_GUI_PI_PATH=/usr/bin/pi` 启动，确认设置页该字段禁用并注明来源 |
-| 目录选择对话框 | `dialog.showOpenDialog` 在 Wayland 下是否可用未确认 | 新建会话流程接通后，在 Wayland 与 X11 各点一次 |
-
-## P1 — 新建会话与工作区（AGENTS.md §7.10）
-
-| 项 | 说明 |
-|---|---|
-| 启动时 workspace 决策 | 从桌面启动时 cwd 不可靠，需按 `config.cwd` → 上次 workspace → 进程 cwd 的优先级解析；落在 `/`、家目录、`/tmp` 时进入「选择项目」引导页而不自动启动 |
-| 已记录 `lastWorkspace` | 新增自动维护字段，切换成功后写入 |
-| 临时 cwd 覆盖 | `PiService.start({ cwd })` 支持不落配置的临时工作目录 |
-| 目录选择与创建 | `workspace:pick`（dialog）与 `workspace:resolve`（校验 + `mkdir -p`） |
-| 新建会话三入口 | 当前项目 / 其他项目（历史 workspace 下拉）/ 新建文件夹 |
-| 切换过渡态 | 重启子进程期间禁用输入、显示「正在切换到 X…」 |
+| 目录选择对话框 | `dialog.showOpenDialog` 在 Wayland 下是否可用未确认（自动化无法驱动原生对话框） | 在 Wayland 与 X11 各点一次选择项目 |
 
 ## P2 — 体验与性能
 

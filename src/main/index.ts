@@ -12,7 +12,7 @@
  */
 
 import { join } from "node:path";
-import { BrowserWindow, Menu, app, ipcMain, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
   IPC,
   IPC_CONFIG,
@@ -21,6 +21,7 @@ import {
   IPC_PUSH,
   IPC_SYSTEM,
   IPC_WINDOW,
+  IPC_WORKSPACE,
 } from "../shared/ipc-channels";
 import type { AppSettingsPatch, SettingsSection } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
@@ -32,6 +33,7 @@ import {
   writeAppendPrompt,
 } from "./system-prompt";
 import { openFolder, openTerminal } from "./system-actions";
+import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
 /**
@@ -81,7 +83,7 @@ function createWindow(): void {
           trafficLightPosition: { x: 14, y: 13 },
         }
       : {}),
-    title: "Weft",
+    title: "Pi Cable",
     // 深色兜底：即使配置是浅色主题，启动瞬间也是深底，不会刺眼。
     backgroundColor: "#0b0b0c",
     // Linux 下窗口管理器读这个图标；macOS/Windows 由打包配置接管。
@@ -188,6 +190,31 @@ function registerIpcHandlers(): void {
     targetWindow(event)?.close();
   });
 
+  // ---- 工作区选择与校验（§7.10）----
+  ipcMain.handle(IPC_WORKSPACE.PICK, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    // createDirectory 让用户能在对话框里直接新建项目文件夹；
+    // 部分桌面环境（尤其 Wayland）不提供，因此界面另有手输路径的逃生口。
+    const result = await dialog.showOpenDialog(window!, {
+      title: "选择项目文件夹",
+      properties: ["openDirectory", "createDirectory"],
+      buttonLabel: "选择",
+    });
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_WORKSPACE.RESOLVE, (_event, path: string) => prepareWorkspace(path));
+
+  // 切换 workspace：重启子进程到新目录并建会话，成功后记录为「上次使用」。
+  ipcMain.handle(IPC.START_IN_WORKSPACE, async (_event, cwd: string) => {
+    const prepared = await prepareWorkspace(cwd);
+    if (!prepared.ok) throw new Error(prepared.error);
+
+    const result = await service.startInWorkspace(prepared.path);
+    await store.setLastWorkspace(prepared.path);
+    return result;
+  });
+
   // ---- 快捷操作（§7.8）----
   ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () => openTerminal(currentWorkspace()));
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
@@ -211,9 +238,19 @@ function registerIpcHandlers(): void {
 
   // ---- 会话 ----
   ipcMain.handle(IPC.NEW_SESSION, () => service.newSession());
-  ipcMain.handle(IPC.SWITCH_SESSION, (_event, sessionPath: string) =>
-    service.switchSession(sessionPath),
-  );
+  ipcMain.handle(IPC.SWITCH_SESSION, async (_event, sessionPath: string) => {
+    const result = await service.switchSession(sessionPath);
+    if (result.cancelled) return result;
+
+    // 切到其他项目的会话时，Pi 已把 cwd 换成该会话的目录（§6.1）。
+    // 这里同步运行态与「上次使用」，保证重启后回到同一个项目。
+    const cwd = await sessionIndex!.cwdForPath(sessionPath);
+    if (cwd) {
+      service.noteWorkspace(cwd);
+      await store.setLastWorkspace(cwd);
+    }
+    return result;
+  });
   ipcMain.handle(IPC.SET_SESSION_NAME, (_event, name: string) => service.setSessionName(name));
   ipcMain.handle(IPC.LIST_SESSIONS, () => service.listSessions());
 
@@ -280,7 +317,7 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers();
   wireServiceEvents();
 
-  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Weft 菜单）。
+  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Pi Cable 菜单）。
   Menu.setApplicationMenu(null);
 
   createWindow();

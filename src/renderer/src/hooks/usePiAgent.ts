@@ -67,6 +67,13 @@ export interface PiAgentController {
   tokensPerSecond: number | null;
   /** 是否是首次加载（用于骨架屏）。 */
   booting: boolean;
+  /**
+   * 需要用户先选一个项目（§7.10）：首次启动且没有可信的工作目录，
+   * 或用户主动切换中的过渡态。
+   */
+  needsWorkspace: boolean;
+  /** 正在切换 workspace（重启子进程期间禁用输入）。 */
+  switching: boolean;
   /** stderr 诊断文本尾部。 */
   stderrTail: string;
 
@@ -88,6 +95,11 @@ export interface PiAgentController {
   refreshSessions: () => Promise<void>;
   /** 重启 Pi 子进程（让后端类配置生效）。 */
   restart: () => Promise<void>;
+  /**
+   * 在指定 workspace 新建会话（§7.10）。
+   * @param cwd 绝对路径；调用方应先经 `workspaceApi.resolve` 校验。
+   */
+  newSessionIn: (cwd: string) => Promise<void>;
   /** 重新读取会话统计（切换会话、压缩后）。 */
   refreshStats: () => Promise<void>;
   /** 清除错误提示。 */
@@ -135,6 +147,8 @@ export function usePiAgent(): PiAgentController {
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
+  const [needsWorkspace, setNeedsWorkspace] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
 
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
@@ -196,6 +210,16 @@ export function usePiAgent(): PiAgentController {
         setHealth(report);
 
         if (!report.ok) {
+          setBooting(false);
+          return;
+        }
+
+        // §7.10：没有可信的工作目录时不自动启动 —— 宁可让用户选一次，
+        // 也不要在 $HOME 或 / 里开会话，让 agent 的读写范围失控。
+        if (report.workspace.path === null) {
+          setNeedsWorkspace(true);
+          // 引导页要展示「最近的项目」，因此即使不启动 Pi 也要扫一次会话目录。
+          await refreshSessions();
           setBooting(false);
           return;
         }
@@ -477,6 +501,47 @@ export function usePiAgent(): PiAgentController {
     await Promise.all([refreshSessions(), refreshStats()]);
   }, [refreshSessions, refreshStats]);
 
+  /**
+   * 在指定 workspace 新建会话。
+   *
+   * 必须重启子进程（Pi 没有 set_cwd），因此这里负责过渡态：
+   * 期间禁用输入，失败时把错误交给归并器展示。
+   *
+   * @param cwd 已校验的绝对路径。
+   */
+  const newSessionIn = useCallback(
+    async (cwd: string) => {
+      setSwitching(true);
+      try {
+        const result = await window.piApi.startInWorkspace(cwd);
+        await applyStartResult(result, {
+          resetChat: (messages) => dispatch({ type: "reset", entries: messages }),
+          setSession,
+          setModels,
+          setThinkingLevels,
+        });
+        setThroughput(idleThroughput);
+        turnStartedAtRef.current = null;
+        setNeedsWorkspace(false);
+        setHealth(await window.piApi.health());
+        await Promise.all([refreshSessions(), refreshStats()]);
+      } catch (error) {
+        dispatch({
+          type: "event",
+          event: {
+            type: "auto_retry_end",
+            success: false,
+            attempt: 0,
+            finalError: error instanceof Error ? error.message : String(error),
+          },
+        });
+      } finally {
+        setSwitching(false);
+      }
+    },
+    [refreshSessions, refreshStats],
+  );
+
   const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
 
   const getToolRun = useCallback(
@@ -510,6 +575,8 @@ export function usePiAgent(): PiAgentController {
       stats,
       tokensPerSecond: throughput.tokensPerSecond,
       booting,
+      needsWorkspace,
+      switching,
       stderrTail,
       send,
       stop,
@@ -520,6 +587,7 @@ export function usePiAgent(): PiAgentController {
       setThinkingLevel,
       refreshSessions,
       restart,
+      newSessionIn,
       refreshStats,
       clearError,
       getToolRun,
@@ -536,6 +604,8 @@ export function usePiAgent(): PiAgentController {
       stats,
       throughput.tokensPerSecond,
       booting,
+      needsWorkspace,
+      switching,
       stderrTail,
       send,
       stop,
@@ -546,6 +616,7 @@ export function usePiAgent(): PiAgentController {
       setThinkingLevel,
       refreshSessions,
       restart,
+      newSessionIn,
       refreshStats,
       clearError,
       getToolRun,

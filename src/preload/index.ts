@@ -10,7 +10,16 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC, IPC_CONFIG, IPC_EVENT, IPC_INSPECT, IPC_PUSH, IPC_SYSTEM, IPC_WINDOW } from "../shared/ipc-channels";
+import {
+  IPC,
+  IPC_CONFIG,
+  IPC_EVENT,
+  IPC_INSPECT,
+  IPC_PUSH,
+  IPC_SYSTEM,
+  IPC_WINDOW,
+  IPC_WORKSPACE,
+} from "../shared/ipc-channels";
 import type {
   AgentMessage,
   AppSettingsPatch,
@@ -31,6 +40,8 @@ import type {
   TransportStatus,
   WindowApi,
   WindowState,
+  WorkspaceApi,
+  WorkspaceResolveResult,
 } from "../shared/types";
 
 /**
@@ -63,6 +74,8 @@ const piApi: PiApi = {
   start: (): Promise<StartResult> => ipcRenderer.invoke(IPC.START),
   stop: (): Promise<void> => ipcRenderer.invoke(IPC.STOP),
   restart: (): Promise<StartResult> => ipcRenderer.invoke(IPC.RESTART),
+  startInWorkspace: (cwd: string): Promise<StartResult> =>
+    ipcRenderer.invoke(IPC.START_IN_WORKSPACE, cwd),
 
   // ---- 消息发送 ----
   prompt: (message: string): Promise<PromptDisposition> =>
@@ -147,6 +160,18 @@ const windowApi: WindowApi = {
 };
 
 /**
+ * 工作区桥：`window.workspaceApi`（§7.10）。
+ *
+ * 只暴露「让用户选」与「校验这个路径」两个动作：
+ * 校验逻辑与目录创建都在主进程，渲染层拿不到任意文件系统能力。
+ */
+const workspaceApi: WorkspaceApi = {
+  pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
+  resolve: (path: string): Promise<WorkspaceResolveResult> =>
+    ipcRenderer.invoke(IPC_WORKSPACE.RESOLVE, path),
+};
+
+/**
  * 快捷操作桥：`window.systemApi`。
  *
  * 收在一个独立命名空间里，明确它不接收任何参数 ——
@@ -162,3 +187,4 @@ contextBridge.exposeInMainWorld("piApi", piApi);
 contextBridge.exposeInMainWorld("configApi", configApi);
 contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);
+contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);

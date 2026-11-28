@@ -1,7 +1,7 @@
 {
-  "name": "weft",
+  "name": "pi-cable",
   "version": "0.1.0",
-  "description": "Weft — a desktop GUI for the Pi coding agent",
+  "description": "Pi Cable — a desktop GUI for the Pi coding agent",
   "main": "./out/main/index.js",
   "author": "pi-agent-gui",
   "license": "MIT",
@@ -43,5 +43,5 @@
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   },
-  "productName": "Weft"
+  "productName": "Pi Cable"
 }

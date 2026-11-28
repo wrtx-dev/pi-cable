@@ -18,6 +18,8 @@ export const IPC = {
   STOP: "pi:stop",
   /** 重启子进程（让后端类配置生效）。 */
   RESTART: "pi:restart",
+  /** 在指定 workspace 重启子进程并新建会话（§7.10）。 */
+  START_IN_WORKSPACE: "pi:start-in-workspace",
   /** 发送用户消息，返回该消息的处置结果（disposition）。 */
   PROMPT: "pi:prompt",
   /** 在当前运行中插入一条引导（steering）消息。 */
@@ -131,4 +133,17 @@ export const IPC_INSPECT = {
   APPEND_PROMPT_SET: "inspect:append-prompt-set",
   /** 读取附加指令文件路径（只读展示）。 */
   APPEND_PROMPT_PATH: "inspect:append-prompt-path",
+} as const;
+
+/**
+ * 工作区相关通道（AGENTS.md §7.10）。
+ *
+ * 路径选择与校验全在主进程：渲染层只能请求「让用户选」或「校验这个路径」，
+ * 不能绕过绝对路径与可写性检查。
+ */
+export const IPC_WORKSPACE = {
+  /** 打开系统目录选择器。 */
+  PICK: "workspace:pick",
+  /** 校验并准备一个目录（不存在则创建）。 */
+  RESOLVE: "workspace:resolve",
 } as const;
