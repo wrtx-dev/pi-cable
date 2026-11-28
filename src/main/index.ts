@@ -81,9 +81,11 @@ function createWindow(): void {
           trafficLightPosition: { x: 14, y: 13 },
         }
       : {}),
-    title: "Pi Agent",
+    title: "Weft",
     // 深色兜底：即使配置是浅色主题，启动瞬间也是深底，不会刺眼。
     backgroundColor: "#0b0b0c",
+    // Linux 下窗口管理器读这个图标；macOS/Windows 由打包配置接管。
+    icon: join(__dirname, "../../resources/icons/icon-256.png"),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       // 三项安全开关缺一不可（AGENTS.md §10）。
@@ -278,7 +280,7 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers();
   wireServiceEvents();
 
-  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Pi Agent 菜单）。
+  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Weft 菜单）。
   Menu.setApplicationMenu(null);
 
   createWindow();

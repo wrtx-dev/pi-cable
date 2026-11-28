@@ -1,7 +1,7 @@
 {
-  "name": "pi-agent-gui",
+  "name": "weft",
   "version": "0.1.0",
-  "description": "Electron + React desktop GUI for the Pi coding agent",
+  "description": "Weft — a desktop GUI for the Pi coding agent",
   "main": "./out/main/index.js",
   "author": "pi-agent-gui",
   "license": "MIT",
@@ -11,7 +11,8 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "predev": "node scripts/check-sandbox.mjs"
+    "predev": "node scripts/check-sandbox.mjs",
+    "icons": "electron scripts/generate-icons.cjs"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.1",
@@ -41,5 +42,6 @@
     "tailwindcss-animate": "^1.0.7",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
-  }
+  },
+  "productName": "Weft"
 }

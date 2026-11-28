@@ -206,7 +206,7 @@ export function TitleBar({
 
       {/* ---- 中部：应用名 · workspace · 会话名 ---- */}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
-        <span className="shrink-0 text-xs font-semibold tracking-tight">Pi Agent</span>
+        <span className="shrink-0 text-xs font-semibold tracking-tight">Weft</span>
 
         {/* workspace chip：点击展开快捷菜单（终端 / 文件夹 / 复制路径）。 */}
         {workspace ? (

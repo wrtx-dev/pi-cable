@@ -1,6 +1,9 @@
-# Pi Agent GUI
+# Weft
+
+> weft /wɛft/ — 织布时横穿经线的那根纬线。经线是既有代码，纬线是你新加的那一段。
 
 用 **Electron + React** 为 [Pi coding agent](https://github.com/earendil-works/pi) 做的桌面图形界面。
+仓库与目录名仍沿用 `pi-agent-gui`，应用名是 **Weft**。
 
 需求与实现规范以 [AGENTS.md](./AGENTS.md) 为唯一权威来源；本文件只讲「怎么跑起来」。
 
@@ -31,6 +34,14 @@ npm install
 npm run dev              # 三进程热更新：renderer HMR、preload 重建重载、main 重建重启
 ```
 
+改了 `resources/icon.svg` 之后重新生成图标：
+
+```bash
+npm run icons            # 输出 icon-{16..512}.png、icon.png、icon.ico 到 resources/icons/
+```
+
+图标由 Electron 的 Chromium 栅格化（`ImageMagick` 内置 SVG 渲染器不支持渐变，会丢背景）。
+
 其他脚本：
 
 ```bash
@@ -53,8 +64,8 @@ npm run dev:no-sandbox   # 同上，关闭 Chromium 沙箱（SUID sandbox 未配
 
 | 内容 | 路径 |
 |---|---|
-| 应用配置 | `~/.config/pi-agent-gui/config.json`（Linux；由主进程原子写入） |
-| 附加系统指令 | `~/.config/pi-agent-gui/system-prompt-append.md`（为空则该功能关闭） |
+| 应用配置 | `~/.config/Weft/config.json`（Linux；由主进程原子写入） |
+| 附加系统指令 | `~/.config/Weft/system-prompt-append.md`（为空则该功能关闭） |
 | 会话文件 | `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`（Pi 自身管理） |
 
 优先级：环境变量（`PI_GUI_PI_PATH` / `PI_GUI_SESSION_DIR`）> 配置文件 > 内置默认值。
@@ -67,9 +78,20 @@ npm run dev:no-sandbox   # 同上，关闭 Chromium 沙箱（SUID sandbox 未配
 - System Prompt 无 RPC 读取命令，靠 `get_entries` **重放** system 消息的 `sections` 覆盖链还原；修改只支持「追加」（`--append-system-prompt`），因为 `--system-prompt` 实测会删掉 `tools` / `rules` 段。
 - 状态归并集中在 `src/renderer/src/lib/chat-state.ts`：`*_delta` 追加、`*_end` 覆盖、`message_end` 整体替换。
 
+## 文档
+
+| 文件 | 内容 |
+|---|---|
+| `AGENTS.md` | 需求与实现规范（唯一权威来源） |
+| `PROGRESS.md` | 进度：里程碑、逐条验收记录、已知问题 |
+| `TODO.md` | 待办：按 P0–P4 优先级排列的下一步 |
+
 ## 目录
 
 ```
+resources/
+├─ icon.svg   # 图标设计源文件
+└─ icons/     # 生成的位图与 .ico
 src/
 ├─ shared/     # 三端共享类型与 IPC 通道常量
 ├─ main/       # PiService / Transport / ConfigStore / 会话扫描 / 窗口与快捷操作

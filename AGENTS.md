@@ -1,6 +1,9 @@
-# Pi Agent GUI — 项目需求与实现规范
+# Weft — 项目需求与实现规范
 
 > 本文件是项目的唯一权威需求来源。任何 agent（含未来会话）在修改本项目前必须先通读本文件，并在偏离本文件时先更新它。
+>
+> **产品名：Weft**（`/wɛft/`，织布时横穿经线的纬线）。仓库与目录名沿用 `pi-agent-gui`，
+> 应用名、窗口标题、`productName` 一律用 `Weft`。
 >
 > 三处流程性要求容易被忽略，开工前请务必确认：
 > **§14 进度追踪**（先读 `PROGRESS.md`，动手前把条目标为「进行中」）、
@@ -11,6 +14,7 @@
 
 用 **Electron + React** 为 **Pi coding agent**（`@earendil-works/pi-coding-agent`，CLI 名为 `pi`）构建一个桌面 GUI。
 
+- 产品名 **Weft**：织布时横穿经线的那根纬线 —— 经线是既有代码，纬线是你新加的那一段。
 - 定位：`pi` 的图形化前端，形态对标 **Claude Desktop / Codex 桌面端**的聊天体验，交互细节参考 **opencode 桌面端**的工具调用透明性与改动审查。
 - 不是：一个新的 agent 实现、Web 版、移动端、或对 `pi` 内核的 fork。`pi` 保持不变，GUI 只做前端。
 
@@ -57,6 +61,7 @@
 | 样式 | Tailwind CSS + shadcn/ui | shadcn/ui 组件（button/input/textarea/dialog/dropdown-menu/collapsible/switch/slider/select 等）+ CSS 变量做深浅色主题 |
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
+| 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
 
 ## 4. 架构
 
@@ -121,11 +126,16 @@ interface PiTransport {
 pi-agent-gui/
 ├─ AGENTS.md            # 需求与规范（本文件）
 ├─ PROGRESS.md          # 进度追踪：里程碑、验收记录、已知问题（§14）
+├─ TODO.md              # 待办事项：按优先级排列的下一步
 ├─ package.json
 ├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
 ├─ electron.vite.config.ts
+├─ resources/
+│  ├─ icon.svg           # 图标设计源文件（唯一可编辑入口）
+│  └─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
 ├─ scripts/
-│  └─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题
+│  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题
+│  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
 ├─ src/
 │  ├─ shared/           # main/renderer 共享类型与常量
 │  │  ├─ types.ts       # PiApi / WindowApi / AppSettings、事件、消息、会话
@@ -551,6 +561,80 @@ interface SystemPromptView {
   - 断点用容器宽度（Tailwind 的 `min-[900px]:` 之类），不写死在 JS 里。
 - 所有数字使用等宽字体并固定小数位（tok/s 取整，百分比取整），避免宽度跳动导致状态栏抖动。
 
+### 7.10 新建会话与工作区（Workspace）
+
+**要解决的问题**
+
+Pi 的会话归属于一个工作目录（`cwd`）。当前实现只在子进程启动时决定 cwd，导致：
+
+1. 应用安装后从桌面启动，进程 cwd 可能是 `/` 或 `$HOME`，新建的会话落在错误的目录；
+2. 无法在某个**历史** workspace 里开新会话；
+3. 无法先新建一个项目目录、再在其中开会话。
+
+**技术约束（决定了方案形状）**
+
+- Pi 的 RPC **没有** `set_cwd` 一类的命令；会话的 cwd 在子进程启动时确定（§6.1）。
+- `new_session` 只会在当前子进程的 cwd 里创建会话。
+- 因此「在另一个目录开会话」**必须重启子进程并换 cwd**，没有轻量路径。这个代价要在 UI 上说清楚，不能假装是瞬时操作。
+
+**启动时的 workspace 决议**
+
+按顺序取第一个「像个工作目录」的值：
+
+| 顺序 | 来源 | 说明 |
+|---|---|---|
+| 1 | `config.backend.cwd` | 用户在设置页显式固定的目录，最高优先 |
+| 2 | `config.backend.lastWorkspace` | 程序自动维护的「上次使用的 workspace」，非用户输入 |
+| 3 | 进程 cwd | 仅当它不是家目录、`/`、`/tmp` 等「不像工作目录」的路径 |
+| 4 | 无 | 进入**选择项目引导页**，不自动启动 Pi |
+
+判定「不像工作目录」的路径：`/`、`$HOME`、`/tmp`、`$HOME/.config` 等系统位置。
+命中时不要在家目录静默开会话 —— 那会让 agent 的文件操作范围变得不可预期。
+
+**三个入口**
+
+| 入口 | 行为 | 代价 |
+|---|---|---|
+| 新建会话（默认） | 在当前 workspace 执行 `new_session` | 无需重启，最快 |
+| 在其他项目新建… | 下拉列出历史 workspace（由 `sessions` 聚合，显示目录名与最近会话时间）→ 重启子进程到该项目 → `new_session` | 一次重启 |
+| 新建项目文件夹… | 调用系统目录选择器（`dialog.showOpenDialog`，含 `createDirectory`）→ 校验/创建 → 重启子进程 → `new_session` | 一次重启 |
+
+- 目录选择器在部分桌面环境（尤其 Wayland）体验不佳，必须同时提供**手动输入路径**的逃生口。
+- 侧边栏「新建会话」按钮点击后展开菜单，而不是直接开会话 —— 否则用户永远发现不了另外两条路径。
+
+**IPC 设计（白名单，路径校验在 main）**
+
+| 通道 | 方向 | 语义 |
+|---|---|---|
+| `workspace:pick` | R→M | 打开目录选择器，返回 `{ path }` 或 `null`（用户取消） |
+| `workspace:resolve` | R→M | 校验路径：绝对路径、存在或可创建、是目录；返回规范化路径或错误文本 |
+| `pi:start-in-workspace` | R→M | 以指定 cwd 重启子进程并 `new_session`，返回 `StartResult` |
+
+- `pi:start-in-workspace` 的 cwd 是**临时覆盖**：不写 `config.backend.cwd`（那是用户显式固定的设置），
+  只更新 `config.backend.lastWorkspace`。
+- 主进程必须自己校验路径（渲染层不可信），拒绝相对路径与不可写目录。
+
+**状态与界面变化**
+
+- 切换期间：输入框禁用，标题栏显示「正在切换到 `<项目名>`…」，避免用户在半途发消息。
+- 完成后：聊天区清空、标题栏 chip 与状态栏路径更新、`sessions` 与 `stats` 刷新。
+- **不自动恢复旧对话**：按 §7.6 的规则，workspace 变化不恢复会话；旧会话仍可从侧边栏切回。
+- 从引导页创建成功后，直接进入该 workspace 的对话界面，不再要求二次确认。
+
+**约束与非目标**
+
+- 同一时刻只有一个 active workspace；多 workspace 并行在 §12 非目标内。
+- 不做嵌套 workspace 探测（例如在一个仓库的子目录里再识别「子项目」）。
+- 不做「最近打开项目」的独立列表 —— 历史 workspace 已经由会话列表天然给出。
+
+**验收标准**
+
+1. 从 `/` 或 `$HOME` 启动应用，不会在该目录建会话，而是进入选择项目引导页。
+2. 在历史 workspace `X` 上点「在其他项目新建」，完成后标题栏与状态栏显示 `X`，`get_state().sessionFile` 落在 `X` 的会话桶下。
+3. 用「新建项目文件夹」创建一个全新目录 `Y` 并开会话，`Y` 出现在侧边栏的分组里。
+4. 切换 workspace 后，原会话仍可通过侧边栏切回，消息完整。
+5. 传入相对路径或只读目录时，界面给出可读错误，不重启子进程。
+
 ## 8. 状态管理（Renderer）
 
 两个 hook，职责互不重叠：
@@ -584,12 +668,17 @@ interface SystemPromptView {
 
 ### 9.2 应用配置（设置页的数据源）
 
-- 位置：`app.getPath("userData")/config.json`（Linux 上即 `~/.config/pi-agent-gui/config.json`）。
+- 位置：`app.getPath("userData")/config.json`（Linux 上即 `~/.config/Weft/config.json`；
+  目录名来自 `productName`，改产品名会改变该路径）。
 - 唯一管理者是主进程的 `ConfigStore`：
   - 读取时**逐字段校验并合并默认值**，缺失 / 类型错误 / 多余键均不报错，保证旧版本配置能平滑升级；
   - 写入用「临时文件 + `rename`」原子替换，避免崩溃时留下半截 JSON；
   - 文件损坏时回退到全默认值，并把损坏文件重命名为 `config.json.bak` 保留现场。
 - 通道：`config:get` / `config:set`（部分更新 patch）/ `config:reset`（按分类重置）；变更后广播 `config:changed`。
+- 字段分两类：
+  - **用户设置**（`piPath` / `sessionDir` / `cwd` / 主题 / 字号等）：只有用户操作才改动；
+  - **程序维护**（`backend.lastWorkspace`）：由主进程在切换 workspace 成功后写入，用于下次启动决议（§7.10），
+    设置页不暴露该字段，`config:set` 也要拒绝渲染层直接写它。
 - **优先级**：环境变量 > 配置文件 > 内置默认值。
   - `PI_GUI_PI_PATH` 与 `PI_GUI_SESSION_DIR` 仍可覆盖（便于自动化测试）。
   - 被环境变量覆盖的项在设置页显示为只读并注明原因，不静默忽略。
@@ -671,7 +760,7 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 | 里程碑 | 按可交付的能力切分（如 M1 对话内核 / M2 窗口与设置 / M3 快捷与状态），每项写状态：已完成 / 进行中 / 未开始 |
 | 验收记录 | 每个需求点一行：`需求 → 验证方式 → 结果`，结果只能写「通过 / 失败 / 未验证」，失败的必须写原因 |
 | 已知问题 | 环境问题（平台差异、依赖下载）、技术债（性能、未做的优化）、已知局限（功能边界） |
-| 下一步 | 按优先级排列，每条是可执行动作，不是愿望 |
+| 下一步 | 只写「本里程碑接下来做什么」；跨里程碑的待办一律放 `TODO.md`（见 §14.4） |
 
 ### 14.2 更新时机（强制）
 
@@ -685,6 +774,13 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 - 中文、简明、可核对；不写「基本完成」「应该没问题」这类无法验证的表述。
 - 只记录事实：做过什么、怎么验证的、结果如何。
 - 与 `AGENTS.md` 冲突时以 `AGENTS.md` 为准，并同步修正 `PROGRESS.md`。
+
+### 14.4 与 TODO.md 的分工
+
+- `PROGRESS.md`：**已经发生了什么**（里程碑状态、验收记录、已知问题）；面向回溯。
+- `TODO.md`：**接下来要做什么**（按 P0–P4 优先级排列）；面向执行。
+- 完成一项待办后：从 `TODO.md` 删除该条，在 `PROGRESS.md` 的验收记录里增加一行「需求 → 验证方式 → 结果」。
+- 两份文档的「未验证项」必须一致：`PROGRESS.md` 里标「未验证」的，`TODO.md` 的 P0 里必须有对应条目。
 
 ## 15. 提交规范（Git）
 
