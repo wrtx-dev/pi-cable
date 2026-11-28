@@ -1,0 +1,291 @@
+/**
+ * 会话目录扫描器。
+ *
+ * Pi 把每个会话持久化为一个 JSONL 文件，布局为：
+ *
+ *   <root>/<URL 编码的工作目录>/<ISO 时间戳>_<uuid>.jsonl
+ *
+ * 每个文件的**第一行**是会话头：
+ *
+ *   {"type":"session","version":3,"id":"...","timestamp":"...","cwd":"..."}
+ *
+ * 参见 docs/session-format.md（"SessionHeader"）。
+ *
+ * 侧边栏需要列出磁盘上所有会话，而 RPC 只暴露 Pi 已加载的那一个，
+ * 因此这里直接读文件系统。
+ */
+
+import { type FileHandle, open, readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { SessionSummary } from "../shared/types";
+
+/** 流式读取的块大小。64KB 在系统调用次数与内存占用之间比较平衡。 */
+const CHUNK_BYTES = 64 * 1024;
+
+/**
+ * 计算默认会话根目录。
+ *
+ * 默认与 Pi 自身一致（`~/.pi/agent/sessions`），
+ * 并允许通过 `PI_GUI_SESSION_DIR` 覆盖，方便测试或使用自定义的 Pi 配置目录。
+ *
+ * @returns 会话根目录的绝对路径。
+ */
+export function defaultSessionRoot(): string {
+  const override = process.env.PI_GUI_SESSION_DIR?.trim();
+  if (override) return override;
+  return join(homedir(), ".pi", "agent", "sessions");
+}
+
+/** 从会话文件内容中提取出的元数据。 */
+interface ParsedSessionFile {
+  /** 会话 id，来自首行 header。 */
+  id: string;
+  /** 会话所属工作目录，来自首行 header。 */
+  cwd: string;
+  /** ISO 时间戳，来自首行 header。 */
+  timestamp: string;
+  /** 用户设置的显示名，来自最后一条 `session_info` entry。 */
+  name?: string;
+  /** 首条用户消息的文本，用作无名称时的标签。 */
+  preview?: string;
+}
+
+/**
+ * 扫描并缓存会话元数据。
+ *
+ * 缓存以「文件路径 + 修改时间 + 大小」为键，避免每次刷新都重新解析未变化的文件。
+ */
+export class SessionIndex {
+  /** 会话根目录。 */
+  private readonly rootDir: string;
+
+  /** 解析结果缓存，键为文件路径。 */
+  private readonly cache = new Map<
+    string,
+    { mtimeMs: number; size: number; parsed: ParsedSessionFile }
+  >();
+
+  /**
+   * @param rootDir 会话根目录，默认取 `defaultSessionRoot()`。
+   */
+  constructor(rootDir: string = defaultSessionRoot()) {
+    this.rootDir = rootDir;
+  }
+
+  /**
+   * 返回会话根目录，供健康检查与界面展示。
+   * @returns 会话根目录的绝对路径。
+   */
+  getRootDir(): string {
+    return this.rootDir;
+  }
+
+  /**
+   * 列出全部已持久化会话，按时间倒序。
+   *
+   * 单个文件读取失败不会中断整体流程：损坏的会话被跳过，
+   * 以免一个坏文件让侧边栏整体不可用。
+   *
+   * @returns 会话摘要列表，新的在前。
+   */
+  async list(): Promise<SessionSummary[]> {
+    let directoryNames: string[];
+    try {
+      const entries = await readdir(this.rootDir, { withFileTypes: true });
+      directoryNames = entries.filter((entry) => entry.isDirectory()).map((e) => e.name);
+    } catch {
+      // 目录不存在（从未使用过 Pi）时返回空列表，而不是报错。
+      return [];
+    }
+
+    // 各会话文件互不依赖，并发解析以缩短首屏等待。
+    const perDirectory = await Promise.all(
+      directoryNames.map(async (directoryName) => {
+        const directoryPath = join(this.rootDir, directoryName);
+        let fileNames: string[];
+        try {
+          fileNames = (await readdir(directoryPath)).filter((name) => name.endsWith(".jsonl"));
+        } catch {
+          return [];
+        }
+        return Promise.all(
+          fileNames.map((fileName) => this.readSummary(join(directoryPath, fileName))),
+        );
+      }),
+    );
+
+    const summaries = perDirectory.flat().filter((item): item is SessionSummary => item !== null);
+
+    // 新的会话排在最前面；同一时间戳时用文件较大的排在前面，
+    // 因为同秒内更长的文件通常是更晚写入的那个。
+    summaries.sort((a, b) => {
+      if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? 1 : -1;
+      return b.size - a.size;
+    });
+
+    return summaries;
+  }
+
+  /**
+   * 读取并解析一个会话文件，命中缓存时直接返回。
+   *
+   * 采用**流式全量扫描**而不是固定窗口读取：会话名的 `session_info` 记录
+   * 由重命名追加，之后可能还有大量新内容，因此它到文件末尾的距离不可预测。
+   * 流式扫描的内存占用恒定（一个读取块 + 一行残余文本），
+   * 且未变化的文件会被缓存跳过。
+   *
+   * @param filePath 会话文件的绝对路径。
+   * @returns 会话摘要；文件损坏或缺少有效 header 时返回 null。
+   */
+  private async readSummary(filePath: string): Promise<SessionSummary | null> {
+    let fileStat;
+    try {
+      fileStat = await stat(filePath);
+    } catch {
+      return null;
+    }
+
+    const cached = this.cache.get(filePath);
+    if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
+      return { path: filePath, size: fileStat.size, ...cached.parsed };
+    }
+
+    let handle: FileHandle | null = null;
+    try {
+      handle = await open(filePath, "r");
+      const parsed = await this.streamParse(handle);
+      if (!parsed) return null;
+
+      this.cache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
+      return { path: filePath, size: fileStat.size, ...parsed };
+    } catch {
+      return null;
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  /**
+   * 流式读取一个已打开的会话文件并汇总元数据。
+   *
+   * @param handle 已打开的文件句柄。
+   * @returns 解析结果；首行不是有效的会话头时返回 null。
+   */
+  private async streamParse(handle: FileHandle): Promise<ParsedSessionFile | null> {
+    // 用一个可变对象收集结果，避免闭包内对 `let` 赋值带来的类型收窄问题。
+    const found: { header: ParsedSessionFile | null; name?: string; preview?: string } = {
+      header: null,
+      name: undefined,
+      preview: undefined,
+    };
+
+    // 流式解码器保证跨块被切断的多字节字符能正确重组。
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    const buffer = Buffer.alloc(CHUNK_BYTES);
+    /** 尚未遇到换行符的残余文本。 */
+    let carry = "";
+
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, null);
+      if (bytesRead === 0) break;
+
+      carry += decoder.decode(buffer.subarray(0, bytesRead), { stream: true });
+
+      let newlineIndex = carry.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = carry.slice(0, newlineIndex);
+        carry = carry.slice(newlineIndex + 1);
+        applyLine(line, found);
+        newlineIndex = carry.indexOf("\n");
+      }
+    }
+
+    // 处理文件末尾没有换行符的最后一行。
+    carry += decoder.decode();
+    if (carry.trim() !== "") applyLine(carry, found);
+
+    if (!found.header) return null;
+    return { ...found.header, name: found.name, preview: found.preview };
+  }
+}
+
+/**
+ * 把一行 JSONL 记录归并到解析结果中。
+ *
+ * 只关心三类记录：会话头、会话名、首条用户消息。
+ * 其余记录（消息、工具结果等）直接忽略，不保留其内容。
+ *
+ * @param line 一行原始文本。
+ * @param found 累积结果的容器，会被就地修改。
+ */
+function applyLine(
+  line: string,
+  found: { header: ParsedSessionFile | null; name?: string; preview?: string },
+): void {
+  if (!line.trim()) return;
+
+  let entry: Record<string, unknown>;
+  try {
+    entry = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    // 损坏的行不影响其他记录，跳过即可。
+    return;
+  }
+
+  // 会话头提供 id / cwd / timestamp（docs/session-format.md）。
+  if (entry.type === "session" && !found.header) {
+    found.header = {
+      id: String(entry.id ?? ""),
+      cwd: String(entry.cwd ?? ""),
+      timestamp: String(entry.timestamp ?? ""),
+    };
+    return;
+  }
+
+  // `session_info` 保存用户设置的显示名。重命名会追加新记录，
+  // 因此以最后一条为准（docs/session-format.md "Session metadata"）。
+  if (entry.type === "session_info") {
+    if (typeof entry.name === "string" && entry.name.trim() !== "") {
+      found.name = entry.name;
+    }
+    return;
+  }
+
+  // 首条用户消息作为无名称会话的标签。
+  if (!found.preview && entry.type === "message") {
+    const message = entry.message as Record<string, unknown> | undefined;
+    if (message?.role === "user") {
+      found.preview = extractPreviewText(message.content);
+    }
+  }
+}
+
+/**
+ * 从用户消息内容中提取一段适合做标签的短文本。
+ *
+ * 用户消息的 `content` 可能是字符串，也可能是文本/图片块数组
+ * （docs/message-types.md "UserMessage"）。
+ *
+ * @param content 消息内容字段。
+ * @returns 单行、截断到 80 字符的预览文本；没有文本时返回 undefined。
+ */
+function extractPreviewText(content: unknown): string | undefined {
+  let text = "";
+
+  if (typeof content === "string") {
+    text = content;
+  } else if (Array.isArray(content)) {
+    text = content
+      .filter(
+        (block): block is { type: "text"; text: string } =>
+          !!block && typeof block === "object" && (block as { type?: string }).type === "text",
+      )
+      .map((block) => block.text)
+      .join(" ");
+  }
+
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
+  return normalized.length > 80 ? `${normalized.slice(0, 80)}…` : normalized;
+}

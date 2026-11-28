@@ -1,0 +1,129 @@
+/**
+ * Markdown 渲染。
+ *
+ * 使用 react-markdown + remark-gfm 支持 GFM 语法，
+ * rehype-highlight 负责代码高亮（token 颜色由 globals.css 中的
+ * `.hljs-*` 规则映射到主题变量，因此深浅色自动适配）。
+ *
+ * 代码块额外提供语言标签与复制按钮（AGENTS.md §7.3）。
+ */
+
+import { Check, Copy } from "lucide-react";
+import * as React from "react";
+import Markdown from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
+import remarkGfm from "remark-gfm";
+import { cn } from "@renderer/lib/utils";
+
+/**
+ * 代码块容器：语言标签 + 复制按钮 + 高亮内容。
+ *
+ * @param props.className 代码元素上的类名，形如 `hljs language-ts`。
+ * @param props.children 已由高亮插件转换好的节点树。
+ */
+function CodeBlock({
+  className,
+  children,
+}: {
+  className?: string;
+  children?: React.ReactNode;
+}): JSX.Element {
+  const [copied, setCopied] = React.useState(false);
+  /** 指向 <pre> 的引用，复制时用 innerText 取得纯文本。 */
+  const preRef = React.useRef<HTMLPreElement>(null);
+
+  // 从 `language-xx` 类名中取出语言标识，用于角标显示。
+  const language = /language-([\w+-]+)/.exec(className ?? "")?.[1];
+
+  /**
+   * 把当前代码块内容写入剪贴板，并短暂显示成功状态。
+   */
+  const handleCopy = async (): Promise<void> => {
+    const text = preRef.current?.innerText ?? "";
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      // 1.6 秒后恢复，够用户看到反馈又不至于长期占用视觉。
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // 剪贴板权限被拒绝时静默失败：用户仍可手动选中复制。
+    }
+  };
+
+  return (
+    <div className="group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]">
+      {/* 顶部条：左侧语言，右侧复制按钮。始终占位，避免悬停时布局跳动。 */}
+      <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
+        <span className="font-mono text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          {language ?? "text"}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          className={cn(
+            "flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground",
+            "transition-colors hover:bg-accent hover:text-foreground",
+          )}
+          aria-label="复制代码"
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? "已复制" : "复制"}
+        </button>
+      </div>
+
+      <pre
+        ref={preRef}
+        className="overflow-x-auto px-3 py-2.5 font-mono text-[0.8125rem] leading-relaxed"
+      >
+        <code className={className}>{children}</code>
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * 渲染一段 Markdown 文本。
+ *
+ * @param props.content Markdown 源码。
+ * @param props.className 附加类名；默认套用 `.message-prose` 排版。
+ */
+export function MarkdownContent({
+  content,
+  className,
+}: {
+  content: string;
+  className?: string;
+}): JSX.Element {
+  return (
+    <div className={cn("message-prose", className)}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        // detect: false —— 不自动猜测语言，避免高亮错误地改变配色。
+        rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        components={{
+          // 链接在应用内不跳转：由主进程的 setWindowOpenHandler 交给系统浏览器。
+          a: ({ children, href }) => (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          ),
+          // 代码块的容器替换为带工具栏的自定义组件；
+          // 行内代码继续使用 CSS 中的基础样式。
+          pre: ({ children }) => {
+            const firstChild = React.Children.toArray(children)[0];
+            if (!React.isValidElement(firstChild)) {
+              return <pre>{children}</pre>;
+            }
+            const childProps = firstChild.props as {
+              className?: string;
+              children?: React.ReactNode;
+            };
+            return <CodeBlock className={childProps.className}>{childProps.children}</CodeBlock>;
+          },
+        }}
+      >
+        {content}
+      </Markdown>
+    </div>
+  );
+}

@@ -1,0 +1,167 @@
+/**
+ * 消息流视图。
+ *
+ * 负责滚动行为（AGENTS.md §7.1）：
+ * - 用户停留在底部时，新内容自动跟随；
+ * - 用户向上滚动查看历史时停止跟随，并显示「回到底部」按钮。
+ */
+
+import { ArrowDown, Sparkles, Terminal } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MessageItem } from "@renderer/components/MessageItem";
+import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { cn, tilde } from "@renderer/lib/utils";
+import type { SessionState } from "@shared/types";
+
+/** 判定「贴底」的像素容差：小于该距离视为在底部。 */
+const BOTTOM_THRESHOLD_PX = 48;
+
+/**
+ * 空会话占位内容。
+ *
+ * 首次启动或新建会话时给出可上手的提示，而不是一片空白。
+ */
+function EmptyState({
+  session,
+  workspace,
+}: {
+  session: SessionState | null;
+  workspace: string | undefined;
+}): JSX.Element {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+      <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-card">
+        <Sparkles className="size-5 text-muted-foreground" />
+      </div>
+
+      <div className="space-y-1.5">
+        <h2 className="text-sm font-medium">开始与 Pi 协作</h2>
+        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+          描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。
+          工具调用与文件差异都会实时展示在对话中。
+        </p>
+      </div>
+
+      {/* 展示当前工作目录，让用户确认 agent 的操作范围。 */}
+      {workspace ? (
+        <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1">
+          <Terminal className="size-3 shrink-0 text-muted-foreground" />
+          <code className="max-w-sm truncate font-mono text-[0.6875rem] text-muted-foreground">
+            {tilde(workspace, undefined)}
+          </code>
+        </div>
+      ) : session?.sessionId ? (
+        <div className="font-mono text-[0.6875rem] text-muted-foreground">
+          会话 {session.sessionId.slice(0, 8)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 消息流容器。
+ *
+ * @param props.entries 消息列表。
+ * @param props.getToolRun 按工具调用 id 读取执行状态。
+ * @param props.session 当前会话状态，用于空态展示。
+ * @param props.workspace 当前 workspace 路径，空态时展示，让用户确认操作范围。
+ * @param props.streaming 是否正在生成，用于底部留白。
+ */
+export function ChatView({
+  entries,
+  getToolRun,
+  session,
+  workspace,
+  streaming,
+}: {
+  entries: ChatEntry[];
+  getToolRun: (toolCallId: string) => ToolRun | undefined;
+  session: SessionState | null;
+  workspace: string | undefined;
+  streaming: boolean;
+}): JSX.Element {
+  /** 滚动容器。 */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** 是否自动跟随底部；由用户滚动位置决定。 */
+  const [following, setFollowing] = useState(true);
+
+  /**
+   * 滚动到底部。
+   *
+   * @param behavior 滚动行为；新消息用 `smooth`，切会话用 `auto`。
+   */
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTo({ top: element.scrollHeight, behavior });
+  }, []);
+
+  /**
+   * 监听滚动，判断是否仍在底部。
+   */
+  const handleScroll = useCallback(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    setFollowing(distance <= BOTTOM_THRESHOLD_PX);
+  }, []);
+
+  // 内容增长时，仅在处于「跟随」状态才滚动，避免打断用户的回看。
+  useEffect(() => {
+    if (following) scrollToBottom("auto");
+  }, [entries, following, scrollToBottom]);
+
+  // 切换会话（消息数量骤变）时强制回到底部。
+  useEffect(() => {
+    setFollowing(true);
+    scrollToBottom("auto");
+    // 仅在首次挂载时执行，后续由上面的跟随逻辑处理。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const isEmpty = entries.length === 0;
+
+  return (
+    <div className="relative flex-1 overflow-hidden">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto overflow-x-hidden"
+      >
+        {isEmpty ? (
+          <EmptyState session={session} workspace={workspace} />
+        ) : (
+          // 阅读宽度居中，避免长行在宽屏上难以扫读。
+          <div className="mx-auto w-full max-w-[46rem] space-y-4 px-6 py-5">
+            {entries.map((entry) => (
+              <MessageItem key={entry.key} entry={entry} getToolRun={getToolRun} />
+            ))}
+
+            {/* 生成中时给底部留出一点呼吸空间。 */}
+            {streaming ? <div className="h-2" /> : null}
+          </div>
+        )}
+      </div>
+
+      {/* 用户向上滚动后出现「回到底部」按钮。 */}
+      {!following ? (
+        <button
+          type="button"
+          onClick={() => {
+            setFollowing(true);
+            scrollToBottom("smooth");
+          }}
+          className={cn(
+            "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5",
+            "rounded-full border border-border bg-card px-3 py-1.5 text-xs shadow-lg",
+            "transition-colors hover:bg-accent",
+          )}
+        >
+          <ArrowDown className="size-3.5" />
+          回到底部
+        </button>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      内容安全策略：只允许本地资源，禁止加载任何远程脚本或字体。
+      script-src 允许 'unsafe-inline' 是因为 Vite 开发态会注入内联的
+      React Fast Refresh 前导脚本；生产构建不含内联脚本。
+      连接目标放开 ws: 以便开发态 HMR 的 WebSocket 可以连接。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pi Agent</title>
+  </head>
+  <body>
+    <!-- React 挂载点；所有界面内容由渲染进程脚本构建。 -->
+    <div id="root"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

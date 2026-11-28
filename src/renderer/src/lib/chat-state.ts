@@ -1,0 +1,621 @@
+/**
+ * 聊天与流式状态归并逻辑（纯函数部分）。
+ *
+ * 这些函数不触碰 React，便于单独推理与测试：给定旧状态与一个事件，
+ * 返回新状态。所有流式重建规则都集中在此处，
+ * 对应 AGENTS.md §6.4 的「事件 → UI 映射」与 docs/json.md
+ * 的「Reconstruct streaming messages」。
+ */
+
+import type {
+  AgentMessage,
+  AssistantMessage,
+  AssistantStreamEvent,
+  ContentBlock,
+  PiSessionEvent,
+  TextContent,
+  ThinkingContent,
+  ToolCall,
+  ToolResultMessage,
+  Usage,
+} from "@shared/types";
+
+/** 一次工具执行的渲染状态。 */
+export interface ToolRun {
+  /** 关联的工具调用 id。 */
+  toolCallId: string;
+  /** 工具名。 */
+  toolName: string;
+  /** 调用参数。 */
+  args: Record<string, unknown>;
+  /** 执行阶段：进行中、成功、失败。 */
+  status: "running" | "done" | "error";
+  /** 合并后的文本输出。 */
+  output: string;
+  /** 工具特有详情；`edit` 的差异信息就在其中。 */
+  details?: unknown;
+  /** 执行耗时（毫秒）。 */
+  durationMs?: number;
+}
+
+/** 消息流中的一条记录。 */
+export interface ChatEntry {
+  /** 稳定的列表 key；插入时分配，之后不变。 */
+  key: string;
+  /** 消息本体。 */
+  message: AgentMessage;
+  /** 为 true 表示该助手消息仍在流式输出。 */
+  streaming: boolean;
+}
+
+/** 聊天区域的全部状态。 */
+export interface ChatState {
+  /** 按时间顺序排列的消息。 */
+  entries: ChatEntry[];
+  /** 工具执行状态，按工具调用 id 索引。 */
+  toolRuns: Record<string, ToolRun>;
+  /** 排队中的引导与跟进消息（docs/json.md "queue_update"）。 */
+  queue: { steering: string[]; followUp: string[] };
+  /** 是否有 agent 运行在进行中。 */
+  streaming: boolean;
+  /** 是否正在压缩上下文。 */
+  compacting: boolean;
+  /** 自动重试信息；无重试时为 null。 */
+  retry: { attempt: number; maxAttempts: number; errorMessage: string } | null;
+  /** 最近一次错误提示，展示后可清除。 */
+  lastError: string | null;
+  /** 下一个可用的 entry key 序号。 */
+  nextKey: number;
+}
+
+/** 聊天状态支持的 action。 */
+export type ChatAction =
+  | { type: "reset"; entries: AgentMessage[] }
+  | { type: "event"; event: PiSessionEvent }
+  | { type: "clearError" }
+  | { type: "markStopped" };
+
+/** 初始状态：空会话、无工具、空闲。 */
+export const initialChatState: ChatState = {
+  entries: [],
+  toolRuns: {},
+  queue: { steering: [], followUp: [] },
+  streaming: false,
+  compacting: false,
+  retry: null,
+  lastError: null,
+  nextKey: 1,
+};
+
+/**
+ * 从工具结果载荷中提取纯文本。
+ *
+ * 工具结果通常是单个文本块，但也可能是多个块或包含图片。
+ * 图片块在此阶段忽略：界面只展示文本。
+ *
+ * @param content 工具结果的 content 数组。
+ * @returns 以换行连接的文本。
+ */
+export function contentToText(content: (TextContent | { type: "image" })[] | undefined): string {
+  if (!content) return "";
+  return content
+    .filter((block): block is TextContent => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+/**
+ * 从历史消息推导工具执行状态。
+ *
+ * `get_messages` 返回的是「调用 + 结果」两条消息，而界面希望以工具卡片呈现，
+ * 因此这里把 `toolResult` 归并到对应 `toolCallId` 上，
+ * 使历史会话与实时流式会话的渲染路径完全一致。
+ *
+ * @param messages 当前分支上的全部消息。
+ * @returns 按工具调用 id 索引的执行状态。
+ */
+export function deriveToolRuns(messages: AgentMessage[]): Record<string, ToolRun> {
+  const runs: Record<string, ToolRun> = {};
+
+  for (const message of messages) {
+    // 先登记调用本身，这样即便结果缺席也能显示「调用过」。
+    if (message.role === "assistant") {
+      for (const block of message.content) {
+        if (block.type === "toolCall") {
+          runs[block.id] = {
+            toolCallId: block.id,
+            toolName: block.name,
+            args: block.arguments ?? {},
+            status: "done",
+            output: "",
+          };
+        }
+      }
+      continue;
+    }
+
+    // 结果覆盖对应调用的输出与状态。
+    if (message.role === "toolResult") {
+      const existing = runs[message.toolCallId];
+      runs[message.toolCallId] = {
+        toolCallId: message.toolCallId,
+        toolName: message.toolName,
+        args: existing?.args ?? {},
+        status: message.isError ? "error" : "done",
+        output: contentToText(message.content),
+        details: message.details,
+      };
+    }
+  }
+
+  return runs;
+}
+
+/**
+ * 把历史消息包装成带 key 的 entry 列表。
+ *
+ * @param messages 会话消息。
+ * @param startKey 起始 key 序号，保证与已有 entry 不冲突。
+ * @returns entry 列表与下一个可用 key。
+ */
+function toEntries(
+  messages: AgentMessage[],
+  startKey: number,
+): { entries: ChatEntry[]; nextKey: number } {
+  let key = startKey;
+  const entries = messages.map<ChatEntry>((message) => ({
+    key: `entry-${key++}`,
+    message,
+    streaming: false,
+  }));
+  return { entries, nextKey: key };
+}
+
+/**
+ * 聊天状态归并器。
+ *
+ * @param state 旧状态。
+ * @param action 要应用的 action。
+ * @returns 新状态（始终返回新对象，不修改入参）。
+ */
+export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  switch (action.type) {
+    case "reset": {
+      // 切换/新建会话时整体重置，工具状态从历史重新推导。
+      const { entries, nextKey } = toEntries(action.entries, 1);
+      return {
+        ...initialChatState,
+        entries,
+        nextKey,
+        toolRuns: deriveToolRuns(action.entries),
+      };
+    }
+
+    case "clearError":
+      return state.lastError === null ? state : { ...state, lastError: null };
+
+    case "markStopped":
+      // 中止后没有任何 agent_settled 时兜底清除流式标志。
+      return state.streaming
+        ? {
+            ...state,
+            streaming: false,
+            entries: state.entries.map((entry) =>
+              entry.streaming ? { ...entry, streaming: false } : entry,
+            ),
+          }
+        : state;
+
+    case "event":
+      return applyEvent(state, action.event);
+
+    default:
+      return state;
+  }
+}
+
+/**
+ * 应用一个 Pi 会话事件到聊天状态。
+ *
+ * @param state 旧状态。
+ * @param event 归一化后的事件。
+ * @returns 新状态。
+ */
+function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
+  switch (event.type) {
+    // ---- 运行生命周期 -------------------------------------------------
+    case "agent_start":
+      // 一轮运行开始：清掉上一轮的提示信息。
+      return { ...state, streaming: true, retry: null, lastError: null };
+
+    case "agent_end":
+      // 低层运行结束，但自动重试、压缩或排队消息仍可能继续，
+      // 因此这里不结束「正在生成」状态，等 agent_settled。
+      return state;
+
+    case "agent_settled":
+      return {
+        ...state,
+        streaming: false,
+        compacting: false,
+        // 收尾时确保没有任何 entry 停留在流式态。
+        entries: state.entries.map((entry) =>
+          entry.streaming ? { ...entry, streaming: false } : entry,
+        ),
+      };
+
+    case "turn_start":
+    case "turn_end":
+      return state;
+
+    // ---- 消息生命周期 -------------------------------------------------
+    case "message_start":
+      return appendMessage(state, event.message);
+
+    case "message_end": {
+      const finished = event.message;
+
+      // `toolResult` 不是独立气泡：它归属于对应工具卡片，因此不新增 entry。
+      if (finished.role === "toolResult") {
+        return {
+          ...state,
+          toolRuns: {
+            ...state.toolRuns,
+            [finished.toolCallId]: mergeToolResult(state.toolRuns[finished.toolCallId], finished),
+          },
+        };
+      }
+
+      return finalizeMessage(state, finished);
+    }
+
+    case "message_update":
+      return applyStreamEvent(state, event.assistantMessageEvent, event.usage);
+
+    // ---- 工具执行 -----------------------------------------------------
+    case "tool_execution_start":
+      return {
+        ...state,
+        toolRuns: {
+          ...state.toolRuns,
+          [event.toolCallId]: {
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            args: event.args,
+            status: "running",
+            output: "",
+          },
+        },
+      };
+
+    case "tool_execution_update": {
+      const previous = state.toolRuns[event.toolCallId];
+      return {
+        ...state,
+        toolRuns: {
+          ...state.toolRuns,
+          [event.toolCallId]: {
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            args: event.args,
+            status: "running",
+            // 部分结果按协议是「最新快照」，因此整体替换而非追加。
+            output: contentToText(event.partialResult.content),
+            details: event.partialResult.details ?? previous?.details,
+          },
+        },
+      };
+    }
+
+    case "tool_execution_end":
+      return {
+        ...state,
+        toolRuns: {
+          ...state.toolRuns,
+          [event.toolCallId]: {
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            args: state.toolRuns[event.toolCallId]?.args ?? {},
+            status: event.isError ? "error" : "done",
+            output: contentToText(event.result.content),
+            details: event.result.details,
+            durationMs: event.durationMs,
+          },
+        },
+      };
+
+    // ---- 队列 ---------------------------------------------------------
+    case "queue_update":
+      return { ...state, queue: { steering: event.steering, followUp: event.followUp } };
+
+    // ---- 压缩 ---------------------------------------------------------
+    case "compaction_start":
+      return { ...state, compacting: true };
+
+    case "compaction_end":
+      return {
+        ...state,
+        compacting: false,
+        lastError: event.result
+          ? null
+          : event.aborted
+            ? null
+            : "上下文压缩失败，详情见 stderr 诊断。",
+      };
+
+    // ---- 重试 ---------------------------------------------------------
+    case "auto_retry_start":
+      return {
+        ...state,
+        retry: {
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          errorMessage: event.errorMessage,
+        },
+      };
+
+    case "auto_retry_end":
+      return {
+        ...state,
+        retry: null,
+        // 重试最终失败时保留错误信息，让用户知道发生了什么。
+        lastError: event.success ? null : (event.finalError ?? "自动重试失败。"),
+      };
+
+    // ---- 其他状态 -----------------------------------------------------
+    case "session_info_changed":
+    case "thinking_level_changed":
+      // 这两类事件由外层同步到会话状态，不影响消息流。
+      return state;
+
+    default:
+      return state;
+  }
+}
+
+/**
+ * 追加一条新消息。
+ *
+ * 助手消息以流式态插入（其 `stopReason` 为 `pending`）；
+ * 用户消息直接作为普通 entry。
+ *
+ * @param state 旧状态。
+ * @param message 新消息。
+ * @returns 新状态。
+ */
+function appendMessage(state: ChatState, message: AgentMessage): ChatState {
+  const key = `entry-${state.nextKey}`;
+  return {
+    ...state,
+    nextKey: state.nextKey + 1,
+    entries: [
+      ...state.entries,
+      {
+        key,
+        message,
+        streaming: message.role === "assistant" && message.stopReason === "pending",
+      },
+    ],
+  };
+}
+
+/**
+ * 用权威消息定稿一条已存在的 entry。
+ *
+ * `message_end` 携带的是完整消息（docs/json.md "Message events"），
+ * 因此整体替换、不再叠加增量。替换目标按角色区分：
+ * - 助手消息：替换最近一条仍在流式状态的助手 entry；
+ * - 其他角色（用户 / shell 执行）：按时间戳找到同一消息并替换。
+ *
+ * 如果两者都找不到，才作为新 entry 追加 —— 但绝不重复插入同一角色消息，
+ * 否则用户会看到内容完全相同的两条气泡。
+ *
+ * @param state 旧状态。
+ * @param message 权威消息。
+ * @returns 新状态。
+ */
+function finalizeMessage(state: ChatState, message: AgentMessage): ChatState {
+  // 助手消息：只可能对应尾部那条流式草稿。
+  if (message.role === "assistant") {
+    for (let index = state.entries.length - 1; index >= 0; index -= 1) {
+      const entry = state.entries[index];
+      if (entry.message.role === "assistant" && entry.streaming) {
+        const entries = [...state.entries];
+        entries[index] = { key: entry.key, message, streaming: false };
+        return { ...state, entries };
+      }
+    }
+  }
+
+  // 其他角色：按角色 + 时间戳匹配已插入的那条（message_start 已经建好骨架）。
+  for (let index = state.entries.length - 1; index >= 0; index -= 1) {
+    const entry = state.entries[index];
+    if (entry.message.role === message.role && entry.message.timestamp === message.timestamp) {
+      const entries = [...state.entries];
+      entries[index] = { key: entry.key, message, streaming: false };
+      return { ...state, entries };
+    }
+  }
+
+  // 兜底：确实没有对应 entry（例如历史回填后直接收到 message_end）。
+  const appended = appendMessage(state, message);
+  return {
+    ...appended,
+    entries: appended.entries.map((entry, index) =>
+      index === appended.entries.length - 1 ? { ...entry, streaming: false } : entry,
+    ),
+  };
+}
+
+/**
+ * 应用一次助手流式更新。
+ *
+ * 规则（docs/json.md "Reconstruct streaming messages"）：
+ * - `*_delta` 是增量，追加到对应内容块；
+ * - `*_end` 携带权威内容，覆盖该块累积的增量；
+ * - 工具调用参数以 `toolcall_end` 的完整对象为准，
+ *   `toolcall_delta` 的片段仅用于过渡显示。
+ *
+ * @param state 旧状态。
+ * @param streamEvent 嵌套的助手流式事件。
+ * @param usage 可选的累计用量。
+ * @returns 新状态。
+ */
+function applyStreamEvent(
+  state: ChatState,
+  streamEvent: AssistantStreamEvent,
+  usage: Usage | undefined,
+): ChatState {
+  const index = findStreamingAssistantIndex(state.entries);
+  if (index === -1) {
+    // 极端情况下增量先于 message_start 到达：创建一条草稿承载它。
+    return state;
+  }
+
+  const entry = state.entries[index];
+  const message = entry.message as AssistantMessage;
+  const content = [...message.content];
+
+  // 确保目标下标的块存在，类型由事件决定。
+  const ensureBlock = (contentIndex: number, factory: () => ContentBlock): ContentBlock => {
+    const existing = content[contentIndex];
+    return existing ?? factory();
+  };
+
+  switch (streamEvent.type) {
+    case "start":
+      break;
+
+    case "text_start":
+      content[streamEvent.contentIndex] = { type: "text", text: "" };
+      break;
+
+    case "text_delta": {
+      const block = ensureBlock(streamEvent.contentIndex, () => ({ type: "text", text: "" }));
+      const textBlock = block.type === "text" ? block : { type: "text" as const, text: "" };
+      content[streamEvent.contentIndex] = {
+        type: "text",
+        text: textBlock.text + streamEvent.delta,
+      };
+      break;
+    }
+
+    case "text_end":
+      // 权威内容覆盖增量拼接结果，修正可能的重复或丢字。
+      content[streamEvent.contentIndex] = { type: "text", text: streamEvent.content };
+      break;
+
+    case "thinking_start":
+      content[streamEvent.contentIndex] = { type: "thinking", thinking: "" };
+      break;
+
+    case "thinking_delta": {
+      const block = ensureBlock(streamEvent.contentIndex, () => ({
+        type: "thinking",
+        thinking: "",
+      }));
+      const thinkingBlock =
+        block.type === "thinking" ? block : { type: "thinking" as const, thinking: "" };
+      content[streamEvent.contentIndex] = {
+        type: "thinking",
+        thinking: thinkingBlock.thinking + streamEvent.delta,
+      };
+      break;
+    }
+
+    case "thinking_end":
+      content[streamEvent.contentIndex] = { type: "thinking", thinking: streamEvent.content };
+      break;
+
+    case "toolcall_start":
+      // 先放一个占位调用，让界面立刻出现「正在准备工具」的卡片。
+      content[streamEvent.contentIndex] = {
+        type: "toolCall",
+        id: streamEvent.id,
+        name: streamEvent.toolName,
+        arguments: {},
+      };
+      break;
+
+    case "toolcall_delta":
+      // 参数片段不落地：拼接后的 JSON 无法可靠解析，
+      // 完整参数在 toolcall_end 中一次性给出。
+      break;
+
+    case "toolcall_end":
+      content[streamEvent.contentIndex] = streamEvent.toolCall;
+      break;
+
+    default:
+      break;
+  }
+
+  const entries = [...state.entries];
+  entries[index] = {
+    ...entry,
+    message: {
+      ...message,
+      content,
+      // 用量可能缺席；缺席时保留旧值。
+      usage: usage ?? message.usage,
+    },
+  };
+
+  return { ...state, entries };
+}
+
+/**
+ * 找到最近一条仍在流式输出的助手消息下标。
+ *
+ * @param entries 消息列表。
+ * @returns 下标；不存在时返回 -1。
+ */
+function findStreamingAssistantIndex(entries: ChatEntry[]): number {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry.message.role === "assistant" && entry.streaming) return index;
+  }
+  return -1;
+}
+
+/**
+ * 把一条 `toolResult` 消息合并进已有的工具执行状态。
+ *
+ * @param existing 已有的执行状态，可能不存在。
+ * @param message 工具结果消息。
+ * @returns 合并后的执行状态。
+ */
+function mergeToolResult(
+  existing: ToolRun | undefined,
+  message: ToolResultMessage,
+): ToolRun {
+  return {
+    toolCallId: message.toolCallId,
+    toolName: message.toolName,
+    args: existing?.args ?? {},
+    status: message.isError ? "error" : "done",
+    output: contentToText(message.content),
+    details: message.details ?? existing?.details,
+    durationMs: existing?.durationMs,
+  };
+}
+
+/**
+ * 判断一个内容块是否是工具调用块。
+ *
+ * @param block 内容块。
+ * @returns 是工具调用时返回 true。
+ */
+export function isToolCall(block: ContentBlock): block is ToolCall {
+  return block.type === "toolCall";
+}
+
+/**
+ * 判断一个内容块是否是思考块。
+ *
+ * @param block 内容块。
+ * @returns 是思考块时返回 true。
+ */
+export function isThinking(block: ContentBlock): block is ThinkingContent {
+  return block.type === "thinking";
+}

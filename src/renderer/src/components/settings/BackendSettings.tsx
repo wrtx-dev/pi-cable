@@ -1,0 +1,218 @@
+/**
+ * 后端设置（AGENTS.md §7.6）：`pi` 路径、会话目录、工作目录。
+ *
+ * 这三项都在启动子进程时才生效，因此表单采用「本地草稿 + 显式保存」：
+ * 用户改到一半不会立刻打断正在跑的会话。
+ */
+
+import { Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  SettingRow,
+  SettingsGroup,
+} from "@renderer/components/settings/SettingRow";
+import { Button } from "@renderer/components/ui/button";
+import { Input } from "@renderer/components/ui/input";
+import { useSettings } from "@renderer/hooks/useSettings";
+import { cn } from "@renderer/lib/utils";
+import type { BackendSettings as BackendSettingsModel, HealthReport } from "@shared/types";
+
+/**
+ * 后端设置表单。
+ *
+ * @param props.onRestartPi 保存后重启 Pi 子进程。
+ * @param props.onRefreshModels 重启后重新拉取模型列表。
+ */
+export function BackendSettings({
+  onRestartPi,
+  onRefreshModels,
+}: {
+  onRestartPi: () => Promise<void>;
+  onRefreshModels: () => Promise<void>;
+}): JSX.Element {
+  const { settings, update, isOverridden } = useSettings();
+
+  /** 本地草稿；null 表示尚未从配置初始化。 */
+  const [draft, setDraft] = useState<BackendSettingsModel | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  /** 保存后提示需要重启。 */
+  const [needsRestart, setNeedsRestart] = useState(false);
+  /** 「检测」按钮的结果。 */
+  const [probe, setProbe] = useState<HealthReport | null>(null);
+  const [probing, setProbing] = useState(false);
+  /** 最近一次操作的错误。 */
+  const [error, setError] = useState<string | null>(null);
+
+  // 配置首次到位或外部变更时同步草稿，但不在用户编辑中覆盖。
+  useEffect(() => {
+    if (!settings) return;
+    setDraft((previous) => previous ?? settings.backend);
+  }, [settings]);
+
+  // 配置被外部改写时（例如另一个窗口），以配置为准。
+  useEffect(() => {
+    if (!settings || dirty) return;
+    setDraft(settings.backend);
+  }, [settings, dirty]);
+
+  if (!settings || !draft) {
+    return <p className="text-xs text-muted-foreground">正在读取配置…</p>;
+  }
+
+  /**
+   * 修改一个字段并标记为脏。
+   *
+   * @param key 字段名。
+   * @param value 新值。
+   */
+  const patchDraft = (key: keyof BackendSettingsModel, value: string): void => {
+    setDraft((previous) => (previous ? { ...previous, [key]: value } : previous));
+    setDirty(true);
+    setNeedsRestart(false);
+    setError(null);
+  };
+
+  /**
+   * 保存草稿。
+   */
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    try {
+      await update({ backend: draft });
+      setDirty(false);
+      setNeedsRestart(true);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /**
+   * 检测当前填写的 `pi` 路径是否可用。
+   *
+   * 这里先用草稿值写一轮临时配置再体检会更准确，但会污染配置；
+   * 因此改为提示用户「保存后检测」，并在重启时统一验证。
+   * 为保留即时反馈，这里只对已保存的配置做检测。
+   */
+  const probePi = async (): Promise<void> => {
+    setProbing(true);
+    try {
+      setProbe(await window.piApi.health());
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  /**
+   * 重启 Pi 让后端设置生效。
+   */
+  const restart = async (): Promise<void> => {
+    setRestarting(true);
+    setError(null);
+    try {
+      await onRestartPi();
+      await onRefreshModels();
+      setNeedsRestart(false);
+      setProbe(await window.piApi.health());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setRestarting(false);
+    }
+  };
+
+  return (
+    <div>
+      <SettingsGroup
+        title="Pi 进程"
+        description="这三项只在启动子进程时读取，改动后需要重启 Pi 才会生效。"
+      />
+
+      <SettingRow
+        label="可执行文件路径"
+        description="留空表示使用 PATH 上的 pi。"
+        overridden={isOverridden("backend.piPath") ? "PI_GUI_PI_PATH" : undefined}
+      >
+        <Input
+          value={draft.piPath}
+          onChange={(event) => patchDraft("piPath", event.target.value)}
+          placeholder="留空使用 PATH"
+          disabled={isOverridden("backend.piPath")}
+          className="w-64 font-mono text-xs"
+          spellCheck={false}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label="会话目录"
+        description="留空表示 ~/.pi/agent/sessions。用于列出历史会话。"
+        overridden={isOverridden("backend.sessionDir") ? "PI_GUI_SESSION_DIR" : undefined}
+      >
+        <Input
+          value={draft.sessionDir}
+          onChange={(event) => patchDraft("sessionDir", event.target.value)}
+          placeholder="留空使用默认目录"
+          disabled={isOverridden("backend.sessionDir")}
+          className="w-64 font-mono text-xs"
+          spellCheck={false}
+        />
+      </SettingRow>
+
+      <SettingRow label="工作目录" description="agent 读写文件的根目录。留空表示应用启动时的目录。">
+        <Input
+          value={draft.cwd}
+          onChange={(event) => patchDraft("cwd", event.target.value)}
+          placeholder="留空使用启动目录"
+          className="w-64 font-mono text-xs"
+          spellCheck={false}
+        />
+      </SettingRow>
+
+      {/* 操作区：保存 / 检测 / 重启 */}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={() => void save()} disabled={!dirty || saving}>
+          {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          保存
+        </Button>
+
+        <Button size="sm" variant="ghost" onClick={() => void probePi()} disabled={probing}>
+          {probing ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          检测
+        </Button>
+
+        {needsRestart ? (
+          <Button size="sm" variant="secondary" onClick={() => void restart()} disabled={restarting}>
+            {restarting ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            保存并重启 Pi
+          </Button>
+        ) : null}
+      </div>
+
+      {/* 提示区：需要重启 / 检测结果 / 错误 */}
+      {needsRestart ? (
+        <p className="mt-2 text-[0.6875rem] leading-relaxed text-amber-600 dark:text-amber-500">
+          配置已保存。改动将在重启 Pi 后生效 —— 重启会中断当前对话。
+        </p>
+      ) : null}
+
+      {probe ? (
+        <p
+          className={cn(
+            "mt-2 break-all font-mono text-[0.6875rem] leading-relaxed",
+            probe.ok ? "text-muted-foreground" : "text-destructive",
+          )}
+        >
+          {probe.ok ? `pi ${probe.version} · ${probe.piPath ?? "PATH"}` : probe.message}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p className="mt-2 text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+      ) : null}
+    </div>
+  );
+}

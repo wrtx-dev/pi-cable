@@ -1,0 +1,134 @@
+/**
+ * 主进程、preload 桥接层与渲染进程共用的 IPC 通道名称。
+ *
+ * 所有通道集中在此定义，使得某一层的拼写错误变成编译错误，
+ * 而不是一条被静默丢弃的消息（见 AGENTS.md §13）。
+ */
+
+/**
+ * 请求 / 响应型通道。
+ *
+ * 每个通道对应主进程中注册的一个处理函数，
+ * 以及 `window.piApi` 上一个带类型的包装方法。
+ */
+export const IPC = {
+  /** 启动 Pi 子进程（或绑定到已有进程），返回首屏快照。 */
+  START: "pi:start",
+  /** 停止子进程并释放所有监听。 */
+  STOP: "pi:stop",
+  /** 重启子进程（让后端类配置生效）。 */
+  RESTART: "pi:restart",
+  /** 发送用户消息，返回该消息的处置结果（disposition）。 */
+  PROMPT: "pi:prompt",
+  /** 在当前运行中插入一条引导（steering）消息。 */
+  STEER: "pi:steer",
+  /** 在当前运行结束后追加一条跟进（follow-up）消息。 */
+  FOLLOW_UP: "pi:follow-up",
+  /** 中止当前运行。 */
+  ABORT: "pi:abort",
+  /** 清空排队中的引导/跟进消息并返回其文本。 */
+  CLEAR_QUEUE: "pi:clear-queue",
+  /** 读取当前会话状态（模型、思考等级、流式标志等）。 */
+  GET_STATE: "pi:get-state",
+  /** 读取当前分支上的全部消息。 */
+  GET_MESSAGES: "pi:get-messages",
+  /** 开始一个全新会话。 */
+  NEW_SESSION: "pi:new-session",
+  /** 切换到另一个已持久化的会话文件。 */
+  SWITCH_SESSION: "pi:switch-session",
+  /** 重命名当前会话。 */
+  SET_SESSION_NAME: "pi:set-session-name",
+  /** 列出已配置的模型。 */
+  GET_MODELS: "pi:get-models",
+  /** 按 provider 与 id 选择模型。 */
+  SET_MODEL: "pi:set-model",
+  /** 列出当前模型支持的思考等级。 */
+  GET_THINKING_LEVELS: "pi:get-thinking-levels",
+  /** 设置当前思考等级。 */
+  SET_THINKING_LEVEL: "pi:set-thinking-level",
+  /** 列出磁盘上已持久化的会话。 */
+  LIST_SESSIONS: "pi:list-sessions",
+  /** 在展示界面之前探测 `pi` 可执行文件是否可用。 */
+  HEALTH: "pi:health",
+} as const;
+
+/**
+ * 推送型通道。主进程发出这些消息，渲染进程只订阅、不回复。
+ */
+export const IPC_EVENT = {
+  /** 一个已归一化的 Pi RPC 会话事件。 */
+  SESSION_EVENT: "pi:event",
+  /** 传输层状态变化：启动中、就绪、崩溃、退出。 */
+  STATUS: "pi:status",
+  /** 子进程写入 stderr 的诊断输出。 */
+  STDERR: "pi:stderr",
+} as const;
+
+/** 所有请求通道名的联合类型。 */
+export type IpcChannel = (typeof IPC)[keyof typeof IPC];
+
+/** 所有推送通道名的联合类型。 */
+export type IpcEventChannel = (typeof IPC_EVENT)[keyof typeof IPC_EVENT];
+
+/**
+ * 应用配置通道（AGENTS.md §9.2）。
+ *
+ * 配置的唯一真源在主进程的 `config.json`，渲染层只能通过这里读写，
+ * 不允许自己用 localStorage 存业务配置。
+ */
+export const IPC_CONFIG = {
+  /** 读取配置快照（含默认值合并与环境变量覆盖信息）。 */
+  GET: "config:get",
+  /** 按补丁更新配置并持久化。 */
+  SET: "config:set",
+  /** 把某一分类重置为默认值。 */
+  RESET: "config:reset",
+} as const;
+
+/**
+ * 无边框窗口控制通道（AGENTS.md §7.5）。
+ *
+ * 全部只作用于消息来源所属窗口，不接受渲染层传入的窗口标识。
+ */
+export const IPC_WINDOW = {
+  /** 最小化。 */
+  MINIMIZE: "window:minimize",
+  /** 最大化 / 还原。 */
+  TOGGLE_MAXIMIZE: "window:toggle-maximize",
+  /** 关闭。 */
+  CLOSE: "window:close",
+} as const;
+
+/**
+ * 快捷操作通道（AGENTS.md §7.8）。
+ *
+ * 路径由主进程自己解析，渲染层**不传路径**，避免变成任意程序执行入口。
+ */
+export const IPC_SYSTEM = {
+  /** 在当前 workspace 打开系统终端。 */
+  OPEN_TERMINAL: "system:open-terminal",
+  /** 在当前 workspace 打开文件管理器。 */
+  OPEN_FOLDER: "system:open-folder",
+} as const;
+
+/** 推送通道：配置变化。 */
+export const IPC_PUSH = {
+  /** 窗口状态（最大化 / 焦点 / 平台）。 */
+  WINDOW_STATE: "window:state",
+  /** 配置变化快照。 */
+  CONFIG_CHANGED: "config:changed",
+} as const;
+
+/** 统计与 System Prompt 相关通道（§7.8、§7.9）。 */
+export const IPC_INSPECT = {
+  /** 读取会话统计（上下文占用 / token / 费用）。 */
+  SESSION_STATS: "inspect:session-stats",
+  /** 读取重放后的 System Prompt。 */
+  SYSTEM_PROMPT: "inspect:system-prompt",
+  /** 读取「附加系统指令」文件内容。 */
+  APPEND_PROMPT_GET: "inspect:append-prompt-get",
+  /** 写入「附加系统指令」文件内容。 */
+  APPEND_PROMPT_SET: "inspect:append-prompt-set",
+  /** 读取附加指令文件路径（只读展示）。 */
+  APPEND_PROMPT_PATH: "inspect:append-prompt-path",
+} as const;

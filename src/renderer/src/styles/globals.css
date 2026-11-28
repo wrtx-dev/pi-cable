@@ -1,0 +1,293 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/**
+ * 全局设计令牌。
+ *
+ * 颜色以 shadcn/ui 约定的 HSL 三元组形式声明（不含 hsl() 包裹），
+ * 这样 Tailwind 配置里可以用 `hsl(var(--background))` 组合出透明度变体。
+ * 深浅两套调色板共用同一组变量名，切换时只替换取值（AGENTS.md §7.2）。
+ */
+@layer base {
+  :root {
+    /* —— 浅色：白底、低饱和、大量留白 —— */
+    --background: 0 0% 100%;
+    --foreground: 240 10% 12%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 12%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 12%;
+
+    --primary: 240 6% 14%;
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 6% 20%;
+
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 46%;
+
+    --accent: 240 5% 94%;
+    --accent-foreground: 240 6% 16%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 240 5% 65%;
+
+    /* 差异视图：浅色下用淡绿/淡红底，前景保持高对比。 */
+    --diff-add: 142 60% 94%;
+    --diff-add-foreground: 142 60% 22%;
+    --diff-del: 0 70% 95%;
+    --diff-del-foreground: 0 65% 35%;
+
+    --radius: 0.6rem;
+
+    /* 字体栈：优先系统 UI 字体；等宽用于代码与工具输出。 */
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+      "Liberation Mono", monospace;
+
+    /* 代码高亮令牌：由 hljs 类名消费，深浅主题各一套。 */
+    --code-bg: 240 6% 97%;
+    --code-comment: 240 4% 50%;
+    --code-keyword: 275 60% 45%;
+    --code-string: 152 55% 34%;
+    --code-number: 25 80% 45%;
+    --code-function: 215 70% 45%;
+    --code-type: 195 65% 38%;
+  }
+
+  .dark {
+    /* —— 深色：近黑底、低饱和、高对比 —— */
+    --background: 240 6% 7%;
+    --foreground: 240 6% 92%;
+
+    --card: 240 5% 10%;
+    --card-foreground: 240 6% 92%;
+
+    --popover: 240 5% 10%;
+    --popover-foreground: 240 6% 92%;
+
+    --primary: 240 6% 92%;
+    --primary-foreground: 240 6% 10%;
+
+    --secondary: 240 4% 15%;
+    --secondary-foreground: 240 6% 90%;
+
+    --muted: 240 4% 14%;
+    --muted-foreground: 240 5% 62%;
+
+    --accent: 240 4% 17%;
+    --accent-foreground: 240 6% 92%;
+
+    --destructive: 0 65% 52%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 240 4% 18%;
+    --input: 240 4% 20%;
+    --ring: 240 4% 40%;
+
+    --diff-add: 142 50% 16%;
+    --diff-add-foreground: 142 55% 78%;
+    --diff-del: 0 55% 18%;
+    --diff-del-foreground: 0 60% 80%;
+
+    --code-bg: 240 5% 11%;
+    --code-comment: 240 4% 50%;
+    --code-keyword: 275 55% 72%;
+    --code-string: 152 45% 62%;
+    --code-number: 25 70% 68%;
+    --code-function: 215 65% 70%;
+    --code-type: 195 55% 65%;
+  }
+
+  /* 基础重置：使用令牌色，禁止在中途引入硬编码颜色。 */
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: var(--font-sans);
+    /* 桌面应用不需要页面级滚动，滚动都发生在内部区域。 */
+    overflow: hidden;
+  }
+
+  /* 全局滚动条：细、低对比，避免抢视觉。 */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 999px;
+    /* 用透明边框把滚动条「压细」，视觉上更轻。 */
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.5);
+    background-clip: content-box;
+  }
+}
+
+/**
+ * 消息正文排版。
+ *
+ * 手写而非引入 @tailwindcss/typography：聊天消息需要克制的间距，
+ * 完整 prose 主题的行高与块间距对气泡来说过大。
+ */
+@layer components {
+  /* 字号由配置下发的 CSS 变量决定，组件不得写死（§7.2）。 */
+  .message-prose {
+    font-size: var(--font-size-message, 0.9375rem);
+    @apply leading-relaxed;
+  }
+
+  .message-prose > * + * {
+    @apply mt-3;
+  }
+
+  .message-prose h1,
+  .message-prose h2,
+  .message-prose h3,
+  .message-prose h4 {
+    @apply font-semibold tracking-tight;
+  }
+  /* 标题按正文比例缩放，保证调大字号后层级关系仍在。 */
+  .message-prose h1 {
+    font-size: calc(var(--font-size-message, 0.9375rem) * 1.25);
+  }
+  .message-prose h2 {
+    font-size: calc(var(--font-size-message, 0.9375rem) * 1.1);
+  }
+  .message-prose h3,
+  .message-prose h4 {
+    font-size: var(--font-size-message, 0.9375rem);
+  }
+
+  .message-prose ul {
+    @apply list-disc space-y-1 pl-5;
+  }
+  .message-prose ol {
+    @apply list-decimal space-y-1 pl-5;
+  }
+
+  .message-prose a {
+    @apply underline decoration-border underline-offset-2 hover:decoration-foreground;
+  }
+
+  .message-prose blockquote {
+    @apply border-l-2 border-border pl-3 text-muted-foreground;
+  }
+
+  .message-prose hr {
+    @apply border-border;
+  }
+
+  /* 行内代码：等宽、淡背景，与块级代码视觉区分。 */
+  .message-prose :not(pre) > code {
+    font-size: calc(var(--font-size-code, 0.8125rem) * 1);
+    @apply rounded bg-muted px-1.5 py-0.5 font-mono;
+  }
+
+  .message-prose table {
+    @apply w-full border-collapse text-sm;
+  }
+  .message-prose th,
+  .message-prose td {
+    @apply border border-border px-2 py-1 text-left;
+  }
+  .message-prose th {
+    @apply bg-muted font-medium;
+  }
+}
+
+/**
+ * 代码高亮令牌映射。
+ *
+ * rehype-highlight 会输出 hljs 类名，这里把它们映射到上面的 CSS 变量，
+ * 而不是引入 highlight.js 的整套主题 CSS —— 这样深浅主题共用一套规则，
+ * 且只需维护十几个颜色。
+ */
+.hljs {
+  color: hsl(var(--foreground));
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: hsl(var(--code-comment));
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag {
+  color: hsl(var(--code-keyword));
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: hsl(var(--code-string));
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: hsl(var(--code-number));
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name {
+  color: hsl(var(--code-function));
+}
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-builtin-name {
+  color: hsl(var(--code-type));
+}
+.hljs-deletion {
+  color: hsl(var(--diff-del-foreground));
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/**
+ * 无边框窗口的拖拽区（AGENTS.md §7.5）。
+ *
+ * `drag` 只加在标题栏的一层容器上；任何可点击元素必须显式 `no-drag`，
+ * 否则点击会被系统当成拖动窗口而丢失。
+ */
+@layer utilities {
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+}

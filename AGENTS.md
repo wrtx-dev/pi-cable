@@ -1,0 +1,749 @@
+# Pi Agent GUI — 项目需求与实现规范
+
+> 本文件是项目的唯一权威需求来源。任何 agent（含未来会话）在修改本项目前必须先通读本文件，并在偏离本文件时先更新它。
+>
+> 三处流程性要求容易被忽略，开工前请务必确认：
+> **§14 进度追踪**（先读 `PROGRESS.md`，动手前把条目标为「进行中」）、
+> **§15 提交规范**（提交信息一律中文，含验证方式）、
+> **§16 自测要求**（dev 与生产构建两条通道都要验证，结果写回 `PROGRESS.md`）。
+
+## 1. 项目概述
+
+用 **Electron + React** 为 **Pi coding agent**（`@earendil-works/pi-coding-agent`，CLI 名为 `pi`）构建一个桌面 GUI。
+
+- 定位：`pi` 的图形化前端，形态对标 **Claude Desktop / Codex 桌面端**的聊天体验，交互细节参考 **opencode 桌面端**的工具调用透明性与改动审查。
+- 不是：一个新的 agent 实现、Web 版、移动端、或对 `pi` 内核的 fork。`pi` 保持不变，GUI 只做前端。
+
+## 2. 目标与非目标
+
+### 2.1 目标（MVP，本轮必须交付）
+
+1. **流式对话 + 渲染**：实时流式输出、Markdown 渲染、代码高亮、思考（thinking）过程可折叠展示。
+2. **工具调用透明**：实时展示 `bash` / `read` / `edit` / `write` 等工具调用的参数与输出，可折叠。
+3. **文件差异审查**：对 `edit` / `write` 类改动给出 diff 视图。
+4. **会话管理**：列出 / 新建 / 切换 / 恢复历史会话，支持重命名。
+
+### 2.2 附带能力（实现成本低，一并交付）
+
+- 顶部状态栏显示当前模型、思考等级、流式状态（`isStreaming`）。
+- 模型切换（`set_model` + `get_available_models`）。
+- 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
+- **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化、移除默认菜单栏）。
+- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 四类设置，持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
+- **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
+- **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
+- **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
+- **运行状态信息**：workspace 绝对路径、token 吞吐（tok/s）、上下文窗口占用、累计 token 与费用统计。
+
+### 2.3 非目标（本轮不做，见 §12）
+
+- 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
+- fork / clone / 会话树可视化（底层 RPC 已支持，UI 后续再做）。
+- 多标签页 / 多窗口 / 多 workspace 并行。- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
+- 图片输入、语音、MCP 配置 UI、扩展商店。
+- 打包发布（`electron-builder` 打发行包）——本轮以 `dev` 可运行、可 `build` 出产物为准，不打安装包。
+
+## 3. 技术栈
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| 桌面壳 | Electron | 主进程 Node.js |
+| 构建 | electron-vite + Vite | 统一打包 main / preload / renderer；dev 下三进程均支持热更新（renderer HMR，main/preload watch 重建 + 自动重启） |
+| 语言 | TypeScript（全栈） | 严格模式 |
+| UI | React 18 | 函数组件 + hooks |
+| Markdown | react-markdown + remark-gfm | 消息渲染 |
+| 代码高亮 | rehype-highlight（highlight.js） | 代码块 |
+| Diff | 不使用第三方 diff 库 | 直接消费 Pi `edit` 工具给出的 unified `patch`（§7.4） |
+| 样式 | Tailwind CSS + shadcn/ui | shadcn/ui 组件（button/input/textarea/dialog/dropdown-menu/collapsible/switch/slider/select 等）+ CSS 变量做深浅色主题 |
+| 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
+| 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
+
+## 4. 架构
+
+```
+┌──────────────────────────────────────────────────────┐
+│  Electron Main (Node.js)                             │
+│   ├─ PiService（依赖 PiTransport 接口，不直接碰进程）  │
+│   │    └─ PiTransport 实现：                          │
+│   │         ├─ LocalProcessTransport  spawn `pi --mode rpc`
+│   │         ├─ (预留) SshTransport  ssh host pi --mode rpc
+│   │         ├─ JSONL 帧读写（仅按 LF 切分）           │
+│   │         ├─ 请求/响应 id 关联                      │
+│   │         ├─ 事件分发 → IPC push                    │
+│   │         └─ 生命周期：stdin EOF + SIGTERM → SIGKILL│
+│   ├─ SessionIndex     读取会话目录，解析 header       │
+│   ├─ ConfigStore      config.json 读写 + 字段校验     │
+│   ├─ WindowControls   无边框窗口：最小化/最大化/关闭   │
+│   └─ ipcMain.handler  expose 白名单命令               │
+│        │  (contextBridge, 仅暴露 piApi / windowApi)   │
+│  Preload ────────────────────────────────────────────│
+│        │  类型安全桥接（不暴露裸 ipc）                 │
+│  Renderer (React)                                    │
+│   ├─ TitleBar（拖拽区 / 会话名 / 折叠 / 设置 / 按钮）  │
+│   ├─ Sidebar（会话列表 / 新建 / 重命名 / 切换）         │
+│   ├─ Chat（消息流 / 流式渲染 / 工具卡片 / 思考块）      │
+│   ├─ SettingsView（整页覆盖：外观/后端/模型/交互）      │
+│   ├─ DiffPanel（edit 差异 / write 写入内容）           │
+│   ├─ StatusBar（连接态 / 模型 / 思考等级 / 流式态）     │
+│   └─ Composer（输入框 / 发送 / 停止 / 发送中 steer）   │
+└──────────────────────────────────────────────────────┘
+```
+
+### 4.1 关键决策：为什么不用官方 `RpcClient`
+
+`@earendil-works/pi-coding-agent` 的 `RpcClient` 内部 `spawn("node", [cliPath, "--mode","rpc"])`，需要自行解析 `cliPath`，且会绕过官方 `pi` 启动器的 PATH 设置（该启动器会把 pi 自带的 node 目录加入 `PATH`，供 bash 工具与 `pi update` 使用）。
+
+本项目在 Main 进程自实现 **`PiTransport` 接口 + `LocalProcessTransport` 实现**：直接 `spawn("pi", ["--mode","rpc", ...])` 复用官方启动器，仅实现协议要求的 JSONL 帧读写与请求关联。协议严格遵守 `docs/rpc.md`、`docs/json.md`、`docs/rpc-commands.md`。
+
+### 4.2 传输抽象与 SSH 预留（本轮只预留接口）
+
+`PiService` 只依赖 `PiTransport` 接口，不直接触碰 `child_process`，为后续 SSH 远程控制预留扩展点。
+
+```ts
+interface PiTransport {
+  start(target: Target): Promise<void>;
+  stop(): Promise<void>;
+  send(command: PiCommand): void;                          // 写 stdin，一条命令
+  onRecord(cb: (record: PiRecord) => void): () => void;    // stdout 记录（响应 + 事件）
+  onExit(cb: (err?: Error) => void): () => void;
+  getStderr(): string;
+}
+```
+
+- `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; user?: string; cwd?: string; ... }`。SSH 变体**本轮只预留类型，不实现**。
+- 本轮只实现 `LocalProcessTransport`：`spawn("pi", ["--mode","rpc", ...])`，复用官方启动器。
+- 未来 `SshTransport`：`spawn("ssh", [host, "pi", "--mode","rpc", ...])`，stdin/stdout 直接透传。**核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
+- 连接管理、远程目标列表、SSH 鉴权（key / ssh-agent）由后续 UI 承载；本轮仅在 `PiApi` / 类型层预留 `Target`，不暴露到界面。
+
+## 5. 目录结构
+
+```
+pi-agent-gui/
+├─ AGENTS.md            # 需求与规范（本文件）
+├─ PROGRESS.md          # 进度追踪：里程碑、验收记录、已知问题（§14）
+├─ package.json
+├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
+├─ electron.vite.config.ts
+├─ scripts/
+│  └─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题
+├─ src/
+│  ├─ shared/           # main/renderer 共享类型与常量
+│  │  ├─ types.ts       # PiApi / WindowApi / AppSettings、事件、消息、会话
+│  │  └─ ipc-channels.ts
+│  ├─ main/
+│  │  ├─ index.ts            # app 生命周期、无边框窗口、IPC 注册
+│  │  ├─ config-store.ts     # config.json 读写、合并默认值、原子写入
+│  │  ├─ window-controls.ts  # 窗口按钮 IPC + 最大化状态推送
+│  │  ├─ system-actions.ts   # 打开终端 / 文件管理器（平台适配 + 白名单）
+│  │  ├─ system-prompt.ts    # 重放 system entry → SystemPromptView；附加指令文件读写
+│  │  ├─ pi-transport.ts     # PiTransport 接口 + LocalProcessTransport
+│  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
+│  │  ├─ probe.ts            # `pi --version` 预检
+│  │  └─ session-index.ts    # 会话目录流式扫描
+│  ├─ preload/
+│  │  └─ index.ts       # contextBridge 暴露 window.piApi / window.windowApi
+│  └─ renderer/
+│     ├─ index.html
+│     ├─ src/
+│     │  ├─ main.tsx
+│     │  ├─ App.tsx          # 视图切换：chat / settings
+│     │  ├─ hooks/
+│     │  │  ├─ usePiAgent.ts
+│     │  │  └─ useSettings.ts
+│     │  ├─ components/
+│     │  │  ├─ ui/           # shadcn/ui 生成的组件
+│     │  │  ├─ TitleBar.tsx  # 自绘标题栏（拖拽 + 窗口按钮）
+│     │  │  ├─ SettingsView.tsx
+│     │  │  ├─ settings/     # 设置页各分类表单
+│     │  │  │  ├─ AppearanceSettings.tsx
+│     │  │  │  ├─ BackendSettings.tsx
+│     │  │  │  ├─ ModelSettings.tsx
+│     │  │  │  └─ InteractionSettings.tsx
+│     │  │  ├─ Sidebar.tsx     # 外壳：新建 + 分组列表 + 重命名
+│     │  │  ├─ WorkspaceGroup.tsx # 单个 workspace 折叠组（§7.7）
+│     │  │  ├─ SessionItem.tsx    # 组内会话条目
+│     │  │  ├─ WorkspaceMenu.tsx  # workspace chip 下拉（终端/文件夹/复制，§7.8）
+│     │  │  ├─ SystemPromptDialog.tsx # System Prompt 查看器（§7.8）
+│     │  │  ├─ UsagePopover.tsx   # token / 费用明细浮层（§7.9）
+│     │  │  ├─ ChatView.tsx
+│     │  │  ├─ MessageItem.tsx
+│     │  │  ├─ ToolCallCard.tsx
+│     │  │  ├─ DiffView.tsx
+│     │  │  ├─ ThinkingBlock.tsx
+│     │  │  ├─ Markdown.tsx
+│     │  │  ├─ Composer.tsx
+│     │  │  └─ StatusBar.tsx
+│     │  ├─ lib/            # chat-state / session-groups / system-prompt / throughput / diff / theme / settings-schema / utils
+│     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
+└─ README.md
+```
+
+## 6. 后端集成规范（Pi RPC）
+
+### 6.1 进程启动
+
+```
+pi --mode rpc
+```
+
+- **刻意不带 `--no-session`**：该选项表示「内存会话、不持久化」（`docs/cli.md`），用了它 GUI 里新建的会话在子进程退出后就不存在，也无法在侧边栏列出/恢复，与 §2.1 的会话管理目标冲突。不带它时 Pi 每次启动都是新会话并自动落盘到 `<sessionDir>/<encoded-cwd>/`。
+- 工作目录优先取配置 `backend.cwd`；为空时用应用启动时的 cwd；两者都无则用进程 cwd。
+  - 启动前必须校验该目录存在：`spawn` 在 cwd 不存在时同样报 ENOENT，不预检会被误判成「找不到 pi」，把用户引向错误方向。
+- 会话通过 `new_session` / `switch_session` 管理。
+- 可配置：`pi` 可执行路径（配置 `backend.piPath`，空则走 PATH）、会话目录（配置 `backend.sessionDir`，空则 `~/.pi/agent/sessions`）。
+- **附加系统指令**：当 `userData/system-prompt-append.md` 存在且内容非空时，追加 `--append-system-prompt <绝对路径>`。
+  - 必须先 `stat` + 读长度确认文件存在且非空：该参数的语义是「文本或已存在的文件」，若文件不存在而直接传路径，可能被当成字面文本追加到 prompt。
+  - 该内容会落到独立的 `addendum` 段，不影响 `preamble` / `tools` / `rules`（§7.8 有实测依据）。
+  - **禁止**使用 `--system-prompt`：实测它会删掉 `tools` 与 `rules` 段，模型将不知道有哪些工具（§7.8）。
+- **注意**：`switch_session` 加载其他 workspace 的会话时，Pi 会把工作目录切到该会话的 `cwd`；UI 必须随之更新标题栏与空态展示的 workspace，不要假设 cwd 不变。
+
+### 6.2 帧协议（必须严格遵守）
+
+- **stdin**：每条命令一个 JSON 对象，以 `\n` 结尾。
+- **stdout**：每条记录一个 JSON 对象，以 `\n` 结尾。
+- **只按 `LF`（0x0A）切分记录**，可剥离前导 `\r`。**禁止使用 Node `readline`**（它会额外按 `U+2028` / `U+2029` 切分，而它们可合法出现在 JSON 字符串内）。用字节/UTF-8 流解码 + 手动 LF 切分。
+- **持续读取 stdout**；停止读取会因管道缓冲区写满而卡死 pi。
+- **stderr 仅作诊断**，不解析为协议数据，单独收集。
+- 请求用自增 `id` 关联响应；事件（除 `bash_execution_update`）不带 `id`。
+
+### 6.3 使用的命令
+
+| 命令 | 用途 | 触发 UI |
+|---|---|---|
+| `prompt` | 发送用户消息；流式时需 `streamingBehavior` | Composer 发送 |
+| `steer` / `follow_up` | 流式中追加指令 | Composer「发送中追加」 |
+| `abort` | 停止当前运行 | Composer「停止」 |
+| `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态栏 |
+| `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
+| `new_session` | 新建会话 | Sidebar 新建 |
+| `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
+| `set_session_name` | 重命名 | Sidebar 重命名 |
+| `get_available_models` / `set_model` | 模型列表与切换 | StatusBar |
+| `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | StatusBar |
+| `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9） |
+| `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
+
+### 6.4 事件 → UI 映射
+
+| 事件 | UI 行为 |
+|---|---|
+| `message_start`(user/assistant) | 插入消息骨架 |
+| `message_update` + `text_delta` | 追加文本（流式） |
+| `message_update` + `thinking_delta` | 追加思考块（默认折叠） |
+| `message_update` + `toolcall_*` | 收集工具调用参数，`toolcall_end` 时定稿 |
+| `message_end` | 用权威 message 替换重建内容 |
+| `tool_execution_start` | 新建工具卡片（`toolCallId` 关联） |
+| `tool_execution_update` | 更新卡片 partial 输出 |
+| `tool_execution_end` | 定稿卡片：结果 / `isError` / `durationMs` |
+| `agent_start` / `agent_end` / `agent_settled` | 更新流式状态；`agent_settled` 判定本轮完成 |
+| `compaction_start` / `compaction_end` | 状态栏提示（如「压缩上下文中…」） |
+| `session_info_changed` | 更新会话名 |
+
+**重建规则**：`message_update` 是增量（delta），需按 `contentIndex` 分块累积；`text_end`/`thinking_end`/`toolcall_end` 携带权威 content；`message_end.message` 是权威完整消息，收到后整体替换。
+
+## 7. UI/UX 规范
+
+### 7.1 布局（Chat 优先）
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ ● ● ● [▤] Pi Agent · pi-agent-gui · 需求细化   [{}] [⚙] ─□✕│
+├──────────────────────────────────────────────────────────┤
+│ ▌ Sidebar          │  Chat area                          │
+│  ＋新建会话          │  ┌ 消息流 ────────────────────┐     │
+│  ▾ pi-agent-gui (3) │  │ user / assistant          │     │
+│    · GUI 需求细化   │  │ ▾ 工具卡片 / ▾ 思考块        │     │
+│    · 启动这个项目   │  └──────────────────────────┘     │
+│  ▸ percho (2)       │  Composer（输入/发送/停止）          │
+├──────────────────────────────────────────────────────────┤
+│ ●就绪 │ ~/projects/pi-agent-gui │ 42 tok/s │ ctx ▓▓░░ 62k/200k 31% │ ▾DeepSeek │ 思考高 │ ☀☾▣ │
+└──────────────────────────────────────────────────────────┘
+```
+
+- **自上而下四层**：`TitleBar`（40px）/ 主体（Sidebar + Chat）/ `StatusBar`（36px）。无边框，没有系统标题栏。
+- Sidebar 可折叠（默认展开，宽度 ~240px）；折叠与标题栏按钮双向同步。
+- Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
+- 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
+- 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成。
+- 会话列表按 **Workspace 分组**（§7.7）。
+- 标题栏图标：`{}` 打开 System Prompt 弹窗（§7.8），`⚙` 打开设置页（§7.6）。
+- 状态栏从左到右依次为：连接态 · workspace 路径 · 吞吐 · 上下文占用 · 模型 · 思考等级 · 主题（§7.9）。
+
+### 7.2 视觉风格（极简 + 深浅色，基于 shadcn/ui）
+
+- 组件统一使用 shadcn/ui（button / input / textarea / dialog / dropdown-menu / collapsible / tooltip / slider / switch 等），保持干净、克制的排版。
+- 通过 shadcn 的 CSS 变量主题 token（`--background / --foreground / --border / --muted / --primary / --accent / --destructive` 等）实现深浅色。
+- 深色：近黑底、低饱和、高对比代码块；浅色：白底、低饱和、大量留白。
+- 默认跟随 `prefers-color-scheme`；**设置页是主题的完整控制台（§7.6），状态栏保留一个三态快捷切换按钮组作为手边入口**。
+  - 两处入口**写入同一份配置**（`config.theme`），不存在两套真源；状态栏按钮只是 `useSettings` 的一个消费者。
+  - 配置变更通过 `config:changed` 广播，两处 UI 同步更新，不会出现一处深色一处浅色。
+- 字号由设置项控制（§7.6）：通过 CSS 变量 `--font-size-message` / `--font-size-code` 下发，组件不得写死字号。
+
+### 7.3 消息渲染
+
+- 用户消息：右对齐卡片或左对齐无框，简洁。
+- Assistant 消息：Markdown（GFM），代码块带语言标签 + 高亮 + 复制按钮。
+- 思考块：折叠面板「思考过程」，默认收起。
+- 工具卡片：图标 + 工具名 + 摘要；展开显示参数（JSON 或命令）与输出（等宽、可滚动、截断后可展开全文）。
+
+### 7.4 Diff 视图
+
+- `edit` 工具结果携带 Pi 已经算好的 unified `patch`，直接解析渲染（绿=新增、红=删除、行号、`@@` 块头、±N 统计）。
+  不自建 diff 算法：Pi 的 patch 与它实际写入文件的结果完全一致。
+- `write` 工具不提供修改前内容，**不做伪造差异**，而是把写入内容作为代码块展示（带行数）。
+- 简洁呈现，不引入完整代码编辑器（后续可加「在编辑器中打开」）。
+
+### 7.5 窗口与标题栏（无边框）
+
+**窗口创建（main）**
+
+- 移除默认菜单栏：`Menu.setApplicationMenu(null)`（三平台都要调，否则 macOS 会残留默认菜单）。
+- macOS：`titleBarStyle: "hiddenInset"` + `trafficLightPosition: { x: 14, y: 13 }`，保留原生红绿灯，不自绘。
+- Windows / Linux：`frame: false`，由渲染层自绘 `─ □ ✕`。
+- 窗口尺寸：默认 **1180×820**，最小 **880×600**（推导见下表）；`backgroundColor` 取深色底避免启动白闪，`show: false` + `ready-to-show` 后再显示。
+- 无边框窗口必须保留拖拽与缩放能力：不设 `resizable: false`，Linux 下若发现无法边缘缩放，退回 `frame: false` + 自绘 `resize` 区域实现。
+
+**最小尺寸推导（为什么是 880×600）**
+
+宽度取四个硬约束中的最大值：
+
+| 约束 | 计算 | 结果 |
+|---|---|---|
+| Chat：侧边栏 + 最小可读正文 | 240 + 480（正文两侧 32px 边距 × 2） | 752 |
+| Chat：侧边栏折叠态 | 44 + 568 | 612 |
+| 设置页：分类导航 + 表单 | 180 + 640 + 两侧 24 | 868 |
+| 标题栏：左侧控件 + 会话名 + 设置 + 窗口钮 | ~520 | 520 |
+
+→ 取最大值向上取整到 **880**（给 868 留 12px 余量，并要求设置页表单在 <640 时弹性收缩，最小 520）。
+
+高度：
+
+| 约束 | 计算 | 结果 |
+|---|---|---|
+| 标题栏 + 状态栏 + 输入区 | 40 + 36 + 110 | 186 |
+| 至少可读三条消息 | 3 × 92 | 276 |
+| 预留间距与「回到底部」按钮 | | 138 |
+
+→ 合计 **600**。
+
+两值写死在 main 的窗口创建处，aware 与渲染层布局保持同步；若以后调整侧边栏或表单宽度，必须同步重算本表。
+
+**自绘标题栏（`TitleBar.tsx`，高度固定 40px）**
+
+```
+macOS:
+┌────────────────────────────────────────────────┐
+│ ● ● ●   [▤]  Pi Agent · pi-agent-gui · 需求细化 [⚙] │
+├────────────────────────────────────────────────┤
+Windows / Linux:
+┌────────────────────────────────────────────────┐
+│ [▤]  Pi Agent · pi-agent-gui · 需求细化 [⚙] ─ □ ✕│
+├────────────────────────────────────────────────┤
+```
+
+- **拖拽**：标题栏根元素 `-webkit-app-region: drag`；所有可交互元素（按钮、后续可能加入的下拉器）必须 `-webkit-app-region: no-drag`。
+- **双击**：双击标题栏空白处切换最大化 / 还原。Electron 在 Linux 不自动提供此行为，必须显式实现。
+- **左侧**：侧边栏折叠/展开按钮（与 Sidebar 双向同步）。macOS 需额外留出 72px 给系统红绿灯（依据 `trafficLightPosition` 计算，不写死魔法值）。
+- **中部**：`Pi Agent · <workspace 名> · <会话名>`；workspace 或会话名缺失时逐级省略，最终退化为 `Pi Agent`。单行截断，不换行。
+  - 因为会话可跨 workspace（§7.7），标题栏必须同时告知「我在哪个项目」，不能只显示会话名。
+- **右侧**：设置入口（齿轮）→ 切到设置页；Windows/Linux 在其右侧再放 `─ □ ✕`。
+- **窗口按钮状态**：最大化图标需随窗口状态切换（`□` ⇄ `❐`），由主进程监听 `maximize` / `unmaximize` 后推送 `window:state`。
+- 标题栏不存在时（预检失败、启动中）也应照常渲染，保证窗口可拖拽、可关闭。
+
+**窗口控制 IPC（白名单）**
+
+| 通道 | 方向 | 语义 |
+|---|---|---|
+| `window:minimize` | R→M | 最小化当前窗口 |
+| `window:toggle-maximize` | R→M | 最大化 / 还原当前窗口 |
+| `window:close` | R→M | 关闭当前窗口（macOS 不退出应用） |
+| `window:state` | M→R | `{ maximized, focused, platform }` 推送 |
+
+- 所有窗口操作只作用于 `BrowserWindow.fromWebContents(event.sender)`，**不接受渲染层传入的窗口 id**。
+
+### 7.6 设置页（整页覆盖式）
+
+- 入口：标题栏齿轮按钮；退出：左上「← 返回」或 `Esc`。
+- 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
+- 布局：左侧分类导航（外观 / 后端 / 模型 / 交互），右侧表单；内容区最大宽度 ~640px，左侧导航宽度 ~180px。
+- 设置项即刻生效（外观 / 交互）或需显式保存（后端 / 模型）。底部固定一条操作栏：`重置本页` / `保存`。
+
+| 分类 | 设置项 | 默认值 | 生效方式 |
+|---|---|---|---|
+| 外观 | 主题：浅 / 深 / 跟随系统 | 跟随系统 | 立即（写配置） |
+| 外观 | 消息字号 12–18px | 15 | 立即（CSS 变量） |
+| 外观 | 代码字号 11–16px | 13 | 立即（CSS 变量） |
+| 后端 | `pi` 可执行路径（空 = 走 PATH） | 空 | 保存后需重启 Pi |
+| 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后刷新列表 |
+| 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 保存后需重启 Pi |
+| 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
+| 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
+| 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
+| 交互 | 发送键：Enter / Ctrl+Enter | Enter | 立即 |
+| 交互 | `Esc` 中止当前生成 | 开 | 立即 |
+| 交互 | 工具卡片默认展开 | 关 | 立即 |
+| 交互 | 思考块默认展开 | 关 | 立即 |
+
+- 后端类设置旁必须有「检测」按钮：调用 `pi --version` 并把结果（成功版本号 / 失败原因）就地展示，避免用户保存后才发现路径错。
+- 后端类设置变更时，底部提示「修改将在重启 Pi 后生效」并提供「保存并重启」按钮（调 `stop()` → `start()`）。
+- 工作目录不存在时启动会失败，错误信息必须直接指明「工作目录不存在」，而不是笼统的「找不到 pi」（§6.1）。
+- 默认模型 / 思考等级的实施时机：`start()` 成功后，若配置了默认值且与当前状态不一致，则依次调 `set_model` / `set_thinking_level`；用户手动切换后以手动值为准，不重复覆盖。
+- 设置页与状态栏的主题快捷按钮共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
+- 设置页不展示 SSH 相关项（本轮仅预留接口，§4.2）。
+
+### 7.7 会话列表：Workspace + 会话名
+
+**分组的理由**：Pi 的会话天然按工作目录分目录存放（§9.1），同一项目的会话彼此相关、跨项目的会话几乎不相关。平铺 46 条会话无法扫读，因此侧边栏**以 workspace 为一级分组、以会话名为二级条目**。
+
+```
+┌ Sidebar ─────────────┐
+│ ＋ 新建会话           │
+│                      │
+│ ▾ pi-agent-gui    3  │  ← 当前 workspace，置顶且自动展开
+│   ● GUI 需求细化 5h  │  ← 当前会话，高亮
+│     启动这个项目  9h  │
+│     AGENTS 细化   1d  │
+│ ▸ percho          12  │  ← 其余按组内最新时间倒序
+│ ▸ doc              4  │
+└──────────────────────┘
+```
+
+**数据结构（renderer 纯函数，`lib/session-groups.ts`）**
+
+```ts
+interface WorkspaceGroup {
+  key: string;        // workspace 绝对路径（cwd），作为分组与折叠状态的稳定 id
+  label: string;      // 展示名：末段目录名，冲突时追加父级目录名
+  fullPath: string;   // 完整路径，悬停 title 展示
+  sessions: SessionSummary[];  // 组内会话，时间倒序
+  latestAt: string;   // 组内最新会话的时间戳，用于组间排序
+  isCurrent: boolean; // 是否包含当前活动会话
+}
+```
+
+**展示规则**
+
+| 项 | 规则 |
+|---|---|
+| workspace 名 | 取 `cwd` 末段目录名；若为家目录显示 `~`；名字相同时追加父目录名以区分（如 `projects/api` vs `work/api`） |
+| 组内条目 | 会话名；无名称则用首条消息预览；再无则用相对时间。单行截断 |
+| 组内排序 | 会话时间倒序 |
+| 组间排序 | 当前 workspace 置顶；其余按组内最新会话时间倒序 |
+| 展开态 | 当前 workspace 自动展开；其余默认折叠 |
+| 折叠状态 | 持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键 |
+| 计数 | 组标题右侧显示会话条数 |
+| 当前会话 | 在所属组内高亮；所属组处于折叠态时点击侧边栏折叠区不会自动展开其他组 |
+| 未命名新会话 | 新建后尚未落盘（无 `sessionFile`）时，在**当前 workspace 组**顶部插入一条「新会话」占位项 |
+
+**交互**
+
+- 点击组标题：折叠 / 展开（不切换会话）。
+- 点击会话：`switch_session`；若目标会话属于其他 workspace，切换后**标题栏与空态展示的 workspace 随之更新**（Pi 会加载该会话的 cwd）。
+- 组标题悬停显示完整路径。
+- 组内条目提供 `⋯` 菜单：重命名（仅当前会话可重命名）—— 其余操作留待后续。
+- 空态：无任何会话时显示「还没有历史会话」，不展示空的分组标题。
+
+**性能**：分组在渲染层纯函数完成，不增加 IPC；`listSessions` 已有 mtime 缓存（§9.1），刷新开销可控。
+
+### 7.8 快捷操作（终端 / 文件夹 / System Prompt）
+
+**入口与交互**
+
+| 操作 | 入口 | 行为 |
+|---|---|---|
+| 在当前 workspace 打开终端 | 标题栏 workspace chip 下拉菜单 | 用系统终端打开 workspace 目录 |
+| 在文件管理器中打开 | 同上 | `shell.openPath(workspace)` |
+| 复制 workspace 路径 | 同上 | 写剪贴板（渲染层 `navigator.clipboard`） |
+| 查看 System Prompt | 标题栏 `{}` 图标 | 打开展开式弹窗，可分段查看、复制全文 |
+
+- workspace chip 显示为 `📁 pi-agent-gui`，鼠标悬停显示完整路径；chip 及菜单项必须 `no-drag`（§7.5）。
+- 菜单不可用时置灰并给原因（例如 workspace 目录已不存在、无可用终端）。
+
+**打开终端的实现（main）**
+
+- 优先用 `$TERMINAL`：**即使它不在已知表里也照用**（用通用 `-e sh -c` 形式），否则像 ghostty 这类终端会被静默忽略。
+- 未设置时依次尝试：`ghostty` / `x-terminal-emulator` / `gnome-terminal` / `konsole` / `xfce4-terminal` / `kitty` / `alacritty` / `wezterm` / `foot` / `xterm`。
+- 各终端的「指定工作目录」参数不同，按已知类型映射（`ghostty`、`gnome-terminal`、`alacritty` 用 `--working-directory=`、`konsole --workdir`、`kitty --directory`、`wezterm start --cwd`）。
+- `x-terminal-emulator` 是 Debian 的符号链接封装，参数是否成立取决于它指向的真实终端：先 `realpath` 解析，命中已知终端就用它的专用参数，否则用通用的 `-e sh -c 'cd <dir> && exec $SHELL'`。
+- macOS：`open -a Terminal <dir>`；Windows：`cmd /c start cmd /K cd /d <dir>`。
+- 终端进程 **detached + unref**，不继承 Pi 子进程的 stdio，不能阻塞应用退出。
+- 失败时把错误文本反馈给渲染层，不得静默失败。
+
+**System Prompt 的来源与还原**
+
+- RPC 没有直接读 system prompt 的命令；它作为 `message` entry（`role: "system"`）持久化在会话里，首个请求时写入。
+- 通过 `get_entries` 读取全部 entry，按顺序**重放**所有 system 消息：
+  - `sections` 按名覆盖，值为 `null` 表示删除该段（docs/session-format.md）；
+  - `toolsAdded` 累加，`toolsRemoved` 移除，得到最终工具清单。
+- 重放在 main 进程完成，向渲染层返回已合并的结构：
+
+```ts
+interface SystemPromptView {
+  sections: Array<{ name: string; label: string; text: string }>;  // 重放后的生效段落，按首次出现顺序
+  tools: string[];                                   // 最终生效的工具名列表
+  totalChars: number;                                // 用于提示规模
+}
+```
+
+- 段名 → 中文标签映射（实测得到的稳定段名）：
+
+| 段名 | 标签 | 说明 |
+|---|---|---|
+| `preamble` | 基础设定 | Pi 的默认身份与行为约定 |
+| `tools` | 工具清单 | 可用工具与调用说明 |
+| `rules` | 行为规则 | 工具使用规则 |
+| `docs` | 文档说明 | 内置文档/指南引用 |
+| `addendum` | 附加指令 | 来自 `--append-system-prompt`（本应用的设置项） |
+| `project_context` | 项目上下文 | `AGENTS.md` / `CLAUDE.md` 注入的内容 |
+| `skills` | 技能 | 已加载技能摘要 |
+| `cwd` | 工作目录 | 当前 workspace 路径 |
+| 其他 | 原名 | 未知段直接显示原名，不丢内容 |
+
+- 新会话尚无 system 消息时返回 `null`，弹窗显示「发送第一条消息后生成」。
+- 弹窗：分段手风琴（默认全部展开）、右上「复制全文」、底部总字符数；不做 Markdown 渲染（prompt 本身是纯文本 + 标签）。
+- `addendum` 段落旁标注「来自设置页的附加指令」并提供跳转，避免用户误以为是自己写的会话消息。
+
+**System Prompt 编辑（仅追加）**
+
+- 定位：给用户一个「稳定偏好」入口，而不是一个能把 agent 弄坏的开关。
+- 存储：`userData/system-prompt-append.md`（纯文本文件，不属于 `config.json`）——
+  因为它的值要作为**文件路径**传给 CLI，单独成文件比内联 JSON 字符串更直接，也便于用户用编辑器直接改。
+- 写入：设置页「模型 › 附加系统指令」多行编辑器；保存时主进程原子写文件（临时文件 + rename），清空则删除文件。
+- 生效：**不自动重启**。保存后就地提示「已保存，重启 Pi 后生效」并提供「重启 Pi」按钮（`stop()` → `start()`），由用户自己决定何时打断对话。
+- 重启后的会话恢复规则（避免"改个设置就丢上下文"）：
+  - 比较重启前后的 `sessionFile` 父目录（即 `<sessionDir>/<encoded-cwd>/`）。**同一 workspace → 自动 `switch_session` 切回原会话**，对话内容原样保留；
+  - **workspace 变了 → 不恢复**，保持全新会话。否则切回旧会话会让 Pi 的工作目录退回旧值，用户改 cwd 的意图被静默抵消；旧会话仍可从侧边栏手动切回。
+- 长度：软上限 8000 字符，超出时表单告警但仍允许保存（不静默截断）。
+- **不提供** `--system-prompt`（整体替换）。实测证据：
+
+| 启动参数 | 重放后的段 | 后果 |
+|---|---|---|
+| `--append-system-prompt` | `preamble / tools / rules / docs / addendum / skills / cwd` | 原生 prompt 完整，仅多一段 |
+| `--system-prompt` | `preamble / skills / cwd` | **`tools` 与 `rules` 段消失**，模型不知道有哪些工具 |
+
+  若将来确实要支持，必须在 UI 上把它标为危险选项并解释这段证据，不得默认开启。
+
+### 7.9 运行状态信息
+
+**数据来源**
+
+| 指标 | 来源 | 刷新时机 |
+|---|---|---|
+| workspace 绝对路径 | 渲染层用 `session.sessionFile` 匹配 `sessions` 列表取 `cwd`；再回退到 `health.cwd`（主进程解析出的实际工作目录） | 切换会话 / 列表刷新 / 启动 |
+| token 吞吐（tok/s） | 流式中：`usage.output` 增量 / 客户端计时；结束后：`usage.output / (durationMs/1000)` | 每个 delta（节流 250ms）/ `message_end` |
+| 上下文窗口占用 | `get_session_stats.contextUsage = { tokens, contextWindow, percent }` | `agent_settled` 后、切换会话后 |
+| 累计 token / 费用 | `get_session_stats.tokens` 与 `cost` | 同上 |
+
+**展示规则**
+
+- **workspace 路径**：家目录前缀缩写为 `~`；**中间省略**而非尾部截断（保住末段项目名），悬停显示完整路径。
+  - 实现方式：拆成「父目录（可压缩）+ 末段（不可压缩）」两段渲染，不依赖 RTL 技巧。
+- **tok/s**：仅在 `output > 0` 且已运行 ≥ 0.5s 时显示（否则数字会剧烈跳动）；空闲时隐藏。
+  结束后保留上一轮的最终值并以 `~` 前缀标记为估算（如 `~38 tok/s`）。
+- **上下文占用**：`tokens / contextWindow` 加一条 3px 高的进度条；`percent` 为 `null`（刚压缩完）时显示 `—`。
+  - 颜色阈值：< 70% 中性色，70–89% 预警色（amber），≥ 90% 危险色。
+- **token 统计**：状态栏只放上下文占用；点击它弹出 popover，展示 input / output / cacheRead / cacheWrite / total / cost 与 `contextUsage` 原文。
+- **溢出降级（窄窗口）**：
+  - workspace 路径**永不隐藏**：父目录部分用 `truncate` 压缩，末段项目名 `shrink-0` 始终可见（等价于中间省略，保住「我在哪个项目」）；
+  - tok/s 在 < 900px 时隐藏，累计 token 在 < 1100px 时隐藏；
+  - 思考等级文字在窄窗口收起，只留图标与当前值；
+  - 上下文占用、模型、连接态**永不隐藏**。
+  - 断点用容器宽度（Tailwind 的 `min-[900px]:` 之类），不写死在 JS 里。
+- 所有数字使用等宽字体并固定小数位（tok/s 取整，百分比取整），避免宽度跳动导致状态栏抖动。
+
+## 8. 状态管理（Renderer）
+
+两个 hook，职责互不重叠：
+
+**`usePiAgent`（会话与流式）**
+
+- 状态：`messages`（含流式重建）、`toolCalls`（`Map<toolCallId, …>`）、`session`（当前会话信息）、`models` / `currentModel` / `thinkingLevel`、`isStreaming`、`pendingQueue`。
+- 统计状态（§7.9）：`stats`（`get_session_stats` 结果）、`throughput`（tok/s）、`workspace`（由 `sessions` 推导的当前 cwd）。
+- 初始化：`start()` → `get_state` + `get_messages` + `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
+- 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
+- 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
+- 命令：`send` / `steer` / `stop` / `newSession` / `switchSession` / `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt`。
+
+**`useSettings`（应用配置）**
+
+- 启动时 `config:get` 拉取全量配置；返回 `settings` / `update(patch)` / `reset(scope)` / `dirty`（后端类是否有未保存改动）。
+- 订阅 `config:changed` 推送，保证多窗口或外部改文件后仍一致。
+- 外观与交互类设置变化时，hook 负责把值下发到 DOM（`html` 的 `dark` 类、`--font-size-*` 变量），组件不直接操作 DOM。
+- 状态栏主题快捷按钮、设置页主题单选、Composer 发送键、工具卡片默认展开态均从它读取，不各自读 localStorage。
+
+## 9. 持久化：会话与配置
+
+### 9.1 会话文件
+
+- 目录：`~/.pi/agent/sessions/<url-encoded-cwd>/<timestamp>_<uuid>.jsonl`（可用 `PI_GUI_SESSION_DIR` 覆盖）。
+- 每文件首行是 `session` header：`{type:"session",version:3,id,timestamp,cwd}`。
+- `SessionIndex`（main 进程）**流式全量扫描**每个文件（恒定内存），提取 header、最后一条 `session_info` 的名称、首条用户消息预览；按 `mtime+size` 缓存，未变化不重解析。
+  - 不能只读文件头部：重命名追加的 `session_info` 可能离文件末尾很远。
+- `name` 优先取 `session_info` 记录，缺失则显示首条消息预览，再缺失才回退到目录名 + 时间。
+- 不直接改会话文件内容；重命名走 `set_session_name`（作用于当前加载会话）。
+
+### 9.2 应用配置（设置页的数据源）
+
+- 位置：`app.getPath("userData")/config.json`（Linux 上即 `~/.config/pi-agent-gui/config.json`）。
+- 唯一管理者是主进程的 `ConfigStore`：
+  - 读取时**逐字段校验并合并默认值**，缺失 / 类型错误 / 多余键均不报错，保证旧版本配置能平滑升级；
+  - 写入用「临时文件 + `rename`」原子替换，避免崩溃时留下半截 JSON；
+  - 文件损坏时回退到全默认值，并把损坏文件重命名为 `config.json.bak` 保留现场。
+- 通道：`config:get` / `config:set`（部分更新 patch）/ `config:reset`（按分类重置）；变更后广播 `config:changed`。
+- **优先级**：环境变量 > 配置文件 > 内置默认值。
+  - `PI_GUI_PI_PATH` 与 `PI_GUI_SESSION_DIR` 仍可覆盖（便于自动化测试）。
+  - 被环境变量覆盖的项在设置页显示为只读并注明原因，不静默忽略。
+- 启动顺序：`ConfigStore` 加载 → 取 `piPath` / `sessionDir` / `cwd` → 检查 `system-prompt-append.md` → 构造 `Target` 与 `SessionIndex` → `health()` → `start()`。
+- 附加系统指令**不放进 `config.json`**：它是大段文本且需要作为文件路径传给 CLI，独立为 `userData/system-prompt-append.md`（§7.8）。
+- 渲染层**不得**直接读写 localStorage 存业务配置；`localStorage` 仅可用于无语义的界面偏好（如侧边栏折叠态、workspace 分组折叠态）。
+
+## 10. 安全
+
+- `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
+- preload 仅通过 `contextBridge` 暴露两个命名空间：`window.piApi`（Pi 能力）与 `window.windowApi`（窗口控制）；不暴露任意 `ipcRenderer` / `shell` / `fs`。
+- 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
+- 快捷操作（§7.8）的特殊约束：
+  - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
+  - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释。
+  - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
+- `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
+- 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
+- `shell.openExternal` 等敏感 API 仅在 main 中按白名单使用（如打开外部链接）。
+
+## 11. 构建与运行
+
+```bash
+npm install
+npm run dev              # 三进程热更新（--watch）
+npm run dev:no-sandbox   # 同上，但关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
+npm run build            # 产出 out/ 下 main/preload/renderer 产物
+npm run start            # 预览构建产物
+npm run typecheck        # tsc --noEmit 全量类型检查
+```
+
+- `npm run dev` 的 `predev` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示（不自动改权限、不自动关闭沙箱）。
+- **开发热更新（三个进程都必须支持）**：
+  - renderer：Vite dev server + React Fast Refresh（HMR），改组件即时生效且尽量不丢状态。
+  - preload：watch 重建，变更后自动重载，重新执行 `contextBridge` 注入（electron-vite 自动重启窗口/进程）。
+  - main：watch 重建，变更后自动重启 Electron 主进程；重启会重建 `PiService`/transport，因此 main 进程必须能干净退出并重启（遵守 §6 生命周期：stdin EOF + SIGTERM）。
+- 要求 Node ≥ 20、`pi` 在 PATH 上（或 `PI_GUI_PI_PATH` 指定）。
+- 首次运行前执行 `pi --version` 校验可用性。
+- 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
+
+## 12. 未来扩展（本轮不做）
+
+- SSH 远程控制远程机器的 `pi`：`PiTransport` 接口已预留（§4.2），后续实现 `SshTransport` + 远程目标管理 UI。
+- 文件树 / 项目目录选择器 / 多 workspace。
+- 会话树、fork / clone、分支可视化。
+- 图片输入、语音输入。
+- MCP / 扩展 / 技能管理 UI。
+- 命令面板（`/` 斜杠命令、skills、prompt templates）。
+- 打包发布（electron-builder 发行版、自动更新）。
+- 快捷键自定义、多窗口。
+- 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。
+
+## 13. 编码约定
+
+- **注释必须详尽，且一律使用中文**：
+  - 每个函数 / 方法 / hook 都需函数级 JSDoc 注释，说明「做什么、入参出参、副作用、错误处理」。
+  - 关键分支、非显而易见的逻辑、协议解析、状态归并、性能/安全相关的代码需必要的行级注释，解释「为什么」而非复述代码。
+  - 对 RPC 帧解析的每个分支，注释必须指向对应文档章节（`docs/rpc.md` / `docs/json.md` / `docs/rpc-commands.md`）。
+  - 共享类型与 IPC 边界（`src/shared/`、preload 的 `window.piApi`）每个字段需注释说明含义与数据来源。
+  - 代码标识符（变量、函数、类型名）保持英文；注释文字、JSDoc 描述、文档、提交说明一律中文。禁止中英混写注释。
+- TypeScript 严格模式；共享类型放 `src/shared/`，禁止 main/renderer 互相 import 运行时文件。
+- 组件细粒度拆分；一个文件一个主要职责；避免 `any`（IPC 边界可放宽但需注释）。
+- 样式用 Tailwind 工具类 + shadcn/ui 组件；主题 token 走 CSS 变量（shadcn 的 `--background`/`--foreground` 等），禁止内联魔法色值。
+- 无边框窗口相关样式集中写在 `TitleBar.tsx`，拖拽区与可点击区必须显式声明（`drag` / `no-drag`），不允许隐式依赖父子继承。
+- **渲染进程禁止引用任何 Node 全局**（`process`、`Buffer`、`__dirname` 等）：沙箱下它们不存在，dev 模式会抛 `ReferenceError` 并整页白屏，而生产构建可能因 define 替换而不报错 —— 这类问题只在 dev 暴露。需要环境信息（家目录、cwd 等）一律由主进程通过 IPC 提供。
+- 渲染层必须有错误边界（`ErrorBoundary`）：未捕获的渲染异常在桌面应用里表现为白屏，用户既看不到原因也无法恢复。
+- shadcn/ui 组件放 `src/renderer/src/components/ui/`，用 `npx shadcn@latest add` 生成，保持可升级性。
+- IPC channel 常量集中在 `src/shared/ipc-channels.ts`，禁止硬编码字符串散落。
+- 对 RPC 协议代码，每个帧解析分支必须有明确注释并指向对应文档章节。
+
+## 14. 进度追踪（PROGRESS.md）
+
+项目根目录的 `PROGRESS.md` 是**唯一的进度真源**，与 `AGENTS.md` 分工如下：`AGENTS.md` 说「应该做到什么」，`PROGRESS.md` 说「已经做到什么、验证到哪一步、还差什么」。
+
+### 14.1 必须记录的内容
+
+| 区块 | 内容 |
+|---|---|
+| 里程碑 | 按可交付的能力切分（如 M1 对话内核 / M2 窗口与设置 / M3 快捷与状态），每项写状态：已完成 / 进行中 / 未开始 |
+| 验收记录 | 每个需求点一行：`需求 → 验证方式 → 结果`，结果只能写「通过 / 失败 / 未验证」，失败的必须写原因 |
+| 已知问题 | 环境问题（平台差异、依赖下载）、技术债（性能、未做的优化）、已知局限（功能边界） |
+| 下一步 | 按优先级排列，每条是可执行动作，不是愿望 |
+
+### 14.2 更新时机（强制）
+
+- **开始一项功能前**：先在 `PROGRESS.md` 把它标为「进行中」，写清验收标准。
+- **功能完成后**：按 §16 自测，把逐条结果填进「验收记录」，再改状态。
+- **发现缺陷时**：立刻记入「已知问题」，修复后保留记录并标注修复方式（便于回溯为什么这么改）。
+- **每次会话结束前**：更新「下一步」，保证下一个人（或下一次会话）能直接接着做。
+
+### 14.3 写作要求
+
+- 中文、简明、可核对；不写「基本完成」「应该没问题」这类无法验证的表述。
+- 只记录事实：做过什么、怎么验证的、结果如何。
+- 与 `AGENTS.md` 冲突时以 `AGENTS.md` 为准，并同步修正 `PROGRESS.md`。
+
+## 15. 提交规范（Git）
+
+### 15.1 语言
+
+- **提交信息一律中文**：标题与正文都用中文；仅类型前缀与代码标识符保留英文（如 `fix: 修复 dev 模式白屏`）。
+- 禁止中英混写的句子；禁止只写 `update`、`fix bug`、`changes` 这类无信息量标题。
+
+### 15.2 格式
+
+```
+<类型>: <一句话说明改了什么>
+
+为什么改（问题/动机，1–3 句）
+
+改了哪些点（必要时分条）
+
+如何验证（命令或操作 + 结果）
+对应 AGENTS.md §X.Y
+```
+
+类型取值：`feat` / `fix` / `refactor` / `perf` / `docs` / `test` / `chore`。
+
+- 标题不超过 50 个字符，不以句号结尾。
+- 正文按需省略，但**必须包含「如何验证」**——它是后续回归的唯一线索。
+
+### 15.3 粒度与边界
+
+- **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
+- 提交前必须通过 `npm run typecheck` 与 `npm run build`。
+- 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
+- 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
+- 涉及需求变更时，`AGENTS.md` 的修改必须与代码在同一个提交里，保证规范与实现不脱节。
+
+## 16. 自测要求（功能完成后强制执行）
+
+「代码能构建」不等于「功能可用」。本节来自真实事故：某一轮只验证了构建产物，而 dev 模式下一行渲染层代码引用了 `process` 导致整页白屏，问题被完全漏掉。
+
+### 16.1 双通道验证（缺一不可）
+
+| 通道 | 命令 | 必须确认 |
+|---|---|---|
+| dev 模式 | `npm run dev:no-sandbox`（或修好沙箱权限后用 `npm run dev`） | 窗口有内容、无控制台异常、热更新可用 |
+| 生产构建 | `npm run build` 后用 `npx electron .` | 产物可启动、功能与 dev 一致 |
+
+两条通道的运行时差异（define 替换、dev server、HMR 注入）会掩盖不同类别的问题，只测一条等于没测。
+
+### 16.2 必须覆盖的验证面
+
+- **逐条对照需求**：把本次涉及的 `AGENTS.md` 条目抄成检查项，一条一条过，不允许抽样。
+- **正常路径**：功能按预期工作。
+- **错误路径**：非法输入、目录不存在、进程缺失、配置损坏、IPC 拒绝——至少各验证一例，并确认界面给出可读提示而非白屏/静默失败。
+- **状态切换**：切换会话、切换主题、调整字号、重启子进程后，状态是否仍然自洽。
+- **外部协议**：涉及 Pi RPC 的行为，必须核对 `docs/rpc.md` / `docs/json.md` / `docs/rpc-commands.md`，或实测确认；不得凭记忆或推测下结论。
+- **界面改动**：必须实际打开窗口观察（必要时截图），不能只凭「DOM 渲染成功」判断。
+
+### 16.3 记录与收尾
+
+- 自测结果按 §14.2 写进 `PROGRESS.md` 的「验收记录」，失败的写清现象与原因。
+- 自测中发现的问题**修完必须重跑同一条用例**，不能只改代码了事。
+- 自测过程产生的副作用必须清理：删掉测试用的临时配置、恢复被改动的设置项、结束测试启动的进程、移除测试标记（如写入 prompt 的调试文本）。
+- 不得把「看起来正常」「应该没问题」当作结论；写不出验证方式的，就是还没验证。

@@ -1,0 +1,317 @@
+/**
+ * Electron 主进程入口。
+ *
+ * 职责：
+ * - 创建**无边框**主窗口（平台自适应标题栏，见 AGENTS.md §7.5），并移除默认菜单栏；
+ * - 把 `PiService` / `ConfigStore` / 快捷操作通过 IPC 白名单暴露给渲染层；
+ * - 把 Pi 的会话事件、传输状态与 stderr 广播给渲染层；
+ * - 在应用退出时干净地关闭 Pi 子进程。
+ *
+ * 安全约定见 AGENTS.md §10：`contextIsolation: true`、`nodeIntegration: false`、
+ * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
+ */
+
+import { join } from "node:path";
+import { BrowserWindow, Menu, app, ipcMain, type IpcMainInvokeEvent } from "electron";
+import {
+  IPC,
+  IPC_CONFIG,
+  IPC_EVENT,
+  IPC_INSPECT,
+  IPC_PUSH,
+  IPC_SYSTEM,
+  IPC_WINDOW,
+} from "../shared/ipc-channels";
+import type { AppSettingsPatch, SettingsSection } from "../shared/types";
+import { ConfigStore, resolveBackend } from "./config-store";
+import { PiService } from "./pi-service";
+import { SessionIndex } from "./session-index";
+import {
+  appendPromptPath,
+  readAppendPrompt,
+  writeAppendPrompt,
+} from "./system-prompt";
+import { openFolder, openTerminal } from "./system-actions";
+import { attachWindowState } from "./window-controls";
+
+/**
+ * 窗口最小尺寸（AGENTS.md §7.5 有推导表）。
+ *
+ * 宽度由设置页（导航 180 + 表单 640 + 两侧 24）撑起，
+ * 高度由标题栏 + 状态栏 + 输入区 + 三条可读消息决定。
+ */
+const MIN_WINDOW_SIZE = { width: 880, height: 600 } as const;
+
+/** 主窗口引用；窗口关闭后置为 null，避免向已销毁的窗口发送消息。 */
+let mainWindow: BrowserWindow | null = null;
+
+/** 配置存储；需要在创建窗口之前就绪，因为窗口底色取决于主题。 */
+let configStore: ConfigStore | null = null;
+
+/** 会话目录扫描器，`PiService` 与会话列表 IPC 共用。 */
+let sessionIndex: SessionIndex | null = null;
+
+/** 唯一的 Pi 服务实例，对应一个活动的 Pi 子进程。 */
+let piService: PiService | null = null;
+
+/**
+ * 创建无边框主窗口。
+ *
+ * 平台差异体现在标题栏策略上：
+ * - macOS 保留原生红绿灯（`hiddenInset`），只隐藏标题文字；
+ * - Windows / Linux 完全自绘（`frame: false`），按钮由渲染层绘制。
+ */
+function createWindow(): void {
+  const isMac = process.platform === "darwin";
+
+  mainWindow = new BrowserWindow({
+    width: 1180,
+    height: 820,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
+    // 等首帧渲染完成再显示，避免无边框窗口出现白闪。
+    show: false,
+    resizable: true,
+    // 无边框：两个平台走不同策略，但都不显示系统标题文字。
+    frame: isMac ? undefined : false,
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          // 红绿灯位置与标题栏高度（40px）对齐，垂直居中。
+          trafficLightPosition: { x: 14, y: 13 },
+        }
+      : {}),
+    title: "Pi Agent",
+    // 深色兜底：即使配置是浅色主题，启动瞬间也是深底，不会刺眼。
+    backgroundColor: "#0b0b0c",
+    webPreferences: {
+      preload: join(__dirname, "../preload/index.js"),
+      // 三项安全开关缺一不可（AGENTS.md §10）。
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  // 挂上窗口状态推送，供标题栏切换最大化图标。
+  attachWindowState(mainWindow);
+
+  // 站内链接在应用内处理，外部链接交给系统浏览器打开。
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void import("electron").then(({ shell }) => shell.openExternal(url));
+    return { action: "deny" };
+  });
+
+  // 开发模式下加载 dev server（支持 HMR），生产模式加载打包后的 HTML。
+  const devServerUrl = process.env["ELECTRON_RENDERER_URL"];
+  if (devServerUrl) {
+    void mainWindow.loadURL(devServerUrl);
+  } else {
+    void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
+  }
+}
+
+/**
+ * 向所有存活窗口广播一条推送消息。
+ *
+ * @param channel 推送通道名。
+ * @param payload 任意可结构化克隆的载荷。
+ */
+function broadcast(channel: string, payload: unknown): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send(channel, payload);
+  }
+}
+
+/**
+ * 解析渲染层请求对应的当前 workspace 路径。
+ *
+ * 快捷操作（打开终端 / 文件夹）只允许操作当前 workspace，
+ * 因此这里由主进程自己算，**不接受渲染层传路径**（§7.8、§10）。
+ *
+ * @returns 绝对路径；配置为空时回退到进程 cwd。
+ */
+function currentWorkspace(): string {
+  const settings = configStore?.current();
+  return settings?.backend.cwd.trim() || process.cwd();
+}
+
+/**
+ * 注册全部 IPC 处理函数。
+ *
+ * 每个处理函数都是一层薄封装：真正的逻辑属于各服务模块。
+ */
+function registerIpcHandlers(): void {
+  const store = configStore;
+  const service = piService;
+  if (!store || !service) throw new Error("主进程服务尚未初始化");
+
+  // ---- 配置（§9.2）----
+  ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
+  ipcMain.handle(IPC_CONFIG.SET, (_event, patch: AppSettingsPatch) => store.update(patch));
+  ipcMain.handle(IPC_CONFIG.RESET, (_event, section: SettingsSection) => store.reset(section));
+
+  // ---- 窗口控制（§7.5）----
+  /**
+   * 窗口操作统一走「消息来源所属窗口」，不接受窗口标识参数。
+   *
+   * @param event IPC 事件。
+   * @returns 目标窗口；不可用时为 null。
+   */
+  const targetWindow = (event: IpcMainInvokeEvent): BrowserWindow | null => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return window && !window.isDestroyed() ? window : null;
+  };
+
+  ipcMain.handle(IPC_WINDOW.MINIMIZE, (event) => {
+    targetWindow(event)?.minimize();
+  });
+
+  ipcMain.handle(IPC_WINDOW.TOGGLE_MAXIMIZE, (event) => {
+    const window = targetWindow(event);
+    if (!window) return;
+    if (window.isMaximized()) window.unmaximize();
+    else window.maximize();
+  });
+
+  ipcMain.handle(IPC_WINDOW.CLOSE, (event) => {
+    targetWindow(event)?.close();
+  });
+
+  // ---- 快捷操作（§7.8）----
+  ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () => openTerminal(currentWorkspace()));
+  ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
+
+  // ---- 生命周期 ----
+  ipcMain.handle(IPC.START, () => service.start());
+  ipcMain.handle(IPC.STOP, () => service.stop());
+  // 重启：让后端类配置（路径/目录/附加指令）在不退出应用的前提下生效。
+  ipcMain.handle(IPC.RESTART, () => service.restart());
+
+  // ---- 消息发送 ----
+  ipcMain.handle(IPC.PROMPT, (_event, message: string) => service.prompt(message));
+  ipcMain.handle(IPC.STEER, (_event, message: string) => service.steer(message));
+  ipcMain.handle(IPC.FOLLOW_UP, (_event, message: string) => service.followUp(message));
+  ipcMain.handle(IPC.ABORT, () => service.abort());
+  ipcMain.handle(IPC.CLEAR_QUEUE, () => service.clearQueue());
+
+  // ---- 状态与历史 ----
+  ipcMain.handle(IPC.GET_STATE, () => service.getState());
+  ipcMain.handle(IPC.GET_MESSAGES, () => service.getMessages());
+
+  // ---- 会话 ----
+  ipcMain.handle(IPC.NEW_SESSION, () => service.newSession());
+  ipcMain.handle(IPC.SWITCH_SESSION, (_event, sessionPath: string) =>
+    service.switchSession(sessionPath),
+  );
+  ipcMain.handle(IPC.SET_SESSION_NAME, (_event, name: string) => service.setSessionName(name));
+  ipcMain.handle(IPC.LIST_SESSIONS, () => service.listSessions());
+
+  // ---- 模型与思考等级 ----
+  ipcMain.handle(IPC.GET_MODELS, () => service.getModels());
+  ipcMain.handle(IPC.SET_MODEL, (_event, provider: string, modelId: string) =>
+    service.setModel(provider, modelId),
+  );
+  ipcMain.handle(IPC.GET_THINKING_LEVELS, () => service.getThinkingLevels());
+  ipcMain.handle(IPC.SET_THINKING_LEVEL, (_event, level: string) =>
+    service.setThinkingLevel(level),
+  );
+
+  // ---- 统计与 System Prompt（§7.9、§7.8）----
+  ipcMain.handle(IPC_INSPECT.SESSION_STATS, () => service.getSessionStats());
+  ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () => service.getSystemPrompt());
+  ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_GET, () => readAppendPrompt(app.getPath("userData")));
+  ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_SET, async (_event, text: string) => {
+    await writeAppendPrompt(app.getPath("userData"), text);
+  });
+  // 让设置页能显示附加指令文件的实际位置（只读展示）。
+  ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_PATH, () =>
+    appendPromptPath(app.getPath("userData")),
+  );
+
+  // ---- 健康检查 ----
+  ipcMain.handle(IPC.HEALTH, () => service.health());
+}
+
+/**
+ * 订阅服务层事件并广播给渲染进程。
+ *
+ * 订阅在此处一次性建立，因此服务层不需要知道 Electron 的存在。
+ */
+function wireServiceEvents(): void {
+  const service = piService;
+  const store = configStore;
+  if (!service || !store) return;
+
+  service.onEvent((event) => broadcast(IPC_EVENT.SESSION_EVENT, event));
+  service.onStatus((status) => broadcast(IPC_EVENT.STATUS, status));
+  service.onStderr((chunk) => broadcast(IPC_EVENT.STDERR, chunk));
+  store.onChange((snapshot) => broadcast(IPC_PUSH.CONFIG_CHANGED, snapshot));
+}
+
+/**
+ * 初始化主进程服务并创建窗口。
+ *
+ * 顺序很关键：配置必须先于 `SessionIndex` 与 `PiService` 就绪，
+ * 因为它们的工作目录与会话目录都来自配置（§9.2）。
+ *
+ * @returns 无。
+ */
+async function bootstrap(): Promise<void> {
+  const userDataDir = app.getPath("userData");
+
+  configStore = new ConfigStore(userDataDir);
+  await configStore.load();
+
+  const resolved = resolveBackend(configStore.current());
+  sessionIndex = new SessionIndex(resolved.sessionDir || undefined);
+  piService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
+
+  registerIpcHandlers();
+  wireServiceEvents();
+
+  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Pi Agent 菜单）。
+  Menu.setApplicationMenu(null);
+
+  createWindow();
+}
+
+// 单实例锁：第二个实例直接退出并把已有窗口带到前台，
+// 避免两个 GUI 同时操作同一个会话目录。
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  void app.whenReady().then(async () => {
+    await bootstrap();
+
+    // macOS 下点击 Dock 图标且无窗口时重新创建窗口。
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  // 除 macOS 外，关闭所有窗口即退出应用。
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin") app.quit();
+  });
+
+  // 退出前先停掉 Pi 子进程，避免留下一批孤儿进程。
+  app.on("before-quit", () => {
+    void piService?.stop();
+  });
+}

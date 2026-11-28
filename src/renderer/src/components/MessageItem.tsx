@@ -1,0 +1,207 @@
+/**
+ * 单条消息渲染。
+ *
+ * 三类消息分别处理（AGENTS.md §7.3）：
+ * - 用户消息：右对齐、浅底气泡，保持阅读节奏；
+ * - 助手消息：Markdown 正文 + 思考块 + 工具卡片，按内容块顺序交错渲染；
+ * - shell 执行消息：等宽命令输出块。
+ *
+ * `toolResult` 消息不产生气泡：它已由工具卡片承载。
+ */
+
+import { MarkdownContent } from "@renderer/components/Markdown";
+import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
+import { ToolCallCard } from "@renderer/components/ToolCallCard";
+import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { cn } from "@renderer/lib/utils";
+import type {
+  AssistantMessage,
+  BashExecutionMessage,
+  TextContent,
+  UserMessage,
+} from "@shared/types";
+
+/**
+ * 提取用户消息的纯文本用于展示。
+ *
+ * 用户消息的 content 可能是字符串，也可能是文本/图片块数组。
+ *
+ * @param message 用户消息。
+ * @returns 可直接渲染的文本。
+ */
+function userText(message: UserMessage): string {
+  if (typeof message.content === "string") return message.content;
+  return message.content
+    .filter((block): block is TextContent => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+/**
+ * 用户消息气泡。
+ *
+ * @param props.message 用户消息。
+ */
+function UserBubble({ message }: { message: UserMessage }): JSX.Element {
+  return (
+    <div className="flex animate-fade-in justify-end">
+      <div
+        className={cn(
+          "max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md",
+          "bg-secondary px-4 py-2.5 text-[0.9375rem] leading-relaxed text-secondary-foreground",
+        )}
+      >
+        {userText(message)}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 助手消息：按内容块顺序渲染思考、正文与工具卡片。
+ *
+ * @param props.message 助手消息。
+ * @param props.streaming 是否仍在流式输出。
+ * @param props.getToolRun 按工具调用 id 读取执行状态。
+ */
+function AssistantBubble({
+  message,
+  streaming,
+  getToolRun,
+}: {
+  message: AssistantMessage;
+  streaming: boolean;
+  getToolRun: (toolCallId: string) => ToolRun | undefined;
+}): JSX.Element {
+  // 最后一个内容块是否仍在生成：用于决定是否显示光标式指示。
+  const isLastBlockStreaming = (index: number): boolean =>
+    streaming && index === message.content.length - 1;
+
+  return (
+    <div className="animate-fade-in space-y-1">
+      {message.content.map((block, index) => {
+        // 思考块：默认折叠，流式中显示进行状态。
+        if (block.type === "thinking") {
+          // 脱敏的思考块没有可见文本，跳过以免出现空面板。
+          if (!block.thinking.trim()) return null;
+          return (
+            <ThinkingBlock
+              key={`thinking-${index}`}
+              text={block.thinking}
+              streaming={isLastBlockStreaming(index)}
+            />
+          );
+        }
+
+        // 正文块：Markdown 渲染。
+        if (block.type === "text") {
+          if (!block.text.trim()) return null;
+          return (
+            <MarkdownContent key={`text-${index}`} content={block.text} />
+          );
+        }
+
+        // 工具调用块：查执行状态后渲染卡片；状态未就绪时跳过。
+        if (block.type === "toolCall") {
+          const run = getToolRun(block.id);
+          if (!run) return null;
+          return <ToolCallCard key={`tool-${block.id}`} run={run} />;
+        }
+
+        // 图片块暂不内联渲染（非目标，见 AGENTS.md §2.3）。
+        return null;
+      })}
+
+      {/* 流式但还没产生任何可渲染内容时，给出等待指示。 */}
+      {streaming && message.content.length === 0 ? (
+        <div className="flex items-center gap-1.5 py-2 text-xs text-muted-foreground">
+          <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+          正在生成…
+        </div>
+      ) : null}
+
+      {/* 错误停止原因：把失败原因直接写在消息下方，不必翻诊断日志。 */}
+      {message.stopReason === "error" && message.errorMessage ? (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          {message.errorMessage}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 直接执行 shell 命令的消息块。
+ *
+ * @param props.message shell 执行消息。
+ */
+function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element {
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
+        <span className="font-mono text-[0.6875rem] text-muted-foreground">$</span>
+        <span className="truncate font-mono text-xs">{message.command}</span>
+        {/* 退出码非 0 时用危险色提示，便于快速定位失败命令。 */}
+        <span
+          className={cn(
+            "ml-auto shrink-0 font-mono text-[0.6875rem]",
+            message.exitCode === 0 ? "text-muted-foreground" : "text-destructive",
+          )}
+        >
+          {message.cancelled ? "已中止" : `exit ${message.exitCode ?? "?"}`}
+        </span>
+      </div>
+      {message.output.trim() !== "" ? (
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[0.75rem] leading-relaxed">
+          {message.output}
+        </pre>
+      ) : null}
+      {message.truncated ? (
+        <div className="border-t border-border px-3 py-1 text-[0.6875rem] text-muted-foreground">
+          输出已截断
+          {message.fullOutputPath ? `，完整内容见 ${message.fullOutputPath}` : ""}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 按消息角色分派到对应渲染分支。
+ *
+ * @param props.entry 消息条目。
+ * @param props.getToolRun 按工具调用 id 读取执行状态。
+ */
+export function MessageItem({
+  entry,
+  getToolRun,
+}: {
+  entry: ChatEntry;
+  getToolRun: (toolCallId: string) => ToolRun | undefined;
+}): JSX.Element | null {
+  const { message } = entry;
+
+  switch (message.role) {
+    case "user":
+      return <UserBubble message={message} />;
+
+    case "assistant":
+      return (
+        <AssistantBubble
+          message={message}
+          streaming={entry.streaming}
+          getToolRun={getToolRun}
+        />
+      );
+
+    case "bashExecution":
+      return <BashBubble message={message} />;
+
+    case "toolResult":
+      // 工具结果由工具卡片承载，不单独成气泡。
+      return null;
+
+    default:
+      return null;
+  }
+}

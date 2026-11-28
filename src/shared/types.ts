@@ -1,0 +1,725 @@
+/**
+ * Electron 主进程、preload 桥接层与 React 渲染进程之间的共享类型契约。
+ *
+ * 下面的 Pi 相关结构对应 Pi 发行包中的协议文档（`docs/rpc.md`、
+ * `docs/rpc-commands.md`、`docs/json.md`、`docs/message-types.md`）。
+ * 这里选择重新声明而不是从 `@earendil-works/pi-coding-agent` 导入，原因有二：
+ * 渲染进程绝不能依赖该包；GUI 也只需要协议的一个子集。
+ */
+
+// ---------------------------------------------------------------------------
+// 传输目标
+// ---------------------------------------------------------------------------
+
+/**
+ * Pi 子进程的运行位置。
+ *
+ * 目前只实现 `local`。`ssh` 变体存在的意义是：让 `PiTransport` 与
+ * `PiService` 从一开始就面向一个与传输方式无关的 `Target` 编写（AGENTS.md §4.2）。
+ * 将来接入远程支持时，无须改动 RPC 帧解析、事件归并逻辑或渲染进程。
+ */
+export type Target =
+  | {
+      /** 在本 Electron 应用下以子进程方式启动 `pi --mode rpc`。 */
+      kind: "local";
+      /** agent 的工作目录，默认使用应用当前目录。 */
+      cwd?: string;
+    }
+  | {
+      /**
+       * 预留：启动 `ssh <host> pi --mode rpc`，并通过 SSH 通道透传 JSONL。
+       * 本阶段不实现。
+       */
+      kind: "ssh";
+      /** 主机名或 SSH 配置别名。 */
+      host: string;
+      /** 可选的 SSH 用户名，省略时使用 SSH 配置的默认值。 */
+      user?: string;
+      /** agent 在远端的工作目录。 */
+      cwd?: string;
+    };
+
+// ---------------------------------------------------------------------------
+// 内容块（docs/message-types.md）
+// ---------------------------------------------------------------------------
+
+/** 消息中的纯文本块。 */
+export interface TextContent {
+  type: "text";
+  /** 可见文本内容。 */
+  text: string;
+}
+
+/** base64 编码的图片块。会出现在历史记录中，但目前不内联渲染。 */
+export interface ImageContent {
+  type: "image";
+  /** 不含 data-URL 前缀的 base64 数据。 */
+  data: string;
+  /** 媒体类型，例如 `image/png`。 */
+  mimeType: string;
+}
+
+/** 具备思考能力的模型产出的推理块。 */
+export interface ThinkingContent {
+  type: "thinking";
+  /** 推理文本。提供方（provider）脱敏时可能为空字符串。 */
+  thinking: string;
+  /** 为 true 表示提供方隐藏了推理正文。 */
+  redacted?: boolean;
+}
+
+/** 助手发出的工具调用。 */
+export interface ToolCall {
+  type: "toolCall";
+  /** 稳定 id，用于关联 `tool_execution_*` 事件。 */
+  id: string;
+  /** 工具名，例如 `bash`、`read`、`edit`、`write`。 */
+  name: string;
+  /** 已解析的 JSON 参数，具体结构由工具决定。 */
+  arguments: Record<string, unknown>;
+}
+
+/** 助手消息正文中可能出现的所有内容块。 */
+export type ContentBlock = TextContent | ImageContent | ThinkingContent | ToolCall;
+
+// ---------------------------------------------------------------------------
+// 消息（docs/message-types.md）
+// ---------------------------------------------------------------------------
+
+/** 单次助手响应的 token 用量与费用。 */
+export interface Usage {
+  /** 正常计费的输入 token。 */
+  input: number;
+  /** 输出 token。 */
+  output: number;
+  /** 命中提供方缓存的输入 token。 */
+  cacheRead: number;
+  /** 写入提供方缓存的输入 token。 */
+  cacheWrite: number;
+  /** 所有分项之和。 */
+  totalTokens: number;
+  /** 以美元计的费用明细。 */
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+}
+
+/** 助手响应结束的原因。`pending` 仅出现在流式过程中。 */
+export type StopReason =
+  | "pending"
+  | "stop"
+  | "length"
+  | "toolUse"
+  | "error"
+  | "aborted"
+  | "deferred";
+
+/** 用户侧的一轮消息。 */
+export interface UserMessage {
+  role: "user";
+  /** 纯字符串，或文本/图片块的数组。 */
+  content: string | (TextContent | ImageContent)[];
+  /** Unix 纪元毫秒时间戳。 */
+  timestamp: number;
+}
+
+/** 助手侧的一轮消息；`stopReason` 为 `pending` 时表示仍在流式输出。 */
+export interface AssistantMessage {
+  role: "assistant";
+  /** 有序内容块：思考、文本与工具调用。 */
+  content: ContentBlock[];
+  /** 提供方 id，例如 `anthropic`。 */
+  provider: string;
+  /** 本次响应请求的模型 id。 */
+  model: string;
+  /** 实际产出该响应的模型 id，仅在提供方回报时存在。 */
+  responseModel?: string;
+  /** token 用量；响应完成前可能全为 0。 */
+  usage: Usage;
+  /** 终态停止原因，或流式过程中的 `pending`。 */
+  stopReason: StopReason;
+  /** `stopReason` 为 `error` 时的可读错误信息。 */
+  errorMessage?: string;
+  /** Unix 纪元毫秒时间戳。 */
+  timestamp: number;
+}
+
+/** 单次工具调用的结果。 */
+export interface ToolResultMessage {
+  role: "toolResult";
+  /** 该结果所属 `ToolCall` 的 id。 */
+  toolCallId: string;
+  /** 工具名，为方便使用而重复出现。 */
+  toolName: string;
+  /** 结果载荷，通常是单个文本块。 */
+  content: (TextContent | ImageContent)[];
+  /**
+   * 工具特定的结构化详情。对 `edit` 而言，这里携带预渲染好的
+   * 差异文本与 unified patch，正是差异视图消费的数据。
+   */
+  details?: unknown;
+  /** 为 true 表示工具执行失败。 */
+  isError: boolean;
+  /** Unix 纪元毫秒时间戳。 */
+  timestamp: number;
+}
+
+/** 通过 RPC `bash` 命令直接执行的 shell 命令。 */
+export interface BashExecutionMessage {
+  role: "bashExecution";
+  /** 实际执行的命令行。 */
+  command: string;
+  /** 捕获的 stdout/stderr。 */
+  output: string;
+  /** 进程退出码；进程未正常退出时为 `undefined`。 */
+  exitCode: number | undefined;
+  /** 为 true 表示用户中止了该命令。 */
+  cancelled: boolean;
+  /** 为 true 表示 `output` 被裁剪过。 */
+  truncated: boolean;
+  /** 被裁剪时完整输出的落盘路径。 */
+  fullOutputPath?: string;
+  /** Unix 纪元毫秒时间戳。 */
+  timestamp: number;
+}
+
+/** 会话中可能存放的任意消息。 */
+export type AgentMessage =
+  | UserMessage
+  | AssistantMessage
+  | ToolResultMessage
+  | BashExecutionMessage;
+
+// ---------------------------------------------------------------------------
+// 会话状态（docs/rpc-commands.md#get_state）
+// ---------------------------------------------------------------------------
+
+/** 一个已配置的模型，对应 `get_available_models` 的返回项。 */
+export interface ModelInfo {
+  /** 提供方 id，例如 `anthropic`。 */
+  provider: string;
+  /** 在 `set_model` 中使用的模型 id。 */
+  id: string;
+  /** 状态栏展示的名称。 */
+  name: string;
+  /** 上下文窗口大小（token）。 */
+  contextWindow: number;
+  /** 是否接受推理/思考预算。 */
+  reasoning: boolean;
+}
+
+/** `get_state` 返回的当前会话快照。 */
+export interface SessionState {
+  /** 当前模型；未选择模型时不存在。 */
+  model?: ModelInfo;
+  /** 当前思考等级。 */
+  thinkingLevel: string;
+  /** 为 true 表示 agent 正在产出响应。 */
+  isStreaming: boolean;
+  /** 为 true 表示正在进行上下文压缩。 */
+  isCompacting: boolean;
+  /** 会话 JSONL 文件的绝对路径；内存会话不存在该字段。 */
+  sessionFile?: string;
+  /** 会话头（header）中的会话 id。 */
+  sessionId?: string;
+  /** 用户设置的会话显示名，若已设置。 */
+  sessionName?: string;
+  /** 当前分支上的消息数量。 */
+  messageCount: number;
+  /** 排队中的引导 + 跟进消息数量。 */
+  pendingMessageCount: number;
+}
+
+/** 磁盘上一个已持久化会话文件的元数据。 */
+export interface SessionSummary {
+  /** `.jsonl` 文件的绝对路径，也是 `switch_session` 使用的键。 */
+  path: string;
+  /** 首行 header 中的会话 id。 */
+  id: string;
+  /** 该会话所属的工作目录。 */
+  cwd: string;
+  /** 首行 header 中的 ISO 时间戳。 */
+  timestamp: string;
+  /** 用户设置的显示名，当会话文件中存在时。 */
+  name?: string;
+  /** 首条用户消息，用作无名称时的回退标签。 */
+  preview?: string;
+  /** 文件字节数，用于对同一时间戳的会话排序。 */
+  size: number;
+}
+
+// ---------------------------------------------------------------------------
+// 流式与生命周期事件（docs/json.md）
+// ---------------------------------------------------------------------------
+
+/**
+ * `message_update` 中嵌套的助手流式更新。
+ *
+ * `text_delta` / `thinking_delta` 是增量；`text_end` / `thinking_end` /
+ * `toolcall_end` 携带权威内容，必须覆盖该内容块此前累积的增量文本。
+ */
+export type AssistantStreamEvent =
+  | { type: "start" }
+  | { type: "text_start"; contentIndex: number }
+  | { type: "text_delta"; contentIndex: number; delta: string }
+  | { type: "text_end"; contentIndex: number; content: string }
+  | { type: "thinking_start"; contentIndex: number }
+  | { type: "thinking_delta"; contentIndex: number; delta: string }
+  | { type: "thinking_end"; contentIndex: number; content: string }
+  | { type: "toolcall_start"; contentIndex: number; id: string; toolName: string }
+  | { type: "toolcall_delta"; contentIndex: number; delta: string }
+  | { type: "toolcall_end"; contentIndex: number; toolCall: ToolCall };
+
+/** 一次工具执行的生命周期事件，通过 `toolCallId` 关联。 */
+export type ToolExecutionEvent =
+  | {
+      type: "tool_execution_start";
+      toolCallId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+    }
+  | {
+      type: "tool_execution_update";
+      toolCallId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      /** 最新的部分结果；会替换同一 id 的上一份更新。 */
+      partialResult: { content: (TextContent | ImageContent)[]; details?: unknown };
+    }
+  | {
+      type: "tool_execution_end";
+      toolCallId: string;
+      toolName: string;
+      result: { content: (TextContent | ImageContent)[]; details?: unknown };
+      isError: boolean;
+      /** `execute()` 的墙钟耗时；工具未真正执行时不存在。 */
+      durationMs?: number;
+    };
+
+/** 一次成功压缩的结果，由 `compaction_end` 携带。 */
+export interface CompactionResult {
+  /** 模型撰写的摘要，用于替换被压缩的历史。 */
+  summary: string;
+  /** 压缩后原样保留的第一条 entry 的 id。 */
+  firstKeptEntryId: string;
+  /** 压缩前的近似上下文规模。 */
+  tokensBefore: number;
+  /** 压缩后的近似上下文规模。 */
+  estimatedTokensAfter: number;
+}
+
+/**
+ * 渲染进程需要响应的全部事件。
+ *
+ * 仅终端可见的事件（`entry_appended`、`extension_error` 等）被省略，
+ * 因为 GUI 没有对应的展示面。
+ */
+export type PiSessionEvent =
+  // ---- agent / 轮次生命周期 ----
+  | { type: "agent_start" }
+  | { type: "agent_end"; willRetry: boolean }
+  | { type: "agent_settled"; aborted: boolean }
+  | { type: "turn_start" }
+  | {
+      type: "turn_end";
+      message: AssistantMessage;
+      toolResults: ToolResultMessage[];
+    }
+  // ---- 消息生命周期 ----
+  | { type: "message_start"; message: AgentMessage }
+  | {
+      type: "message_update";
+      /** 提供方累计回报的 token 用量。 */
+      usage?: Usage;
+      assistantMessageEvent: AssistantStreamEvent;
+    }
+  | { type: "message_end"; message: AgentMessage }
+  // ---- 工具执行 ----
+  | ToolExecutionEvent
+  // ---- 队列 ----
+  | { type: "queue_update"; steering: string[]; followUp: string[] }
+  // ---- 上下文压缩 ----
+  | { type: "compaction_start"; reason: "manual" | "threshold" | "overflow" }
+  | {
+      type: "compaction_end";
+      reason: "manual" | "threshold" | "overflow";
+      /** 仅在成功时存在。 */
+      result?: CompactionResult;
+      aborted: boolean;
+    }
+  // ---- 自动重试 ----
+  | {
+      type: "auto_retry_start";
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      errorMessage: string;
+    }
+  | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+  // ---- 其他状态 ----
+  | { type: "session_info_changed"; name?: string }
+  | { type: "thinking_level_changed"; level: string };
+
+// ---------------------------------------------------------------------------
+// 传输状态
+// ---------------------------------------------------------------------------
+
+/** Pi 子进程的生命周期阶段，同步映射到状态栏展示。 */
+export type TransportStatus =
+  | { phase: "idle" }
+  | { phase: "starting" }
+  | { phase: "ready" }
+  | { phase: "exited"; code: number | null; signal: string | null }
+  | { phase: "error"; message: string };
+
+/** 在聊天界面可用之前展示的预检结果。 */
+export interface HealthReport {
+  /** `pi` 可执行文件是否可解析并运行。 */
+  ok: boolean;
+  /** 解析到的可执行文件路径，找到时存在。 */
+  piPath?: string;
+  /** `pi --version` 返回的版本号。 */
+  version?: string;
+  /** 将用于扫描历史记录的默认会话目录。 */
+  sessionDir: string;
+  /**
+   * 实际生效的工作目录（配置的 cwd，为空时为主进程启动目录）。
+   * 新会话尚未落盘、`sessions` 里查不到 cwd 时，界面用它兜底。
+   */
+  cwd: string;
+  /**
+   * 用户家目录，用于把绝对路径缩写为 `~`。
+   * 渲染进程运行在 sandbox 中，拿不到 `process.env`，必须由主进程提供。
+   */
+  homeDir: string;
+  /** `ok` 为 false 时的原因说明。 */
+  message?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 消息处置结果（docs/rpc-commands.md#prompt）
+// ---------------------------------------------------------------------------
+
+/**
+ * 提交的消息最终发生了什么。
+ * `handled` 表示没有启动任何运行，客户端不应等待 settled 事件。
+ */
+export type PromptDisposition = "started" | "queued" | "handled";
+
+/** 排队的引导或跟进消息最终发生了什么。 */
+export type QueuedDisposition = "queued" | "handled";
+
+// ---------------------------------------------------------------------------
+// preload 暴露的 API 表面
+// ---------------------------------------------------------------------------
+
+/**
+ * 渲染进程访问主进程的唯一桥接层。
+ *
+ * 由 `src/preload/index.ts` 暴露为 `window.piApi`。
+ * 每个方法对应 `ipc-channels.ts` 中的一个 IPC 通道。
+ */
+export interface PiApi {
+  /** 启动（或重启）子进程，并返回初始快照。 */
+  /** 启动（或重启）子进程，并返回初始快照。运行参数全部来自配置。 */
+  start(): Promise<StartResult>;
+  /** 停止子进程。已停止时调用是安全的空操作。 */
+  stop(): Promise<void>;
+  /** 重启子进程（stop → start），用于让后端类配置生效。 */
+  restart(): Promise<StartResult>;
+
+  /** 发送消息；Pi 接受、排队或自行处理后即 resolve。 */
+  prompt(message: string): Promise<PromptDisposition>;
+  /** 为当前运行排队一条引导消息。 */
+  steer(message: string): Promise<QueuedDisposition>;
+  /** 为当前运行结束后排队一条跟进消息。 */
+  followUp(message: string): Promise<QueuedDisposition>;
+  /** 中止当前运行并等待其进入空闲。 */
+  abort(): Promise<void>;
+  /** 丢弃排队消息并返回其文本，供输入框恢复用户输入。 */
+  clearQueue(): Promise<{ steering: string[]; followUp: string[] }>;
+
+  /** 读取当前会话状态。 */
+  getState(): Promise<SessionState>;
+  /** 读取当前分支上的全部消息，用于切换会话后回填。 */
+  getMessages(): Promise<AgentMessage[]>;
+
+  /** 开始一个全新的空会话。 */
+  newSession(): Promise<{ cancelled: boolean }>;
+  /** 按绝对文件路径加载已持久化会话。 */
+  switchSession(sessionPath: string): Promise<{ cancelled: boolean }>;
+  /** 设置当前会话的显示名。 */
+  setSessionName(name: string): Promise<void>;
+
+  /** 列出子进程可用的模型。 */
+  getModels(): Promise<ModelInfo[]>;
+  /** 按 provider 与 id 选择模型。 */
+  setModel(provider: string, modelId: string): Promise<void>;
+  /** 列出当前模型支持的思考等级。 */
+  getThinkingLevels(): Promise<string[]>;
+  /** 设置当前思考等级。 */
+  setThinkingLevel(level: string): Promise<void>;
+
+  /** 扫描会话目录，列出已持久化会话。 */
+  listSessions(): Promise<SessionSummary[]>;
+  /** 检查 `pi` 是否已安装且可运行。 */
+  health(): Promise<HealthReport>;
+
+  /** 读取会话级统计：上下文占用、累计 token 与费用（§7.9）。 */
+  getSessionStats(): Promise<SessionStats>;
+  /** 重放 system 消息，得到生效的 System Prompt（§7.8）。无 system 消息时返回 null。 */
+  getSystemPrompt(): Promise<SystemPromptView | null>;
+  /** 读取「附加系统指令」文件内容。 */
+  getAppendPrompt(): Promise<string>;
+  /**
+   * 写入「附加系统指令」文件。
+   * @param text 内容；传空字符串则删除文件（文件存在性即开关，§7.8）。
+   */
+  saveAppendPrompt(text: string): Promise<void>;
+  /** 读取附加指令文件的绝对路径，供设置页只读展示。 */
+  getAppendPromptPath(): Promise<string>;
+
+  /**
+   * 订阅已归一化的 Pi 会话事件。
+   * @returns 取消订阅函数，需在组件卸载时调用。
+   */
+  onSessionEvent(listener: (event: PiSessionEvent) => void): () => void;
+  /** 订阅子进程的状态变化。 */
+  onStatus(listener: (status: TransportStatus) => void): () => void;
+  /** 订阅子进程的 stderr 诊断输出。 */
+  onStderr(listener: (chunk: string) => void): () => void;
+}
+
+/**
+ * 窗口控制桥（`window.windowApi`）。
+ *
+ * 与 `PiApi` 分开命名，因为它们的职责与信任级别不同：
+ * 这里只涉及窗口行为，不涉及任何文件或进程能力（§7.5、§10）。
+ */
+export interface WindowApi {
+  /** 最小化当前窗口。 */
+  minimize(): Promise<void>;
+  /** 最大化 / 还原当前窗口。 */
+  toggleMaximize(): Promise<void>;
+  /** 关闭当前窗口（macOS 上不退出应用）。 */
+  close(): Promise<void>;
+  /**
+   * 订阅窗口状态变化。订阅时立即回放当前状态，避免首帧图标错误。
+   * @returns 取消订阅函数。
+   */
+  onState(listener: (state: WindowState) => void): () => void;
+}
+
+/** 窗口运行时状态，用于切换最大化图标与平台适配。 */
+export interface WindowState {
+  /** 当前是否最大化。 */
+  maximized: boolean;
+  /** 窗口是否获得焦点（用于标题栏弱化显示）。 */
+  focused: boolean;
+  /** 运行平台，渲染层据此选择窗口按钮布局。 */
+  platform: NodePlatform;
+}
+
+/** 支持的目标平台（与 `process.platform` 的取值对齐）。 */
+export type NodePlatform = "darwin" | "win32" | "linux";
+
+/** `start()` 的结果：渲染进程首屏所需的全部数据。 */
+export interface StartResult {
+  /** 启动完成后的会话状态。 */
+  state: SessionState;
+  /** 当前分支上已存在的消息。 */
+  messages: AgentMessage[];
+  /** 供状态栏模型选择器使用的模型列表。 */
+  models: ModelInfo[];
+  /** 当前模型支持的思考等级。 */
+  thinkingLevels: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 会话统计（docs/rpc-commands.md#get_session_stats，AGENTS.md §7.9）
+// ---------------------------------------------------------------------------
+
+/**
+ * 会话级统计，对应 RPC 的 `get_session_stats`。
+ *
+ * 与 `message.usage` 的区别：`usage` 只描述单次响应，
+ * 这里覆盖整个会话（含工具内部的嵌套模型调用与压缩摘要的用量）。
+ */
+export interface SessionStats {
+  /** 会话文件路径；内存会话不存在。 */
+  sessionFile?: string;
+  /** 会话 id。 */
+  sessionId: string;
+  /** 用户消息条数。 */
+  userMessages: number;
+  /** 助手消息条数。 */
+  assistantMessages: number;
+  /** 工具调用次数。 */
+  toolCalls: number;
+  /** 工具结果条数。 */
+  toolResults: number;
+  /** 会话内消息总数。 */
+  totalMessages: number;
+  /** 全会话累计 token。 */
+  tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    /** 各分项之和。 */
+    total: number;
+  };
+  /** 全会话累计费用（美元）。 */
+  cost: number;
+  /**
+   * 当前上下文窗口占用。
+   * 无模型或未知上下文窗口时缺席；刚压缩完时 `tokens` / `percent` 为 null。
+   */
+  contextUsage?: {
+    /** 估算的上下文 token 数，未知时为 null。 */
+    tokens: number | null;
+    /** 模型上下文窗口大小。 */
+    contextWindow: number;
+    /** 占用百分比，未知时为 null。 */
+    percent: number | null;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// System Prompt 视图（AGENTS.md §7.8）
+// ---------------------------------------------------------------------------
+
+/** System Prompt 的一个段落。 */
+export interface SystemPromptSection {
+  /** 原始段名，例如 `preamble`。 */
+  name: string;
+  /** 中文标签；未知段名时等于原名。 */
+  label: string;
+  /** 段落正文（重放后的生效内容）。 */
+  text: string;
+}
+
+/**
+ * 重放全部 system 消息后得到的生效 System Prompt。
+ *
+ * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
+ * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
+ */
+export interface SystemPromptView {
+  /** 生效段落，按首次出现顺序排列。 */
+  sections: SystemPromptSection[];
+  /** 最终生效的工具名列表（toolsAdded 累加、toolsRemoved 移除后的结果）。 */
+  tools: string[];
+  /** 全部段落正文的字符总数，用于展示规模。 */
+  totalChars: number;
+}
+
+// ---------------------------------------------------------------------------
+// 应用配置（AGENTS.md §7.6、§9.2）
+// ---------------------------------------------------------------------------
+
+/** 主题模式。`system` 表示跟随系统。 */
+export type ThemeMode = "light" | "dark" | "system";
+
+/** 发送快捷键。 */
+export type SendKey = "enter" | "ctrlEnter";
+
+/** 外观类设置。 */
+export interface AppearanceSettings {
+  /** 主题模式。 */
+  theme: ThemeMode;
+  /** 消息正文字号（px），允许 12–18。 */
+  fontSize: number;
+  /** 代码块字号（px），允许 11–16。 */
+  codeFontSize: number;
+}
+
+/** 后端（Pi 子进程）类设置。改动需重启子进程生效。 */
+export interface BackendSettings {
+  /** `pi` 可执行文件路径；空字符串表示走 PATH。 */
+  piPath: string;
+  /** 会话根目录；空字符串表示 `~/.pi/agent/sessions`。 */
+  sessionDir: string;
+  /** agent 工作目录；空字符串表示应用启动时的 cwd。 */
+  cwd: string;
+}
+
+/** 默认模型与思考等级。仅在新会话或重启后应用，不覆盖用户手动选择。 */
+export interface ModelSettings {
+  /** 默认模型；null 表示不指定。 */
+  defaultModel: { provider: string; id: string } | null;
+  /** 默认思考等级；null 表示不指定。 */
+  defaultThinkingLevel: string | null;
+}
+
+/** 交互类设置，全部立即生效。 */
+export interface InteractionSettings {
+  /** 发送快捷键。 */
+  sendKey: SendKey;
+  /** 按 Esc 是否中止当前生成。 */
+  escStops: boolean;
+  /** 工具卡片默认展开。 */
+  toolsExpanded: boolean;
+  /** 思考块默认展开。 */
+  thinkingExpanded: boolean;
+}
+
+/**
+ * 应用配置的完整结构。
+ *
+ * 持久化在 `userData/config.json`，由主进程 `ConfigStore` 唯一管理（§9.2）。
+ * 渲染层拿到的永远是合并了默认值后的完整对象。
+ */
+export interface AppSettings {
+  /** 外观与字号。 */
+  appearance: AppearanceSettings;
+  /** 后端连接参数。 */
+  backend: BackendSettings;
+  /** 默认模型与思考等级。 */
+  model: ModelSettings;
+  /** 交互行为。 */
+  interaction: InteractionSettings;
+}
+
+/** 配置补丁：允许只更新任意深度的部分字段。 */
+export interface AppSettingsPatch {
+  appearance?: Partial<AppearanceSettings>;
+  backend?: Partial<BackendSettings>;
+  model?: Partial<ModelSettings>;
+  interaction?: Partial<InteractionSettings>;
+}
+
+/** 配置的分类名，用于「重置本页」。 */
+export type SettingsSection = keyof AppSettings;
+
+/** 被环境变量覆盖的字段说明，用于设置页显示只读状态。 */
+export interface SettingsOverride {
+  /** 被覆盖的字段路径，例如 `backend.piPath`。 */
+  field: string;
+  /** 覆盖它的环境变量名。 */
+  envVar: string;
+}
+
+/** `config:get` 的返回：配置本体 + 环境变量覆盖信息。 */
+export interface ConfigSnapshot {
+  /** 合并默认值后的完整配置。 */
+  settings: AppSettings;
+  /** 被环境变量强制覆盖的字段列表；这些字段在 UI 中只读。 */
+  overrides: SettingsOverride[];
+}
+
+/** 暴露给渲染层的配置桥（`window.configApi`）。 */
+export interface ConfigApi {
+  /** 读取配置与环境变量覆盖信息。 */
+  get(): Promise<ConfigSnapshot>;
+  /** 按补丁更新配置并持久化，返回更新后的完整快照。 */
+  set(patch: AppSettingsPatch): Promise<ConfigSnapshot>;
+  /** 把某一分类重置为默认值，返回更新后的完整快照。 */
+  reset(section: SettingsSection): Promise<ConfigSnapshot>;
+  /** 订阅配置变化（可能来自其它窗口或外部编辑文件）。 */
+  onChanged(listener: (snapshot: ConfigSnapshot) => void): () => void;
+}

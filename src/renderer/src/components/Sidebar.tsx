@@ -1,0 +1,223 @@
+/**
+ * 侧边栏：会话列表与新建（AGENTS.md §7.7）。
+ *
+ * 列表按 workspace 分组：当前 workspace 置顶并自动展开，
+ * 其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
+ */
+
+import { Pencil, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
+import { Button } from "@renderer/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@renderer/components/ui/dialog";
+import { Input } from "@renderer/components/ui/input";
+import { groupByWorkspace, summarizeGroups } from "@renderer/lib/session-groups";
+import type { SessionState, SessionSummary } from "@shared/types";
+
+/** 折叠状态在 localStorage 中的键名（纯 UI 偏好，不属于业务配置）。 */
+const COLLAPSE_KEY = "pi-gui-workspace-collapsed";
+
+/**
+ * 读取已保存的折叠集合。
+ *
+ * @returns 已折叠的 workspace 路径集合；损坏时返回空集。
+ */
+function readCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * 侧边栏。
+ *
+ * @param props.sessions 全部历史会话。
+ * @param props.session 当前会话状态。
+ * @param props.workspace 当前 workspace 绝对路径。
+ * @param props.homeDir 家目录，用于分组名缩写与消歧。
+ * @param props.onNew 新建会话。
+ * @param props.onSwitch 切换会话。
+ * @param props.onRename 重命名当前会话。
+ */
+export function Sidebar({
+  sessions,
+  session,
+  workspace,
+  homeDir,
+  onNew,
+  onSwitch,
+  onRename,
+}: {
+  sessions: SessionSummary[];
+  session: SessionState | null;
+  workspace: string | undefined;
+  homeDir: string | undefined;
+  onNew: () => Promise<void>;
+  onSwitch: (path: string) => Promise<void>;
+  onRename: (name: string) => Promise<void>;
+}): JSX.Element {
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed());
+
+  // 折叠状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
+  useEffect(() => {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
+  }, [collapsed]);
+
+  const currentSessionFile = session?.sessionFile;
+
+  const groups = useMemo(
+    () => groupByWorkspace(sessions, currentSessionFile, homeDir, workspace),
+    [sessions, currentSessionFile, homeDir, workspace],
+  );
+
+  const { sessionCount } = summarizeGroups(groups);
+
+  /**
+   * 判断某组是否展开。
+   *
+   * 当前 workspace 强制展开：否则用户切到别的组时，
+   * 自己正在工作的项目会消失，很容易迷路。
+   *
+   * @param key 分组键。
+   * @param isCurrent 该组是否包含当前会话。
+   * @returns 是否展开。
+   */
+  const isOpen = (key: string, isCurrent: boolean): boolean =>
+    isCurrent ? true : !collapsed.has(key);
+
+  /**
+   * 切换分组折叠。
+   *
+   * @param key 分组键。
+   */
+  const toggleGroup = (key: string): void => {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  /**
+   * 打开重命名对话框并预填当前名称。
+   */
+  const openRename = (): void => {
+    setDraftName(session?.sessionName ?? "");
+    setRenaming(true);
+  };
+
+  /**
+   * 提交重命名。
+   */
+  const submitRename = async (): Promise<void> => {
+    await onRename(draftName);
+    setRenaming(false);
+  };
+
+  return (
+    <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-background">
+      <div className="px-3 py-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full justify-start"
+          onClick={() => void onNew()}
+        >
+          <Plus className="size-3.5" />
+          新建会话
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {groups.length === 0 ? (
+          <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
+            还没有历史会话
+            <br />
+            发送第一条消息后会出现在这里
+          </p>
+        ) : (
+          <div className="space-y-0.5">
+            {/* 尚未落盘的新会话：挂在当前 workspace 组上方，避免用户以为没新建成功。 */}
+            {!currentSessionFile && workspace ? (
+              <div className="flex items-center gap-2 rounded-md bg-accent/60 py-1.5 pl-6 pr-2 text-xs">
+                <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
+                <span className="truncate">新会话</span>
+              </div>
+            ) : null}
+
+            {groups.map((group) => (
+              <WorkspaceGroup
+                key={group.key}
+                group={group}
+                open={isOpen(group.key, group.isCurrent)}
+                currentSessionFile={currentSessionFile}
+                onToggle={() => toggleGroup(group.key)}
+                onSelectSession={(path) => void onSwitch(path)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 border-t border-border px-2 py-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="flex-1 justify-start text-xs text-muted-foreground"
+          onClick={openRename}
+          disabled={!session}
+        >
+          <Pencil className="size-3.5" />
+          重命名
+        </Button>
+        <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground/60">
+          {sessionCount}
+        </span>
+      </div>
+
+      <Dialog open={renaming} onOpenChange={setRenaming}>
+        <DialogContent>
+          <DialogTitle>重命名会话</DialogTitle>
+          <DialogDescription>
+            名称会写入会话文件，并在列表里替代首条消息预览。
+          </DialogDescription>
+
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitRename();
+            }}
+          >
+            <Input
+              autoFocus
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              placeholder="例如：重构鉴权模块"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(false)}>
+                取消
+              </Button>
+              <Button type="submit" size="sm" disabled={draftName.trim() === ""}>
+                保存
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </aside>
+  );
+}

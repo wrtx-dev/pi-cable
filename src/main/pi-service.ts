@@ -1,0 +1,1146 @@
+/**
+ * 把 Pi RPC 协议转换成一个小型类型化 API 的高层服务。
+ *
+ * 职责按重要性排列：
+ *
+ * 1. **请求关联** —— 每条命令分配一个自增 `id`，匹配的 `response` 记录
+ *    结算对应 Promise（docs/rpc.md "Correlate commands and responses"）。
+ * 2. **归一化** —— 原始 stdout 记录被裁剪为渲染进程认识的 `PiSessionEvent` 联合类型，
+ *    渲染进程因此完全不必感知协议细节的变化。
+ * 3. **生命周期** —— 子进程按需启动，状态对外广播，崩溃时让在途请求失败而不是一直挂起。
+ *
+ * 本服务只依赖 `PiTransport`，从不接触 `child_process`，
+ * 这正是后续 SSH 传输可以无缝替换的原因（AGENTS.md §4.2）。
+ */
+
+import type {
+  AgentMessage,
+  AssistantMessage,
+  AssistantStreamEvent,
+  AppSettings,
+  CompactionResult,
+  HealthReport,
+  ImageContent,
+  ModelInfo,
+  PiSessionEvent,
+  PromptDisposition,
+  QueuedDisposition,
+  SessionState,
+  SessionStats,
+  SessionSummary,
+  StartResult,
+  SystemPromptView,
+  Target,
+  TextContent,
+  ToolCall,
+  ToolResultMessage,
+  TransportStatus,
+  Usage,
+} from "../shared/types";
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
+import { LocalProcessTransport } from "./pi-transport";
+import { runPiVersion } from "./probe";
+import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
+import type { SessionIndex } from "./session-index";
+
+/** 一条等待 `response` 记录的待办命令。 */
+interface PendingRequest {
+  /** 命令名，用于错误信息中的上下文。 */
+  command: string;
+  /** 结算调用方的 Promise。 */
+  resolve: (data: unknown) => void;
+  /** 让调用方的 Promise 失败。 */
+  reject: (error: Error) => void;
+  /** 用于超时保护，避免遗留在 pending 表中。 */
+  timer: NodeJS.Timeout;
+}
+
+/** 单条命令等待响应的最长时间，超时后失败。 */
+const REQUEST_TIMEOUT_MS = 120_000;
+
+/** 子进程在请求在途时消失所抛出的错误。 */
+class TransportGoneError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TransportGoneError";
+  }
+}
+
+/**
+ * 持有一个 Pi RPC 子进程，并对外暴露类型化操作。
+ *
+ * 通过监听者集合对外广播：
+ * - `PiSessionEvent` 形式的会话事件；
+ * - `TransportStatus` 状态变化；
+ * - stderr 诊断文本。
+ */
+export class PiService {
+  /** 传输层工厂，可注入以便测试，也为将来的 SSH 支持留出替换点。 */
+  private readonly createTransport: () => PiTransport;
+
+  /** 当前活动的传输层；停止后为 null。 */
+  private transport: PiTransport | null = null;
+
+  /** 在途命令，按请求 id 索引。 */
+  private readonly pending = new Map<string, PendingRequest>();
+
+  /** 生成请求 id 的自增计数器。 */
+  private nextRequestId = 1;
+
+  /** 当前状态；会回放给新订阅者，确保它们不会错过状态。 */
+  private status: TransportStatus = { phase: "idle" };
+
+  /** 当前传输层各个监听器的解绑函数。 */
+  private detachers: Array<() => void> = [];
+
+  /** 会话事件监听者。 */
+  private readonly eventListeners = new Set<(event: PiSessionEvent) => void>();
+
+  /** 状态监听者。 */
+  private readonly statusListeners = new Set<(status: TransportStatus) => void>();
+
+  /** stderr 监听者。 */
+  private readonly stderrListeners = new Set<(chunk: string) => void>();
+
+  /**
+   * @param sessionIndex 用于列出已持久化会话的扫描器。
+   * @param readSettings 读取当前配置（启动参数与默认模型都来自它）。
+   * @param userDataDir 用于定位附加系统指令文件（§7.8）。
+   * @param createTransport 传输层工厂。默认启动本地子进程；
+   *   将来的 SSH 版本在这里注入 SSH 传输层即可。
+   */
+  constructor(
+    private readonly sessionIndex: SessionIndex,
+    private readonly readSettings: () => AppSettings,
+    private readonly userDataDir: string,
+    createTransport: () => PiTransport = () => new LocalProcessTransport(),
+  ) {
+    this.createTransport = createTransport;
+  }
+
+  // -------------------------------------------------------------------------
+  // 生命周期
+  // -------------------------------------------------------------------------
+
+  /**
+   * 启动子进程，并返回渲染进程所需的初始快照。
+   *
+   * 运行参数全部来自配置（§9.2）：可执行路径、工作目录、附加系统指令。
+   * 把 `get_state`、`get_messages`、`get_available_models`、
+   * `get_available_thinking_levels` 四个请求合并，使首屏只需一轮往返。
+   *
+   * @returns 用户在输入任何内容之前的界面所需全部数据。
+   * @throws 进程无法启动或初始快照获取失败时抛出。
+   */
+  async start(): Promise<StartResult> {
+    await this.stop();
+
+    this.setStatus({ phase: "starting" });
+
+    const settings = this.readSettings();
+
+    // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
+    // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
+    const extraArgs = (await this.appendPromptArgs()).slice();
+
+    const target: Target = {
+      kind: "local",
+      cwd: settings.backend.cwd.trim() || undefined,
+    };
+
+    // 先校验工作目录：`spawn` 在 cwd 不存在时同样报 ENOENT，
+    // 若不预检会被误判成「找不到 pi」，把用户引向错误方向。
+    if (target.cwd !== undefined) {
+      const isDirectory = await stat(target.cwd).then(
+        (info) => info.isDirectory(),
+        () => false,
+      );
+      if (!isDirectory) {
+        this.setStatus({ phase: "error", message: `工作目录不存在：${target.cwd}` });
+        throw new Error(`工作目录不存在：${target.cwd}（可在「设置 › 后端」修改）`);
+      }
+    }
+
+    const transport = this.createTransport();
+    this.transport = transport;
+
+    // 先挂监听再启动，避免错过任何早期记录。
+    this.detachers = [
+      transport.onRecord((record) => this.handleRecord(record)),
+      transport.onExit((info) => this.handleExit(info)),
+      transport.onStderr((chunk) => this.emitStderr(chunk)),
+    ];
+
+    try {
+      await transport.start(target, {
+        piPath: settings.backend.piPath.trim() || undefined,
+        extraArgs,
+      });
+    } catch (error) {
+      this.detachTransport();
+      const message = error instanceof Error ? error.message : String(error);
+      this.setStatus({ phase: "error", message });
+      throw error;
+    }
+
+    this.setStatus({ phase: "ready" });
+
+    // 四个请求彼此独立，并发发出。
+    const [state, messages, models, thinkingLevels] = await Promise.all([
+      this.getState(),
+      this.getMessages(),
+      this.getModels(),
+      this.getThinkingLevels(),
+    ]);
+
+    // 应用默认模型 / 思考等级（§7.6）。失败不阻断启动：
+    // 一个无效的默认模型不应该让整个界面打不开。
+    await this.applyDefaultModel(settings);
+    const [finalState, finalLevels] = await Promise.all([
+      this.getState(),
+      this.getThinkingLevels(),
+    ]);
+
+    return {
+      state: finalState,
+      messages,
+      models,
+      thinkingLevels: finalLevels.length > 0 ? finalLevels : thinkingLevels,
+    };
+  }
+
+  /**
+   * 构造附加系统指令的启动参数。
+   *
+   * @returns 需要追加的参数数组；文件缺失或为空时返回空数组。
+   */
+  private async appendPromptArgs(): Promise<string[]> {
+    if (!(await hasAppendPrompt(this.userDataDir))) return [];
+    return ["--append-system-prompt", appendPromptPath(this.userDataDir)];
+  }
+
+  /**
+   * 应用配置里的默认模型与思考等级。
+   *
+   * 只在配置了默认值、且与当前状态不一致时才调用，避免无意义地重置用户手动选择。
+   * 失败仅记录到 stderr，不影响启动流程。
+   *
+   * @param settings 当前配置。
+   */
+  private async applyDefaultModel(settings: AppSettings): Promise<void> {
+    const model = settings.model.defaultModel;
+    const level = settings.model.defaultThinkingLevel;
+
+    if (model) {
+      try {
+        await this.setModel(model.provider, model.id);
+      } catch (error) {
+        this.emitStderr(`[启动] 应用默认模型失败：${String(error)}\n`);
+      }
+    }
+
+    if (level) {
+      try {
+        await this.setThinkingLevel(level);
+      } catch (error) {
+        this.emitStderr(`[启动] 应用默认思考等级失败：${String(error)}\n`);
+      }
+    }
+  }
+
+  /**
+   * 重启子进程，让后端类配置生效（§7.6）。
+   *
+   * @returns 重启后的初始快照。
+   */
+  async restart(): Promise<StartResult> {
+    await this.stop();
+    return this.start();
+  }
+
+  /**
+   * 停止子进程，并让所有在途请求失败。
+   *
+   * 可重复调用；已停止时是空操作。
+   */
+  async stop(): Promise<void> {
+    const transport = this.transport;
+    if (!transport) {
+      this.setStatus({ phase: "idle" });
+      return;
+    }
+
+    this.transport = null;
+    this.detachTransport();
+
+    // 在等待进程退出之前就拒掉在途请求，
+    // 避免调用方被 `STOP_GRACE_MS` 拖住。
+    this.rejectAll(new TransportGoneError("Pi 进程已被停止。"));
+
+    await transport.stop();
+    this.setStatus({ phase: "idle" });
+  }
+
+  /** 解绑上一个传输层的监听器，但不停止它。 */
+  private detachTransport(): void {
+    for (const detach of this.detachers) detach();
+    this.detachers = [];
+  }
+
+  /**
+   * 处理非预期的进程退出：让在途请求失败并汇报状态。
+   *
+   * @param info 来自传输层的退出码与信号。
+   */
+  private handleExit(info: ExitInfo): void {
+    const intentional = this.transport === null;
+    this.transport = null;
+    this.detachTransport();
+
+    this.rejectAll(
+      new TransportGoneError(
+        `Pi 进程已退出（code=${info.code ?? "null"}，signal=${info.signal ?? "null"}）。`,
+      ),
+    );
+
+    // 主动 stop() 已经在 teardown 中发布过 "idle"，不要覆盖它。
+    if (intentional) return;
+
+    this.setStatus({ phase: "exited", code: info.code, signal: info.signal });
+  }
+
+  // -------------------------------------------------------------------------
+  // 记录处理
+  // -------------------------------------------------------------------------
+
+  /**
+   * 把一条解码后的 stdout 记录路由到对应消费者。
+   *
+   * 记录只有两类（docs/rpc.md "Protocol records"）：
+   * 带 `id` 可关联的 `response`，以及不带 `id` 的会话事件。
+   *
+   * @param record 子进程输出的已解析 JSON 记录。
+   */
+  private handleRecord(record: PiRecord): void {
+    if (record.type === "response") {
+      this.settleResponse(record);
+      return;
+    }
+
+    // 其余都是事件。`bash_execution_update` 也带 id，
+    // 但 GUI 从不主动发 RPC `bash` 命令，因此 id 无需处理。
+    const event = normalizeEvent(record);
+    if (!event) return;
+
+    for (const listener of this.eventListeners) listener(event);
+  }
+
+  /**
+   * 结算某条 `response` 记录对应的 Promise。
+   *
+   * `success: false` 的响应会以协议给出的 `error` 文本拒绝。
+   * 解析失败的响应不带 id，因此只能作为诊断输出（docs/rpc.md "Errors"）。
+   *
+   * @param record 该 `response` 记录。
+   */
+  private settleResponse(record: PiRecord): void {
+    const id = typeof record.id === "string" ? record.id : undefined;
+    const command = typeof record.command === "string" ? record.command : "unknown";
+
+    if (!id) {
+      // 命令格式错误时返回的响应不带 id，无法关联到任何请求。
+      this.emitStderr(`[协议] ${command}：${String(record.error ?? "未知错误")}\n`);
+      return;
+    }
+
+    const pending = this.pending.get(id);
+    if (!pending) return;
+
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+
+    if (record.success === false) {
+      pending.reject(new Error(String(record.error ?? `${command} 执行失败`)));
+      return;
+    }
+
+    pending.resolve(record.data);
+  }
+
+  /**
+   * 发送一条命令，并以响应的 `data` 载荷结算。
+   *
+   * @typeParam T 期望的 `data` 结构。协议本身是无类型 JSON，
+   *   因此类型收窄只在这个边界发生。
+   * @param command 命令名，例如 `prompt`。
+   * @param payload 合并进记录的其他命令字段。
+   * @returns 响应中的 `data` 字段。
+   * @throws 传输层已消失、命令失败或超时时抛出。
+   */
+  private request<T>(command: string, payload: Record<string, unknown> = {}): Promise<T> {
+    const transport = this.transport;
+    if (!transport) {
+      return Promise.reject(new TransportGoneError("Pi 进程未运行。"));
+    }
+
+    const id = `req-${this.nextRequestId++}`;
+
+    return new Promise<T>((resolve, reject) => {
+      // 先登记再发送：响应极快时不能与登记产生竞态。
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${command} 在 ${REQUEST_TIMEOUT_MS}ms 后超时`));
+      }, REQUEST_TIMEOUT_MS);
+
+      this.pending.set(id, {
+        command,
+        resolve: (data) => resolve(data as T),
+        reject,
+        timer,
+      });
+
+      try {
+        transport.send({ id, type: command, ...payload });
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  /**
+   * 用同一个错误让所有在途请求失败。
+   *
+   * @param error 呈现给每个调用方的失败原因。
+   */
+  private rejectAll(error: Error): void {
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+      this.pending.delete(id);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 订阅
+  // -------------------------------------------------------------------------
+
+  /**
+   * 订阅归一化后的会话事件。
+   * @returns 取消订阅函数。
+   */
+  onEvent(listener: (event: PiSessionEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
+  /**
+   * 订阅传输状态变化。
+   *
+   * 当前状态会立即回放，使晚订阅者（例如在 `start()` 之后才挂载的渲染进程）
+   * 也能看到真实状态。
+   *
+   * @returns 取消订阅函数。
+   */
+  onStatus(listener: (status: TransportStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    listener(this.status);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  /**
+   * 订阅 stderr 诊断输出。
+   * @returns 取消订阅函数。
+   */
+  onStderr(listener: (chunk: string) => void): () => void {
+    this.stderrListeners.add(listener);
+    return () => {
+      this.stderrListeners.delete(listener);
+    };
+  }
+
+  /**
+   * 向监听者发布一次状态变化。
+   * @param status 新状态。
+   */
+  private setStatus(status: TransportStatus): void {
+    this.status = status;
+    for (const listener of this.statusListeners) listener(status);
+  }
+
+  /**
+   * 向监听者发布一段 stderr 文本。
+   * @param chunk 解码后的诊断文本。
+   */
+  private emitStderr(chunk: string): void {
+    for (const listener of this.stderrListeners) listener(chunk);
+  }
+
+  // -------------------------------------------------------------------------
+  // 消息发送（docs/rpc-commands.md#prompt）
+  // -------------------------------------------------------------------------
+
+  /**
+   * 发送用户消息。
+   *
+   * 运行进行中时协议强制要求显式 `streamingBehavior`；
+   * GUI 选择 `followUp`，使运行中输入的内容不会丢失。
+   *
+   * @param message 消息文本。斜杠命令与模板由 Pi 负责展开。
+   * @param streaming 调用方已确认存在活动运行时传入。
+   * @returns Pi 对该消息的处置结果。
+   */
+  async prompt(message: string, streaming?: "steer" | "followUp"): Promise<PromptDisposition> {
+    const data = await this.request<{ disposition: PromptDisposition }>("prompt", {
+      message,
+      ...(streaming ? { streamingBehavior: streaming } : {}),
+    });
+    return data?.disposition ?? "started";
+  }
+
+  /**
+   * 排队一条引导消息，在当前轮次的工具调用结束后投递。
+   *
+   * @param message 指令文本。
+   * @returns Pi 是排队还是自行处理了它。
+   */
+  async steer(message: string): Promise<QueuedDisposition> {
+    const data = await this.request<{ disposition: QueuedDisposition }>("steer", { message });
+    return data?.disposition ?? "queued";
+  }
+
+  /**
+   * 排队一条跟进消息，在 agent 本该停止时投递。
+   *
+   * @param message 指令文本。
+   * @returns Pi 是排队还是自行处理了它。
+   */
+  async followUp(message: string): Promise<QueuedDisposition> {
+    const data = await this.request<{ disposition: QueuedDisposition }>("follow_up", { message });
+    return data?.disposition ?? "queued";
+  }
+
+  /**
+   * 中止当前运行。Pi 会等到空闲后才响应，
+   * 因此该方法仅在没有任何流式输出后才会 resolve。
+   */
+  async abort(): Promise<void> {
+    await this.request("abort");
+  }
+
+  /**
+   * 丢弃排队中的引导与跟进消息。
+   *
+   * 返回的文本让输入框能恢复用户已输入的内容，
+   * 与文档描述的 Esc 行为一致（docs/rpc-commands.md#clear_queue）。
+   */
+  async clearQueue(): Promise<{ steering: string[]; followUp: string[] }> {
+    const data = await this.request<{ steering?: string[]; followUp?: string[] }>("clear_queue");
+    return { steering: data?.steering ?? [], followUp: data?.followUp ?? [] };
+  }
+
+  // -------------------------------------------------------------------------
+  // 状态与历史
+  // -------------------------------------------------------------------------
+
+  /**
+   * 读取当前会话状态。
+   * @returns 包含模型、思考等级与流式标志的快照。
+   */
+  async getState(): Promise<SessionState> {
+    const data = await this.request<Record<string, unknown>>("get_state");
+    return normalizeState(data);
+  }
+
+  /**
+   * 读取当前分支上的全部消息。
+   * @returns 按对话顺序排列的消息。
+   */
+  async getMessages(): Promise<AgentMessage[]> {
+    const data = await this.request<{ messages?: AgentMessage[] }>("get_messages");
+    return data?.messages ?? [];
+  }
+
+  // -------------------------------------------------------------------------
+  // 会话（docs/rpc-commands.md#new_session 及其后）
+  // -------------------------------------------------------------------------
+
+  /**
+   * 开始一个全新会话，并脱离当前会话。
+   * @returns 扩展否决切换时 `cancelled` 为 true。
+   */
+  async newSession(): Promise<{ cancelled: boolean }> {
+    const data = await this.request<{ cancelled?: boolean }>("new_session");
+    return { cancelled: data?.cancelled ?? false };
+  }
+
+  /**
+   * 按绝对文件路径加载已持久化会话。
+   * @param sessionPath 来自 `SessionSummary.path` 的路径。
+   * @returns 扩展否决切换时 `cancelled` 为 true。
+   */
+  async switchSession(sessionPath: string): Promise<{ cancelled: boolean }> {
+    const data = await this.request<{ cancelled?: boolean }>("switch_session", { sessionPath });
+    return { cancelled: data?.cancelled ?? false };
+  }
+
+  /**
+   * 重命名当前会话。
+   * @param name 新的显示名。
+   */
+  async setSessionName(name: string): Promise<void> {
+    await this.request("set_session_name", { name });
+  }
+
+  /**
+   * 扫描会话目录，列出已持久化会话。
+   *
+   * 这里直接读文件系统而不是走 RPC：Pi 只暴露它已加载的会话，
+   * 而侧边栏需要列出磁盘上的全部会话。
+   *
+   * @returns 按时间倒序排列的会话摘要。
+   */
+  async listSessions(): Promise<SessionSummary[]> {
+    return this.sessionIndex.list();
+  }
+
+  // -------------------------------------------------------------------------
+  // 模型与思考等级（docs/rpc-commands.md#model）
+  // -------------------------------------------------------------------------
+
+  /**
+   * 列出已配置的模型。
+   * @returns 带显示名、上下文窗口与推理支持信息的模型列表。
+   */
+  async getModels(): Promise<ModelInfo[]> {
+    const data = await this.request<{ models?: Array<Record<string, unknown>> }>(
+      "get_available_models",
+    );
+    return (data?.models ?? []).map(normalizeModel);
+  }
+
+  /**
+   * 选择一个模型。
+   * @param provider 提供方 id，例如 `anthropic`。
+   * @param modelId 来自 `ModelInfo.id` 的模型 id。
+   */
+  async setModel(provider: string, modelId: string): Promise<void> {
+    await this.request("set_model", { provider, modelId });
+  }
+
+  /**
+   * 列出当前模型支持的思考等级。
+   * @returns 诸如 `off`、`low`、`high` 的等级；不支持时为 `["off"]`。
+   */
+  async getThinkingLevels(): Promise<string[]> {
+    const data = await this.request<{ levels?: string[] }>("get_available_thinking_levels");
+    return data?.levels ?? ["off"];
+  }
+
+  /**
+   * 设置当前思考等级。
+   * @param level 来自 `getThinkingLevels()` 的等级值。
+   */
+  async setThinkingLevel(level: string): Promise<void> {
+    await this.request("set_thinking_level", { level });
+  }
+
+  // -------------------------------------------------------------------------
+  // 健康检查
+  // -------------------------------------------------------------------------
+
+  /**
+   * 汇报 `pi` 是否已安装（以及会话目录位置）。
+   *
+   * 在界面依赖活动传输层之前先跑一次，
+   * 这样「未安装」会给出可操作提示，而不是让界面停在「启动中」。
+   *
+   * @returns 健康报告；`ok: false` 时携带可读原因。
+   */
+  async health(): Promise<HealthReport> {
+    const settings = this.readSettings();
+    const sessionDir = this.sessionIndex.getRootDir();
+    // 与 start() 保持同一套解析规则，否则界面显示的目录可能与实际运行目录不一致。
+    const cwd = settings.backend.cwd.trim() || process.cwd();
+
+    if (this.transport?.isRunning()) {
+      return { ok: true, sessionDir, cwd, homeDir: homedir() };
+    }
+
+    // 用与传输层完全相同的启动器进行探测。
+    return runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
+  }
+
+  // -------------------------------------------------------------------------
+  // 统计与 System Prompt（§7.9、§7.8）
+  // -------------------------------------------------------------------------
+
+  /**
+   * 读取会话级统计（docs/rpc-commands.md#get_session_stats）。
+   *
+   * 与单条消息的 `usage` 不同：这里覆盖整个会话，
+   * 含工具内部的嵌套模型调用与压缩摘要的用量。
+   *
+   * @returns 归一化后的统计；`contextUsage` 可能缺席或含 null 字段。
+   */
+  async getSessionStats(): Promise<SessionStats> {
+    const data = await this.request<Record<string, unknown>>("get_session_stats");
+    return normalizeStats(data);
+  }
+
+  /**
+   * 读取重放后的 System Prompt。
+   *
+   * 通过 `get_entries` 拿到带 `sections` 的 system 消息，
+   * 由 `buildSystemPromptView` 按名覆盖重放。
+   *
+   * @returns 生效视图；新会话尚无 system 消息时返回 null。
+   */
+  async getSystemPrompt(): Promise<SystemPromptView | null> {
+    const data = await this.request<{ entries?: unknown[] }>("get_entries");
+    return buildSystemPromptView(data?.entries ?? []);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 归一化函数
+//
+// 这里是唯一知道原始线上结构的地方。集中放置使协议变化易于审计。
+// ---------------------------------------------------------------------------
+
+/**
+ * 把原始 `get_state` 载荷转换成渲染进程使用的 `SessionState`。
+ *
+ * 只复制界面真正用到的字段，其余丢弃，让渲染进程状态保持精简
+ * （docs/rpc-commands.md#get_state）。
+ *
+ * @param data 响应中的原始 `data` 对象。
+ * @returns 归一化后的状态。
+ */
+function normalizeState(data: Record<string, unknown> | undefined): SessionState {
+  const raw = data ?? {};
+  const rawModel = raw.model as Record<string, unknown> | undefined;
+
+  return {
+    model: rawModel ? normalizeModel(rawModel) : undefined,
+    thinkingLevel: typeof raw.thinkingLevel === "string" ? raw.thinkingLevel : "off",
+    isStreaming: raw.isStreaming === true,
+    isCompacting: raw.isCompacting === true,
+    sessionFile: typeof raw.sessionFile === "string" ? raw.sessionFile : undefined,
+    sessionId: typeof raw.sessionId === "string" ? raw.sessionId : undefined,
+    sessionName: typeof raw.sessionName === "string" ? raw.sessionName : undefined,
+    messageCount: typeof raw.messageCount === "number" ? raw.messageCount : 0,
+    pendingMessageCount:
+      typeof raw.pendingMessageCount === "number" ? raw.pendingMessageCount : 0,
+  };
+}
+
+/**
+ * 把原始模型对象转换成渲染进程的 `ModelInfo`。
+ *
+ * 协议返回的是完整模型定义；界面只需要身份信息，
+ * 外加两个会影响输入区与状态栏的能力字段。
+ *
+ * @param raw 来自 `get_available_models` 或 `get_state` 的原始模型对象。
+ * @returns 归一化后的模型信息。
+ */
+function normalizeModel(raw: Record<string, unknown>): ModelInfo {
+  const id = typeof raw.id === "string" ? raw.id : "unknown";
+  return {
+    provider: typeof raw.provider === "string" ? raw.provider : "unknown",
+    id,
+    // 提供方未给显示名时，回退到 id。
+    name: typeof raw.name === "string" ? raw.name : id,
+    contextWindow: typeof raw.contextWindow === "number" ? raw.contextWindow : 0,
+    reasoning: raw.reasoning === true,
+  };
+}
+
+/**
+ * 把一条原始 stdout 记录收窄为 `PiSessionEvent`，不关心则丢弃。
+ *
+ * 对未知类型返回 `null` 是有意为之：Pi 可能会新增事件，
+ * 而一个未知事件绝不能破坏归并逻辑。下面每个分支都标注了
+ * docs/json.md 中定义它的对应章节。
+ *
+ * @param record 带 `type` 字段的原始记录。
+ * @returns 归一化后的事件；界面不关心时返回 null。
+ */
+export function normalizeEvent(record: PiRecord): PiSessionEvent | null {
+  switch (record.type) {
+    // ---- agent 与轮次生命周期（docs/json.md "Agent and turn events"）----
+    case "agent_start":
+      return { type: "agent_start" };
+
+    case "agent_end":
+      return { type: "agent_end", willRetry: record.willRetry === true };
+
+    case "agent_settled":
+      return { type: "agent_settled", aborted: record.aborted === true };
+
+    case "turn_start":
+      return { type: "turn_start" };
+
+    case "turn_end":
+      return {
+        type: "turn_end",
+        message: asAssistantMessage(record.message),
+        toolResults: asToolResults(record.toolResults),
+      };
+
+    // ---- 消息生命周期（docs/json.md "Message events"）------------------
+    case "message_start":
+      return { type: "message_start", message: asAgentMessage(record.message) };
+
+    case "message_end":
+      // 这是权威的最终消息，渲染进程会用它整体替换流式重建结果。
+      return { type: "message_end", message: asAgentMessage(record.message) };
+
+    case "message_update": {
+      const nested = normalizeAssistantStreamEvent(record.assistantMessageEvent);
+      if (!nested) return null;
+      return {
+        type: "message_update",
+        usage: isUsage(record.usage) ? record.usage : undefined,
+        assistantMessageEvent: nested,
+      };
+    }
+
+    // ---- 工具执行（docs/json.md "Tool execution events"）---------------
+    case "tool_execution_start":
+      return {
+        type: "tool_execution_start",
+        toolCallId: String(record.toolCallId ?? ""),
+        toolName: String(record.toolName ?? ""),
+        args: asArgs(record.args),
+      };
+
+    case "tool_execution_update":
+      return {
+        type: "tool_execution_update",
+        toolCallId: String(record.toolCallId ?? ""),
+        toolName: String(record.toolName ?? ""),
+        args: asArgs(record.args),
+        partialResult: asToolPayload(record.partialResult),
+      };
+
+    case "tool_execution_end":
+      return {
+        type: "tool_execution_end",
+        toolCallId: String(record.toolCallId ?? ""),
+        toolName: String(record.toolName ?? ""),
+        result: asToolPayload(record.result),
+        isError: record.isError === true,
+        durationMs: typeof record.durationMs === "number" ? record.durationMs : undefined,
+      };
+
+    // ---- 队列（docs/json.md "Queue and state events"）------------------
+    case "queue_update":
+      return {
+        type: "queue_update",
+        steering: (record.steering as string[]) ?? [],
+        followUp: (record.followUp as string[]) ?? [],
+      };
+
+    // ---- 压缩（docs/json.md "Compaction events"）----------------------
+    case "compaction_start":
+      return {
+        type: "compaction_start",
+        reason: normalizeCompactionReason(record.reason),
+      };
+
+    case "compaction_end":
+      return {
+        type: "compaction_end",
+        reason: normalizeCompactionReason(record.reason),
+        result: asCompactionResult(record.result),
+        aborted: record.aborted === true,
+      };
+
+    // ---- 重试（docs/json.md "Retry events"）--------------------------
+    case "auto_retry_start":
+      return {
+        type: "auto_retry_start",
+        attempt: Number(record.attempt ?? 0),
+        maxAttempts: Number(record.maxAttempts ?? 0),
+        delayMs: Number(record.delayMs ?? 0),
+        errorMessage: String(record.errorMessage ?? ""),
+      };
+
+    case "auto_retry_end":
+      return {
+        type: "auto_retry_end",
+        success: record.success === true,
+        attempt: Number(record.attempt ?? 0),
+        finalError: typeof record.finalError === "string" ? record.finalError : undefined,
+      };
+
+    // ---- 其他状态 ------------------------------------------------------
+    case "session_info_changed":
+      return {
+        type: "session_info_changed",
+        name: typeof record.name === "string" ? record.name : undefined,
+      };
+
+    case "thinking_level_changed":
+      return { type: "thinking_level_changed", level: String(record.level ?? "off") };
+
+    default:
+      // 未知或界面无关的事件（`entry_appended`、`extension_error`、
+      // `bash_execution_update` 等）被有意忽略。
+      return null;
+  }
+}
+
+/**
+ * 检查某个值是否形如协议中的 `Usage` 对象。
+ *
+ * `message_update` 上的用量是可选的，且在响应完成前可能一直是 0，
+ * 因此界面必须容忍它缺席。
+ *
+ * @param value 来自线上的候选值。
+ * @returns 具备界面所需数值字段时返回 true。
+ */
+function isUsage(value: unknown): value is Usage {
+  if (!value || typeof value !== "object") return false;
+  const usage = value as Record<string, unknown>;
+  return typeof usage.input === "number" && typeof usage.output === "number";
+}
+
+/**
+ * 把线上值强制转换为工具参数字典。
+ * @param value 候选 `args` 值。
+ * @returns 该字典本身；缺席时返回空对象。
+ */
+function asArgs(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * 把线上值强制转换为工具结果载荷结构。
+ *
+ * 工具载荷总带有 `content` 数组；`details` 由工具自行定义，
+ * 除可能包含的 `edit` 差异外，对界面而言是不透明的。
+ *
+ * @param value 候选结果或 partialResult 值。
+ * @returns 保证带有 `content` 数组的载荷。
+ */
+function asToolPayload(value: unknown): {
+  content: (TextContent | ImageContent)[];
+  details?: unknown;
+} {
+  if (value && typeof value === "object") {
+    const payload = value as Record<string, unknown>;
+    return {
+      content: Array.isArray(payload.content)
+        ? (payload.content as (TextContent | ImageContent)[])
+        : [],
+      details: payload.details,
+    };
+  }
+  return { content: [] };
+}
+
+/**
+ * 把线上值强制转换为 `AgentMessage`。
+ *
+ * 渲染层是防御式渲染，因此这里做结构性转换而非完整校验：
+ * 意外的结构只会渲染成一个空气泡。
+ *
+ * @param value 候选消息。
+ * @returns 该消息；缺席时返回占位消息。
+ */
+function asAgentMessage(value: unknown): AgentMessage {
+  if (value && typeof value === "object") return value as AgentMessage;
+  return { role: "user", content: "", timestamp: Date.now() };
+}
+
+/**
+ * 把线上值强制转换为 `AssistantMessage`。
+ * @param value `turn_end` 记录中的候选消息。
+ * @returns 该消息；缺席时返回最小占位消息。
+ */
+function asAssistantMessage(value: unknown): AssistantMessage {
+  if (value && typeof value === "object") return value as AssistantMessage;
+  return {
+    role: "assistant",
+    content: [],
+    provider: "unknown",
+    model: "unknown",
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * 把线上值强制转换为工具结果数组。
+ * @param value 候选 `toolResults` 数组。
+ * @returns 该数组；缺席时返回空数组。
+ */
+function asToolResults(value: unknown): ToolResultMessage[] {
+  return Array.isArray(value) ? (value as ToolResultMessage[]) : [];
+}
+
+/**
+ * 在结构完好时提取压缩摘要。
+ *
+ * 压缩被中止或失败时 `result` 缺席，
+ * 界面将其视为「压缩没有发生」。
+ *
+ * @param value 候选 `result` 值。
+ * @returns 压缩结果，或 undefined。
+ */
+function asCompactionResult(value: unknown): CompactionResult | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const result = value as Record<string, unknown>;
+  if (typeof result.summary !== "string") return undefined;
+  return {
+    summary: result.summary,
+    firstKeptEntryId: String(result.firstKeptEntryId ?? ""),
+    tokensBefore: Number(result.tokensBefore ?? 0),
+    estimatedTokensAfter: Number(result.estimatedTokensAfter ?? 0),
+  };
+}
+
+/**
+ * 归一化压缩原因，未知值回退为 `manual`。
+ * @param reason 原始原因字段。
+ * @returns 渲染进程联合类型可接受的原因值。
+ */
+function normalizeCompactionReason(
+  reason: unknown,
+): "manual" | "threshold" | "overflow" {
+  return reason === "threshold" || reason === "overflow" ? reason : "manual";
+}
+
+/**
+ * 收窄 `message_update` 中嵌套的 `assistantMessageEvent`。
+ *
+ * 线上格式只有增量、不含累积快照
+ * （docs/json.md "Reconstruct streaming messages"），
+ * 这恰好就是渲染进程归并逻辑所需的形式。
+ *
+ * @param raw 嵌套事件对象。
+ * @returns 归一化后的流式事件；无法识别时返回 null。
+ */
+function normalizeAssistantStreamEvent(raw: unknown): AssistantStreamEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const event = raw as Record<string, unknown>;
+  const contentIndex = typeof event.contentIndex === "number" ? event.contentIndex : 0;
+
+  switch (event.type) {
+    case "start":
+      return { type: "start" };
+    case "text_start":
+      return { type: "text_start", contentIndex };
+    case "text_delta":
+      return { type: "text_delta", contentIndex, delta: String(event.delta ?? "") };
+    case "text_end":
+      return { type: "text_end", contentIndex, content: String(event.content ?? "") };
+    case "thinking_start":
+      return { type: "thinking_start", contentIndex };
+    case "thinking_delta":
+      return { type: "thinking_delta", contentIndex, delta: String(event.delta ?? "") };
+    case "thinking_end":
+      return { type: "thinking_end", contentIndex, content: String(event.content ?? "") };
+    case "toolcall_start":
+      return {
+        type: "toolcall_start",
+        contentIndex,
+        id: String(event.id ?? ""),
+        toolName: String(event.toolName ?? ""),
+      };
+    case "toolcall_delta":
+      return { type: "toolcall_delta", contentIndex, delta: String(event.delta ?? "") };
+    case "toolcall_end":
+      return { type: "toolcall_end", contentIndex, toolCall: normalizeToolCall(event.toolCall) };
+    default:
+      return null;
+  }
+}
+
+/**
+ * 归一化 `toolcall_end` 携带的 `ToolCall` 内容块。
+ *
+ * 该调用是该内容块的权威结果，因此会整体替换
+ * `toolcall_delta` 片段累积出的内容。
+ *
+ * @param value 来自线上的候选工具调用。
+ * @returns 保证带有 `id`、`name`、`arguments` 的工具调用。
+ */
+function normalizeToolCall(value: unknown): ToolCall {
+  if (!value || typeof value !== "object") {
+    return { type: "toolCall", id: "", name: "unknown", arguments: {} };
+  }
+  const call = value as Record<string, unknown>;
+  return {
+    type: "toolCall",
+    id: String(call.id ?? ""),
+    name: String(call.name ?? "unknown"),
+    arguments: asArgs(call.arguments),
+  };
+}
+
+/**
+ * 把 `get_session_stats` 的原始载荷归一化为 `SessionStats`。
+ *
+ * 处理两类"合法但别扭"的情况（docs/rpc-commands.md#get_session_stats）：
+ * - `contextUsage` 可能完全缺席（无模型或未知上下文窗口）；
+ * - 刚压缩完时 `contextUsage.tokens` 与 `percent` 为 null。
+ *
+ * @param data 原始 `data` 字段。
+ * @returns 归一化后的统计。
+ */
+function normalizeStats(data: Record<string, unknown> | undefined): SessionStats {
+  const raw = data ?? {};
+  const rawTokens = (raw.tokens as Record<string, unknown> | undefined) ?? {};
+  const rawContext = raw.contextUsage as Record<string, unknown> | undefined;
+
+  /**
+   * 把任意值转成数字，非数字回退为 0。
+   * @param value 待转换值。
+   * @returns 数字。
+   */
+  const num = (value: unknown): number => (typeof value === "number" ? value : 0);
+
+  return {
+    sessionFile: typeof raw.sessionFile === "string" ? raw.sessionFile : undefined,
+    sessionId: typeof raw.sessionId === "string" ? raw.sessionId : "",
+    userMessages: num(raw.userMessages),
+    assistantMessages: num(raw.assistantMessages),
+    toolCalls: num(raw.toolCalls),
+    toolResults: num(raw.toolResults),
+    totalMessages: num(raw.totalMessages),
+    tokens: {
+      input: num(rawTokens.input),
+      output: num(rawTokens.output),
+      cacheRead: num(rawTokens.cacheRead),
+      cacheWrite: num(rawTokens.cacheWrite),
+      total: num(rawTokens.total),
+    },
+    cost: num(raw.cost),
+    contextUsage: rawContext
+      ? {
+          // 这里必须保留 null：UI 要区分「未知」与「零占用」。
+          tokens: typeof rawContext.tokens === "number" ? rawContext.tokens : null,
+          contextWindow: num(rawContext.contextWindow),
+          percent: typeof rawContext.percent === "number" ? rawContext.percent : null,
+        }
+      : undefined,
+  };
+}
