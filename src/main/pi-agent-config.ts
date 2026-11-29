@@ -128,7 +128,8 @@ export async function writePreserving(
 
   // 原子写：先写临时文件，再 rename 覆盖。
   const temp = `${path}.tmp-${process.pid}`;
-  await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, "utf-8");
+  // 创建时就给 0600：rename 之前也不要让含 apiKey 的文件短暂可按 0644 读取。
+  await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
   await rename(temp, path);
 
   // 可能包含密钥（models.json 的 apiKey），收紧权限。

@@ -516,6 +516,13 @@ export type TransportStatus =
 
 /** 在聊天界面可用之前展示的预检结果。 */
 export interface HealthReport {
+  /**
+   * 子进程当前是否已在运行。
+   *
+   * 渲染层在页面重载/热更新后会重新 boot；拿到 `running: true` 说明主进程里的
+   * Pi 还活着，应当直接复用而不是重启（重启会丢掉当前会话，§11）。
+   */
+  running?: boolean;
   /** `pi` 可执行文件是否可解析并运行。 */
   ok: boolean;
   /** 解析到的可执行文件路径，找到时存在。 */

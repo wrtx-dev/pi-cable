@@ -11,7 +11,7 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
   IPC,
@@ -143,9 +143,21 @@ function createWindow(): void {
   attachWindowState(mainWindow);
 
   // 站内链接在应用内处理，外部链接交给系统浏览器打开。
+  // 只放行 http(s)：消息内容来自模型，`file:` / 自定义 scheme 可能唤起本机应用。
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void import("electron").then(({ shell }) => shell.openExternal(url));
+    if (/^https?:\/\//i.test(url)) {
+      void import("electron").then(({ shell }) => shell.openExternal(url));
+    }
     return { action: "deny" };
+  });
+
+  // 禁止窗口自身导航：导航后 preload 仍会注入，远程页面就能拿到 IPC 桥。
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? "";
+    // 放行同一文档的 hash 变化与 dev server 的 HMR 刷新。
+    if (url === current || url.startsWith(`${current}#`)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) void import("electron").then(({ shell }) => shell.openExternal(url));
   });
 
   // 开发模式加载 dev server（支持 HMR），生产模式加载打包后的 HTML。
@@ -167,7 +179,14 @@ function createWindow(): void {
  */
 function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(channel, payload);
+    // 两个都要判：窗口还在、但渲染帧可能已被销毁（dev 整页重载/preload 重载时），
+    // 此时 webContents.send 会抛 "Render frame was disposed"（实测踩过）。
+    if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
+    try {
+      window.webContents.send(channel, payload);
+    } catch {
+      // 广播是尽力而为：某个窗口正在重建时丢掉这一条，不影响其它窗口。
+    }
   }
 }
 
@@ -349,9 +368,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_SKILLS.SET_COMMANDS, (_event, enabled: boolean) =>
     setSkillCommandsEnabled(enabled, workspaceOf()),
   );
-  ipcMain.handle(IPC_SKILLS.SET_ENABLED, (_event, path: string, enabled: boolean) =>
-    setSkillEnabled(path, enabled, workspaceOf()),
-  );
+  ipcMain.handle(IPC_SKILLS.SET_ENABLED, (_event, path: string, enabled: boolean) => {
+    // 这个值会原样写进 settings.json 的 skills 数组，必须按「不信任渲染层」校验（§10）。
+    if (typeof path !== "string" || !isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
+      throw new Error(tm("main.skillPathInvalid"));
+    }
+    return setSkillEnabled(path, enabled, workspaceOf());
+  });
   ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
     installSkill(source, workspaceOf()),
   );

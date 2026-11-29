@@ -309,6 +309,8 @@ const zhCN = {
   "main.transportNotRunning": "Pi 进程未运行。",
   "main.cannotSend": "无法发送命令：Pi 进程未运行。",
   "main.unsupportedTarget": '不支持的传输目标 "{kind}"：本阶段仅实现 "local"。',
+  "main.skillPathInvalid": "技能路径必须是绝对路径且不含控制字符",
+  "main.extensionUiInvalidResponse": "扩展 UI 响应格式非法",
   "main.cwdMissing": "工作目录不存在：{path}（可在「设置 › 后端」修改）",
   "main.serviceNotReady": "主进程服务尚未初始化",
   "main.commandFailed": "{command} 执行失败",
@@ -783,6 +785,10 @@ const enUS: Record<MessageKey, string> = {
   "health.sessionDir": "Session directory:",
   "boot.connecting": "Connecting to Pi…",
   "boot.noWorkspace": "No sessions yet",
+
+  "main.skillPathInvalid": "Skill path must be absolute and contain no control characters",
+
+  "main.extensionUiInvalidResponse": "Malformed extension UI response",
 
   "main.piPathMissing": 'Could not find the "pi" executable ("{exe}"). Install Pi or set PI_GUI_PI_PATH.',
   "main.piVersionFailed": '"{exe} --version" failed: {detail}',

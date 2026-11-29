@@ -239,6 +239,9 @@ export class PiService {
       });
     } catch (error) {
       this.detachTransport();
+      // 失败后不要把半启动的传输层留在字段里：isRunning() 虽然会是 false，
+      // 但任何依赖「transport 即运行中」的代码都不该看到它。
+      this.transport = null;
       const message = error instanceof Error ? error.message : String(error);
       this.setStatus({ phase: "error", message });
       throw error;
@@ -414,6 +417,9 @@ export class PiService {
   private handleExit(info: ExitInfo): void {
     const intentional = this.transport === null;
     this.transport = null;
+    // 进程已消失：任何等待回答的扩展对话框都不会再有回答者，必须清掉，
+    // 否则渲染层会留着一个永远无法完成的模态。
+    this.pendingExtensionUi.clear();
     this.detachTransport();
 
     this.rejectAll(
@@ -606,6 +612,18 @@ export class PiService {
   respondExtensionUi(response: ExtensionUiResponse): void {
     const transport = this.transport;
     if (!transport) throw new TransportGoneError(tm("main.transportNotRunning"));
+
+    // 渲染层同样不可全信：id 必须是字符串，且三个载荷字段只能出现一个（§10）。
+    const id = (response as { id?: unknown }).id;
+    if (typeof id !== "string" || id === "") {
+      throw new Error(tm("main.extensionUiInvalidResponse"));
+    }
+    const hasValue = typeof (response as { value?: unknown }).value === "string";
+    const hasConfirmed = typeof (response as { confirmed?: unknown }).confirmed === "boolean";
+    const hasCancelled = (response as { cancelled?: unknown }).cancelled === true;
+    if ([hasValue, hasConfirmed, hasCancelled].filter(Boolean).length !== 1) {
+      throw new Error(tm("main.extensionUiInvalidResponse"));
+    }
 
     // 只接受已登记的 id：既防注入，也避免把超时后的迟到回答发给 Pi。
     if (!this.pendingExtensionUi.delete(response.id)) {
@@ -886,8 +904,16 @@ export class PiService {
     // 与 start() / 快捷动作共用 resolveWorkspace()，避免三处各自推导出现漂移。
     const workspace = this.resolveWorkspace();
 
-    if (this.transport?.isRunning()) {
-      return { ok: true, sessionDir, cwd: workspace.path ?? cwd, homeDir: homedir(), workspace };
+    const running = this.transport?.isRunning() === true;
+    if (running) {
+      return {
+        ok: true,
+        running,
+        sessionDir,
+        cwd: workspace.path ?? cwd,
+        homeDir: homedir(),
+        workspace,
+      };
     }
 
     // 用与传输层完全相同的启动器进行探测。
@@ -896,7 +922,7 @@ export class PiService {
     // 不一定是界面该展示的 workspace（例如 lastWorkspace 与进程 cwd 不同）。
     // 这里以决议结果为准，否则渲染层拿 health.cwd 做兜底时会显示错的目录，
     // 连带把「终端 / 文件夹 / 复制路径」指向错的项目（§7.9、§7.10）。
-    return { ...report, cwd: workspace.path ?? cwd, workspace };
+    return { ...report, running, cwd: workspace.path ?? cwd, workspace };
   }
 
   // -------------------------------------------------------------------------

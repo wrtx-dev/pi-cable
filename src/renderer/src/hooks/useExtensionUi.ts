@@ -257,6 +257,15 @@ export function useExtensionUi(): ExtensionUiController {
   // 订阅 + 补齐窗口重载期间漏掉的对话框。
   useEffect(() => {
     const unsubscribe = window.piApi.onExtensionUi(handleRequest);
+    // 子进程退出/启动失败时，等待中的对话框永远不会有人回答：直接清空，
+    // 否则界面会留下一个点不动的模态（扩展已随进程消失）。
+    const unsubscribeStatus = window.piApi.onStatus((status) => {
+      if (status.phase !== "exited" && status.phase !== "error") return;
+      for (const timer of dialogTimersRef.current.values()) window.clearTimeout(timer);
+      dialogTimersRef.current.clear();
+      setDialogs([]);
+      dialogsRef.current = [];
+    });
     // 订阅不会回放历史请求，这里补一次当前仍在等待的对话框（dev HMR 尤其需要）。
     void window.piApi.getPendingExtensionUi().then((pending) => {
       setDialogs((previous) => {
@@ -267,6 +276,7 @@ export function useExtensionUi(): ExtensionUiController {
 
     return () => {
       unsubscribe();
+      unsubscribeStatus();
       for (const timer of dialogTimersRef.current.values()) window.clearTimeout(timer);
       for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
       dialogTimersRef.current.clear();
