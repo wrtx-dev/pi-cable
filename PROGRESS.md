@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（完成 TODO 的 P0/P4/P5 大部分项，新增 M9）
+最后更新：2026-11-29（新增 M12 缓存命中率）
 
 ---
 
@@ -23,6 +23,7 @@
 | M9 待办收尾 | 补验 P0、补完 Pi 设置 UI、分包与会话菜单、MCP 项目级编辑 | 已完成 |
 | M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
 | M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 
 ## 2. 验收记录
 
@@ -185,6 +186,19 @@
 | 生产构建可运行 | `npm run build` + `npx electron .`，root 有内容、路径显示、无报错 | 通过 |
 | 类型检查 | `npm run typecheck` 零错误 | 通过 |
 | 渲染异常兜底 | 人为抛错验证错误边界显示错误页而非白屏 | 未验证 |
+
+### M12 缓存命中率
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 计算口径与 Pi 一致 | 对照 Pi `dist/core/cache-stats.js`：`promptTokens = input + cacheRead + cacheWrite`，命中率 = `cacheRead / promptTokens`；样例 `input=4615, cacheRead=5888` → 56%，与状态栏一致 | 通过 |
+| 状态栏会话累计命中率 | 隔离环境（temp userData + `PI_GUI_SESSION_DIR`）跑两轮真实对话，状态栏显示「缓存 56%」，title 为「命中 5.9k / 提示 10.5k」 | 通过 |
+| 浮层同时给出本轮值 | 同一会话点开 popover：「缓存命中率 56%（命中 5.9k / 提示 10.5k）」「本轮命中率 97%（命中 5.1k / 提示 5.3k）」 | 通过 |
+| 无缓存活动时不显示 | 新会话（用量全 0）状态栏不出现「缓存」，popover 写「无缓存数据」 | 通过 |
+| 窄窗口降级 | CDP `setDeviceMetricsOverride`：1180px 下 `display:flex`、900px 下 `display:none`（明细里仍可看到） | 通过 |
+| 中英文案 | 切 en-US：状态栏显示「Cache 56%」，title 为 `Session hit rate: 5.9k cached / 10.5k prompt tokens` | 通过 |
+| 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 成功 | 通过 |
+| dev 通道 | `electron-vite dev --remoteDebuggingPort 9223` 跑两轮真实对话：状态栏显示「缓存 96%」，浮层「缓存命中率 96%（命中 10.1k / 提示 10.5k）」「本轮命中率 97%」 | 通过 |
 
 ## 3. 已知问题
 

@@ -1,7 +1,7 @@
 /**
  * 状态栏（AGENTS.md §7.9）。
  *
- * 从左到右：连接态 · workspace 路径 · 吞吐 · 上下文占用 · 模型 · 思考等级 · 主题。
+ * 从左到右：连接态 · workspace 路径 · 吞吐 · 缓存命中率 · 上下文占用 · 模型 · 思考等级 · 主题。
  *
  * 两条设计约束：
  * - 数字一律等宽 + 取整，避免宽度跳动导致整条状态栏抖动；
@@ -10,6 +10,7 @@
  */
 
 import { Check, ChevronDown, Cpu, Monitor, Moon, Sun } from "lucide-react";
+import { useMemo } from "react";
 import { ContextUsage, UsagePopover, formatCompact } from "@renderer/components/UsagePopover";
 import {
   DropdownMenu,
@@ -20,6 +21,8 @@ import {
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
+import type { ChatEntry } from "@renderer/lib/chat-state";
 import { cn, tilde } from "@renderer/lib/utils";
 import type {
   ModelInfo,
@@ -143,6 +146,7 @@ function basePart(path: string): string {
  * @param props.streaming 是否正在生成。
  * @param props.compacting 是否正在压缩上下文。
  * @param props.tokensPerSecond 实时/最终吞吐量。
+ * @param props.entries 当前会话消息列表，用于取「本轮」缓存命中率（点击上下文占用可见）。
  * @param props.windowState 窗口状态，用于按宽度降级。
  * @param props.onSelectModel 选择模型。
  * @param props.onSelectThinking 选择思考等级。
@@ -158,6 +162,7 @@ export function StatusBar({
   streaming,
   compacting,
   tokensPerSecond,
+  entries,
   windowState,
   onSelectModel,
   onSelectThinking,
@@ -172,6 +177,7 @@ export function StatusBar({
   streaming: boolean;
   compacting: boolean;
   tokensPerSecond: number | null;
+  entries: ChatEntry[];
   windowState: WindowState | null;
   onSelectModel: (provider: string, modelId: string) => Promise<void>;
   onSelectThinking: (level: string) => Promise<void>;
@@ -180,6 +186,17 @@ export function StatusBar({
   const { settings, update, t } = useSettings();
   const meta = statusMeta(status);
   const theme = settings?.appearance.theme ?? "system";
+
+  // 会话累计命中率：与上下文占用同源（`get_session_stats`），在 agent_settled 后刷新。
+  // 只有提供方报告过缓存活动才展示，避免不支持 prompt 缓存的后端长期显示「0%」。
+  const sessionHit = usageCacheHit(stats?.tokens);
+  const sessionHitText = sessionHit.reported ? formatCacheHit(sessionHit) : null;
+
+  // 本轮命中率：取最后一条带用量的助手消息，流式中会随 `message_update` 自动更新。
+  const turnHit = useMemo(
+    () => lastTurnCacheHit(entries.map((entry) => entry.message)),
+    [entries],
+  );
 
   const currentModelKey = session?.model ? `${session.model.provider}/${session.model.id}` : null;
 
@@ -228,9 +245,24 @@ export function StatusBar({
         </span>
       ) : null}
 
+      {/* 缓存命中率（会话累计）：与吞吐同处「token 效率」一档，< 1000px 时让步。 */}
+      {sessionHitText ? (
+        <span
+          className="hidden shrink-0 items-center gap-1 font-mono min-[1000px]:flex"
+          title={t("status.cacheTitle", {
+            cached: formatCompact(sessionHit.cachedTokens),
+            prompt: formatCompact(sessionHit.promptTokens),
+          })}
+        >
+          <span>{t("status.cache")}</span>
+          <span>{sessionHitText}</span>
+        </span>
+      ) : null}
+
       {/* 上下文占用：点击展开明细。永不隐藏。 */}
       <UsagePopover
         stats={stats}
+        turnHit={turnHit}
         trigger={
           <button
             type="button"

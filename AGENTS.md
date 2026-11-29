@@ -272,7 +272,7 @@ pi --mode rpc
 │    · 启动这个项目   │  └──────────────────────────┘     │
 │  ▸ percho (2)       │  Composer（输入/发送/停止）          │
 ├──────────────────────────────────────────────────────────┤
-│ ●就绪 │ ~/projects/pi-agent-gui │ 42 tok/s │ ctx ▓▓░░ 62k/200k 31% │ ▾DeepSeek │ 思考高 │ ☀☾▣ │
+│ ●就绪 │ ~/projects/pi-agent-gui │ 42 tok/s │ 缓存 92% │ ctx ▓▓░░ 62k/200k 31% │ ▾DeepSeek │ 思考高 │ ☀☾▣ │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -283,7 +283,7 @@ pi --mode rpc
 - 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成。
 - 会话列表按 **Workspace 分组**（§7.7）。
 - 标题栏图标：`{}` 打开 System Prompt 弹窗（§7.8），`⚙` 打开设置页（§7.6）。
-- 状态栏从左到右依次为：连接态 · workspace 路径 · 吞吐 · 上下文占用 · 模型 · 思考等级 · 主题（§7.9）。
+- 状态栏从左到右依次为：连接态 · workspace 路径 · 吞吐 · 缓存命中率 · 上下文占用 · 模型 · 思考等级 · 主题（§7.9）。
 
 ### 7.2 视觉风格（极简 + 深浅色，基于 shadcn/ui）
 
@@ -549,6 +549,7 @@ interface SystemPromptView {
 | workspace 绝对路径 | 渲染层用 `session.sessionFile` 匹配 `sessions` 列表取 `cwd`；再回退到 `health.cwd`（主进程解析出的实际工作目录） | 切换会话 / 列表刷新 / 启动 |
 | token 吞吐（tok/s） | 流式中：`usage.output` 增量 / 客户端计时；结束后：`usage.output / (durationMs/1000)` | 每个 delta（节流 250ms）/ `message_end` |
 | 上下文窗口占用 | `get_session_stats.contextUsage = { tokens, contextWindow, percent }` | `agent_settled` 后、切换会话后 |
+| 缓存命中率 | 会话累计：`get_session_stats.tokens` 按 `cacheRead / (input + cacheRead + cacheWrite)` 计算；本轮：当前会话最后一条带用量的助手消息的 `usage`，同口径 | 会话累计同上；本轮随 `message_update` 实时更新 |
 | 累计 token / 费用 | `get_session_stats.tokens` 与 `cost` | 同上 |
 
 **展示规则**
@@ -559,10 +560,17 @@ interface SystemPromptView {
   结束后保留上一轮的最终值并以 `~` 前缀标记为估算（如 `~38 tok/s`）。
 - **上下文占用**：`tokens / contextWindow` 加一条 3px 高的进度条；`percent` 为 `null`（刚压缩完）时显示 `—`。
   - 颜色阈值：< 70% 中性色，70–89% 预警色（amber），≥ 90% 危险色。
-- **token 统计**：状态栏只放上下文占用；点击它弹出 popover，展示 input / output / cacheRead / cacheWrite / total / cost 与 `contextUsage` 原文。
+- **缓存命中率**：状态栏显示**会话累计**命中率（百分比取整），与上下文占用同源、同刷新时机；点击上下文占用可见 popover 里的两项：
+  - 「缓存命中率」（会话累计）与「本轮命中率」（最后一条助手消息）；两者都附「命中 x / 提示 y」的绝对值。
+  - 口径与 Pi 的 `core/cache-stats.ts` 一致：**提示 token = input + cacheRead + cacheWrite**。
+    不把 `cacheWrite` 排除在分母外，否则首轮大量写缓存的会话会虚报成高命中率。
+  - 提供方从未报告缓存活动（`cacheRead + cacheWrite === 0`）时**不显示**：不缓存的后端若长期挂「0%」只是噪声；
+    一旦出现过缓存活动，0% 就是有意义的全 miss，照常显示。
+  - 无提示 token（会话刚建立、尚无请求）时不显示数字，popover 写「无缓存数据」。
+- **token 统计**：状态栏只放上下文占用与缓存命中率；点击上下文占用弹出 popover，展示 input / output / cacheRead / cacheWrite / 命中率 / total / cost 与 `contextUsage` 原文。
 - **溢出降级（窄窗口）**：
   - workspace 路径**永不隐藏**：父目录部分用 `truncate` 压缩，末段项目名 `shrink-0` 始终可见（等价于中间省略，保住「我在哪个项目」）；
-  - tok/s 在 < 900px 时隐藏，累计 token 在 < 1100px 时隐藏；
+  - tok/s 在 < 900px 时隐藏，缓存命中率在 < 1000px 时隐藏，累计 token 在 < 1100px 时隐藏；
   - 思考等级文字在窄窗口收起，只留图标与当前值；
   - 上下文占用、模型、连接态**永不隐藏**。
   - 断点用容器宽度（Tailwind 的 `min-[900px]:` 之类），不写死在 JS 里。

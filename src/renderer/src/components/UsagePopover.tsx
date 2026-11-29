@@ -7,6 +7,11 @@
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
+import {
+  type CacheHit,
+  formatCacheHit,
+  usageCacheHit,
+} from "@renderer/lib/cache-stats";
 import { cn } from "@renderer/lib/utils";
 import type { SessionStats } from "@shared/types";
 
@@ -65,17 +70,38 @@ function StatRow({
  * 统计明细浮层。
  *
  * @param props.stats 会话统计。
+ * @param props.turnHit 本轮（最后一条助手消息）的缓存命中率；无数据时传 null。
  * @param props.trigger 触发元素（状态栏里的上下文占用区域）。
  */
 export function UsagePopover({
   stats,
+  turnHit,
   trigger,
 }: {
   stats: SessionStats | null;
+  turnHit: CacheHit | null;
   trigger: React.ReactNode;
 }): JSX.Element {
   const { t } = useSettings();
   const context = stats?.contextUsage;
+  // 会话累计命中率与状态栏同源，分母含缓存写入（见 lib/cache-stats.ts）。
+  const sessionHit = usageCacheHit(stats?.tokens);
+  const sessionHitText = sessionHit.reported ? formatCacheHit(sessionHit) : null;
+  const turnHitText = turnHit?.reported ? formatCacheHit(turnHit) : null;
+
+  /**
+   * 生成命中率的补充说明（命中数 / 提示 token 数）。
+   *
+   * @param hit 命中率结果。
+   * @returns 本地化文本；无数据时为 undefined。
+   */
+  const hitHint = (hit: CacheHit | null): string | undefined =>
+    hit && hit.promptTokens > 0
+      ? t("usage.cacheHitDetail", {
+          cached: formatCompact(hit.cachedTokens),
+          prompt: formatCompact(hit.promptTokens),
+        })
+      : undefined;
 
   return (
     <DropdownMenu>
@@ -93,6 +119,19 @@ export function UsagePopover({
             {/* 缓存命中能显著降低成本，单独列出更有参考价值。 */}
             <StatRow label={t("usage.cacheRead")} value={formatCompact(stats.tokens.cacheRead)} />
             <StatRow label={t("usage.cacheWrite")} value={formatCompact(stats.tokens.cacheWrite)} />
+            {/* 命中率放末尾：先给出绝对值，再给比例，符合「先因后果」。 */}
+            <StatRow
+              label={t("usage.cacheHit")}
+              value={sessionHitText ?? t("usage.cacheHitNoData")}
+              hint={hitHint(sessionHit)}
+            />
+            {turnHitText ? (
+              <StatRow
+                label={t("usage.cacheHitTurn")}
+                value={turnHitText}
+                hint={hitHint(turnHit)}
+              />
+            ) : null}
 
             <div className="my-2 border-t border-border" />
             <StatRow label={t("usage.total")} value={formatCompact(stats.tokens.total)} />

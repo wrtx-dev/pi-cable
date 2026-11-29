@@ -368,6 +368,7 @@ export function App(): JSX.Element {
         streaming={chat.streaming}
         compacting={chat.compacting}
         tokensPerSecond={controller.tokensPerSecond}
+        entries={chat.entries}
         windowState={windowState}
         homeDir={health?.homeDir}
         onSelectModel={controller.setModel}
