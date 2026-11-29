@@ -940,3 +940,168 @@ export interface PiSettingsApi {
   /** 删除一个 provider。 */
   removeProvider(name: string): Promise<PiProviderEntry[]>;
 }
+
+// ---------------------------------------------------------------------------
+// Skills 与 MCP（AGENTS.md §20）
+// ---------------------------------------------------------------------------
+
+/** 一个被发现的技能。 */
+export interface PiSkillEntry {
+  /** frontmatter 里的 name，缺失时取目录名。 */
+  name: string;
+  /** frontmatter 里的 description。 */
+  description: string;
+  /** 技能目录绝对路径。 */
+  path: string;
+  /** 用户级还是项目级。 */
+  scope: "user" | "project";
+  /** 发现来源：Pi 目录 / Agent Skills 约定 / settings.skills 显式列出。 */
+  origin: string;
+  /** 技能是否声明「只能通过 /skill:name 调用」。 */
+  commandOnly: boolean;
+  /** 当前是否启用（未被 `-path` 排除）。 */
+  enabled: boolean;
+}
+
+/** 技能总览。 */
+export interface PiSkillsView {
+  /** 发现的技能列表。 */
+  skills: PiSkillEntry[];
+  /** 是否把技能注册为 `/skill:name` 命令。 */
+  enableSkillCommands: boolean;
+  /** settings.json 路径。 */
+  settingsPath: string;
+  /** settings.json 里显式配置的 skills 条目（供排障）。 */
+  configured: string[];
+  /** 配置文件损坏信息。 */
+  corrupt?: { path: string; error: string };
+}
+
+/** 一个 MCP server（已脱敏）。 */
+export interface PiMcpServerEntry {
+  /** server 名。 */
+  name: string;
+  /** 定义所在文件的作用域。 */
+  scope: "user" | "project";
+  /** 传输类型。 */
+  transport: "stdio" | "http";
+  /** stdio 的可执行文件。 */
+  command?: string;
+  /** stdio 的参数。 */
+  args: string[];
+  /** http 的地址。 */
+  url?: string;
+  /** env 的键名（值不回显）。 */
+  envKeys: string[];
+  /** env 中可回显的间接值（`${ENV}` / `!cmd`）。 */
+  envShown: Record<string, string>;
+  /** headers 的键名（值不回显）。 */
+  headerKeys: string[];
+  /** headers 中可回显的间接值。 */
+  headerShown: Record<string, string>;
+  /** 是否启用。 */
+  enabled: boolean;
+  /** 工具暴露方式。 */
+  exposure: string;
+  /** 一句话描述。 */
+  description: string;
+  /** 单次请求超时（秒）。 */
+  timeout?: number;
+  /** 是否存在未回显的明文密钥。 */
+  hasSecret: boolean;
+}
+
+/** MCP 总览。 */
+export interface PiMcpView {
+  /** 合并后的 server 列表（项目级优先）。 */
+  servers: PiMcpServerEntry[];
+  /** 用户级 mcp.json 路径。 */
+  userPath: string;
+  /** 项目级 mcp.json 路径；无 workspace 时为空。 */
+  projectPath: string | null;
+  /** 配置文件损坏信息。 */
+  corrupt?: { path: string; error: string };
+}
+
+/** 新增 / 编辑 MCP server 的输入。 */
+export interface PiMcpServerInput {
+  /** server 名；仅字母、数字、下划线与连字符。 */
+  name: string;
+  /** 传输类型。 */
+  transport: "stdio" | "http";
+  /** stdio 可执行文件。 */
+  command: string;
+  /** stdio 参数。 */
+  args: string[];
+  /** http 地址。 */
+  url: string;
+  /**
+   * stdio 的 env，`KEY=VALUE` 多行文本。
+   * `undefined` 表示保持原样（用于编辑时不覆盖已有密钥）。
+   */
+  env?: string;
+  /** http 的 headers，`KEY=VALUE` 多行文本。`undefined` 表示保持原样。 */
+  headers?: string;
+  /** 描述。 */
+  description?: string;
+  /** 工具暴露方式；空字符串表示不设置。 */
+  exposure?: string;
+  /** 是否启用。 */
+  enabled: boolean;
+}
+
+/** 一个 server 的探测结果。 */
+export interface PiMcpProbeEntry {
+  /** server 名。 */
+  name: string;
+  /** 连接状态（Pi 报告的原文，如 connected / error）。 */
+  state: string;
+  /** 工具数量。 */
+  tools: number;
+  /** 错误信息。 */
+  error?: string;
+}
+
+/** 探测结果。 */
+export interface PiMcpProbeResult {
+  /** 每个 server 的状态。 */
+  servers: PiMcpProbeEntry[];
+  /** 整体失败原因（无法解析输出、超时等）。 */
+  error?: string;
+}
+
+/** Skills 与 MCP 的桥（`window.piPiApi`… 实际命名 `window.skillsApi` / `window.mcpApi`）。 */
+export interface SkillsApi {
+  /** 读取技能总览。 */
+  get(): Promise<PiSkillsView>;
+  /** 开关「注册为 /skill:name」。 */
+  setCommandsEnabled(enabled: boolean): Promise<PiSkillsView>;
+  /** 启用 / 禁用单个技能。 */
+  setEnabled(path: string, enabled: boolean): Promise<PiSkillsView>;
+  /** 安装（调 `pi install`）。 */
+  install(source: string): Promise<{ output: string; view: PiSkillsView }>;
+  /** 卸载（调 `pi remove`）。 */
+  remove(source: string): Promise<{ output: string; view: PiSkillsView }>;
+}
+
+/** MCP 桥。 */
+export interface McpApi {
+  /** 读取 server 列表。 */
+  get(): Promise<PiMcpView>;
+  /** 新增或更新 server。 */
+  save(input: PiMcpServerInput): Promise<PiMcpView>;
+  /** 切换 enabled / exposure。 */
+  update(name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView>;
+  /** 删除 server。 */
+  remove(name: string): Promise<PiMcpView>;
+  /** 探测连接状态（会真的连接）。 */
+  probe(): Promise<PiMcpProbeResult>;
+  /** 触发 OAuth 登录；返回取消函数。 */
+  login(name: string): Promise<{ ok: boolean; output: string }>;
+  /** 登出。 */
+  logout(name: string): Promise<{ ok: boolean; output: string }>;
+  /** 取消正在进行的登录。 */
+  cancelLogin(): Promise<void>;
+  /** 读取 mcp.log 尾部。 */
+  logTail(): Promise<string>;
+}

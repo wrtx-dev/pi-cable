@@ -1,0 +1,127 @@
+/**
+ * Pi CLI 调用封装（AGENTS.md §20.3）。
+ *
+ * 有些能力不适合在 GUI 里复刻（包安装、MCP 连接探测、OAuth 登录），
+ * 一律调用官方 CLI，保证与 Pi 自己的行为一致。
+ *
+ * 三条硬约束：
+ * - **不用 shell**：参数以数组传给 `spawn`，避免注入；
+ * - **一律带超时**：超时后 SIGKILL，不留孤儿进程；
+ * - **不给子命令加 `--agent-dir`**：实测（Pi 1.7.0）该参数会被
+ *   `install` / `remove` / `mcp list` / `mcp login` 一律判为未知选项，
+ *   尽管文档写着「Works with subcommands too」。因此子命令只能操作真实
+ *   agent 目录；`PI_GUI_AGENT_DIR` 仅影响本应用的文件读写与 RPC 主会话（§19.1）。
+ */
+
+import { spawn } from "node:child_process";
+import { tm } from "./i18n";
+
+/** 一次 CLI 调用的结果。 */
+export interface PiCliResult {
+  /** 退出码；超时为 null。 */
+  code: number | null;
+  /** 标准输出。 */
+  stdout: string;
+  /** 标准错误。 */
+  stderr: string;
+  /** 是否因超时被终止。 */
+  timedOut: boolean;
+}
+
+/** 调用选项。 */
+export interface PiCliOptions {
+  /** 可执行文件；空则走环境变量或 PATH。 */
+  piPath?: string;
+  /** 工作目录；MCP 探测需要项目级配置时传 workspace。 */
+  cwd?: string;
+  /** 超时毫秒数，默认 30s。 */
+  timeoutMs?: number;
+  /** 外部取消信号（用于「取消登录」按钮）。 */
+  signal?: AbortSignal;
+}
+
+/** 默认超时：与 Pi 文档的探测行为匹配，避免界面长时间无反馈。 */
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+/**
+ * 执行一次 `pi` 子命令。
+ *
+ * @param args 子命令与参数（不含可执行文件）。
+ * @param options 可执行文件、cwd、超时与取消信号。
+ * @returns 退出码与输出。
+ */
+export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCliResult> {
+  const exe = options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
+
+  // 注意：这里**不加** `--agent-dir`。实测子命令不接受它（见文件头注释）。
+  const fullArgs = args;
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  return new Promise<PiCliResult>((resolve) => {
+    const child = spawn(exe, fullArgs, {
+      cwd: options.cwd,
+      // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+
+    /** 输出上限，避免探测输出撑爆内存。 */
+    const LIMIT = 256 * 1024;
+
+    /**
+     * 结算一次。
+     * @param code 退出码；超时为 null。
+     */
+    const finish = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve({ code, stdout, stderr, timedOut });
+    };
+
+    /** 超时或取消：强杀子进程。 */
+    const kill = (): void => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // 已退出。
+      }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+      // 不给子进程再拖延的机会：立刻结算，后续 exit 事件被 settled 拦住。
+      finish(null);
+    }, timeoutMs);
+
+    /** 外部取消（用户点「取消登录」）。 */
+    const onAbort = (): void => {
+      kill();
+      finish(null);
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdout.length < LIMIT) stdout += chunk.toString("utf-8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < LIMIT) stderr += chunk.toString("utf-8");
+    });
+
+    child.on("error", (error) => {
+      // 可执行文件缺失等情况：转成可读错误，避免界面只看到空输出。
+      stderr += tm("main.cliFailed", { detail: error.message });
+      finish(null);
+    });
+
+    child.on("exit", (code) => finish(code));
+  });
+}

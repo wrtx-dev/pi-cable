@@ -7,10 +7,12 @@
  * 表单组件只负责渲染与收集值，写配置一律通过 `useSettings().update`。
  */
 
-import { Wrench, Boxes, Palette, Plug, Sparkles, MousePointerClick } from "lucide-react";
+import { Wrench, Boxes, Palette, Plug, Puzzle, Sparkles, MousePointerClick } from "lucide-react";
 import { useState } from "react";
 import { AppearanceSettings } from "@renderer/components/settings/AppearanceSettings";
+import { McpSettings } from "@renderer/components/settings/McpSettings";
 import { ProviderSettings } from "@renderer/components/settings/ProviderSettings";
+import { SkillsSettings } from "@renderer/components/settings/SkillsSettings";
 import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
 import { InteractionSettings } from "@renderer/components/settings/InteractionSettings";
@@ -26,7 +28,7 @@ import type { MessageKey, ModelInfo, SessionState, SettingsSection } from "@shar
  * `tools` / `providers` 读写的是 Pi 自己的配置文件（§19），
  * 不属于 `AppSettings`，因此单独列出。
  */
-export type SettingsPane = SettingsSection | "tools" | "providers";
+export type SettingsPane = SettingsSection | "tools" | "providers" | "skills" | "mcp";
 
 /** 设置页的分类定义。 */
 const SECTIONS: Array<{
@@ -45,6 +47,8 @@ const SECTIONS: Array<{
   { key: "interaction", labelKey: "settings.nav.interaction", icon: MousePointerClick, hintKey: "settings.nav.interactionHint" },
   { key: "tools", labelKey: "settings.nav.tools", icon: Wrench, hintKey: "settings.nav.toolsHint" },
   { key: "providers", labelKey: "settings.nav.providers", icon: Boxes, hintKey: "settings.nav.providersHint" },
+  { key: "skills", labelKey: "settings.nav.skills", icon: Puzzle, hintKey: "settings.nav.skillsHint" },
+  { key: "mcp", labelKey: "settings.nav.mcp", icon: Plug, hintKey: "settings.nav.mcpHint" },
 ];
 
 /**
@@ -119,6 +123,8 @@ export function SettingsView({
           {active === "interaction" ? <InteractionSettings /> : null}
           {active === "tools" ? <ToolsSettings onRestartPi={onRestartPi} /> : null}
           {active === "providers" ? <ProviderSettings onRestartPi={onRestartPi} /> : null}
+          {active === "skills" ? <SkillsSettings /> : null}
+          {active === "mcp" ? <McpSettings /> : null}
         </div>
       </div>
     </div>

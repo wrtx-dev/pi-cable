@@ -15,7 +15,9 @@ import {
   IPC_CONFIG,
   IPC_EVENT,
   IPC_INSPECT,
+  IPC_MCP,
   IPC_PI_SETTINGS,
+  IPC_SKILLS,
   IPC_PUSH,
   IPC_SYSTEM,
   IPC_WINDOW,
@@ -41,8 +43,14 @@ import type {
   PiAgentSettingsView,
   PiProviderEntry,
   PiProviderInput,
+  McpApi,
+  PiMcpProbeResult,
+  PiMcpServerInput,
+  PiMcpView,
   PiRuntimeSettings,
   PiSettingsApi,
+  PiSkillsView,
+  SkillsApi,
   TransportStatus,
   WindowApi,
   WindowState,
@@ -190,6 +198,44 @@ const piSettingsApi: PiSettingsApi = {
 };
 
 /**
+ * 技能桥：`window.skillsApi`（§20.1）。
+ *
+ * 安装/卸载走官方 CLI（主进程执行），渲染层只传来源字符串。
+ */
+const skillsApi: SkillsApi = {
+  get: (): Promise<PiSkillsView> => ipcRenderer.invoke(IPC_SKILLS.GET),
+  setCommandsEnabled: (enabled: boolean): Promise<PiSkillsView> =>
+    ipcRenderer.invoke(IPC_SKILLS.SET_COMMANDS, enabled),
+  setEnabled: (path: string, enabled: boolean): Promise<PiSkillsView> =>
+    ipcRenderer.invoke(IPC_SKILLS.SET_ENABLED, path, enabled),
+  install: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
+    ipcRenderer.invoke(IPC_SKILLS.INSTALL, source),
+  remove: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
+    ipcRenderer.invoke(IPC_SKILLS.REMOVE, source),
+};
+
+/**
+ * MCP 桥：`window.mcpApi`（§20.2）。
+ *
+ * `probe` / `login` 有真实副作用（起进程、开浏览器），因此都由用户显式触发。
+ */
+const mcpApi: McpApi = {
+  get: (): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.GET),
+  save: (input: PiMcpServerInput): Promise<PiMcpView> =>
+    ipcRenderer.invoke(IPC_MCP.SAVE, input),
+  update: (name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView> =>
+    ipcRenderer.invoke(IPC_MCP.UPDATE, name, patch),
+  remove: (name: string): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.REMOVE, name),
+  probe: (): Promise<PiMcpProbeResult> => ipcRenderer.invoke(IPC_MCP.PROBE),
+  login: (name: string): Promise<{ ok: boolean; output: string }> =>
+    ipcRenderer.invoke(IPC_MCP.LOGIN, name),
+  logout: (name: string): Promise<{ ok: boolean; output: string }> =>
+    ipcRenderer.invoke(IPC_MCP.LOGOUT, name),
+  cancelLogin: (): Promise<void> => ipcRenderer.invoke(IPC_MCP.CANCEL_LOGIN),
+  logTail: (): Promise<string> => ipcRenderer.invoke(IPC_MCP.LOG_TAIL),
+};
+
+/**
  * 工作区桥：`window.workspaceApi`（§7.10）。
  *
  * 只暴露「让用户选」与「校验这个路径」两个动作：
@@ -219,3 +265,5 @@ contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);
 contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
 contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);
+contextBridge.exposeInMainWorld("skillsApi", skillsApi);
+contextBridge.exposeInMainWorld("mcpApi", mcpApi);

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（新增 Pi 自身设置与 Provider 管理）
+最后更新：2026-11-29（新增 Skills 与 MCP 管理）
 
 ---
 
@@ -19,8 +19,9 @@
 | M5 新建会话与工作区 | 启动决议、三入口建会话、切切换过渡、`lastWorkspace` 同步（§7.10） | 已完成 |
 | M6 多语言 | 中英字典、语言设置项、主进程文案同步（§18） | 已完成 |
 | M7 Pi 设置与 Provider | 工具集、运行时开关、settings.json 镜像、models.json provider（§19） | 已完成 |
-| M8 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M9 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M8 Skills 与 MCP | 技能列表/开关/安装、MCP 增删改/开关/探测/登录（§20） | 已完成 |
+| M9 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
+| M10 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 
 ## 2. 验收记录
 
@@ -130,6 +131,24 @@
 | 间接密钥可回显 | `$OLLAMA_KEY` 原样回显；未定义环境变量时 Pi 不加载该 provider 的模型（符合预期） | 通过 |
 | agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | 通过（此前会误写真实文件，已修） |
 | Provider 输入校验 | 非法名称 / 非 http(s) baseUrl / 空模型列表分别返回中文错误 | 通过 |
+
+### M8 Skills 与 MCP（§20）
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 技能列表 | 扫描到 8 个技能，含 name / description / path / scope / origin | 通过 |
+| 总开关 | 关闭 `enableSkillCommands` 后沙箱 settings.json 出现 `"enableSkillCommands": false` | 通过 |
+| 逐个禁用 | 禁用某技能后 `skills` 出现 `-<绝对路径>`，视图 `enabled: false` | 通过 |
+| 空态 | MCP 页在 mcp.json 不存在时显示空态、无报错 | 通过 |
+| 新增 server | 写入 stdio server 后 mcp.json 结构正确（command/args/env/description） | 通过 |
+| 修改 enabled / exposure | 原地更新同一条目，其它字段保留 | 通过 |
+| 明文密钥不回显 | 明文 `Authorization` header：`headerKeys` 有键名、`headerShown` 为空、`hasSecret: true` | 通过 |
+| 间接值回显 | `DEMO_KEY=${DEMO_TOKEN}` 原样回显且 `hasSecret: false` | 通过 |
+| 连接探测 | 临时在真实 mcp.json 写入一个必失败的 server，探测返回 `state:"failed"` 与 error；删除文件后返回空列表 | 通过 |
+| 登录错误路径 | 对不存在的 server 调 login，返回 Pi 的原文错误 | 通过 |
+| 技能安装/卸载 | 会真实联网并改写 `packages`，未执行 | 未验证 |
+| OAuth 完整登录 | 需要真实 OAuth server 与浏览器交互，未执行 | 未验证 |
+| 子命令 agent-dir 隔离 | 实测 `pi <sub> --agent-dir` 全部报未知选项，已从 CLI 封装中移除 | 通过（发现并修正） |
 
 ### 跨里程碑（工程质量）
 

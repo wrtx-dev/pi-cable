@@ -169,3 +169,47 @@ export const IPC_PI_SETTINGS = {
   /** 删除 provider。 */
   PROVIDER_REMOVE: "pi-settings:provider-remove",
 } as const;
+
+/**
+ * Skills 通道（AGENTS.md §20.1）。
+ *
+ * 安装/卸载走官方 `pi install` / `pi remove`，不自己维护 packages 字段。
+ */
+export const IPC_SKILLS = {
+  /** 读取技能总览。 */
+  GET: "skills:get",
+  /** 开关「注册为 /skill:name」。 */
+  SET_COMMANDS: "skills:set-commands",
+  /** 启用 / 禁用单个技能。 */
+  SET_ENABLED: "skills:set-enabled",
+  /** 安装。 */
+  INSTALL: "skills:install",
+  /** 卸载。 */
+  REMOVE: "skills:remove",
+} as const;
+
+/**
+ * MCP 通道（AGENTS.md §20.2）。
+ *
+ * 探测与登录会真的连接服务器 / 打开浏览器，只能由用户显式触发。
+ */
+export const IPC_MCP = {
+  /** 读取 server 列表。 */
+  GET: "mcp:get",
+  /** 新增或更新 server。 */
+  SAVE: "mcp:save",
+  /** 切换 enabled / exposure。 */
+  UPDATE: "mcp:update",
+  /** 删除。 */
+  REMOVE: "mcp:remove",
+  /** 探测连接（有副作用）。 */
+  PROBE: "mcp:probe",
+  /** OAuth 登录（有副作用，可取消）。 */
+  LOGIN: "mcp:login",
+  /** 登出。 */
+  LOGOUT: "mcp:logout",
+  /** 取消登录。 */
+  CANCEL_LOGIN: "mcp:cancel-login",
+  /** 读取 mcp.log 尾部。 */
+  LOG_TAIL: "mcp:log-tail",
+} as const;

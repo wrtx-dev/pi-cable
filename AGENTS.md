@@ -1096,3 +1096,104 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 
 > 实现状态：§19 三层均已实现，验收项 1–8 全部通过（见 `PROGRESS.md` M7）。
 > 已知 Pi 限制：`get_state` **不回报自动重试开关**，主进程用本地镜像补偿（§19.2 第一层）。
+
+## 20. Skills 与 MCP
+
+与 §19 同源：Pi 的 RPC 没有管理技能与 MCP 的命令，因此仍然**读写配置文件**
+（`<agentDir>/settings.json`、`<agentDir>/mcp.json`）。
+区别在于 MCP 还需要**真的连接**才能知道状态，故引入"显式探测"与"CLI 调用"。
+
+### 20.1 Skills（技能）
+
+**发现位置**（Pi 文档 `docs/skills.md`）：用户/项目 skills 目录，加上 Agent Skills 约定的
+`~/.agents/skills/` 与 `.agents/skills/`；`settings.skills` 里还可以显式列出文件或目录。
+
+**界面数据来源**：直接扫描上述目录，解析 `SKILL.md` 的 frontmatter，取
+`name` / `description` / `disable-model-invocation`。不依赖 `get_commands`：
+后者只含注册成命令的技能，`enableSkillCommands: false` 时列表会空掉。
+
+**可写项**（都落在 `settings.json`）：
+
+| 操作 | 写入 |
+|---|---|
+| 总开关（是否注册 `/skill:name`） | `enableSkillCommands: boolean` |
+| 逐个禁用 | 向 `skills` 追加 `-<绝对路径>`（Pi 的精确排除语法） |
+| 重新启用 | 从 `skills` 移除对应 `-<path>` 条目 |
+| 安装 | 调 `pi install <source>`（npm: / git / 本地路径），**不自己改 `packages`** |
+| 卸载 | 调 `pi remove <source>` |
+
+- **不自己实现安装**：包解析、依赖、`packages` 字段维护都是 Pi 的职责，
+  自己写会与 `pi install` 的产物不一致。
+- 扫描是只读的，可以随页面加载自动执行；安装/卸载会产生外部网络请求，必须由用户显式点击。
+- 技能的 `SKILL.md` 不解析成富文本，只展示 frontmatter 的 name/description 与路径。
+
+### 20.2 MCP（服务器）
+
+**配置文件**：用户级 `<agentDir>/mcp.json`，项目级 `<workspace>/.pi/mcp.json`（需 project trust）。
+格式为通用 `mcpServers` 对象，字段见 `docs/mcp.md`。
+
+| 操作 | 实现 |
+|---|---|
+| 只读总览 | 解析两个 `mcp.json`，合并显示并标注 scope（user / project） |
+| 启用 / 禁用 | 写该 server 定义所在文件的 `enabled` |
+| 修改 exposure | 写同一文件的 `exposure`（`direct` / `codemode` / `deferred` 等 Pi 支持值） |
+| 新增 / 编辑 / 删除 | 写 `mcpServers[name]`，保留其它字段 |
+| 连接探测 | spawn `pi mcp list --json`，解析每个 server 的 state / tools / error |
+| OAuth 登录 / 登出 | spawn `pi mcp login <server>` / `pi mcp logout <server>` |
+
+**密钥处理**（与 §19.5 一致）：
+
+- `env` 与 `headers` 的**值**从不回显；界面只显示键名与「已设置」。
+- `${ENV}` 与 `!command` 这类间接值是允许回显的（不含密钥本体）。
+- 编辑表单里，值留空表示「保持原样」，显式清除需要一个单独的开关。
+- 明文值写入前必须确认（与 Provider 的 apiKey 同一规则）。
+
+**探测与登录的边界**：
+
+- `pi mcp list` 会**真的启动 npx 子进程 / 发 HTTP 请求**。因此：
+  - **不随页面加载自动探测**，必须是用户点击「检测连接」；
+  - 设置超时（默认 30s），超时后杀掉子进程并报「探测超时」；
+  - 探测期间禁用该按钮，避免并发拉起多份 npx。
+- `pi mcp login` 会打开浏览器等待回调（默认 300s）。GUI 内触发时：
+  - 显示「正在等待浏览器完成登录…」，提供取消；
+  - 完成后重新探测一次该 server（登录成功后通常需要重连）；
+  - 超时或用户取消都杀掉子进程，不留下孤儿进程。
+- 这两个动作都会**产生外部副作用**，因此写入 `stderr/stdout` 尾部到界面，便于排障。
+
+### 20.3 CLI 调用规范
+
+- 统一走 `pi-cli.ts` 的 `runPi(args, options)`：
+  - 可执行文件来自设置（§7.6）；
+  - **不给子命令加 `--agent-dir`**：实测 Pi 1.7.0 的 `install` / `remove` /
+    `mcp list` / `mcp login` 全部把它判为未知选项（尽管文档写「Works with subcommands too」）。
+    因此子命令只能操作**真实** agent 目录，`PI_GUI_AGENT_DIR` 仅影响
+    本应用的文件读写与 RPC 主会话 —— 这是测试时唯一能隔离的部分，必须记住；
+  - `spawn` 而非 `exec`，参数以数组传递，不拼 shell；
+  - 一律带超时，超时后 `SIGKILL`；
+  - 返回 `{ code, stdout, stderr }`，由调用方决定如何展示。
+- **不在 GUI 里复刻 Pi 的子命令逻辑**：`install` / `remove` / `mcp list` / `mcp login`
+  一律调官方 CLI，保证契约一致。
+
+### 20.4 生效时机
+
+| 改动 | 生效 |
+|---|---|
+| `enableSkillCommands`、`skills` 排除、`mcp.json` 任意字段 | 重启 Pi 后 |
+| MCP 连接探测、登录 | 立即（不影响运行中的会话） |
+
+界面在写入后统一提示「已保存，重启 Pi 后生效」，复用 §7.6 的按钮。
+
+### 20.5 验收标准
+
+1. 技能页列出 `~/.agents/skills` 下的全部技能，含名称、描述、路径与来源标注。
+2. 关闭 `enableSkillCommands` 并重启后，`get_commands` 不再含 `skill:` 前缀条目。
+3. 逐个禁用某技能后，`settings.json` 的 `skills` 出现 `-<绝对路径>`，重启后该技能不在列表标注「已启用」。
+4. 安装一个 `npm:` 来源的技能/包后，`settings.json` 的 `packages` 由 `pi install` 写入（不是本应用写的）。
+5. MCP 页在 `mcp.json` 不存在时显示空态，不报错。
+6. 新增一个 stdio server 后，`mcp.json` 出现对应条目且其它 server 未受影响。
+7. 探测按钮返回每个 server 的 state 与工具数；不点按钮时**不产生任何连接**。
+8. 含明文 `env`/`headers` 值的 server，界面只显示键名，不回显值。
+
+> 实现状态：除「技能安装/卸载的真实网络安装」与「OAuth 完整登录」外均已实现并验证（见 `PROGRESS.md` M8）。
+> 已知限制：`pi` 子命令不接受 `--agent-dir`，因此探测与登录始终针对真实 agent 目录；
+> GUI 内看到的 server 列表（受 `PI_GUI_AGENT_DIR` 影响）与探测结果可能在测试场景下不一致。

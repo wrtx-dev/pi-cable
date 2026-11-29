@@ -16,10 +16,12 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } fr
 import {
   IPC,
   IPC_CONFIG,
-  IPC_PI_SETTINGS,
   IPC_EVENT,
   IPC_INSPECT,
+  IPC_MCP,
+  IPC_PI_SETTINGS,
   IPC_PUSH,
+  IPC_SKILLS,
   IPC_SYSTEM,
   IPC_WINDOW,
   IPC_WORKSPACE,
@@ -42,6 +44,23 @@ import {
   saveProvider,
   writeAgentSettings,
 } from "./pi-settings";
+import {
+  loginMcp,
+  logoutMcp,
+  probeMcp,
+  readMcp,
+  readMcpLogTail,
+  removeMcpServer,
+  saveMcpServer,
+  updateMcpServer,
+} from "./pi-mcp";
+import {
+  installSkill,
+  readSkills,
+  removeSkill,
+  setSkillCommandsEnabled,
+  setSkillEnabled,
+} from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
@@ -301,6 +320,74 @@ function registerIpcHandlers(): void {
     saveProvider(input),
   );
   ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_REMOVE, (_event, name: string) => removeProvider(name));
+
+  // ---- Skills（§20.1）----
+  // 技能发现需要知道当前 workspace（项目级技能在 <workspace>/.pi|.agents/skills）。
+  const workspaceOf = (): string | undefined => currentWorkspace();
+
+  ipcMain.handle(IPC_SKILLS.GET, () => readSkills(workspaceOf()));
+  ipcMain.handle(IPC_SKILLS.SET_COMMANDS, (_event, enabled: boolean) =>
+    setSkillCommandsEnabled(enabled, workspaceOf()),
+  );
+  ipcMain.handle(IPC_SKILLS.SET_ENABLED, (_event, path: string, enabled: boolean) =>
+    setSkillEnabled(path, enabled, workspaceOf()),
+  );
+  ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
+    installSkill(source, workspaceOf()),
+  );
+  ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: string) =>
+    removeSkill(source, workspaceOf()),
+  );
+
+  // ---- MCP（§20.2）----
+  /**
+   * 当前登录任务的中止器。
+   *
+   * 同一时刻只允许一个登录：浏览器回调是独占资源，
+   * 并发登录既无意义也会让「取消」指向不明。
+   */
+  let loginAbort: AbortController | null = null;
+
+  ipcMain.handle(IPC_MCP.GET, () => readMcp(workspaceOf()));
+  ipcMain.handle(IPC_MCP.SAVE, (_event, input: Parameters<typeof saveMcpServer>[0]) =>
+    saveMcpServer(input, workspaceOf()),
+  );
+  ipcMain.handle(
+    IPC_MCP.UPDATE,
+    (_event, name: string, patch: { enabled?: boolean; exposure?: string }) =>
+      updateMcpServer(workspaceOf(), name, patch),
+  );
+  ipcMain.handle(IPC_MCP.REMOVE, (_event, name: string) => removeMcpServer(workspaceOf(), name));
+
+  // 探测会真的连接服务器：只由用户点击触发，带 30s 超时。
+  ipcMain.handle(IPC_MCP.PROBE, () => {
+    const piPath = store.current().backend.piPath.trim();
+    return probeMcp(workspaceOf(), piPath, 30_000);
+  });
+
+  ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: string) => {
+    if (loginAbort) throw new Error(tm("main.mcpLoginBusy"));
+    loginAbort = new AbortController();
+    try {
+      return await loginMcp(
+        workspaceOf(),
+        store.current().backend.piPath.trim(),
+        name,
+        loginAbort.signal,
+      );
+    } finally {
+      loginAbort = null;
+    }
+  });
+
+  ipcMain.handle(IPC_MCP.CANCEL_LOGIN, () => {
+    loginAbort?.abort();
+  });
+
+  ipcMain.handle(IPC_MCP.LOGOUT, (_event, name: string) =>
+    logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name),
+  );
+  ipcMain.handle(IPC_MCP.LOG_TAIL, () => readMcpLogTail());
 
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, () => service.health());

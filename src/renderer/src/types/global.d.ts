@@ -7,7 +7,15 @@
  * 注意：这些声明只描述**类型**，运行时能力全部由 preload 提供。
  */
 
-import type { ConfigApi, PiApi, PiSettingsApi, WindowApi, WorkspaceApi } from "@shared/types";
+import type {
+  ConfigApi,
+  McpApi,
+  PiApi,
+  PiSettingsApi,
+  SkillsApi,
+  WindowApi,
+  WorkspaceApi,
+} from "@shared/types";
 
 /** 快捷操作桥：不接收任何参数，路径由主进程解析。 */
 export interface SystemApi {
@@ -37,6 +45,10 @@ declare global {
     workspaceApi: WorkspaceApi;
     /** Pi 自身设置与 Provider（§19）。 */
     piSettingsApi: PiSettingsApi;
+    /** 技能（§20.1）。 */
+    skillsApi: SkillsApi;
+    /** MCP 服务器（§20.2）。 */
+    mcpApi: McpApi;
   }
 }
 
