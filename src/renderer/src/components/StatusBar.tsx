@@ -18,7 +18,7 @@ import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
 import type { ChatEntry } from "@renderer/lib/chat-state";
 import { cn, tilde } from "@renderer/lib/utils";
-import type { SessionStats, ThemeMode, TransportStatus, WindowState } from "@shared/types";
+import type { SessionStats, ThemeMode, TransportStatus } from "@shared/types";
 
 /**
  * 连接状态对应的文案与圆点配色。
@@ -119,7 +119,6 @@ function basePart(path: string): string {
  * @param props.tokensPerSecond 实时/最终吞吐量。
  * @param props.entries 当前会话消息列表，用于取「本轮」缓存命中率（点击上下文占用可见）。
  * @param props.extensionStatuses 扩展通过 `setStatus` 投放的状态条目。
- * @param props.windowState 窗口状态，用于按宽度降级。
  * @param props.homeDir 家目录，用于路径缩写。
  */
 export function StatusBar({
@@ -131,7 +130,6 @@ export function StatusBar({
   tokensPerSecond,
   entries,
   extensionStatuses,
-  windowState,
   homeDir,
 }: {
   stats: SessionStats | null;
@@ -142,7 +140,6 @@ export function StatusBar({
   tokensPerSecond: number | null;
   entries: ChatEntry[];
   extensionStatuses: Array<{ key: string; text: string }>;
-  windowState: WindowState | null;
   homeDir: string | undefined;
 }): JSX.Element {
   const { settings, update, t } = useSettings();
@@ -274,8 +271,6 @@ export function StatusBar({
           {formatCompact(stats?.tokens.total ?? 0)} tokens
         </span>
         <ThemeToggle mode={theme} onChange={(mode) => void update({ appearance: { theme: mode } })} />
-        {/* windowState 仅用于将来放宽阈值，保留引用避免 lint 报警。 */}
-        <span className="hidden" data-maximized={String(windowState?.maximized ?? false)} />
       </div>
     </footer>
   );

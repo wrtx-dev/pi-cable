@@ -145,6 +145,13 @@ export function usePiAgent(): PiAgentController {
   const [thinkingLevels, setThinkingLevels] = useState<string[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [stats, setStats] = useState<SessionStats | null>(null);
+  /**
+   * 是否已经执行过启动序列。
+   *
+   * StrictMode 会双跑 effect，而启动会 spawn 子进程：不加这层守卫，
+   * dev 下每次挂载都会先起一个再杀掉一个，留下多余会话文件。
+   */
+  const bootStartedRef = useRef(false);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
   const [needsWorkspace, setNeedsWorkspace] = useState(false);
@@ -193,9 +200,10 @@ export function usePiAgent(): PiAgentController {
     return next;
   }, []);
 
-  // ---- 启动：先预检，再启动子进程 ----
+  // ---- 启动：先预检，再启动（或复用）子进程 ----
   useEffect(() => {
-    let cancelled = false;
+    if (bootStartedRef.current) return;
+    bootStartedRef.current = true;
 
     /**
      * 执行启动序列。
@@ -206,10 +214,30 @@ export function usePiAgent(): PiAgentController {
     const boot = async (): Promise<void> => {
       try {
         const report = await window.piApi.health();
-        if (cancelled) return;
         setHealth(report);
 
         if (!report.ok) {
+          setBooting(false);
+          return;
+        }
+
+        // 页面重载 / 热更新后 Pi 可能仍在运行：直接复用，避免重启丢掉当前会话。
+        if (report.running) {
+          await applyStartResult(
+            {
+              state: await window.piApi.getState(),
+              messages: await window.piApi.getMessages(),
+              models: await window.piApi.getModels(),
+              thinkingLevels: await window.piApi.getThinkingLevels(),
+            },
+            {
+              resetChat: (messages) => dispatch({ type: "reset", entries: messages }),
+              setSession,
+              setModels,
+              setThinkingLevels,
+            },
+          );
+          await Promise.all([refreshSessions(), refreshStats()]);
           setBooting(false);
           return;
         }
@@ -225,7 +253,6 @@ export function usePiAgent(): PiAgentController {
         }
 
         const result = await window.piApi.start();
-        if (cancelled) return;
 
         await applyStartResult(result, {
           resetChat: (messages) => dispatch({ type: "reset", entries: messages }),
@@ -236,23 +263,20 @@ export function usePiAgent(): PiAgentController {
 
         await Promise.all([refreshSessions(), refreshStats()]);
       } catch (error) {
-        if (cancelled) return;
         setStatus({
           phase: "error",
           message: error instanceof Error ? error.message : String(error),
         });
       } finally {
-        if (!cancelled) setBooting(false);
+        setBooting(false);
       }
     };
 
     void boot();
 
-    // 组件卸载时停止子进程，避免开发态热重载留下孤儿进程。
-    return () => {
-      cancelled = true;
-      void window.piApi.stop();
-    };
+    // 刻意不在 unmount 时停止子进程：
+    // - 应用退出由主进程的 `before-quit` 负责（否则会漏杀）；
+    // - dev 的整页重载 / StrictMode 二次挂载会让 Pi 白白重启一次，丢掉当前会话。
   }, [refreshSessions, refreshStats]);
 
   // ---- 订阅：会话事件 / 状态 / stderr ----

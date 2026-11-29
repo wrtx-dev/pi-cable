@@ -67,7 +67,7 @@ const SettingsContext = createContext<SettingsContextValue>({
  *
  * @param settings 当前配置。
  */
-function applyAppearance(settings: AppSettings): void {
+function applyAppearance(settings: AppSettings, resolvedLanguage: string): void {
   const root = document.documentElement;
   const { theme, fontSize, codeFontSize } = settings.appearance;
 
@@ -79,7 +79,8 @@ function applyAppearance(settings: AppSettings): void {
   root.style.colorScheme = dark ? "dark" : "light";
 
   // 语言：写到 <html lang>，供系统朗读与表单行为使用（§18）。
-  root.lang = settings.appearance.language === "system" ? (navigator.language || "en-US") : settings.appearance.language;
+  // 直接用主进程解析好的语言：渲染层不自行判断 system，避免与错误文案不一致。
+  root.lang = resolvedLanguage;
 
   // 字号：组件通过 var(--font-size-*) 读取（§7.2）。
   root.style.setProperty("--font-size-message", `${fontSize}px`);
@@ -114,7 +115,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
 
   // 外观变化时立即下发到 DOM。
   useEffect(() => {
-    if (snapshot) applyAppearance(snapshot.settings);
+    if (snapshot) applyAppearance(snapshot.settings, snapshot.language);
   }, [snapshot]);
 
   // 「跟随系统」时，系统主题切换也要即时反映。
@@ -122,7 +123,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
     if (snapshot?.settings.appearance.theme !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     /** 系统偏好变化时重新应用，无需等配置变更。 */
-    const onChange = (): void => applyAppearance(snapshot.settings);
+    const onChange = (): void => applyAppearance(snapshot.settings, snapshot.language);
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, [snapshot]);

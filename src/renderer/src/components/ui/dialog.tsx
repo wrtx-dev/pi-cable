@@ -28,8 +28,11 @@ const DialogClose = DialogPrimitive.Close;
  */
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    /** 右上角关闭按钮的可访问性文案（由调用方传入已翻译的文本，§18）。 */
+    closeLabel?: string;
+  }
+>(({ className, children, closeLabel = "Close", ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
     <DialogPrimitive.Content
@@ -46,7 +49,7 @@ const DialogContent = React.forwardRef<
       {/* 右上角关闭按钮：图标按钮，带可访问性标签。 */}
       <DialogPrimitive.Close className="absolute right-3 top-3 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none">
         <X className="size-4" />
-        <span className="sr-only">关闭</span>
+        <span className="sr-only">{closeLabel}</span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPrimitive.Portal>

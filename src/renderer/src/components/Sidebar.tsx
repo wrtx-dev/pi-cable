@@ -275,7 +275,7 @@ export function Sidebar({
       </div>
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
-        <DialogContent>
+        <DialogContent closeLabel={t("common.close")}>
           <DialogTitle>{t("sidebar.renameTitle")}</DialogTitle>
           <DialogDescription>{t("sidebar.renameDesc")}</DialogDescription>
 

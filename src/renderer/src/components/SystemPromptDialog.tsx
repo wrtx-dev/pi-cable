@@ -131,7 +131,10 @@ export function SystemPromptDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[80vh] max-w-3xl flex-col">
+      <DialogContent
+        className="flex max-h-[80vh] max-w-3xl flex-col"
+        closeLabel={t("common.close")}
+      >
         <div className="flex items-start gap-3 pr-8">
           <Braces className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">

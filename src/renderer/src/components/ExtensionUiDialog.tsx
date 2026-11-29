@@ -184,6 +184,7 @@ export function ExtensionUiDialog({
     <Dialog open onOpenChange={(open) => (!open ? cancel() : undefined)}>
       <DialogContent
         className="max-w-lg"
+        closeLabel={t("common.close")}
         // Esc 默认会关闭 Radix 弹层；这里先拦截，统一走「取消并告知扩展」。
         onEscapeKeyDown={(event) => {
           event.preventDefault();

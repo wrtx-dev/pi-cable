@@ -62,49 +62,46 @@ export function SessionItem({
   const { t, language } = useSettings();
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      title={`${session.cwd}\n${session.path}`}
+    // 外层是 div：⋯ 菜单本身会渲染成 <button>，嵌在行按钮里属于非法 HTML
+    // （React 会报 validateDOMNesting，键盘焦点也会乱）。行与菜单是兄弟节点。
+    <div
       className={cn(
-        "flex w-full items-start gap-2 rounded-md py-1.5 pl-6 pr-2 text-left transition-colors",
+        "group/session flex items-start rounded-md transition-colors",
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
       )}
     >
-      {/* 当前会话用实心点标记，与悬停高亮区分开。 */}
-      {active ? (
-        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground" />
-      ) : (
-        <MessageSquare className="mt-0.5 size-3 shrink-0 text-muted-foreground/60" />
-      )}
-
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs leading-snug">
-          {sessionLabel(session, t, language)}
-        </span>
-        <span className="mt-0.5 block truncate text-[0.6875rem] text-muted-foreground">
-          {formatRelativeTime(session.timestamp, t, language)}
-        </span>
-      </span>
-
-      {/*
-        ⋯ 菜单：包在一个 span 里而不是 button 里 —— 外层是 button，
-        嵌套 button 不合法；阻止事件冒泡避免点菜单时顺带切换会话。
-      */}
-      <span
-        className="shrink-0"
-        onClick={(event) => {
-          event.stopPropagation();
-          event.preventDefault();
-        }}
+      <button
+        type="button"
+        onClick={onSelect}
+        title={`${session.cwd}\n${session.path}`}
+        className="flex min-w-0 flex-1 items-start gap-2 py-1.5 pl-6 pr-2 text-left"
       >
+        {/* 当前会话用实心点标记，与悬停高亮区分开。 */}
+        {active ? (
+          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground" />
+        ) : (
+          <MessageSquare className="mt-0.5 size-3 shrink-0 text-muted-foreground/60" />
+        )}
+
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs leading-snug">
+            {sessionLabel(session, t, language)}
+          </span>
+          <span className="mt-0.5 block truncate text-[0.6875rem] text-muted-foreground">
+            {formatRelativeTime(session.timestamp, t, language)}
+          </span>
+        </span>
+      </button>
+
+      {/* ⋯ 菜单：与行按钮同级，不再嵌套。 */}
+      <div className="shrink-0 pr-1 pt-1.5">
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label={t("sidebar.moreActions")}
             title={t("sidebar.moreActions")}
             className={cn(
               "rounded p-0.5 text-muted-foreground opacity-0 transition-opacity",
-              "hover:bg-accent hover:text-foreground group-hover:opacity-100",
+              "hover:bg-accent hover:text-foreground group-hover/session:opacity-100",
               active && "opacity-100",
             )}
           >
@@ -123,7 +120,7 @@ export function SessionItem({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </span>
-    </button>
+      </div>
+    </div>
   );
 }

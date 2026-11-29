@@ -87,11 +87,15 @@ export function parseUnifiedPatch(patch: string): ParsedDiff {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 
     // 文件头：`--- a/x` / `+++ b/x` / `diff --git ...` / `index ...`
+    //
+    // **只在块外识别**：hunk 里的一行内容完全可能以 `+++ b/x` 或 `index ` 开头
+    // （例如新增一行 Markdown 分隔符或补丁样例），若不加限制会被当成文件头吞掉。
     if (
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ") ||
-      line.startsWith("diff --git") ||
-      line.startsWith("index ")
+      current === null &&
+      (line.startsWith("--- ") ||
+        line.startsWith("+++ ") ||
+        line.startsWith("diff --git") ||
+        line.startsWith("index "))
     ) {
       fileHeaders.push(line);
       continue;

@@ -23,7 +23,6 @@ import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
-import type { WindowState } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -98,11 +97,6 @@ export function App(): JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [appendPromptPath, setAppendPromptPath] = useState<string | null>(null);
-  const [windowState, setWindowState] = useState<WindowState | null>(null);
-
-  // 窗口状态：决定 macOS 是否隐藏自绘按钮，与标题栏各自订阅同一通道。
-  useEffect(() => window.windowApi.onState(setWindowState), []);
-
   // 附加指令路径只在需要展示时读取一次。
   useEffect(() => {
     void window.piApi.getAppendPromptPath().then(setAppendPromptPath);
@@ -403,7 +397,6 @@ export function App(): JSX.Element {
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
         extensionStatuses={extUi.statuses}
-        windowState={windowState}
         homeDir={health?.homeDir}
       />
 
