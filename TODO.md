@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-11-30（M15 扩展 UI；P0 补 4 项未覆盖路径）
+> 最后更新：2026-11-30（M17 回归+审查：新增 P1 五条、P2 六条）
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
@@ -21,7 +21,23 @@
 
 | 项 | 说明 | 验证方式 |
 |---|---|---|
+| 主进程广播在帧销毁时抛错 | `broadcast()` 只判 `window.isDestroyed()`；dev 重载时抛 Render frame was disposed（审查 #1） | 双重判 + try/catch；dev 下改 preload 触发整页重载，日志无该错误 |
+| 崩溃后扩展弹窗残留 | `handleExit()` 不清 `pendingExtensionUi`，渲染层不感知退出（审查 #2） | 启动后 `kill -9` pi 子进程，弹窗应自动关闭；回答不再发往已死进程 |
+| StrictMode 重复启动 Pi / 重载杀会话 | effect cleanup 调 `stop()`，dev 起两次 Pi（审查 #3） | 用 ref 防重复 boot 或移除 cleanup 的 stop；dev 启动只产生一个会话文件 |
+| SessionItem 嵌套 button | 外层 button 内嵌 Radix trigger button，React 报 validateDOMNesting（审查 #4） | 改为 div[role=button] 或把菜单移出按钮；dev 控制台无该警告 |
+| diff 解析吞内容行 | hunk 内以 `+++ `/`--- `/`diff --git`/`index ` 开头的内容行被当文件头（审查 #5） | 造一条新增 `+++ b/x` 的 patch，解析后该行应出现在 lines 中 |
 | 自定义会话目录下列表为空 | Pi 在显式传 `--session-dir` 时把会话文件**平铺**写在该目录（只有默认目录才是 `<sessions>/<encoded-cwd>/`），而 `SessionIndex.list()` 只扫一层子目录，导致侧边栏「还没有历史会话」、状态栏 workspace 回退到启动时 cwd（详见 PROGRESS.md §3） | `SessionIndex.list()` 同时扫描根目录下的 `.jsonl`；用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话后，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
+
+## P2 — 安全与工程质量（审查 #6–#14）
+
+| 项 | 说明 |
+|---|---|
+| 导航拦截与协议白名单 | 加 `will-navigate` 拦截；`openExternal` 仅放行 http/https（审查 #6） |
+| IPC 入参校验 | skills 路径、extension_ui_response 结构等按 §10 做运行时校验（审查 #7） |
+| 配置文件写入权限 | 临时文件创建时即 0600（审查 #8） |
+| Dialog 关闭文案 i18n | `ui/dialog.tsx` 的 sr-only 中文（审查 #9） |
+| html lang 用主进程解析结果 | `applyAppearance` 不再读 navigator.language（审查 #10） |
+| 补纯函数单测 | 引入 vitest，覆盖 jsonl / diff / cache-stats / session-groups / chat-state / workspace（审查 #14） |
 
 ## P2 — 多语言收尾
 

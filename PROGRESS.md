@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M17 构建链从 electron-vite 迁到 Electron Forge）
+最后更新：2026-11-30（M17 迁移后回归冒烟 + 代码审查，发现项待修）
 
 ---
 
@@ -272,6 +272,33 @@
 | 沙箱前置检查 | 脚本加平台判断：macOS 不再打印无关的 Linux 指引；Linux 行为不变（代码路径，未在 Linux 复测） | 通过 |
 | 类型检查 | `npm run typecheck` 零错误 | 通过 |
 
+### M17 迁移后回归冒烟（2026-11-30）
+
+环境：临时 userData（`--user-data-dir`）+ 临时 workspace `/tmp/pc-reg/ws`；
+dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道直接启动
+`out/Pi Cable-darwin-arm64/Pi Cable.app`。测试后临时目录与 `--private-tmp-pc-reg-ws--`
+会话桶均已删除。
+
+| 面 | 用例 | 结果 |
+|---|---|---|
+| dev 启动 | 四个桥、首屏渲染、`health()` 返回正确 workspace、无控制台异常 | 通过 |
+| 流式对话 | `isStreaming` 置位；Markdown + 代码块 + hljs 高亮 + 复制按钮 | 通过 |
+| 工具调用 | bash `echo smoke-ok`：卡片出现、输出可见 | 通过 |
+| 会话 | 重命名同步标题栏；`listSessions` 24 条；侧边栏显示；UI 新建清空；切回回填 | 通过 |
+| 设置页 | 7 个分类（无 Provider）；字号 15→16 即时生效并落盘；深色主题；中英切换；Esc 返回 | 通过 |
+| 输入框选择器 | 模型触发器带 `DEEPSEEK` 徽标；下拉项带徽标与上下文窗口；思考等级 high→off 且界面同步 | 通过 |
+| workspace 动作 | 复制路径写入剪贴板并显示「已复制路径」；悬停 tooltip 可见 | 通过 |
+| System Prompt | 弹窗分段（基础设定 / 工具清单 / 行为规则），含 bash | 通过 |
+| 用量浮层 | 缓存命中率 + 本轮命中率 + 费用 | 通过 |
+| 扩展 UI | select → input → notify 全链路，结果 `{"choice":"乙","text":"smoke-text"}` | 通过 |
+| 错误路径 | `PI_GUI_PI_PATH=/definitely/missing/pi`：显示「找不到可用的 Pi」+ 路径 | 通过 |
+| 产物通道 | file:// 加载、对话、设置页、英文切换、复制路径、状态栏 | 通过 |
+| 控制台 | 仅一条 `validateDOMNesting <button> in <button>` 警告（见审查 #4）；其余无异常 | 有缺陷 |
+
+测试方法导致的三次误报（非产品缺陷，记录以免下次重复踩）：
+直接调 `window.piApi.newSession()` / `startInWorkspace()` 会绕过 hook 的状态同步；
+未关闭的 Radix 模态会挡住后续点击；`Escape` 派发到 window 不会关闭 Radix 弹层。
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -317,6 +344,28 @@
 | 项 | 现状 | 备注 |
 |---|---|---|
 | Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
+
+### 代码审查发现（2026-11-30，未修复）
+
+按严重度排序；行号对应提交 `bbe42e7`。修复时需按 §15 单独立项提交，并同步 §14.2。
+
+| # | 严重度 | 位置 | 问题 |
+|---|---|---|---|
+| 1 | 高 | `main/index.ts` `broadcast()` | 只判断 `window.isDestroyed()`，未判断 `webContents` 已销毁；dev 整页重载/preload 重载时抛 `Render frame was disposed`（用户日志已出现）。修法：双判 + try/catch |
+| 2 | 高 | `main/pi-service.ts` `handleExit()` | 崩溃退出时只 `rejectAll`，未清 `pendingExtensionUi`，渲染层也不监听 status；弹窗永久残留，扩展已死 |
+| 3 | 高 | `renderer/src/main.tsx` + `usePiAgent` boot cleanup | StrictMode 双执行 effect + cleanup 调 `stop()`：dev 启动会起两次 Pi（第一次被杀），页面重载（preload 重建）也会杀掉当前 Pi 会话 |
+| 4 | 中 | `components/SessionItem.tsx:64,94` | 外层 `<button>` 内嵌 Radix 的 `<button>`（⋯ 菜单），React 报 `validateDOMNesting`，DOM 非法 |
+| 5 | 中 | `lib/diff.ts` 文件头识别 | 未限制「仅在块外」识别 `+++ `/`--- `/`diff --git`/`index `，hunk 内以这些字符串开头的内容行会被丢弃，行号与 ±N 统计出错 |
+| 6 | 中 | `main/index.ts:146` | 无 `will-navigate` 拦截；`setWindowOpenHandler` 对任意协议调 `shell.openExternal`。当前 Markdown 链接是 `target=_blank`（安全），但拖拽链接可让窗口导航到远程页，届时 preload 仍注入 → 远程页可调 `piApi/configApi/systemApi` |
+| 7 | 中 | 多个 IPC handler | 主进程未校验渲染层入参：`SKILLS.SET_ENABLED` 直接写 `-<任意路径>`；`EXT_UI.RESPOND` 无运行时结构校验；`SWITCH_SESSION` 的路径只用于只读解析。与 §10「不信任渲染层」有差距 |
+| 8 | 低 | `main/pi-agent-config.ts:130` | 临时文件先 writeFile 再 chmod 600，rename 前有短暂 0644 窗口（文件含 apiKey）。改为 `writeFile(..., { mode: 0o600 })` |
+| 9 | 低 | `components/ui/dialog.tsx:49` | `sr-only` 关闭按钮文案硬编码中文，英文界面下朗读为中文 |
+| 10 | 低 | `hooks/useSettings.tsx` `applyAppearance` | `<html lang>` 用 `navigator.language` 自行解析 system，与 §18.1「渲染层不自行判断」冲突，应直接用 `snapshot.language` |
+| 11 | 低 | `main/pi-service.ts` `start()` catch | 启动失败后 `this.transport` 未置空，遗留非运行 transport（行为正确但依赖隐式约定） |
+| 12 | 低 | `components/StatusBar.tsx` | `windowState` 只写进一个隐藏 `data-maximized` span，属死代码；对应 props 可删 |
+| 13 | 低 | `main/session-index.ts` `list()` | 只用 `Dirent.isDirectory()` 过滤，sessions 目录里的符号链接会被忽略 |
+| 14 | 低 | 全仓库 | 无任何自动化测试脚本（18.6k 行）。优先给纯函数补 vitest：`jsonl`、`diff`、`cache-stats`、`session-groups`、`chat-state`、`workspace` 解析 |
+| 15 | 文档 | `AGENTS.md:49,1157`、§7.6 | 仍写「设置页四类（外观/后端/模型/交互）」，实际 7 类；§7.6 表格只列四类 |
 
 ### 平台限制（Pi 语义，GUI 无法修复）
 
