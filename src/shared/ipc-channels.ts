@@ -142,6 +142,10 @@ export const IPC_PUSH = {
 export const IPC_INSPECT = {
   /** 读取会话统计（上下文占用 / token / 费用）。 */
   SESSION_STATS: "inspect:session-stats",
+  /** 列出可执行的斜杠命令。 */
+  COMMANDS: "inspect:commands",
+  /** 手动压缩上下文。 */
+  COMPACT: "inspect:compact",
   /** 读取重放后的 System Prompt。 */
   SYSTEM_PROMPT: "inspect:system-prompt",
   /** 读取「附加系统指令」文件内容。 */
@@ -163,6 +167,8 @@ export const IPC_WORKSPACE = {
   PICK: "workspace:pick",
   /** 校验并准备一个目录（不存在则创建）。 */
   RESOLVE: "workspace:resolve",
+  /** 列出当前 workspace 内的文件与目录（`@` 补全）。 */
+  LIST_FILES: "workspace:list-files",
 } as const;
 
 /**

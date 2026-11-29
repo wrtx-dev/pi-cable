@@ -119,6 +119,7 @@ function basePart(path: string): string {
  * @param props.tokensPerSecond 实时/最终吞吐量。
  * @param props.entries 当前会话消息列表，用于取「本轮」缓存命中率（点击上下文占用可见）。
  * @param props.extensionStatuses 扩展通过 `setStatus` 投放的状态条目。
+ * @param props.onCompact 手动压缩上下文（§7.9）。
  * @param props.homeDir 家目录，用于路径缩写。
  */
 export function StatusBar({
@@ -130,6 +131,7 @@ export function StatusBar({
   tokensPerSecond,
   entries,
   extensionStatuses,
+  onCompact,
   homeDir,
 }: {
   stats: SessionStats | null;
@@ -140,6 +142,7 @@ export function StatusBar({
   tokensPerSecond: number | null;
   entries: ChatEntry[];
   extensionStatuses: Array<{ key: string; text: string }>;
+  onCompact?: () => void;
   homeDir: string | undefined;
 }): JSX.Element {
   const { settings, update, t } = useSettings();
@@ -240,6 +243,8 @@ export function StatusBar({
       <UsagePopover
         stats={stats}
         turnHit={turnHit}
+        onCompact={onCompact}
+        compacting={compacting}
         trigger={
           <button
             type="button"

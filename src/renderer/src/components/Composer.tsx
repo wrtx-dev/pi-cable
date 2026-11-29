@@ -11,7 +11,8 @@
  */
 
 import { ArrowUp, Loader2, Square } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
 import { Textarea } from "@renderer/components/ui/textarea";
 import { useSettings } from "@renderer/hooks/useSettings";
 import {
@@ -20,8 +21,16 @@ import {
   hasQueued,
   mergeClearedIntoDraft,
 } from "@renderer/lib/queue";
+import {
+  applyCompletion,
+  detectTrigger,
+  filterCommands,
+  filterFiles,
+  mentionText,
+  type TriggerMatch,
+} from "@renderer/lib/composer-trigger";
 import { cn } from "@renderer/lib/utils";
-import type { StreamingSendMode } from "@shared/types";
+import type { PiCommandInfo, StreamingSendMode, WorkspaceFileEntry } from "@shared/types";
 
 /** 输入框最大高度（像素）；超过后内部滚动。 */
 const MAX_HEIGHT_PX = 200;
@@ -42,6 +51,9 @@ const MAX_HEIGHT_PX = 200;
  * @param props.escStops 按 Esc 是否中止生成。
  * @param props.prefill 扩展通过 `set_editor_text` 写入的预填内容（按 seq 去重）。
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
+ * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
+ * @param props.files workspace 文件列表，供 `@` 补全。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 新建会话 / 重命名）时的回调。
  */
 export function Composer({
   onSend,
@@ -57,6 +69,9 @@ export function Composer({
   escStops,
   prefill,
   toolbar,
+  commands,
+  files,
+  onAppAction,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -71,12 +86,139 @@ export function Composer({
   escStops: boolean;
   prefill?: { text: string; seq: number } | null;
   toolbar?: React.ReactNode;
+  commands: PiCommandInfo[];
+  files: WorkspaceFileEntry[];
+  onAppAction: (id: "compact" | "newSession" | "renameSession") => void;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 当前触发词（`/` 或 `@`）；null 表示补全面板关闭。 */
+  const [trigger, setTrigger] = useState<TriggerMatch | null>(null);
+  /** 补全面板的高亮下标。 */
+  const [paletteIndex, setPaletteIndex] = useState(0);
+
+  /** 光标位置（React 侧的状态，避免读 DOM 时撞上未提交的渲染）。 */
+  const [caret, setCaret] = useState(0);
+
+  /**
+   * 用户主动关掉面板时记下「当时的位置」。
+   *
+   * 作用：Esc 关掉面板后，浏览器仍可能再发一次 `select`（焦点/选区变化），
+   * 若直接重算就会把面板又打开 —— 看起来像 Esc 无效（实测踩过）。
+   * 只要文本与光标都没变，就认为用户仍希望它关着。
+   */
+  const dismissedRef = useRef<{ text: string; caret: number } | null>(null);
+  /** 上一次参与推导的文本，用于判断「这次是不是纯光标变化」。 */
+  const lastValueRef = useRef(value);
+  /**
+   * 插入候选后希望光标落在的位置。
+   *
+   * 由 effect 在提交后落位：`requestAnimationFrame` 可能早于 React 提交，
+   * 那时 textarea 里还是旧文本，setSelectionRange 会被截断到旧长度，
+   * 于是下一次推导用错光标把面板又打开（实测踩过）。
+   */
+  const pendingCaretRef = useRef<number | null>(null);
+
+  /**
+   * 由「已提交的文本 + 光标」推导触发状态。
+   *
+   * 放在 effect 里而不是事件回调里：回调阶段 `value` 可能还没提交，
+   * 读到的仍是旧文本，会把刚插入命令的面板又打开（实测踩过）。
+   */
+  useEffect(() => {
+    // 只要文本变了，之前的「关闭」就不再有效：
+    // 否则删光再重新输入同样的内容时，面板会因为快照相同而永远不出现（实测踩过）。
+    if (value !== lastValueRef.current) {
+      lastValueRef.current = value;
+      dismissedRef.current = null;
+    }
+
+    // 光标一律以「提交后的 DOM」为准；插入候选时用登记的期望位置覆盖它。
+    const element = textareaRef.current;
+    let at = element?.selectionStart ?? caret;
+    if (pendingCaretRef.current !== null && element) {
+      at = pendingCaretRef.current;
+      pendingCaretRef.current = null;
+      element.focus();
+      element.setSelectionRange(at, at);
+    }
+
+    const dismissed = dismissedRef.current;
+    if (dismissed && dismissed.text === value && dismissed.caret === at) {
+      setTrigger(null);
+      return;
+    }
+
+    setTrigger(detectTrigger(value, at));
+    setPaletteIndex(0);
+  }, [caret, value]);
+
+  /** 关闭面板并记住位置，直到文本或光标再次变化。 */
+  const dismissPalette = useCallback(() => {
+    dismissedRef.current = { text: value, caret };
+    setTrigger(null);
+  }, [caret, value]);
+
+  /**
+   * 候选列表：slash 模式来自命令 + 应用动作，mention 模式来自文件列表。
+   */
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    if (!trigger) return [];
+    if (trigger.kind === "slash") {
+      return buildSlashItems(filterCommands(commands, trigger.query), trigger.query, t);
+    }
+    return buildFileItems(filterFiles(buildFileItems(files).map((item) => item.file!), trigger.query));
+  }, [commands, files, t, trigger]);
+
+  /**
+   * 选中一个候选。
+   *
+   * - 文件：插入 `@路径`（目录只补前缀，方便继续下钻）；
+   * - Pi 命令：插入 `/name `（参数由用户补，Enter 发送时由 Pi 展开）；
+   * - 应用动作：直接执行，并把已输入的 `/…` 从输入框清掉。
+   *
+   * @param item 被选中的候选。
+   */
+  const pickPaletteItem = useCallback(
+    (item: PaletteItem) => {
+      const element = textareaRef.current;
+      if (!element || !trigger) return;
+
+      if (item.kind === "action" && item.action) {
+        onAppAction(item.action);
+        const applied = applyCompletion(value, trigger, "", "");
+        const nextValue = applied.text.trim() === "" ? "" : applied.text;
+        setValue(nextValue);
+        // 光标必须一起回到 0，否则下次推导会用旧位置重新打开面板。
+        setCaret(0);
+        setTrigger(null);
+        return;
+      }
+
+      if (item.file) {
+        const replacement = mentionText(item.file.isDirectory ? `${item.file.path}/` : item.file.path);
+        const applied = applyCompletion(value, trigger, replacement, item.file.isDirectory ? "" : " ");
+        // 光标位置交给 effect 在提交后落位，避免读到旧文本的长度。
+        pendingCaretRef.current = applied.caret;
+        setValue(applied.text);
+        setCaret(applied.caret);
+        setTrigger(null);
+        return;
+      }
+
+      if (item.command) {
+        const applied = applyCompletion(value, trigger, `/${item.command.name}`, " ");
+        pendingCaretRef.current = applied.caret;
+        setValue(applied.text);
+        setCaret(applied.caret);
+        setTrigger(null);
+      }
+    },
+    [onAppAction, trigger, value],
+  );
 
   /**
    * 应用扩展的预填内容（`extension_ui_request` 的 `set_editor_text`）。
@@ -164,6 +306,32 @@ export function Composer({
       // 输入法组合期间的 Enter 属于候选词确认，不能当作发送。
       if (event.nativeEvent.isComposing) return;
 
+      // ---- 补全面板打开时，先由面板消费方向键 / Tab / Enter / Esc ----
+      if (trigger && paletteItems.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setPaletteIndex((previous) => (previous + 1) % paletteItems.length);
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setPaletteIndex((previous) => (previous - 1 + paletteItems.length) % paletteItems.length);
+          return;
+        }
+        if (event.key === "Tab" || event.key === "Enter") {
+          event.preventDefault();
+          const item = paletteItems[paletteIndex];
+          if (item) pickPaletteItem(item);
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          // 只关面板，不中止生成（与对话框里的 Esc 语义区分开）。
+          dismissPalette();
+          return;
+        }
+      }
+
       if (event.key === "Enter") {
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
@@ -187,7 +355,18 @@ export function Composer({
         void onStop();
       }
     },
-    [escStops, onStop, sendKey, streaming, submit],
+    [
+      dismissPalette,
+      escStops,
+      onStop,
+      paletteIndex,
+      paletteItems,
+      pickPaletteItem,
+      sendKey,
+      streaming,
+      submit,
+      trigger,
+    ],
   );
 
   const canSend = value.trim() !== "" && !busy;
@@ -196,6 +375,17 @@ export function Composer({
   return (
     <div className="shrink-0 px-6 pb-4 pt-2">
       <div className="mx-auto w-full max-w-[46rem]">
+        {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。 */}
+        {trigger && paletteItems.length > 0 ? (
+          <ComposerPalette
+            mode={trigger.kind as PaletteMode}
+            items={paletteItems}
+            index={paletteIndex}
+            onPick={pickPaletteItem}
+            onHover={setPaletteIndex}
+          />
+        ) : null}
+
         {/* 排队区：引导与跟进分开显示，用户能看清「哪条会先被投递」。 */}
         {queuedEntries.length > 0 ? (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
@@ -240,7 +430,13 @@ export function Composer({
             <Textarea
               ref={textareaRef}
               value={value}
-              onChange={(event) => setValue(event.target.value)}
+              onChange={(event) => {
+                setValue(event.target.value);
+                setCaret(event.target.selectionStart ?? event.target.value.length);
+              }}
+              // 光标移动也要重算：用户可能把光标移回某段 `@` 后面继续输入。
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+              onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onKeyDown={handleKeyDown}
               placeholder={
                 streaming

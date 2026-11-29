@@ -5,6 +5,7 @@
  * 避免把状态栏塞成仪表盘。
  */
 
+import * as React from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
 import {
@@ -71,18 +72,31 @@ function StatRow({
  *
  * @param props.stats 会话统计。
  * @param props.turnHit 本轮（最后一条助手消息）的缓存命中率；无数据时传 null。
+ * @param props.onCompact 手动压缩上下文（`compact`）；为 undefined 时不显示按钮。
+ * @param props.compacting 是否正在压缩（来自 `compaction_start/end`）。
  * @param props.trigger 触发元素（状态栏里的上下文占用区域）。
  */
 export function UsagePopover({
   stats,
   turnHit,
+  onCompact,
+  compacting,
   trigger,
 }: {
   stats: SessionStats | null;
   turnHit: CacheHit | null;
+  onCompact?: () => void;
+  compacting?: boolean;
   trigger: React.ReactNode;
 }): JSX.Element {
   const { t } = useSettings();
+  /**
+   * 压缩是「两步」操作：第一次点只展开确认行。
+   *
+   * 它不会丢消息（旧内容被摘要替换），但确实改写了上下文，
+   * 误触的代价是模型突然忘记前文，所以不给一键直接跑。
+   */
+  const [confirming, setConfirming] = React.useState(false);
   const context = stats?.contextUsage;
   // 会话累计命中率与状态栏同源，分母含缓存写入（见 lib/cache-stats.ts）。
   const sessionHit = usageCacheHit(stats?.tokens);
@@ -162,6 +176,55 @@ export function UsagePopover({
                   }
                   hint={context.percent === null ? undefined : `${Math.round(context.percent)}%`}
                 />
+              </>
+            ) : null}
+
+            {/* 压缩上下文：与上下文占用放在一起，用户想「腾地方」时自然会看到。 */}
+            {onCompact ? (
+              <>
+                <div className="my-2 border-t border-border" />
+                {confirming ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[0.6875rem] leading-relaxed text-muted-foreground">
+                      {t("usage.compactConfirm")}
+                    </p>
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirming(false)}
+                        className="rounded border border-border px-2 py-0.5 text-[0.6875rem] transition-colors hover:bg-accent"
+                      >
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirming(false);
+                          onCompact();
+                        }}
+                        className="rounded bg-primary px-2 py-0.5 text-[0.6875rem] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                      >
+                        {t("usage.compactStart")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={compacting === true}
+                    onClick={() => setConfirming(true)}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded px-1 py-0.5 text-[0.6875rem]",
+                      "transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50",
+                    )}
+                    title={t("usage.compactHint")}
+                  >
+                    <span>{t("usage.compact")}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {compacting ? t("status.compacting") : ""}
+                    </span>
+                  </button>
+                )}
               </>
             ) : null}
           </>

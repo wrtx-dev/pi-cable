@@ -14,6 +14,7 @@ import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
 import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
 import { ExtensionUiToasts, ExtensionUiWidgets } from "@renderer/components/ExtensionUiToasts";
+import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
@@ -147,6 +148,26 @@ export function App(): JSX.Element {
 
   /** 选择项目时的错误文本（路径非法、不可写等）。 */
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
+  const [renaming, setRenaming] = useState(false);
+
+  /**
+   * 处理斜杠面板里的「应用动作」。
+   *
+   * Pi 的内置 TUI 命令在 RPC 下不可执行，但其中几个我们本来就有对应能力，
+   * 于是以「应用动作」的形式提供，用户不必记两条完全不同的入口。
+   *
+   * @param id 动作标识。
+   */
+  const runAppAction = useCallback(
+    (id: "compact" | "newSession" | "renameSession") => {
+      if (id === "compact") void controller.compact();
+      else if (id === "newSession") void controller.newSession();
+      else setRenaming(true);
+    },
+    [controller],
+  );
 
   /**
    * 在用户选定的路径上建会话（手输或历史项目）。
@@ -377,6 +398,9 @@ export function App(): JSX.Element {
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
                 prefill={extUi.editorText}
+                commands={controller.commands}
+                files={controller.files}
+                onAppAction={runAppAction}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -412,6 +436,7 @@ export function App(): JSX.Element {
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
         extensionStatuses={extUi.statuses}
+        onCompact={() => void controller.compact()}
         homeDir={health?.homeDir}
       />
 
@@ -419,6 +444,13 @@ export function App(): JSX.Element {
         open={promptOpen}
         onOpenChange={setPromptOpen}
         appendPromptPath={appendPromptPath}
+      />
+
+      <RenameSessionDialog
+        open={renaming}
+        initial={session?.sessionName ?? ""}
+        onOpenChange={setRenaming}
+        onSubmit={controller.renameSession}
       />
 
       {/* 扩展通知与对话框：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}

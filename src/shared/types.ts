@@ -216,6 +216,39 @@ export interface ModelInfo {
   reasoning: boolean;
 }
 
+/**
+ * 一条可执行的斜杠命令（对应 RPC 的 `get_commands`，§6.3）。
+ *
+ * 只包含**能通过 `prompt` 执行**的命令：扩展命令、prompt 模板、技能。
+ * Pi 的内置 TUI 命令（`/settings`、`/hotkeys` …）不在其中，也不会被执行，
+ * 因此界面里另有「应用动作」一项来覆盖我们能自己实现的操作。
+ */
+export interface PiCommandInfo {
+  /** 命令名，不带斜杠。 */
+  name: string;
+  /** 说明，可能缺失。 */
+  description?: string;
+  /** 来源类型：扩展 / prompt 模板 / 技能。 */
+  source: "extension" | "prompt" | "skill";
+  /** 参数提示文案，若 Pi 返回。 */
+  argumentHint?: string;
+}
+
+/** 补全列表里的一个 workspace 条目。 */
+export interface WorkspaceFileEntry {
+  /** 相对 workspace 的路径（`/` 分隔）。 */
+  path: string;
+  /** 目录只用于继续下钻，不能被 `@` 引用。 */
+  isDirectory: boolean;
+}
+
+/** 一次手动压缩的结果摘要（`compact` 的返回，§7.9）。 */
+export interface CompactSummary {
+  /** 压缩前后的 token 估算，供界面提示。 */
+  tokensBefore?: number;
+  estimatedTokensAfter?: number;
+}
+
 /** `get_state` 返回的当前会话快照。 */
 export interface SessionState {
   /** 当前模型；未选择模型时不存在。 */
@@ -636,6 +669,12 @@ export interface PiApi {
 
   /** 读取会话级统计：上下文占用、累计 token 与费用（§7.9）。 */
   getSessionStats(): Promise<SessionStats>;
+  /** 列出可执行的斜杠命令（扩展 / prompt 模板 / 技能，§7.1）。 */
+  getCommands(): Promise<PiCommandInfo[]>;
+  /** 列出 workspace 内的文件与目录，供 `@` 补全（§7.1）。 */
+  listWorkspaceFiles(): Promise<WorkspaceFileEntry[]>;
+  /** 手动压缩当前会话上下文（`compact`），返回压缩前后的 token 估算。 */
+  compact(): Promise<CompactSummary | null>;
   /** 重放 system 消息，得到生效的 System Prompt（§7.8）。无 system 消息时返回 null。 */
   getSystemPrompt(): Promise<SystemPromptView | null>;
   /** 读取「附加系统指令」文件内容。 */

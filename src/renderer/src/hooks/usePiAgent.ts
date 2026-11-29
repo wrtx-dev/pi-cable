@@ -15,12 +15,15 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type {
   HealthReport,
   ModelInfo,
+  CompactSummary,
+  PiCommandInfo,
   PiSessionEvent,
   SessionState,
   SessionStats,
   SessionSummary,
   StartResult,
   TransportStatus,
+  WorkspaceFileEntry,
 } from "@shared/types";
 import {
   type ChatState,
@@ -79,6 +82,12 @@ export interface PiAgentController {
   stderrTail: string;
 
   /** 发送消息；运行中自动转为跟进消息。 */
+  /** 可执行的斜杠命令（扩展 / prompt 模板 / 技能）。 */
+  commands: PiCommandInfo[];
+  /** 当前 workspace 的文件列表，供 `@` 补全。 */
+  files: WorkspaceFileEntry[];
+  /** 手动压缩上下文，返回压缩前后的估算。 */
+  compact: () => Promise<CompactSummary | null>;
   send: (text: string) => Promise<void>;
   /** 生成中插入一条引导（本轮工具调用结束后投递）。 */
   steer: (text: string) => Promise<void>;
@@ -152,6 +161,8 @@ export function usePiAgent(): PiAgentController {
   const [thinkingLevels, setThinkingLevels] = useState<string[]>([]);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [stats, setStats] = useState<SessionStats | null>(null);
+  const [commands, setCommands] = useState<PiCommandInfo[]>([]);
+  const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   /**
    * 是否已经执行过启动序列。
    *
@@ -194,6 +205,21 @@ export function usePiAgent(): PiAgentController {
     } catch {
       // 统计失败不影响主流程，保留上一次的值。
     }
+  }, []);
+
+  /**
+   * 拉取斜杠命令与 workspace 文件列表（补全数据源）。
+   *
+   * 两者都随会话 / workspace 变化：技能与模板可能只在某个项目里存在，
+   * 因此切换会话、切换 workspace 后都要重取。
+   */
+  const refreshPaletteSources = useCallback(async () => {
+    const [nextCommands, nextFiles] = await Promise.all([
+      window.piApi.getCommands().catch(() => []),
+      window.piApi.listWorkspaceFiles().catch(() => []),
+    ]);
+    setCommands(nextCommands);
+    setFiles(nextFiles);
   }, []);
 
   /**
@@ -244,7 +270,7 @@ export function usePiAgent(): PiAgentController {
               setThinkingLevels,
             },
           );
-          await Promise.all([refreshSessions(), refreshStats()]);
+          await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
           setBooting(false);
           return;
         }
@@ -268,7 +294,7 @@ export function usePiAgent(): PiAgentController {
           setThinkingLevels,
         });
 
-        await Promise.all([refreshSessions(), refreshStats()]);
+        await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
       } catch (error) {
         setStatus({
           phase: "error",
@@ -284,7 +310,7 @@ export function usePiAgent(): PiAgentController {
     // 刻意不在 unmount 时停止子进程：
     // - 应用退出由主进程的 `before-quit` 负责（否则会漏杀）；
     // - dev 的整页重载 / StrictMode 二次挂载会让 Pi 白白重启一次，丢掉当前会话。
-  }, [refreshSessions, refreshStats]);
+  }, [refreshPaletteSources, refreshSessions, refreshStats]);
 
   // ---- 订阅：会话事件 / 状态 / stderr ----
   useEffect(() => {
@@ -457,6 +483,34 @@ export function usePiAgent(): PiAgentController {
     }
   }, [reportError]);
 
+  /**
+   * 手动压缩上下文（`compact`）。
+   *
+   * 压缩期间 Pi 会发 `compaction_start` / `compaction_end`，
+   * 状态栏据此显示「压缩中」；结束后刷新统计（上下文占用会明显下降）。
+   */
+  const compact = useCallback(async () => {
+    try {
+      const summary = await window.piApi.compact();
+      await refreshStats();
+      return summary;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // 「没什么可压缩」是常见且无害的结果（会话还短），
+      // 用一条本地化提示代替原始 IPC 报错，免得用户以为出故障了。
+      dispatch({
+        type: "event",
+        event: {
+          type: "auto_retry_end",
+          success: false,
+          attempt: 0,
+          finalError: /nothing to compact/i.test(message) ? "error.nothingToCompact" : message,
+        },
+      });
+      return null;
+    }
+  }, [refreshStats]);
+
   const stop = useCallback(async () => {
     try {
       // 先清队列再中止：文档建议的顺序，
@@ -479,8 +533,8 @@ export function usePiAgent(): PiAgentController {
     dispatch({ type: "reset", entries: [] });
     setThroughput(idleThroughput);
     await syncSessionState();
-    await Promise.all([refreshSessions(), refreshStats()]);
-  }, [refreshSessions, refreshStats, syncSessionState]);
+    await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+  }, [refreshPaletteSources, refreshSessions, refreshStats, syncSessionState]);
 
   const switchSession = useCallback(
     async (path: string) => {
@@ -493,7 +547,7 @@ export function usePiAgent(): PiAgentController {
       turnStartedAtRef.current = null;
       await syncSessionState();
       setThinkingLevels(await window.piApi.getThinkingLevels());
-      await Promise.all([refreshSessions(), refreshStats()]);
+      await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
     },
     [refreshSessions, refreshStats, syncSessionState],
   );
@@ -645,6 +699,9 @@ export function usePiAgent(): PiAgentController {
       sessions,
       workspace,
       stats,
+      commands,
+      files,
+      compact,
       tokensPerSecond: throughput.tokensPerSecond,
       booting,
       needsWorkspace,
@@ -677,6 +734,9 @@ export function usePiAgent(): PiAgentController {
       sessions,
       workspace,
       stats,
+      commands,
+      files,
+      compact,
       throughput.tokensPerSecond,
       booting,
       needsWorkspace,

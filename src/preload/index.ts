@@ -39,7 +39,10 @@ import type {
   ExtensionUiDialogRequest,
   ExtensionUiRequest,
   ExtensionUiResponse,
+  CompactSummary,
+  PiCommandInfo,
   SessionStats,
+  WorkspaceFileEntry,
   SessionSummary,
   SettingsSection,
   StartResult,
@@ -132,6 +135,10 @@ const piApi: PiApi = {
 
   // ---- 统计与 System Prompt ----
   getSessionStats: (): Promise<SessionStats> => ipcRenderer.invoke(IPC_INSPECT.SESSION_STATS),
+  getCommands: (): Promise<PiCommandInfo[]> => ipcRenderer.invoke(IPC_INSPECT.COMMANDS),
+  compact: (): Promise<CompactSummary | null> => ipcRenderer.invoke(IPC_INSPECT.COMPACT),
+  listWorkspaceFiles: (): Promise<WorkspaceFileEntry[]> =>
+    ipcRenderer.invoke(IPC_WORKSPACE.LIST_FILES),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
     ipcRenderer.invoke(IPC_INSPECT.SYSTEM_PROMPT),
   getAppendPrompt: (): Promise<string> => ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_GET),

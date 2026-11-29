@@ -36,6 +36,7 @@ import {
   readAppendPrompt,
   writeAppendPrompt,
 } from "./system-prompt";
+import { expandFileMentions, listWorkspaceFiles } from "./file-mentions";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import {
@@ -283,9 +284,31 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.RESTART, () => service.restart());
 
   // ---- 消息发送 ----
-  ipcMain.handle(IPC.PROMPT, (_event, message: string) => service.prompt(message));
-  ipcMain.handle(IPC.STEER, (_event, message: string) => service.steer(message));
-  ipcMain.handle(IPC.FOLLOW_UP, (_event, message: string) => service.followUp(message));
+  /**
+   * 把文本里的 `@路径` 展开成文件内容（§7.1）。
+   *
+   * 放在主进程是必然的：渲染层拿不到文件系统（§10），
+   * 而且越界校验、大小上限都必须由可信方执行。
+   * 展开失败时保留原 token，只把原因写进 stderr。
+   */
+  const withMentions = async (text: string): Promise<string> => {
+    const result = await expandFileMentions(text, currentWorkspace());
+    if (result.skipped.length > 0) {
+      const detail = result.skipped.map((item) => `${item.token}(${item.reason})`).join(", ");
+      service.emitStderrMessage(`[mention] 未能展开：${detail}\n`);
+    }
+    return result.text;
+  };
+
+  ipcMain.handle(IPC.PROMPT, async (_event, message: string) =>
+    service.prompt(await withMentions(message)),
+  );
+  ipcMain.handle(IPC.STEER, async (_event, message: string) =>
+    service.steer(await withMentions(message)),
+  );
+  ipcMain.handle(IPC.FOLLOW_UP, async (_event, message: string) =>
+    service.followUp(await withMentions(message)),
+  );
   ipcMain.handle(IPC.ABORT, () => service.abort());
   ipcMain.handle(IPC.CLEAR_QUEUE, () => service.clearQueue());
 
@@ -329,6 +352,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_EXT_UI.PENDING, () => service.getPendingExtensionUi());
 
   ipcMain.handle(IPC_INSPECT.SESSION_STATS, () => service.getSessionStats());
+  ipcMain.handle(IPC_INSPECT.COMMANDS, () => service.getCommands());
+  ipcMain.handle(IPC_INSPECT.COMPACT, () => service.compact());
+  // `@` 补全：只列当前 workspace 内的文件，路径由主进程解析（§10）。
+  ipcMain.handle(IPC_WORKSPACE.LIST_FILES, () => listWorkspaceFiles(currentWorkspace()));
   ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () => service.getSystemPrompt());
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_GET, () => readAppendPrompt(app.getPath("userData")));
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_SET, async (_event, text: string) => {

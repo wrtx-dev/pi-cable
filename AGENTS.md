@@ -77,7 +77,7 @@
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
 | 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
-| 测试 | Vitest 2（纯函数） | `npm test`；覆盖 JSONL 分帧、diff 解析、缓存命中率、会话分组、聊天归并、workspace 决议 |
+| 测试 | Vitest 2（纯函数） | `npm test`；覆盖 JSONL 分帧、diff 解析、缓存命中率、会话分组、聊天归并、workspace 决议、`@` 展开、触发词与补全排序 |
 | 多语言 | 自建字典（无 i18n 库） | `src/shared/i18n.ts` 单一字典，主进程与渲染进程共用（§18） |
 
 ## 4. 架构
@@ -207,6 +207,8 @@ pi-agent-gui/
 │     │  │  ├─ Markdown.tsx
 │     │  │  ├─ Composer.tsx
 │     │  │  ├─ ComposerSelectors.tsx # 输入框内的模型 / 思考等级选择器（§7.1、§7.9）
+│     │  │  ├─ ComposerPalette.tsx   # `/` 命令与 `@` 文件补全面板（§7.1）
+│     │  │  ├─ RenameSessionDialog.tsx # 重命名会话（侧边栏与斜杠面板共用）
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
@@ -262,6 +264,8 @@ pi --mode rpc
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | StatusBar |
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9） |
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
+| `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
+| `compact` | 手动压缩上下文 | ctx 浮层「压缩上下文」（§7.9） |
 
 - `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
   而处理函数常年在等用户回答扩展对话框 —— 因此该命令的超时单独放宽到 30 分钟，
@@ -317,6 +321,21 @@ pi --mode rpc
 - Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
 - 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
 - 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成。
+- **输入框补全**（`ComposerPalette`）：
+  - `/` 在**文本开头**触发命令面板：候选来自 RPC `get_commands`（扩展命令 / prompt 模板 / 技能），
+    末尾再附上「应用动作」——Pi 的内置 TUI 命令（`/settings`、`/hotkeys`…）在 RPC 下不可执行，
+    与其列出来点了没反应，不如给出我们真能做的：压缩上下文 / 新建会话 / 重命名会话。
+    选中命令插入 `/name `，由用户补参数后回车发送（Pi 侧负责展开 skill 与模板）。
+  - `@` 在行首或空白之后触发文件面板：候选是主进程列举的 workspace 文件
+    （跳过 `node_modules`/`.git`/`dist` 等与二进制扩展名），选中插入 `@相对路径`；
+    含空格的路径用 `@"…"` 形式。
+  - **`@` 的展开在主进程完成**（`file-mentions.ts`）：发送前把 `@路径` 换成 Pi TUI 同款的
+    `<file name="绝对路径">\n内容\n</file>`。RPC 模式不接受 `@file` 命令行参数，
+    所以这一步只能自己做；并且只有主进程能安全地做越界校验与大小上限。
+    单文件 256KB、单次合计 512KB 为上限，越界 / 不存在 / 二进制一律**保留原 token**，
+    原因写入 stderr 诊断。
+  - 面板：`↑↓` 选择、`Tab`/`Enter` 确认、`Esc` 关闭（只关面板，不中止生成）；
+    无匹配时面板不出现（含应用动作也要一起过滤）。
 - **生成中的发送（steer / follow-up）**：运行中 `prompt` 必须显式声明 `streamingBehavior`，
   否则 Pi 直接拒绝。输入区因此提供两种语义，靠一个小切换控制本次发送：
   - **引导（steer）**：本轮工具调用结束后立刻插入，能马上改方向（默认）；
@@ -630,6 +649,11 @@ interface SystemPromptView {
   - 提供方从未报告缓存活动（`cacheRead + cacheWrite === 0`）时显示 `缓存 —`（悬停解释原因），
     **不写 0%**：0% 的含义是「全 miss」，与「该后端不支持缓存」不是一回事。
   - 无提示 token（会话刚建立、尚无请求）时同样显示 `—`，popover 写「无缓存数据」。
+- **压缩入口**：点开上下文占用的浮层底部有「压缩上下文」（`compact`）。
+  这是两步操作：先点一次展开确认行，再点「开始压缩」才执行 ——
+  压缩会把较早消息换成摘要（不丢消息，但模型看不到原文），误触的代价较大。
+  压缩期间按钮显示「压缩中」（来自 `compaction_start/end`），结束后刷新统计；
+  会话还短时 Pi 会返回 `Nothing to compact`，界面提示「当前会话还短，暂时不需要压缩」。
 - **token 统计**：状态栏只放上下文占用与缓存命中率；点击上下文占用弹出 popover，展示 input / output / cacheRead / cacheWrite / 命中率 / total / cost 与 `contextUsage` 原文。
 - **溢出降级（窄窗口）**：
   - workspace 路径**永不隐藏**：父目录部分用 `truncate` 压缩，末段项目名 `shrink-0` 始终可见（等价于中间省略，保住「我在哪个项目」）；
@@ -900,7 +924,8 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
 - 会话树、fork / clone、分支可视化。
 - 图片输入、语音输入。
 - MCP / 扩展 / 技能管理 UI。
-- 命令面板（`/` 斜杠命令、skills、prompt templates）。
+- 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
+  目前只补全命令名本身，参数由用户手写。
 - 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。
 - 快捷键自定义、多窗口。
 - 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。

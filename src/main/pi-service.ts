@@ -19,12 +19,14 @@ import type {
   AssistantStreamEvent,
   AppSettings,
   CompactionResult,
+  CompactSummary,
   ExtensionUiDialogRequest,
   ExtensionUiRequest,
   ExtensionUiResponse,
   HealthReport,
   ImageContent,
   ModelInfo,
+  PiCommandInfo,
   PiSessionEvent,
   PromptDisposition,
   QueuedDisposition,
@@ -710,6 +712,18 @@ export class PiService {
     for (const listener of this.stderrListeners) listener(chunk);
   }
 
+  /**
+   * 往 stderr 诊断流里写一条应用侧消息。
+   *
+   * 主进程的辅助模块（例如 `@` 展开）需要把「跳过了什么」告诉界面，
+   * 但它们不持有 service 引用；这里提供一个受控入口，复用同一条诊断通道。
+   *
+   * @param chunk 文本（自带换行）。
+   */
+  emitStderrMessage(chunk: string): void {
+    this.emitStderr(chunk);
+  }
+
   // -------------------------------------------------------------------------
   // 消息发送（docs/rpc-commands.md#prompt）
   // -------------------------------------------------------------------------
@@ -1002,6 +1016,62 @@ export class PiService {
   async getSessionStats(): Promise<SessionStats> {
     const data = await this.request<Record<string, unknown>>("get_session_stats");
     return normalizeStats(data);
+  }
+
+  /**
+   * 列出可执行的斜杠命令（docs/rpc-commands.md#get_commands）。
+   *
+   * 只返回**能通过 `prompt` 执行**的命令：扩展命令、prompt 模板、技能。
+   * Pi 的内置 TUI 命令不在其中（它们只在交互模式里有意义）。
+   *
+   * @returns 命令列表；上游返回异常结构时为空数组。
+   */
+  async getCommands(): Promise<PiCommandInfo[]> {
+    const data = await this.request<{ commands?: unknown[] }>("get_commands");
+    const list = Array.isArray(data?.commands) ? data.commands : [];
+
+    return list.flatMap<PiCommandInfo>((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const name = typeof record.name === "string" ? record.name : "";
+      if (name === "") return [];
+
+      const source =
+        record.source === "extension" || record.source === "prompt" || record.source === "skill"
+          ? record.source
+          : "extension";
+
+      return [
+        {
+          name,
+          source,
+          description: typeof record.description === "string" ? record.description : undefined,
+          argumentHint:
+            typeof record.argumentHint === "string" ? record.argumentHint : undefined,
+        },
+      ];
+    });
+  }
+
+  /**
+   * 手动压缩当前上下文（docs/rpc-commands.md#compact）。
+   *
+   * 压缩过程会发 `compaction_start` / `compaction_end` 事件，
+   * 界面据此显示「压缩中」并刷新统计。
+   *
+   * @returns 压缩前后的 token 估算；上游未给出时返回 null。
+   */
+  async compact(): Promise<CompactSummary | null> {
+    const data = await this.request<Record<string, unknown>>("compact");
+    if (!data) return null;
+
+    const num = (value: unknown): number | undefined =>
+      typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+    return {
+      tokensBefore: num(data.tokensBefore),
+      estimatedTokensAfter: num(data.estimatedTokensAfter),
+    };
   }
 
   /**
