@@ -24,6 +24,7 @@
 | M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
 | M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
+| M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
 
 ## 2. 验收记录
 
@@ -177,6 +178,16 @@
 | 英文长文本回归 | 切换 en-US 逐页检查：8 个导航 hint 缩短后不再截断；工具页/Provider 页无溢出 | 通过 |
 | 数字本地化 | `SystemPromptDialog` 的字符数改用当前语言 `toLocaleString(language)` | 通过 |
 
+### M13 启动健壮性
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `lastWorkspace` 失效时跳过 | 隔离 userData（`--user-data-dir`）写入 `/tmp/…/does-not-exist`，从项目目录启动：`health().workspace = { path: <项目>, source: "process" }`，状态栏就绪、主进程无 `pi:start` 报错 | 通过 |
+| 无可用候选时进引导页 | 同上但从 `$HOME` 启动：`source: "none"`，界面显示「先选一个项目」，Pi 未启动（`get-state` 报 TransportGone） | 通过 |
+| `config.cwd` 仍严格报错 | 把 `config.backend.cwd` 指向不存在目录：依旧提示「工作目录不存在：…（可在「设置 › 后端」修改）」且不启动 | 通过 |
+| 真实配置恢复 | 被测试写脏的真实 `lastWorkspace` 改回项目目录后启动：状态栏 `~/project/pi-cable`、22 条会话正常 | 通过 |
+| 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -224,7 +235,6 @@
 | renderer 产物 1.43 MB（未分包） | 单 chunk | 启动解析稍慢；后续可做路由级/依赖级分包 |
 | 会话列表全量流式扫描 | 46 个会话 3ms（有 mtime 缓存） | 会话数上千时需改为增量/索引 |
 | 自定义会话目录下列表为空 | `SessionManager.create(cwd, sessionDir)` 在显式传入 `--session-dir` 时**直接写到该目录**（扁平），只有默认目录才是 `<sessions>/<encoded-cwd>/`；而 `SessionIndex.list()` 只扫一层子目录，因此配置了自定义会话目录（或 `PI_GUI_SESSION_DIR`）时侧边栏显示「还没有历史会话」，状态栏 workspace 回退到启动时 cwd | 已记录，待修（TODO P1）：`list()` 同时扫根目录自身的 `.jsonl` 文件 |
-| `lastWorkspace` 指向已删目录时启动失败 | `resolveInitialWorkspace()` 无条件信任 `backend.lastWorkspace`（程序维护字段），不校验目录是否存在；项目目录被删（或测试写脏该字段）后启动直接报原始 IPC 错误「工作目录不存在：<path>」，而不是同类型场景下应该走的「退回进程 cwd / 进引导页」 | 已记录，待修（TODO P1）：决议时跳过不存在的 `lastWorkspace`；`config.cwd` 是用户显式值，仍应报错 |
 | tok/s 为估算 | 客户端计时或 Pi 的 `durationMs` | 精度够用，但不代表瞬时速度 |
 | `durationMs` 非公开契约字段 | 存在于实际消息中，类型声明里没有 | 已做防御性读取 + 客户端计时兜底 |
 | 历史会话无耗时 | 旧消息不带 `durationMs` | 历史工具卡片只显示「完成」 |

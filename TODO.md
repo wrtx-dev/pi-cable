@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-11-29（新增 M12 缓存命中率；P1 新增两条启动相关缺陷）
+> 最后更新：2026-11-29（M13 修复 lastWorkspace 失效；P1 剩自定义会话目录扫描）
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
@@ -18,7 +18,6 @@
 | 项 | 说明 | 验证方式 |
 |---|---|---|
 | 自定义会话目录下列表为空 | Pi 在显式传 `--session-dir` 时把会话文件**平铺**写在该目录（只有默认目录才是 `<sessions>/<encoded-cwd>/`），而 `SessionIndex.list()` 只扫一层子目录，导致侧边栏「还没有历史会话」、状态栏 workspace 回退到启动时 cwd（详见 PROGRESS.md §3） | `SessionIndex.list()` 同时扫描根目录下的 `.jsonl`；用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话后，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
-| `lastWorkspace` 失效导致启动失败 | `resolveInitialWorkspace()` 不校验 `backend.lastWorkspace` 是否存在，目录被删后启动报原始 IPC 错误「工作目录不存在」，无法回到引导页；`config.cwd` 仍应保持严格报错（用户显式指定） | 把 `lastWorkspace` 写成不存在的路径后启动：应跳过该候选、退回进程 cwd 或进引导页；把 `config.cwd` 写错时仍提示「工作目录不存在」 |
 
 ## P2 — 多语言收尾
 
@@ -27,6 +26,7 @@
 | 英文措辞审校（需人工） | 字典由我按技术产品惯用语翻译，需母语者过一遍（尤其设置页长句） |
 | 更多语言 | 字典已是 `Record<MessageKey, string>` 结构，新增语言只需补一份完整映射 |
 | 货币格式化 | 费用目前固定 4 位小数 + `$`；多币种或多 locale 时再按 `Intl.NumberFormat` 精调 |
+| IPC 错误前缀裸露 | 渲染层直接展示 `Error invoking remote method 'pi:start': Error: …`，用户要自己略过前缀读后半句；在 preload 统一剥离前缀可一并改善所有命令的错误提示 |
 
 ## P3 — Skills / MCP 收尾
 

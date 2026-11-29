@@ -10,7 +10,7 @@
  * 因此这里把「不像工作目录」的路径显式排除，宁可让用户选一次。
  */
 
-import { constants } from "node:fs";
+import { constants, statSync } from "node:fs";
 import { access, mkdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, normalize, resolve as resolvePath, sep } from "node:path";
@@ -47,11 +47,36 @@ export function isNotAWorkspace(path: string): boolean {
 }
 
 /**
+ * 判断路径是否是**已存在**的目录。
+ *
+ * 专用于校验程序维护的 `lastWorkspace`：它可能指向已经被用户删掉或移走的项目，
+ * 此时应跳过它，而不是让启动直接失败。
+ * 使用同步调用是故意的：决议函数被 `health()` / `start()` 以同步方式调用，
+ * 且只在启动时跑一次，不值得为此改成异步。
+ *
+ * @param path 绝对路径。
+ * @returns 存在且是目录时返回 true；不存在、无权限或是文件时返回 false。
+ */
+function isExistingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 决议启动时应该使用哪个 workspace（§7.10 的优先级表）。
  *
  * 顺序：配置里显式固定的 cwd → 上次使用的 workspace（用户选过，直接信任）→
  * 进程 cwd（仅当像工作目录）。
  * 三者都不可用时返回 `source: "none"`，由界面进入选择项目引导页。
+ *
+ * 两类候选的校验规则不同，不能合并：
+ * - `config.cwd` 是用户显式填的值，不存在的报错必须由 `start()` 抛给用户
+ *   （「工作目录不存在」才是他需要看到的）；
+ * - `lastWorkspace` 是程序自动写的，用户对它没有「我正在用这里」的预期，
+ *   旧项目被删是正常情况，此时静默跳过、继续往后决议。
  *
  * @param settings 当前配置。
  * @param processCwd 进程启动目录（默认取 `process.cwd()`）。
@@ -69,8 +94,15 @@ export function resolveInitialWorkspace(
   // 这是用户亲手选过的路径，**不再**用 `isNotAWorkspace` 过滤：
   // 用户完全可能真的在 /tmp/xxx 或家目录下的某个目录工作，
   // 那条规则只用来排除「进程碰巧所在的目录」。
+  // 但**必须**校验它还在：项目目录被删后，若继续信任就会在 start() 里
+  // 撞上「工作目录不存在」，而此时界面既没有引导页也没有可操作提示。
   const last = settings.backend.lastWorkspace.trim();
-  if (last !== "") return { path: normalize(resolvePath(last)), source: "last" };
+  if (last !== "") {
+    const candidate = normalize(resolvePath(last));
+    if (isExistingDirectory(candidate)) return { path: candidate, source: "last" };
+    // 目录已消失：跳过该候选，继续按后续规则决议（进程 cwd 或引导页）。
+    // 不在这里清理配置字段：决议函数保持无副作用，值留给下次成功切换时覆盖。
+  }
 
   // 3) 进程启动目录，但只接受「像工作目录」的。
   const cwd = normalize(resolvePath(processCwd));
