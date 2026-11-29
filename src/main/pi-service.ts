@@ -291,6 +291,20 @@ export class PiService {
   }
 
   /**
+   * 当前生效的 workspace（供 `health()` 与主进程快捷动作共用，§7.8）。
+   *
+   * 决议规则与启动时完全一致，区别只是同步返回、不发起任何探测：
+   * 运行中优先用实际记录的目录（`switch_session` 可能换过 cwd），
+   * 未运行时按配置与进程目录推导。
+   *
+   * @returns 决议结果；`path` 为 null 表示还没有可信目录。
+   */
+  resolveWorkspace(): WorkspaceResolution {
+    if (this.transport?.isRunning() && this.activeWorkspace) return this.activeWorkspace;
+    return resolveInitialWorkspace(this.readSettings());
+  }
+
+  /**
    * 记录运行态 workspace 已变更（用于 `switch_session` 切到其他项目的场景）。
    *
    * 这类切换不会重启子进程，Pi 自己换了 cwd；主进程必须同步记录，
@@ -750,11 +764,8 @@ export class PiService {
     // 与 start() 保持同一套解析规则，否则界面显示的目录可能与实际运行目录不一致。
     const cwd = settings.backend.cwd.trim() || process.cwd();
     // workspace 决议（§7.10）：path 为 null 时界面进入选择项目引导页。
-    // 运行中优先用实际记录的值；未运行时才按配置与进程目录推导。
-    const workspace =
-      this.transport?.isRunning() && this.activeWorkspace
-        ? this.activeWorkspace
-        : resolveInitialWorkspace(settings);
+    // 与 start() / 快捷动作共用 resolveWorkspace()，避免三处各自推导出现漂移。
+    const workspace = this.resolveWorkspace();
 
     if (this.transport?.isRunning()) {
       return { ok: true, sessionDir, cwd: workspace.path ?? cwd, homeDir: homedir(), workspace };
@@ -762,7 +773,11 @@ export class PiService {
 
     // 用与传输层完全相同的启动器进行探测。
     const report = await runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
-    return { ...report, workspace };
+    // `runPiVersion` 的 `cwd` 只决定「在哪儿执行 `pi --version`」，
+    // 不一定是界面该展示的 workspace（例如 lastWorkspace 与进程 cwd 不同）。
+    // 这里以决议结果为准，否则渲染层拿 health.cwd 做兜底时会显示错的目录，
+    // 连带把「终端 / 文件夹 / 复制路径」指向错的项目（§7.9、§7.10）。
+    return { ...report, cwd: workspace.path ?? cwd, workspace };
   }
 
   // -------------------------------------------------------------------------

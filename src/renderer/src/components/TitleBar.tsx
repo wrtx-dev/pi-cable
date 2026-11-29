@@ -10,16 +10,10 @@
  * 而不是靠 `navigator.userAgent` 猜测。
  */
 
-import {
-  ArrowLeft,
-  Braces,
-  FolderTree,
-  PanelLeftOpen,
-  PanelLeftClose,
-  Settings,
-} from "lucide-react";
+import { ArrowLeft, Braces, PanelLeftOpen, PanelLeftClose, Settings } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { WorkspaceMenu } from "@renderer/components/WorkspaceMenu";
+import { WorkspaceActions } from "@renderer/components/WorkspaceActions";
+import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { WindowState } from "@shared/types";
@@ -47,19 +41,20 @@ function WindowButton({
   variant?: "default" | "close";
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      // no-drag 必须显式声明，否则点击会被拖拽区吞掉（§7.5）。
-      className={cn(
-        "no-drag flex h-10 w-11 items-center justify-center text-muted-foreground transition-colors",
-        variant === "close" ? "hover:bg-destructive hover:text-white" : "hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
+    <Tooltip label={label} align={variant === "close" ? "end" : "center"}>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        // no-drag 必须显式声明，否则点击会被拖拽区吞掉（§7.5）。
+        className={cn(
+          "no-drag flex h-10 w-11 items-center justify-center text-muted-foreground transition-colors",
+          variant === "close" ? "hover:bg-destructive hover:text-white" : "hover:bg-accent hover:text-foreground",
+        )}
+      >
+        {children}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -191,19 +186,22 @@ export function TitleBar({
             {t("titlebar.back")}
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            aria-label={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
-            title={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
+          <Tooltip
+            label={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
           >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="size-4" />
-            ) : (
-              <PanelLeftClose className="size-4" />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              aria-label={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </button>
+          </Tooltip>
         )}
       </div>
 
@@ -211,9 +209,9 @@ export function TitleBar({
       <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
         <span className="shrink-0 text-xs font-semibold tracking-tight">Pi Cable</span>
 
-        {/* workspace chip：点击展开快捷菜单（终端 / 文件夹 / 复制路径）。 */}
+        {/* workspace chip + 三个快捷动作（终端 / 文件夹 / 复制路径）。 */}
         {workspace ? (
-          <WorkspaceMenu
+          <WorkspaceActions
             workspace={workspace}
             onOpenTerminal={onOpenTerminal}
             onOpenFolder={onOpenFolder}
@@ -233,41 +231,30 @@ export function TitleBar({
 
       {/* ---- 右侧：System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-stretch">
-        <button
-          type="button"
-          onClick={onInspectPrompt}
-          className="flex h-10 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          aria-label={t("titlebar.inspectPrompt")}
-          title={t("titlebar.inspectPrompt")}
-        >
-          <Braces className="size-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className={cn(
-            "flex h-10 w-9 items-center justify-center transition-colors hover:bg-accent hover:text-foreground",
-            view === "settings" ? "text-foreground" : "text-muted-foreground",
-          )}
-          aria-label={t("titlebar.settings")}
-          title={t("titlebar.settings")}
-        >
-          <Settings className="size-4" />
-        </button>
-
-        {/* 文件夹按钮放到标题栏右侧，避免 chip 菜单里塞太多东西。 */}
-        {workspace ? (
+        <Tooltip label={t("titlebar.inspectPrompt")}>
           <button
             type="button"
-            onClick={onOpenFolder}
+            onClick={onInspectPrompt}
             className="flex h-10 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            aria-label={t("titlebar.openFolder")}
-            title={t("titlebar.openFolderTooltip")}
+            aria-label={t("titlebar.inspectPrompt")}
           >
-            <FolderTree className="size-4" />
+            <Braces className="size-4" />
           </button>
-        ) : null}
+        </Tooltip>
+
+        <Tooltip label={t("titlebar.settings")}>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className={cn(
+              "flex h-10 w-9 items-center justify-center transition-colors hover:bg-accent hover:text-foreground",
+              view === "settings" ? "text-foreground" : "text-muted-foreground",
+            )}
+            aria-label={t("titlebar.settings")}
+          >
+            <Settings className="size-4" />
+          </button>
+        </Tooltip>
 
         {!isMac ? <WindowControls maximized={maximized} /> : null}
       </div>

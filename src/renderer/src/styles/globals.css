@@ -290,4 +290,16 @@
   .no-drag {
     -webkit-app-region: no-drag;
   }
+
+  /*
+   * Tooltip 的键盘可达性（components/ui/tooltip.tsx）。
+   *
+   * 为什么不用 Tailwind 的 `group-focus-within`：鼠标点过的按钮会长期持有焦点，
+   * 提示会一直挂着不消失；而 `group-focus-visible` 编译成 `.group:focus-visible`，
+   * 匹配的是包裹元素自己（它不可聚焦），所以永远不生效。
+   * 这里用 `:has(:focus-visible)` 只认键盘焦点：包裹元素内部的按钮通过 Tab 获焦才算。
+   */
+  .tip-group:has(:focus-visible) > [role="tooltip"] {
+    opacity: 1;
+  }
 }

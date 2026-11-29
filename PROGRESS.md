@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（新增 M12 缓存命中率，并记录两个启动相关缺陷）
+最后更新：2026-11-29（新增 M12–M14，P1 只剩自定义会话目录扫描）
 
 ---
 
@@ -25,6 +25,7 @@
 | M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 | M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
+| M14 标题栏快捷动作 | 终端/文件夹/复制改为图标按钮 + tooltip，动作指向生效 workspace | 已完成 |
 
 ## 2. 验收记录
 
@@ -186,6 +187,22 @@
 | 无可用候选时进引导页 | 同上但从 `$HOME` 启动：`source: "none"`，界面显示「先选一个项目」，Pi 未启动（`get-state` 报 TransportGone） | 通过 |
 | `config.cwd` 仍严格报错 | 把 `config.backend.cwd` 指向不存在目录：依旧提示「工作目录不存在：…（可在「设置 › 后端」修改）」且不启动 | 通过 |
 | 真实配置恢复 | 被测试写脏的真实 `lastWorkspace` 改回项目目录后启动：状态栏 `~/project/pi-cable`、22 条会话正常 | 通过 |
+| 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
+
+### M14 标题栏快捷动作
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 三个动作不再藏在菜单里 | 标题栏目录名右侧直接出现 `>_` / 文件夹 / 复制三个图标；目录名为纯文本（不再有下拉箭头），右侧重复的文件夹按钮已移除 | 通过 |
+| tooltip（悬停） | CDP `Input.dispatchMouseEvent` 真实移动鼠标：只显示当前按钮的提示，文案为「在终端中打开 / 在文件管理器中打开 / 复制路径」 | 通过 |
+| tooltip（键盘） | 连按 Tab：焦点落到第 1、2 个图标按钮时对应提示出现（`focus-visible`），鼠标点击后不再残留（早先 `focus-within` 会让提示一直挂着） | 通过 |
+| tooltip 定位与样式 | 截图核对：提示出现在图标下方、使用主题 token、`pointer-events-none` 不挡点击 | 通过 |
+| 复制路径 | 先写哨兵值再点击：剪贴板变为 workspace 路径，图标变对勾、提示变「已复制路径」，1.5s 后复原 | 通过 |
+| 中英文案 | 切 en-US：`Open in terminal` / `Open in file manager` / `Copy path` / `View system prompt` 等 | 通过 |
+| 错误路径（打开终端失败） | 删除当前 workspace 目录后点终端图标：未启动任何终端，顶部横幅显示「目录不存在：/tmp/pc-ui/workspace2」 | 通过 |
+| 动作指向生效 workspace | 配置 `lastWorkspace=/tmp/pc-ui/workspace2`、进程 cwd 为另一个目录：点文件夹后 Finder 停在 `/private/tmp/pc-ui/workspace2`；复制得到同一路径 | 通过（顺带修正 `currentWorkspace()` 用的是 `process.cwd()`） |
+| workspace 展示与实际 cwd 一致 | 同场景下 chip、tooltip、空态路径、状态栏均为 `workspace2`（此前 `health.cwd` 返回进程 cwd，导致四处显示错目录） | 通过（顺带修正） |
+| 图标审查 | 逐个核对 `title` / `aria-label`：本次为标题栏 6 个图标按钮与状态栏主题三态补上 tooltip；会话条目 `⋯`、Markdown 复制、Composer 发送/停止、上下文占用触发器原本已有提示或自带文案，保持不变 | 通过 |
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
 
 ### 跨里程碑（工程质量）

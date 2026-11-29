@@ -176,7 +176,7 @@ pi-agent-gui/
 │     │  │  ├─ Sidebar.tsx     # 外壳：新建 + 分组列表 + 重命名
 │     │  │  ├─ WorkspaceGroup.tsx # 单个 workspace 折叠组（§7.7）
 │     │  │  ├─ SessionItem.tsx    # 组内会话条目
-│     │  │  ├─ WorkspaceMenu.tsx  # workspace chip 下拉（终端/文件夹/复制，§7.8）
+│     │  │  ├─ WorkspaceActions.tsx # workspace chip + 终端/文件夹/复制三个图标动作（§7.8）
 │     │  │  ├─ SystemPromptDialog.tsx # System Prompt 查看器（§7.8）
 │     │  │  ├─ UsagePopover.tsx   # token / 费用明细浮层（§7.9）
 │     │  │  ├─ ChatView.tsx
@@ -348,21 +348,24 @@ pi --mode rpc
 
 ```
 macOS:
-┌────────────────────────────────────────────────┐
-│ ● ● ●   [▤]  Pi Agent · pi-agent-gui · 需求细化 [⚙] │
-├────────────────────────────────────────────────┤
+┌──────────────────────────────────────────────────────────┐
+│ ● ● ●  [▤]  Pi Agent · 📁 pi-agent-gui ⌨ 🗀 ⧉  需求细化  {} ⚙ │
+├──────────────────────────────────────────────────────────┤
 Windows / Linux:
-┌────────────────────────────────────────────────┐
-│ [▤]  Pi Agent · pi-agent-gui · 需求细化 [⚙] ─ □ ✕│
-├────────────────────────────────────────────────┤
+┌──────────────────────────────────────────────────────────┐
+│ [▤]  Pi Agent · 📁 pi-agent-gui ⌨ 🗀 ⧉  需求细化  {} ⚙ ─ □ ✕ │
+├──────────────────────────────────────────────────────────┤
 ```
 
 - **拖拽**：标题栏根元素 `-webkit-app-region: drag`；所有可交互元素（按钮、后续可能加入的下拉器）必须 `-webkit-app-region: no-drag`。
 - **双击**：双击标题栏空白处切换最大化 / 还原。Electron 在 Linux 不自动提供此行为，必须显式实现。
 - **左侧**：侧边栏折叠/展开按钮（与 Sidebar 双向同步）。macOS 需额外留出 72px 给系统红绿灯（依据 `trafficLightPosition` 计算，不写死魔法值）。
-- **中部**：`Pi Agent · <workspace 名> · <会话名>`；workspace 或会话名缺失时逐级省略，最终退化为 `Pi Agent`。单行截断，不换行。
+- **中部**：`Pi Agent · <workspace 名> [终端] [文件夹] [复制路径] · <会话名>`；workspace 或会话名缺失时逐级省略，最终退化为 `Pi Agent`。单行截断，不换行。
   - 因为会话可跨 workspace（§7.7），标题栏必须同时告知「我在哪个项目」，不能只显示会话名。
-- **右侧**：设置入口（齿轮）→ 切到设置页；Windows/Linux 在其右侧再放 `─ □ ✕`。
+  - workspace 的三个快捷动作**直接以图标显示**、紧跟在目录名之后（§7.8），不放进下拉菜单。
+- **右侧**：System Prompt（`{}`）与设置（齿轮）；Windows/Linux 在其右侧再放 `─ □ ✕`。
+- **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
+  因为「只有图标的按钮」无法自解释；tooltip 文本必须与 `aria-label` 同源，避免两处文案漂移。
 - **窗口按钮状态**：最大化图标需随窗口状态切换（`□` ⇄ `❐`），由主进程监听 `maximize` / `unmaximize` 后推送 `window:state`。
 - 标题栏不存在时（预检失败、启动中）也应照常渲染，保证窗口可拖拽、可关闭。
 
@@ -468,13 +471,19 @@ interface WorkspaceGroup {
 
 | 操作 | 入口 | 行为 |
 |---|---|---|
-| 在当前 workspace 打开终端 | 标题栏 workspace chip 下拉菜单 | 用系统终端打开 workspace 目录 |
-| 在文件管理器中打开 | 同上 | `shell.openPath(workspace)` |
-| 复制 workspace 路径 | 同上 | 写剪贴板（渲染层 `navigator.clipboard`） |
+| 在当前 workspace 打开终端 | 标题栏 workspace 名右侧的终端图标 | 用系统终端打开 workspace 目录 |
+| 在文件管理器中打开 | 同上，文件夹图标 | `shell.openPath(workspace)` |
+| 复制 workspace 路径 | 同上，复制图标（点击后短暂变为对勾） | 写剪贴板（渲染层 `navigator.clipboard`） |
 | 查看 System Prompt | 标题栏 `{}` 图标 | 打开展开式弹窗，可分段查看、复制全文 |
 
-- workspace chip 显示为 `📁 pi-agent-gui`，鼠标悬停显示完整路径；chip 及菜单项必须 `no-drag`（§7.5）。
-- 菜单不可用时置灰并给原因（例如 workspace 目录已不存在、无可用终端）。
+- workspace chip 显示为 `📁 pi-agent-gui`，悬停用 tooltip 给出完整路径（不用原生 `title`：延迟 1s，长路径也无法换行）。
+- 三个动作都是**图标按钮 + tooltip**，各自 `no-drag`（§7.5），并带同文案的 `aria-label`；不占用下拉菜单。
+- 动作失败（例如找不到终端）不得静默：错误走顶部错误横幅（与 Pi 的错误同一入口），不塞回标题栏。
+- **动作的目标目录必须是「当前生效的 workspace」**，即与标题栏 chip、状态栏一致的那一个：
+  主进程统一取 `PiService.resolveWorkspace().path`（运行中优先用实际记录的目录），
+  **不能用** `config.cwd || process.cwd()` —— 后者在「`lastWorkspace` 与进程启动目录不同」时会打开错的项目。
+  同理 `health.cwd` 也必须是决议后的目录，否则渲染层拿它兜底会显示错的路径。
+- 动作是否可用由「当前是否有 workspace」决定：无 workspace 时整组不渲染，而不是渲染出禁用按钮。
 
 **打开终端的实现（main）**
 

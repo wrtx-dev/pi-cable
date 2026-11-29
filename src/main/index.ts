@@ -173,8 +173,10 @@ function broadcast(channel: string, payload: unknown): void {
  * @returns 绝对路径；配置为空时回退到进程 cwd。
  */
 function currentWorkspace(): string {
-  const settings = configStore?.current();
-  return settings?.backend.cwd.trim() || process.cwd();
+  // 必须与界面展示、Pi 实际运行目录同一套决议（§7.8、§7.10）：
+  // 用 `config.cwd || process.cwd()` 会让「打开终端 / 文件夹」落到应用启动目录，
+  // 而界面上写着另一个项目 —— 用户点下去会打开错的地方。
+  return piService?.resolveWorkspace().path ?? process.cwd();
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
+import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
 import type { ChatEntry } from "@renderer/lib/chat-state";
@@ -93,20 +94,20 @@ function ThemeToggle({
   return (
     <div className="flex items-center gap-0.5">
       {options.map(({ value, icon: Icon, label }) => (
-        <button
-          key={value}
-          type="button"
-          onClick={() => onChange(value)}
-          className={cn(
-            "rounded p-1 transition-colors hover:bg-accent hover:text-foreground",
-            mode === value && "bg-accent text-foreground",
-          )}
-          aria-label={label}
-          aria-pressed={mode === value}
-          title={label}
-        >
-          <Icon className="size-3.5" />
-        </button>
+        <Tooltip key={value} label={label} side="top">
+          <button
+            type="button"
+            onClick={() => onChange(value)}
+            className={cn(
+              "rounded p-1 transition-colors hover:bg-accent hover:text-foreground",
+              mode === value && "bg-accent text-foreground",
+            )}
+            aria-label={label}
+            aria-pressed={mode === value}
+          >
+            <Icon className="size-3.5" />
+          </button>
+        </Tooltip>
       ))}
     </div>
   );

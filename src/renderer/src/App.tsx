@@ -114,18 +114,27 @@ export function App(): JSX.Element {
   }, [view]);
 
   /**
+   * 快捷动作（打开终端 / 文件夹）的失败信息。
+   *
+   * 这两个动作原来把错误显示在 workspace 下拉菜单里，改成标题栏图标后，
+   * 错误统一走顶部横幅（与 Pi 的错误同一个入口），否则会静默失败。
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  /**
    * 在 workspace 打开终端，失败时用错误横幅提示。
    */
   const openTerminal = useCallback(async () => {
     const error = await window.systemApi.openTerminal();
-    if (error) controller.clearError();
-  }, [controller]);
+    setActionError(error);
+  }, []);
 
   /**
    * 在文件管理器打开 workspace。
    */
   const openFolder = useCallback(async () => {
-    await window.systemApi.openFolder();
+    const error = await window.systemApi.openFolder();
+    setActionError(error);
   }, []);
 
   /**
@@ -241,9 +250,11 @@ export function App(): JSX.Element {
       ? status.message
       : chat.lastError
         ? translateError(chat.lastError)
-        : status.phase === "exited"
-          ? t("error.exitedBanner")
-          : null;
+        : actionError
+          ? actionError
+          : status.phase === "exited"
+            ? t("error.exitedBanner")
+            : null;
 
   const titleName = session?.sessionName;
 
@@ -298,7 +309,11 @@ export function App(): JSX.Element {
               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{errorBanner}</span>
               <button
                 type="button"
-                onClick={controller.clearError}
+                onClick={() => {
+                  // 横幅可能来自聊天错误、传输状态或快捷动作，三者一起清掉。
+                  setActionError(null);
+                  controller.clearError();
+                }}
                 className="shrink-0 rounded p-0.5 transition-colors hover:bg-destructive/10"
                 aria-label={t("error.close")}
               >
