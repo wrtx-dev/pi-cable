@@ -340,8 +340,9 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
           ? null
           : event.aborted
             ? null
-            // 由界面层在展示时翻译：此处只放一个稳定的键值。
-            : "error.compactionFailed",
+            // 有具体原因就带上（界面层再决定是否换成友好文案）；
+            // 否则放一个稳定的键值，由界面层翻译。
+            : (event.errorMessage ?? "error.compactionFailed"),
       };
 
     // ---- 重试 ---------------------------------------------------------

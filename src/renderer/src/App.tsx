@@ -10,6 +10,7 @@ import { AlertTriangle, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
 import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
@@ -151,6 +152,8 @@ export function App(): JSX.Element {
 
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
+  /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
+  const [compactingOpen, setCompactingOpen] = useState(false);
 
   /**
    * 处理斜杠面板里的「应用动作」。
@@ -162,7 +165,7 @@ export function App(): JSX.Element {
    */
   const runAppAction = useCallback(
     (id: "compact" | "newSession" | "renameSession") => {
-      if (id === "compact") void controller.compact();
+      if (id === "compact") setCompactingOpen(true);
       else if (id === "newSession") void controller.newSession();
       else setRenaming(true);
     },
@@ -264,8 +267,11 @@ export function App(): JSX.Element {
    * 归并器只放稳定标识（`error.*`）或后端原始错误，因此这里区分两类：
    * 有对应文案键的走字典，其余原样显示（多为主进程/提供方的原文）。
    */
-  const translateError = (value: string): string =>
-    value.startsWith("error.") ? t(value as Parameters<typeof t>[0]) : value;
+  const translateError = (value: string): string => {
+    // 「会话太短，没什么可压缩」是正常结果，不该按故障文案展示。
+    if (/nothing to compact|session too small/i.test(value)) return t("error.nothingToCompact");
+    return value.startsWith("error.") ? t(value as Parameters<typeof t>[0]) : value;
+  };
 
   const errorBanner =
     status.phase === "error"
@@ -436,7 +442,7 @@ export function App(): JSX.Element {
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
         extensionStatuses={extUi.statuses}
-        onCompact={() => void controller.compact()}
+        onCompactRequest={() => setCompactingOpen(true)}
         homeDir={health?.homeDir}
       />
 
@@ -444,6 +450,14 @@ export function App(): JSX.Element {
         open={promptOpen}
         onOpenChange={setPromptOpen}
         appendPromptPath={appendPromptPath}
+      />
+
+      <CompactDialog
+        open={compactingOpen}
+        stats={controller.stats}
+        compacting={chat.compacting}
+        onOpenChange={setCompactingOpen}
+        onConfirm={() => void controller.compact()}
       />
 
       <RenameSessionDialog

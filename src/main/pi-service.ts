@@ -1347,6 +1347,9 @@ export function normalizeEvent(record: PiRecord): PiSessionEvent | null {
         reason: normalizeCompactionReason(record.reason),
         result: asCompactionResult(record.result),
         aborted: record.aborted === true,
+        // 失败原因（Pi 在非 aborted 的失败里给出），用于区分「没必要压缩」与真故障。
+        errorMessage:
+          typeof record.errorMessage === "string" ? record.errorMessage : undefined,
       };
 
     // ---- 重试（docs/json.md "Retry events"）--------------------------

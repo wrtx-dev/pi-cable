@@ -387,6 +387,12 @@ export type PiSessionEvent =
       /** 仅在成功时存在。 */
       result?: CompactionResult;
       aborted: boolean;
+      /**
+       * 失败原因（Pi 的 `compaction_end.errorMessage`）。
+       *
+       * 带上它才能把「会话太短，没什么可压缩」这类无害结果与真正的故障区分开。
+       */
+      errorMessage?: string;
     }
   // ---- 自动重试 ----
   | {

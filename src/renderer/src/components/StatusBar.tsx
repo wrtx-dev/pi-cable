@@ -10,7 +10,7 @@
  *   但上下文占用、模型、连接态永不被隐藏。
  */
 
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Archive, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover, formatCompact } from "@renderer/components/UsagePopover";
 import { Tooltip } from "@renderer/components/ui/tooltip";
@@ -119,7 +119,7 @@ function basePart(path: string): string {
  * @param props.tokensPerSecond 实时/最终吞吐量。
  * @param props.entries 当前会话消息列表，用于取「本轮」缓存命中率（点击上下文占用可见）。
  * @param props.extensionStatuses 扩展通过 `setStatus` 投放的状态条目。
- * @param props.onCompact 手动压缩上下文（§7.9）。
+ * @param props.onCompactRequest 请求压缩上下文（弹确认框，§7.9）。
  * @param props.homeDir 家目录，用于路径缩写。
  */
 export function StatusBar({
@@ -131,7 +131,7 @@ export function StatusBar({
   tokensPerSecond,
   entries,
   extensionStatuses,
-  onCompact,
+  onCompactRequest,
   homeDir,
 }: {
   stats: SessionStats | null;
@@ -142,7 +142,7 @@ export function StatusBar({
   tokensPerSecond: number | null;
   entries: ChatEntry[];
   extensionStatuses: Array<{ key: string; text: string }>;
-  onCompact?: () => void;
+  onCompactRequest?: () => void;
   homeDir: string | undefined;
 }): JSX.Element {
   const { settings, update, t } = useSettings();
@@ -243,8 +243,6 @@ export function StatusBar({
       <UsagePopover
         stats={stats}
         turnHit={turnHit}
-        onCompact={onCompact}
-        compacting={compacting}
         trigger={
           <button
             type="button"
@@ -269,6 +267,27 @@ export function StatusBar({
           </button>
         }
       />
+
+      {/* 压缩上下文：独立按钮，不藏进明细浮层（用户明确要求）。 */}
+      {onCompactRequest ? (
+        <Tooltip label={compacting ? t("status.compacting") : t("status.compactTitle")} side="top">
+          <button
+            type="button"
+            onClick={onCompactRequest}
+            disabled={compacting}
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded px-1 py-0.5 transition-colors",
+              "hover:bg-accent hover:text-foreground disabled:opacity-50",
+            )}
+            aria-label={t("status.compactTitle")}
+            title={compacting ? t("status.compacting") : t("status.compactTitle")}
+          >
+            <span className={cn("flex items-center", compacting && "animate-pulse-dot")}>
+              <Archive className="size-3.5" />
+            </span>
+          </button>
+        </Tooltip>
+      ) : null}
 
       {/* 主题快捷切换 + 明细入口。 */}
       <div className="ml-auto flex shrink-0 items-center gap-1">
