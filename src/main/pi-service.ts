@@ -810,6 +810,23 @@ export class PiService {
     return this.getRuntimeSettings();
   }
 
+  /**
+   * 用指定可执行文件探测版本。
+   *
+   * 存在的理由：设置页的「检测」必须能验证**还没保存的路径**，
+   * 否则用户要先把错路径存下来才能发现它错。
+   *
+   * @param piPath 可执行文件路径；空字符串表示走 PATH。
+   * @returns 健康报告。
+   */
+  async probePath(piPath: string): Promise<HealthReport> {
+    const settings = this.readSettings();
+    const sessionDir = this.sessionIndex.getRootDir();
+    const cwd = settings.backend.cwd.trim() || process.cwd();
+    const report = await runPiVersion(sessionDir, cwd, piPath.trim() || undefined);
+    return { ...report, workspace: resolveInitialWorkspace(settings) };
+  }
+
   // -------------------------------------------------------------------------
   // 统计与 System Prompt（§7.9、§7.8）
   // -------------------------------------------------------------------------

@@ -487,6 +487,11 @@ export interface PiApi {
   listSessions(): Promise<SessionSummary[]>;
   /** 检查 `pi` 是否已安装且可运行。 */
   health(): Promise<HealthReport>;
+  /**
+   * 用指定可执行文件探测版本（设置页「检测」用**未保存的草稿值**）。
+   * @param piPath 可执行文件路径；空字符串表示走 PATH。
+   */
+  probePi(piPath: string): Promise<HealthReport>;
 
   /** 读取会话级统计：上下文占用、累计 token 与费用（§7.9）。 */
   getSessionStats(): Promise<SessionStats>;
@@ -893,6 +898,11 @@ export interface PiProviderEntry {
   apiKey?: string;
   /** 是否已设置密钥（明文或间接引用）。 */
   hasSecret: boolean;
+  /**
+   * 本界面不认识、但会在写入时原样保留的字段名（§19.5）。
+   * 用于在编辑表单里提示「这些字段不会被删」，避免用户以为编辑会清空它们。
+   */
+  unknownKeys: string[];
 }
 
 /** 新增 / 编辑 provider 的表单输入。 */
@@ -910,6 +920,18 @@ export interface PiProviderInput {
    * `undefined` 表示「保持原样」，空字符串表示「清除」。
    */
   apiKey?: string;
+}
+
+/** 一次 provider endpoint 探测的结果。 */
+export interface PiProviderProbeResult {
+  /** 是否可达（HTTP 2xx/3xx/401/403 都算「服务在」）。 */
+  reachable: boolean;
+  /** HTTP 状态码；连接失败时不存在。 */
+  status?: number;
+  /** 耗时（毫秒）。 */
+  elapsedMs: number;
+  /** 失败原因或响应摘要。 */
+  detail?: string;
 }
 
 /** Pi 设置与 Provider 的桥（`window.piSettingsApi`）。 */
@@ -939,6 +961,11 @@ export interface PiSettingsApi {
   saveProvider(input: PiProviderInput): Promise<PiProviderEntry[]>;
   /** 删除一个 provider。 */
   removeProvider(name: string): Promise<PiProviderEntry[]>;
+  /**
+   * 探测某个 endpoint 是否可达（用户点击才执行，不随页面加载联网）。
+   * @param baseUrl 要探测的地址。
+   */
+  probeProvider(baseUrl: string): Promise<PiProviderProbeResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,8 +1028,10 @@ export interface PiMcpServerEntry {
   headerShown: Record<string, string>;
   /** 是否启用。 */
   enabled: boolean;
-  /** 工具暴露方式。 */
+  /** 服务器级暴露方式。 */
   exposure: string;
+  /** 工具级暴露方式（留空表示沿用 Pi 默认）。 */
+  toolExposure: string;
   /** 一句话描述。 */
   description: string;
   /** 单次请求超时（秒）。 */
@@ -1044,8 +1073,17 @@ export interface PiMcpServerInput {
   headers?: string;
   /** 描述。 */
   description?: string;
-  /** 工具暴露方式；空字符串表示不设置。 */
+  /** 服务器级暴露方式；空字符串表示不设置。 */
   exposure?: string;
+  /** 工具级暴露方式；空字符串表示不设置。 */
+  toolExposure?: string;
+  /** 单次请求超时（秒）；undefined 表示不设置。 */
+  timeout?: number;
+  /**
+   * 写入哪个文件。新增默认 `user`；编辑时沿用条目原有 scope，
+   * 避免把项目级条目复制到用户级（§20.2）。
+   */
+  scope: "user" | "project";
   /** 是否启用。 */
   enabled: boolean;
 }

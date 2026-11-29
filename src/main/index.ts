@@ -38,6 +38,7 @@ import {
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import {
+  probeProviderEndpoint,
   readAgentSettings,
   readProviders,
   removeProvider,
@@ -320,6 +321,10 @@ function registerIpcHandlers(): void {
     saveProvider(input),
   );
   ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_REMOVE, (_event, name: string) => removeProvider(name));
+  // 联网探测：只在用户点「检测」时执行，不随页面加载。
+  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_PROBE, (_event, url: string) =>
+    probeProviderEndpoint(url),
+  );
 
   // ---- Skills（§20.1）----
   // 技能发现需要知道当前 workspace（项目级技能在 <workspace>/.pi|.agents/skills）。
@@ -391,6 +396,8 @@ function registerIpcHandlers(): void {
 
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, () => service.health());
+  // 「检测」用草稿值：直接用传入的路径探测，不读已保存配置（§7.6）。
+  ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => service.probePath(piPath));
 }
 
 /**

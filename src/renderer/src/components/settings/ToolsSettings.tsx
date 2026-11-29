@@ -15,6 +15,7 @@ import {
   Toggle,
 } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
+import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { PiAgentSettingsView, PiRuntimeSettings } from "@shared/types";
@@ -47,6 +48,14 @@ export function ToolsSettings({
   const [needsRestart, setNeedsRestart] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** 第二层「上下文与成本」的本地草稿（数字与列表需要显式保存）。 */
+  const [contextDraft, setContextDraft] = useState<{
+    reserveTokens: string;
+    keepRecentTokens: string;
+    enabledModels: string;
+  } | null>(null);
+  const [savingContext, setSavingContext] = useState(false);
+
   /**
    * 载入 Pi 设置与运行时状态。
    */
@@ -60,6 +69,14 @@ export function ToolsSettings({
       setView(settingsView);
       setRuntime(runtimeView);
       setActiveTools(promptView?.tools ?? []);
+      // 草稿只在首次载入或保存后重置，避免刷新时覆盖用户正在编辑的值。
+      setContextDraft((previous) =>
+        previous ?? {
+          reserveTokens: String(settingsView.compaction.reserveTokens ?? ""),
+          keepRecentTokens: String(settingsView.compaction.keepRecentTokens ?? ""),
+          enabledModels: settingsView.enabledModels.join(", "),
+        },
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     }
@@ -238,6 +255,11 @@ export function ToolsSettings({
         description={t("settings.runtime.groupDesc")}
       />
 
+      {/* 说清副作用：这些开关由 Pi 自己写进它的 settings.json（§19.2 实测） */}
+      <p className="-mt-1 mb-2 text-[0.625rem] leading-relaxed text-amber-600 dark:text-amber-500">
+        {t("settings.runtime.persistedHint")}
+      </p>
+
       <SettingRow
         label={t("settings.runtime.steering")}
         description={t("settings.runtime.steeringDesc")}
@@ -285,6 +307,121 @@ export function ToolsSettings({
           onChange={(next) => void updateRuntime({ autoRetry: next })}
         />
       </SettingRow>
+
+      {/* ---- 第二层：上下文与成本（写 settings.json，重启后生效）---- */}
+      {contextDraft ? (
+        <>
+          <SettingsGroup
+            title={t("settings.context.group")}
+            description={t("settings.context.groupDesc")}
+          />
+
+          <SettingRow
+            label={t("settings.context.reserveTokens")}
+            description={t("settings.context.reserveTokensDesc")}
+          >
+            <Input
+              value={contextDraft.reserveTokens}
+              onChange={(event) =>
+                setContextDraft({ ...contextDraft, reserveTokens: event.target.value })
+              }
+              placeholder="16384"
+              inputMode="numeric"
+              className="w-28 font-mono text-xs"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("settings.context.keepRecentTokens")}
+            description={t("settings.context.keepRecentTokensDesc")}
+          >
+            <Input
+              value={contextDraft.keepRecentTokens}
+              onChange={(event) =>
+                setContextDraft({ ...contextDraft, keepRecentTokens: event.target.value })
+              }
+              placeholder="20000"
+              inputMode="numeric"
+              className="w-28 font-mono text-xs"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("settings.context.enabledModels")}
+            description={t("settings.context.enabledModelsDesc")}
+          >
+            <Input
+              value={contextDraft.enabledModels}
+              onChange={(event) =>
+                setContextDraft({ ...contextDraft, enabledModels: event.target.value })
+              }
+              placeholder="anthropic/*, openai/gpt-*"
+              spellCheck={false}
+              className="w-72 font-mono text-xs"
+            />
+          </SettingRow>
+
+          {/* 成本提示：三项独立开关，写入 notices.* */}
+          {(
+            [
+              ["cacheMisses", view.notices.cacheMisses ?? false, "settings.context.noticeCacheMisses", "settings.context.noticeCacheMissesDesc"],
+              ["cacheWarming", view.notices.cacheWarming ?? false, "settings.context.noticeCacheWarming", "settings.context.noticeCacheWarmingDesc"],
+              ["compactionCosts", view.notices.compactionCosts ?? false, "settings.context.noticeCompaction", "settings.context.noticeCompactionDesc"],
+            ] as const
+          ).map(([key, checked, labelKey, descKey]) => (
+            <SettingRow key={key} label={t(labelKey)} description={t(descKey)}>
+              <Toggle
+                checked={checked}
+                onChange={async (next) => {
+                  setError(null);
+                  try {
+                    setView(await window.piSettingsApi.update({ notices: { [key]: next } }));
+                  } catch (caught) {
+                    setError(caught instanceof Error ? caught.message : String(caught));
+                  }
+                }}
+              />
+            </SettingRow>
+          ))}
+
+          <div className="mt-3 flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={async () => {
+                setSavingContext(true);
+                setError(null);
+                try {
+                  const next = await window.piSettingsApi.update({
+                    compaction: {
+                      // 空字符串表示「不改这一项」：只提交有值的数字。
+                      ...(contextDraft.reserveTokens.trim() === ""
+                        ? {}
+                        : { reserveTokens: Number(contextDraft.reserveTokens) }),
+                      ...(contextDraft.keepRecentTokens.trim() === ""
+                        ? {}
+                        : { keepRecentTokens: Number(contextDraft.keepRecentTokens) }),
+                    },
+                    enabledModels: contextDraft.enabledModels
+                      .split(",")
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                  });
+                  setView(next);
+                  setNeedsRestart(true);
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : String(caught));
+                } finally {
+                  setSavingContext(false);
+                }
+              }}
+              disabled={savingContext || !!corrupt}
+            >
+              {savingContext ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {t("common.save")}
+            </Button>
+          </div>
+        </>
+      ) : null}
 
       <p className="mt-3 break-all font-mono text-[0.625rem] leading-relaxed text-muted-foreground">
         {view.settingsPath}

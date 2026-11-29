@@ -71,7 +71,7 @@ export function SystemPromptDialog({
   onOpenChange: (open: boolean) => void;
   appendPromptPath: string | null;
 }): JSX.Element {
-  const { t } = useSettings();
+  const { t, language } = useSettings();
   const [view, setView] = useState<SystemPromptView | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -242,7 +242,8 @@ export function SystemPromptDialog({
           <div className="mt-3 shrink-0 border-t border-border pt-2 text-[0.6875rem] text-muted-foreground">
             {t("prompt.summary", {
               sections: view.sections.length,
-              chars: view.totalChars.toLocaleString(),
+              // 用当前界面语言格式化，避免出现「英文界面 + 中文数字分隔符」。
+              chars: view.totalChars.toLocaleString(language),
             })}
           </div>
         ) : null}

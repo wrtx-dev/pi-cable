@@ -99,6 +99,7 @@ function toEntry(
     headerShown: headerSummary.shown,
     enabled: config.enabled !== false,
     exposure: typeof config.exposure === "string" ? config.exposure : "",
+    toolExposure: typeof config.toolExposure === "string" ? config.toolExposure : "",
     description: typeof config.description === "string" ? config.description : "",
     timeout: typeof config.timeout === "number" ? config.timeout : undefined,
     hasSecret:
@@ -213,7 +214,11 @@ export async function saveMcpServer(
   const error = validateServerInput(input);
   if (error) throw new Error(error);
 
-  await writePreserving(userMcpPath(), (current) => {
+  // 写回条目原来所在的文件：项目级条目不能被悄悄搬到用户级（§20.2）。
+  const targetPath =
+    input.scope === "project" && workspace ? projectMcpPath(workspace) : userMcpPath();
+
+  await writePreserving(targetPath, (current) => {
     const servers = { ...((current.mcpServers ?? {}) as Record<string, unknown>) };
     const existing = (servers[input.name] ?? {}) as Record<string, unknown>;
 
@@ -251,6 +256,14 @@ export async function saveMcpServer(
     if (input.exposure !== undefined) {
       if (input.exposure === "") delete next.exposure;
       else next.exposure = input.exposure;
+    }
+    if (input.toolExposure !== undefined) {
+      if (input.toolExposure === "") delete next.toolExposure;
+      else next.toolExposure = input.toolExposure;
+    }
+    if (input.timeout !== undefined) {
+      if (input.timeout <= 0) delete next.timeout;
+      else next.timeout = Math.round(input.timeout);
     }
     next.enabled = input.enabled;
 

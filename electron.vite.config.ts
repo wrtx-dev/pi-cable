@@ -61,6 +61,19 @@ export default defineConfig({
     build: {
       rollupOptions: {
         input: { index: resolve("src/renderer/index.html") },
+        output: {
+          /**
+           * 手工分包：把体积最大、变动最小的两组依赖拆出去。
+           *
+           * markdown 栈（react-markdown + remark + rehype + lowlight + highlight.js）
+           * 占了产物的一半以上，而它只在渲染消息时才用到 —— 拆成独立 chunk 后
+           * 首屏只需要解析主 chunk（AGENTS §12 的「分包」待办）。
+           */
+          manualChunks: {
+            markdown: ["react-markdown", "remark-gfm", "rehype-highlight"],
+            react: ["react", "react-dom"],
+          },
+        },
       },
     },
   },

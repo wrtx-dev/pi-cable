@@ -20,6 +20,8 @@ import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/sessio
  * @param props.currentSessionFile 当前会话文件路径，用于组内高亮。
  * @param props.onToggle 切换折叠。
  * @param props.onSelectSession 选中会话。
+ * @param props.onRenameCurrent 重命名当前会话（只有当前会话可改名）。
+ * @param props.onCopyPath 复制会话文件路径。
  */
 export function WorkspaceGroup({
   group,
@@ -27,12 +29,16 @@ export function WorkspaceGroup({
   currentSessionFile,
   onToggle,
   onSelectSession,
+  onRenameCurrent,
+  onCopyPath,
 }: {
   group: WorkspaceGroupModel;
   open: boolean;
   currentSessionFile: string | undefined;
   onToggle: () => void;
   onSelectSession: (path: string) => void;
+  onRenameCurrent: () => void;
+  onCopyPath: (path: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
   return (
@@ -75,6 +81,9 @@ export function WorkspaceGroup({
               session={session}
               active={session.path === currentSessionFile}
               onSelect={() => onSelectSession(session.path)}
+              // 只有当前会话能被 Pi 重命名（set_session_name 作用于已加载会话）。
+              onRename={session.path === currentSessionFile ? onRenameCurrent : undefined}
+              onCopyPath={() => onCopyPath(session.path)}
             />
           ))}
         </div>

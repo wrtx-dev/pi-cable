@@ -250,6 +250,8 @@ export function Sidebar({
                 currentSessionFile={currentSessionFile}
                 onToggle={() => toggleGroup(group.key)}
                 onSelectSession={(path) => void onSwitch(path)}
+                onRenameCurrent={openRename}
+                onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
               />
             ))}
           </div>

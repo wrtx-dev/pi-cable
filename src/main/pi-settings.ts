@@ -14,6 +14,7 @@ import type {
   PiAgentSettingsView,
   PiProviderEntry,
   PiProviderInput,
+  PiProviderProbeResult,
   PiRuntimeSettings,
 } from "../shared/types";
 
@@ -247,6 +248,10 @@ export function buildProvidersView(raw: Record<string, unknown>): PiProviderEntr
       // 明文密钥绝不回传；间接引用（$VAR / !cmd）不含密钥，可回显便于核对。
       apiKey: rawKey && isIndirectSecret(rawKey) ? rawKey : undefined,
       hasSecret: typeof rawKey === "string" && rawKey !== "",
+      // 界面不认识的字段：写入时原样保留，这里只报个数与名字供提示。
+      unknownKeys: Object.keys(config).filter(
+        (key) => !["baseUrl", "api", "apiKey", "models"].includes(key),
+      ),
     });
   }
 
@@ -379,4 +384,62 @@ export function buildRuntimeSettings(state: Record<string, unknown> | undefined)
     autoCompaction: state?.autoCompactionEnabled !== false,
     autoRetry: state?.autoRetryEnabled !== false,
   };
+}
+
+
+/**
+ * 探测一个 endpoint 是否可达（§19.5「联网探测」）。
+ *
+ * 只做一次 HTTP 请求判断「服务在不在」，**不发送任何模型请求**、不校验密钥：
+ * 目的是让用户在保存前发现 baseUrl 写错，而不是承诺「这个 provider 可用」。
+ * 401/403 也算可达 —— 说明地址对了，只是没带凭据。
+ *
+ * @param baseUrl 用户填写的地址。
+ * @param timeoutMs 超时，默认 5 秒。
+ * @returns 探测结果。
+ */
+export async function probeProviderEndpoint(
+  baseUrl: string,
+  timeoutMs = 5_000,
+): Promise<{ reachable: boolean; status?: number; elapsedMs: number; detail?: string }> {
+  const url = baseUrl.trim();
+  if (!/^https?:\/\/.+/.test(url)) {
+    return { reachable: false, elapsedMs: 0, detail: tm("main.providerBaseUrlInvalid") };
+  }
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    // 用 HEAD 减少流量；部分服务不支持 HEAD，回退到 GET（不读 body）。
+    let response = await fetch(url, { method: "HEAD", signal: controller.signal }).catch(
+      () => null,
+    );
+    if (!response) {
+      response = await fetch(url, { method: "GET", signal: controller.signal });
+    }
+
+    const elapsedMs = Date.now() - started;
+    // 3xx/4xx 说明主机与路径可达（401/403 尤其常见：地址对了但没带凭据）。
+    const reachable = response.status < 500;
+    return {
+      reachable,
+      status: response.status,
+      elapsedMs,
+      detail: reachable ? undefined : `HTTP ${response.status}`,
+    };
+  } catch (error) {
+    return {
+      reachable: false,
+      elapsedMs: Date.now() - started,
+      detail: controller.signal.aborted
+        ? tm("main.probeTimeout")
+        : error instanceof Error
+          ? error.message
+          : String(error),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

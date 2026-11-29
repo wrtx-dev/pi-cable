@@ -43,6 +43,7 @@ import type {
   PiAgentSettingsView,
   PiProviderEntry,
   PiProviderInput,
+  PiProviderProbeResult,
   McpApi,
   PiMcpProbeResult,
   PiMcpServerInput,
@@ -123,6 +124,7 @@ const piApi: PiApi = {
 
   // ---- 健康检查 ----
   health: (): Promise<HealthReport> => ipcRenderer.invoke(IPC.HEALTH),
+  probePi: (piPath: string): Promise<HealthReport> => ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
 
   // ---- 统计与 System Prompt ----
   getSessionStats: (): Promise<SessionStats> => ipcRenderer.invoke(IPC_INSPECT.SESSION_STATS),
@@ -195,6 +197,8 @@ const piSettingsApi: PiSettingsApi = {
     ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_SAVE, input),
   removeProvider: (name: string): Promise<PiProviderEntry[]> =>
     ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_REMOVE, name),
+  probeProvider: (baseUrl: string): Promise<PiProviderProbeResult> =>
+    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_PROBE, baseUrl),
 };
 
 /**

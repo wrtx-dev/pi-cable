@@ -52,6 +52,8 @@ export const IPC = {
   LIST_SESSIONS: "pi:list-sessions",
   /** 在展示界面之前探测 `pi` 可执行文件是否可用。 */
   HEALTH: "pi:health",
+  /** 用指定路径探测 pi 版本（设置页「检测」用草稿值，不依赖已保存配置）。 */
+  PROBE_PATH: "pi:probe-path",
 } as const;
 
 /**
@@ -168,6 +170,8 @@ export const IPC_PI_SETTINGS = {
   PROVIDER_SAVE: "pi-settings:provider-save",
   /** 删除 provider。 */
   PROVIDER_REMOVE: "pi-settings:provider-remove",
+  /** 探测 provider endpoint 是否可达（会联网，用户点击才执行）。 */
+  PROVIDER_PROBE: "pi-settings:provider-probe",
 } as const;
 
 /**

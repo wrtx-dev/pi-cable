@@ -15,7 +15,7 @@
 import { constants } from "node:fs";
 import { access, copyFile, mkdir, readFile, rename, rm, stat, writeFile, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** 顶层为对象的 JSON 文档。 */
 type JsonObject = Record<string, unknown>;
@@ -121,7 +121,9 @@ export async function writePreserving(
   const base = existing.status === "ok" ? existing.data : {};
   const next = mutate({ ...base });
 
-  await mkdir(agentDir(), { recursive: true });
+  // 目标文件可能在项目级目录（`.pi/mcp.json`），其父目录未必存在；
+  // 这里按「目标文件的父目录」创建，而不是写死 agentDir（曾因此报 ENOENT）。
+  await mkdir(dirname(path), { recursive: true });
   await backupOnce(path);
 
   // 原子写：先写临时文件，再 rename 覆盖。

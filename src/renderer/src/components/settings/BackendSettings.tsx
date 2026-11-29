@@ -92,16 +92,14 @@ export function BackendSettings({
   };
 
   /**
-   * 检测当前填写的 `pi` 路径是否可用。
+   * 检测**当前填写的**路径是否可用。
    *
-   * 这里先用草稿值写一轮临时配置再体检会更准确，但会污染配置；
-   * 因此改为提示用户「保存后检测」，并在重启时统一验证。
-   * 为保留即时反馈，这里只对已保存的配置做检测。
+   * 用草稿值而不是已保存配置：否则用户得先把错路径存下来才能发现它错（§7.6）。
    */
   const probePi = async (): Promise<void> => {
     setProbing(true);
     try {
-      setProbe(await window.piApi.health());
+      setProbe(await window.piApi.probePi(draft.piPath));
     } finally {
       setProbing(false);
     }

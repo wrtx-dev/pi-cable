@@ -21,7 +21,7 @@ import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
-import type { PiProviderEntry } from "@shared/types";
+import type { PiProviderEntry, PiProviderProbeResult } from "@shared/types";
 
 /** Pi 支持的 API 协议，供下拉选择（与主进程校验列表保持一致）。 */
 const API_OPTIONS = [
@@ -106,6 +106,9 @@ export function ProviderSettings({
   const [error, setError] = useState<string | null>(null);
   /** 明文密钥警告是否已确认。 */
   const [plainKeyAcknowledged, setPlainKeyAcknowledged] = useState(false);
+  /** endpoint 探测结果（用户点「检测」才产生）。 */
+  const [probe, setProbe] = useState<PiProviderProbeResult | null>(null);
+  const [probing, setProbing] = useState(false);
 
   /**
    * 载入 provider 列表。
@@ -189,6 +192,11 @@ export function ProviderSettings({
 
   const needsPlainKeyWarning = draft !== null && draft.apiKey.trim() !== "" && !draft.clearKey;
 
+  /** 正在编辑的原始条目（用于展示「会保留哪些未知字段」）。 */
+  const editingEntry = draft?.existing
+    ? providers.find((entry) => entry.name === draft.name)
+    : undefined;
+
   return (
     <div>
       {corrupt ? (
@@ -230,6 +238,14 @@ export function ProviderSettings({
                 <div className="mt-0.5 truncate font-mono text-[0.625rem] text-muted-foreground">
                   {entry.api} · {entry.baseUrl}
                 </div>
+                {entry.unknownKeys.length > 0 ? (
+                  <div
+                    className="mt-0.5 truncate text-[0.625rem] text-muted-foreground/70"
+                    title={entry.unknownKeys.join(", ")}
+                  >
+                    {t("settings.providers.preservedFields", { keys: entry.unknownKeys.join(", ") })}
+                  </div>
+                ) : null}
                 <div className="mt-0.5 flex flex-wrap gap-1">
                   {entry.models.map((id) => (
                     <span
@@ -249,6 +265,7 @@ export function ProviderSettings({
                   onClick={() => {
                     setDraft(draftFromEntry(entry));
                     setPlainKeyAcknowledged(false);
+                    setProbe(null);
                   }}
                 >
                   {t("settings.providers.edit")}
@@ -370,6 +387,56 @@ export function ProviderSettings({
             </div>
           ) : null}
 
+          {/* endpoint 探测：只验证地址可达，不发送模型请求 */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                setProbing(true);
+                setProbe(null);
+                try {
+                  setProbe(await window.piSettingsApi.probeProvider(draft.baseUrl));
+                } finally {
+                  setProbing(false);
+                }
+              }}
+              disabled={probing || draft.baseUrl.trim() === ""}
+            >
+              {probing ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {t("settings.providers.probe")}
+            </Button>
+
+            {probe ? (
+              <span
+                className={cn(
+                  "font-mono text-[0.625rem]",
+                  probe.reachable ? "text-emerald-600 dark:text-emerald-400" : "text-destructive",
+                )}
+              >
+                {probe.reachable
+                  ? t("settings.providers.probeOk", {
+                      status: probe.status ?? "?",
+                      ms: probe.elapsedMs,
+                    })
+                  : t("settings.providers.probeFail", { detail: probe.detail ?? "" })}
+              </span>
+            ) : (
+              <span className="text-[0.625rem] text-muted-foreground">
+                {t("settings.providers.probeHint")}
+              </span>
+            )}
+          </div>
+
+          {/* 编辑已存在的 provider 时，明确告知其它字段不会被删 */}
+          {draft.existing && editingEntry && editingEntry.unknownKeys.length > 0 ? (
+            <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+              {t("settings.providers.preservedFields", {
+                keys: editingEntry.unknownKeys.join(", "),
+              })}
+            </p>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button
               size="sm"
@@ -389,7 +456,14 @@ export function ProviderSettings({
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => setDraft(emptyDraft())}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setDraft(emptyDraft());
+              setProbe(null);
+            }}
+          >
             <Plus className="size-3.5" />
             {t("settings.providers.add")}
           </Button>

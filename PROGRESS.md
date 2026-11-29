@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（README 增加演示截图；修正会话目录未传给 Pi 的缺陷）
+最后更新：2026-11-29（完成 TODO 的 P0/P4/P5 大部分项，新增 M9）
 
 ---
 
@@ -20,8 +20,9 @@
 | M6 多语言 | 中英字典、语言设置项、主进程文案同步（§18） | 已完成 |
 | M7 Pi 设置与 Provider | 工具集、运行时开关、settings.json 镜像、models.json provider（§19） | 已完成 |
 | M8 Skills 与 MCP | 技能列表/开关/安装、MCP 增删改/开关/探测/登录（§20） | 已完成 |
-| M9 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M10 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M9 待办收尾 | 补验 P0、补完 Pi 设置 UI、分包与会话菜单、MCP 项目级编辑 | 已完成 |
+| M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
+| M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 
 ## 2. 验收记录
 
@@ -158,6 +159,23 @@
 | 截图内容真实性 | 走真实渲染路径（switch_session 载入会话，diff 由 DiffView 解析 fixture 的 unified patch），仅数据为虚构 | 通过 |
 | 会话目录传给 Pi | `PI_GUI_SESSION_DIR` 指向演示目录后，新会话落盘在该目录（此前只会被列表扫描读到，Pi 仍写默认目录） | 通过 |
 
+### M9 待办收尾
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 错误边界可用性 | 临时在 `ChatView` 注入 `throw new Error()`：显示「界面渲染出错」+ 组件栈 + 重载/重试按钮，非白屏；验证后立即还原 | 通过 |
+| 打开文件夹 | `systemApi.openFolder()` 触发 `nautilus --new-window <workspace>`；测后关闭该窗口 | 通过 |
+| 环境变量覆盖只读 | `PI_GUI_PI_PATH=$(which pi)` 启动：`overrides` 含 `backend.piPath`，该输入框 `disabled=true`，并显示「已被环境变量覆盖」提示 | 通过 |
+| 压缩阈值 / 模型范围 / 成本提示 UI | 写入 `compaction.reserveTokens/keepRecentTokens`、`enabledModels`、`notices.*` 后核对 settings.json，`packages` 等字段保留 | 通过 |
+| Provider 未知字段提示 | 条目返回 `unknownKeys`，列表与编辑表单提示「未在此编辑的字段会原样保留」 | 通过 |
+| Provider endpoint 联网探测 | `probeProvider('https://registry.npmjs.org/')` → `reachable:true, status:200`；不可达地址返回失败详情；只在点击时执行 | 通过 |
+| 运行时开关持久化说明 | 运行时组下方增加说明「这些开关由 Pi 自己写进 settings.json」，与 §19.2 实测一致 | 通过 |
+| renderer 分包 | 构建产物：`index` 1.43MB → 609KB，`markdown` 753KB（懒加载），`react` 202KB | 通过 |
+| 会话条目 ⋯ 菜单 | 条目出现「重命名 / 复制所在路径」；重命名仅对当前会话可用（其余禁用） | 通过 |
+| 设置页「检测」用草稿值 | `probePi('/nonexistent/pi')` 返回本地化错误、`probePi('')` 返回版本；不再要求先保存 | 通过 |
+| 英文长文本回归 | 切换 en-US 逐页检查：8 个导航 hint 缩短后不再截断；工具页/Provider 页无溢出 | 通过 |
+| 数字本地化 | `SystemPromptDialog` 的字符数改用当前语言 `toLocaleString(language)` | 通过 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -194,6 +212,7 @@
 | tok/s 为估算 | 客户端计时或 Pi 的 `durationMs` | 精度够用，但不代表瞬时速度 |
 | `durationMs` 非公开契约字段 | 存在于实际消息中，类型声明里没有 | 已做防御性读取 + 客户端计时兜底 |
 | 历史会话无耗时 | 旧消息不带 `durationMs` | 历史工具卡片只显示「完成」 |
+| 主 chunk 仍 609KB | markdown 栈已拆出（753KB 懒加载） | 剩余为图标库与 radix；可再按路由拆 |
 | 打包发布未做 | 只有 `out/` 产物 | 分发需自行打包 |
 
 ## 4. 下一步

@@ -43,6 +43,11 @@ interface ServerDraft {
   headers: string;
   description: string;
   exposure: string;
+  toolExposure: string;
+  /** 超时（秒），字符串便于留空表示「不设置」。 */
+  timeout: string;
+  /** 写哪个文件：新增可选，编辑时固定为条目原 scope。 */
+  scope: "user" | "project";
   enabled: boolean;
 }
 
@@ -63,6 +68,9 @@ function emptyDraft(): ServerDraft {
     headers: "",
     description: "",
     exposure: "",
+    toolExposure: "",
+    timeout: "",
+    scope: "user",
     enabled: true,
   };
 }
@@ -87,6 +95,9 @@ function draftFromEntry(entry: PiMcpServerEntry): ServerDraft {
     headers: "",
     description: entry.description,
     exposure: entry.exposure,
+    toolExposure: entry.toolExposure,
+    timeout: entry.timeout !== undefined ? String(entry.timeout) : "",
+    scope: entry.scope,
     enabled: entry.enabled,
   };
 }
@@ -148,6 +159,9 @@ export function McpSettings(): JSX.Element {
         headers: draft.headers.trim() === "" ? undefined : draft.headers,
         description: draft.description,
         exposure: draft.exposure,
+        toolExposure: draft.toolExposure,
+        timeout: draft.timeout.trim() === "" ? undefined : Number(draft.timeout),
+        scope: draft.scope,
         enabled: draft.enabled,
       });
       setView(next);
@@ -320,6 +334,13 @@ export function McpSettings(): JSX.Element {
                         ? [server.command, ...server.args].filter(Boolean).join(" ")
                         : server.url}
                     </p>
+
+                    {server.timeout !== undefined ? (
+                      <p className="mt-0.5 font-mono text-[0.625rem] text-muted-foreground/70">
+                        timeout {server.timeout}s
+                        {server.toolExposure ? ` · toolExposure ${server.toolExposure}` : ""}
+                      </p>
+                    ) : null}
 
                     {server.description ? (
                       <p className="mt-0.5 text-[0.6875rem] leading-relaxed text-muted-foreground">
@@ -541,6 +562,48 @@ export function McpSettings(): JSX.Element {
                   {t(option.key)}
                 </option>
               ))}
+            </select>
+          </SettingRow>
+
+          <SettingRow label={t("settings.mcp.toolExposure")} description={t("settings.mcp.toolExposureDesc")}>
+            <select
+              value={draft.toolExposure}
+              onChange={(event) => setDraft({ ...draft, toolExposure: event.target.value })}
+              className="h-8 rounded-md border border-border bg-transparent px-2 font-mono text-xs"
+            >
+              {EXPOSURE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {t(option.key)}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+
+          <SettingRow label={t("settings.mcp.timeout")} description={t("settings.mcp.timeoutDesc")}>
+            <Input
+              value={draft.timeout}
+              onChange={(event) => setDraft({ ...draft, timeout: event.target.value })}
+              placeholder="60"
+              inputMode="numeric"
+              className="w-24 font-mono text-xs"
+            />
+          </SettingRow>
+
+          {/* 新增时可选择写到用户级还是项目级；编辑时固定为原 scope */}
+          <SettingRow
+            label={t("settings.mcp.scope")}
+            description={t("settings.mcp.scopeDesc")}
+          >
+            <select
+              value={draft.scope}
+              disabled={draft.existing}
+              onChange={(event) =>
+                setDraft({ ...draft, scope: event.target.value as "user" | "project" })
+              }
+              className="h-8 rounded-md border border-border bg-transparent px-2 text-xs disabled:opacity-50"
+            >
+              <option value="user">{t("settings.skills.scope.user")}</option>
+              <option value="project">{t("settings.skills.scope.project")}</option>
             </select>
           </SettingRow>
 

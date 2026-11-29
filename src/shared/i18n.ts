@@ -66,6 +66,8 @@ const zhCN = {
   "sidebar.emptyTitle": "还没有历史会话",
   "sidebar.emptyHint": "发送第一条消息后会出现在这里",
   "sidebar.untitled": "未命名会话",
+  "sidebar.moreActions": "更多操作",
+  "sidebar.copyPath": "复制所在路径",
   "sidebar.unknownWorkspace": "未知 workspace",
   "sidebar.newSessionBadge": "新会话",
 
@@ -301,6 +303,7 @@ const zhCN = {
   "main.providerApiInvalid": "API 协议不在 Pi 支持的列表里",
   "main.providerModelsRequired": "至少填写一个模型 id",
   "main.notConnected": "Pi 进程未运行，无法修改运行时设置",
+  "main.probeTimeout": "请求超时",
   "main.dialogPickButton": "选择",
 
   "main.wsEmptyPath": "路径不能为空",
@@ -456,6 +459,35 @@ const zhCN = {
   "settings.mcp.needsRestart": "已保存，重启 Pi 后生效。",
   "settings.mcp.logTail": "查看 mcp.log 尾部",
 
+  "settings.context.group": "上下文与成本",
+  "settings.context.groupDesc": "写入 Pi 的 settings.json，重启后生效。自动压缩的开关在上一组（运行时）。",
+  "settings.context.reserveTokens": "压缩预留 token",
+  "settings.context.reserveTokensDesc": "剩余上下文低于该值时开始自动压缩。",
+  "settings.context.keepRecentTokens": "保留近期 token",
+  "settings.context.keepRecentTokensDesc": "压缩时原样保留的最近内容规模。",
+  "settings.context.enabledModels": "模型范围",
+  "settings.context.enabledModelsDesc": "逗号分隔的匹配模式，限定模型循环与启动选择；留空表示不限制。",
+  "settings.context.noticeCacheMisses": "缓存未命中提示",
+  "settings.context.noticeCacheMissesDesc": "切换模型或长时间空闲后缓存失效、被重新计费时提示。",
+  "settings.context.noticeCacheWarming": "缓存预热成本提示",
+  "settings.context.noticeCacheWarmingDesc": "显示预热请求的费用。",
+  "settings.context.noticeCompaction": "压缩成本提示",
+  "settings.context.noticeCompactionDesc": "显示压缩与分支摘要的开销。",
+  "settings.runtime.persistedHint": "这些开关由 Pi 自己写进它的 settings.json，重启后仍然生效。",
+
+  "settings.providers.probe": "检测地址",
+  "settings.providers.probeHint": "只验证地址是否可达，不发送模型请求、不校验密钥。",
+  "settings.providers.probeOk": "可达 · HTTP {status} · {ms}ms",
+  "settings.providers.probeFail": "不可达：{detail}",
+  "settings.providers.preservedFields": "未在此编辑的字段会原样保留：{keys}",
+
+  "settings.mcp.toolExposure": "工具级暴露",
+  "settings.mcp.toolExposureDesc": "覆盖单个工具的暴露方式，留空沿用 Pi 默认。",
+  "settings.mcp.timeout": "请求超时",
+  "settings.mcp.timeoutDesc": "每次请求的超时秒数，留空使用 Pi 默认（60）。",
+  "settings.mcp.scope": "写入位置",
+  "settings.mcp.scopeDesc": "用户级对所有项目生效；项目级只在该项目（需 project trust）生效。",
+
   // ---- 相对时间 ----
   "time.justNow": "刚刚",
   "time.minutesAgo": "{n} 分钟前",
@@ -512,6 +544,8 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.emptyTitle": "No sessions yet",
   "sidebar.emptyHint": "Your first message will appear here",
   "sidebar.untitled": "Untitled session",
+  "sidebar.moreActions": "More actions",
+  "sidebar.copyPath": "Copy file path",
   "sidebar.unknownWorkspace": "Unknown workspace",
   "sidebar.newSessionBadge": "New session",
 
@@ -620,13 +654,13 @@ const enUS: Record<MessageKey, string> = {
   "guide.manualPlaceholder": "/home/you/projects/my-app",
 
   "settings.nav.appearance": "Appearance",
-  "settings.nav.appearanceHint": "Theme · text size · language",
+  "settings.nav.appearanceHint": "Theme · size · language",
   "settings.nav.backend": "Backend",
-  "settings.nav.backendHint": "Pi path and session dir",
+  "settings.nav.backendHint": "Pi path · session dir",
   "settings.nav.model": "Model",
-  "settings.nav.modelHint": "Defaults and system prompt",
+  "settings.nav.modelHint": "Defaults · system prompt",
   "settings.nav.interaction": "Interaction",
-  "settings.nav.interactionHint": "Send key and expansion",
+  "settings.nav.interactionHint": "Send key · expansion",
 
   "settings.appearance.themeGroup": "Theme",
   "settings.appearance.themeGroupDesc": "Follows the system by default; the status bar has the same switch.",
@@ -738,6 +772,7 @@ const enUS: Record<MessageKey, string> = {
   "main.providerApiInvalid": "That API protocol is not supported by Pi",
   "main.providerModelsRequired": "Add at least one model id",
   "main.notConnected": "Pi is not running, cannot change runtime settings",
+  "main.probeTimeout": "Request timed out",
   "main.dialogPickButton": "Choose",
 
   "main.wsEmptyPath": "Path cannot be empty",
@@ -757,9 +792,9 @@ const enUS: Record<MessageKey, string> = {
 
   // ---- Pi's own settings (§19) ----
   "settings.nav.tools": "Tools",
-  "settings.nav.toolsHint": "Tools and runtime switches",
+  "settings.nav.toolsHint": "Tools · runtime",
   "settings.nav.providers": "Providers",
-  "settings.nav.providersHint": "Custom endpoints and keys",
+  "settings.nav.providersHint": "Endpoints · keys",
 
   "settings.tools.group": "Tool set",
   "settings.tools.groupDesc":
@@ -827,9 +862,9 @@ const enUS: Record<MessageKey, string> = {
   "main.mcpLoginBusy": "Another sign-in is already in progress; cancel it first",
 
   "settings.nav.skills": "Skills",
-  "settings.nav.skillsHint": "Skill list and install",
+  "settings.nav.skillsHint": "List · install",
   "settings.nav.mcp": "MCP",
-  "settings.nav.mcpHint": "Servers, connections, sign-in",
+  "settings.nav.mcpHint": "Servers · sign-in",
 
   "settings.skills.group": "Skills",
   "settings.skills.groupDesc":
@@ -895,6 +930,38 @@ const enUS: Record<MessageKey, string> = {
   "settings.mcp.cancelLogin": "Cancel",
   "settings.mcp.needsRestart": "Saved. Restart Pi to apply.",
   "settings.mcp.logTail": "Show tail of mcp.log",
+
+  "settings.context.group": "Context and cost",
+  "settings.context.groupDesc":
+    "Written to Pi's settings.json; takes effect after restart. The auto-compaction switch is in the group above (runtime).",
+  "settings.context.reserveTokens": "Reserve tokens",
+  "settings.context.reserveTokensDesc": "Start auto-compaction when remaining context drops below this.",
+  "settings.context.keepRecentTokens": "Keep recent tokens",
+  "settings.context.keepRecentTokensDesc": "How much recent content is kept verbatim when compacting.",
+  "settings.context.enabledModels": "Model scope",
+  "settings.context.enabledModelsDesc":
+    "Comma-separated patterns limiting startup selection and cycling; empty means no limit.",
+  "settings.context.noticeCacheMisses": "Cache miss notice",
+  "settings.context.noticeCacheMissesDesc": "Warn when a response re-bills a large part of the prompt cache.",
+  "settings.context.noticeCacheWarming": "Cache warming cost notice",
+  "settings.context.noticeCacheWarmingDesc": "Show the cost of cache warming requests.",
+  "settings.context.noticeCompaction": "Compaction cost notice",
+  "settings.context.noticeCompactionDesc": "Show the cost of compactions and branch summaries.",
+  "settings.runtime.persistedHint": "Pi writes these switches into its own settings.json; they survive restarts.",
+
+  "settings.providers.probe": "Test address",
+  "settings.providers.probeHint": "Checks reachability only — no model request, no key validation.",
+  "settings.providers.probeOk": "Reachable · HTTP {status} · {ms}ms",
+  "settings.providers.probeFail": "Unreachable: {detail}",
+  "settings.providers.preservedFields": "Fields not edited here are preserved: {keys}",
+
+  "settings.mcp.toolExposure": "Tool-level exposure",
+  "settings.mcp.toolExposureDesc": "Overrides exposure per tool; empty keeps Pi's default.",
+  "settings.mcp.timeout": "Request timeout",
+  "settings.mcp.timeoutDesc": "Per-request timeout in seconds; empty uses Pi's default (60).",
+  "settings.mcp.scope": "Write to",
+  "settings.mcp.scopeDesc":
+    "User level applies everywhere; project level applies only to this project (needs project trust).",
 
   "time.justNow": "just now",
   "time.minutesAgo": "{n} min ago",
