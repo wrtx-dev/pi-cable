@@ -19,6 +19,9 @@ import type {
   AssistantStreamEvent,
   AppSettings,
   CompactionResult,
+  ExtensionUiDialogRequest,
+  ExtensionUiRequest,
+  ExtensionUiResponse,
   HealthReport,
   ImageContent,
   ModelInfo,
@@ -64,6 +67,16 @@ interface PendingRequest {
 
 /** 单条命令等待响应的最长时间，超时后失败。 */
 const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * `prompt` 的专用超时。
+ *
+ * 为什么不一样：扩展命令（`/mycommand`）的响应要等**处理函数结束**才发出
+ * （`data.disposition === "handled"`），而处理函数常常在等用户回答
+ * `extension_ui_request` 对话框 —— 那是人为耗时，不能按 2 分钟判失败。
+ * 给一个上限只是为了避免真挂死时永久占着 pending 表。
+ */
+const PROMPT_TIMEOUT_MS = 30 * 60_000;
 
 /** 子进程在请求在途时消失所抛出的错误。 */
 class TransportGoneError extends Error {
@@ -126,6 +139,18 @@ export class PiService {
 
   /** stderr 监听者。 */
   private readonly stderrListeners = new Set<(chunk: string) => void>();
+
+  /** 扩展 UI 请求监听者（docs/rpc-extension-ui.md）。 */
+  private readonly extensionUiListeners = new Set<(request: ExtensionUiRequest) => void>();
+
+  /**
+   * 仍在等待回答的对话框请求，按到达顺序保存。
+   *
+   * 保留它的两个理由：
+   * 1. 渲染层重载（dev HMR、窗口刷新）时能用 `getPendingExtensionUi()` 补回弹窗；
+   * 2. 回答时要校验 id 是否真的在等待，避免把过期响应喂给 Pi。
+   */
+  private readonly pendingExtensionUi = new Map<string, ExtensionUiDialogRequest>();
 
   /**
    * @param sessionIndex 用于列出已持久化会话的扫描器。
@@ -361,6 +386,8 @@ export class PiService {
 
     this.transport = null;
     this.activeWorkspace = null;
+    // 子进程即将消失，任何等待中的扩展对话框都不会再有回答者。
+    this.pendingExtensionUi.clear();
     // 子进程重建后运行时状态回到 Pi 的默认值，镜像也要复位。
     this.autoRetryEnabled = true;
     this.detachTransport();
@@ -423,6 +450,12 @@ export class PiService {
       return;
     }
 
+    // 扩展 UI 走独立子协议：既不是命令响应，也不是会话事件（docs/rpc-extension-ui.md）。
+    if (record.type === "extension_ui_request") {
+      this.handleExtensionUiRequest(record);
+      return;
+    }
+
     // 其余都是事件。`bash_execution_update` 也带 id，
     // 但 GUI 从不主动发 RPC `bash` 命令，因此 id 无需处理。
     const event = normalizeEvent(record);
@@ -473,7 +506,11 @@ export class PiService {
    * @returns 响应中的 `data` 字段。
    * @throws 传输层已消失、命令失败或超时时抛出。
    */
-  private request<T>(command: string, payload: Record<string, unknown> = {}): Promise<T> {
+  private request<T>(
+    command: string,
+    payload: Record<string, unknown> = {},
+    timeoutMs: number = REQUEST_TIMEOUT_MS,
+  ): Promise<T> {
     const transport = this.transport;
     if (!transport) {
       return Promise.reject(new TransportGoneError(tm("main.transportNotRunning")));
@@ -485,8 +522,8 @@ export class PiService {
       // 先登记再发送：响应极快时不能与登记产生竞态。
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(tm("main.commandTimeout", { command, ms: REQUEST_TIMEOUT_MS })));
-      }, REQUEST_TIMEOUT_MS);
+        reject(new Error(tm("main.commandTimeout", { command, ms: timeoutMs })));
+      }, timeoutMs);
 
       this.pending.set(id, {
         command,
@@ -531,6 +568,84 @@ export class PiService {
     return () => {
       this.eventListeners.delete(listener);
     };
+  }
+
+  /**
+   * 订阅扩展 UI 请求（notify / setStatus 等一次性请求也走这里）。
+   *
+   * 不回放历史请求：调用方挂载后应再调 `getPendingExtensionUi()` 补齐对话框，
+   * 否则窗口重载会丢掉正在等待的弹窗，扩展会一直阻塞到超时。
+   *
+   * @returns 取消订阅函数。
+   */
+  onExtensionUi(listener: (request: ExtensionUiRequest) => void): () => void {
+    this.extensionUiListeners.add(listener);
+    return () => {
+      this.extensionUiListeners.delete(listener);
+    };
+  }
+
+  /**
+   * 仍在等待回答的对话框请求（按到达顺序）。
+   *
+   * @returns 请求数组的副本。
+   */
+  getPendingExtensionUi(): ExtensionUiDialogRequest[] {
+    return [...this.pendingExtensionUi.values()];
+  }
+
+  /**
+   * 回答一个对话框请求。
+   *
+   * 校验纪律：只接受当前确实在等待的 id，且响应形态必须是三种合法形态之一。
+   * 过期响应（扩展已超时）直接丢弃，不写进 Pi 的 stdin —— 否则会污染协议流。
+   *
+   * @param response 渲染层给出的回答。
+   * @throws 传输层已停止时抛出。
+   */
+  respondExtensionUi(response: ExtensionUiResponse): void {
+    const transport = this.transport;
+    if (!transport) throw new TransportGoneError(tm("main.transportNotRunning"));
+
+    // 只接受已登记的 id：既防注入，也避免把超时后的迟到回答发给 Pi。
+    if (!this.pendingExtensionUi.delete(response.id)) {
+      this.emitStderr(`[extension-ui] ${response.id} 已不在等待队列，响应被丢弃\n`);
+      return;
+    }
+
+    // 显式构造线上结构：三种形态互斥，且不允许渲染层塞入额外字段。
+    const payload: Record<string, unknown> = { type: "extension_ui_response", id: response.id };
+    if ("value" in response) payload.value = response.value;
+    else if ("confirmed" in response) payload.confirmed = response.confirmed;
+    else payload.cancelled = true;
+    transport.send(payload);
+  }
+
+  /**
+   * 处理一条 `extension_ui_request`。
+   *
+   * 对话框方法登记进待答表并广播；通知类方法只广播。
+   * 结构不合法（缺 id / 未知方法）时只写 stderr，不影响主流程。
+   *
+   * @param record 原始记录。
+   */
+  private handleExtensionUiRequest(record: PiRecord): void {
+    const request = normalizeExtensionUiRequest(record);
+    if (!request) {
+      this.emitStderr(`[extension-ui] 无法解析的请求：${JSON.stringify(record).slice(0, 200)}\n`);
+      return;
+    }
+
+    if (
+      request.method === "select" ||
+      request.method === "confirm" ||
+      request.method === "input" ||
+      request.method === "editor"
+    ) {
+      this.pendingExtensionUi.set(request.id, request);
+    }
+
+    for (const listener of this.extensionUiListeners) listener(request);
   }
 
   /**
@@ -592,10 +707,14 @@ export class PiService {
    * @returns Pi 对该消息的处置结果。
    */
   async prompt(message: string, streaming?: "steer" | "followUp"): Promise<PromptDisposition> {
-    const data = await this.request<{ disposition: PromptDisposition }>("prompt", {
-      message,
-      ...(streaming ? { streamingBehavior: streaming } : {}),
-    });
+    const data = await this.request<{ disposition: PromptDisposition }>(
+      "prompt",
+      {
+        message,
+        ...(streaming ? { streamingBehavior: streaming } : {}),
+      },
+      PROMPT_TIMEOUT_MS,
+    );
     return data?.disposition ?? "started";
   }
 
@@ -925,6 +1044,112 @@ function normalizeModel(raw: Record<string, unknown>): ModelInfo {
     contextWindow: typeof raw.contextWindow === "number" ? raw.contextWindow : 0,
     reasoning: raw.reasoning === true,
   };
+}
+
+/**
+ * 把一条 `extension_ui_request` 收窄为渲染进程认识的联合类型。
+ *
+ * 扩展是第三方代码，载荷不可信：缺字段、类型不对、选项为空一律返回 null，
+ * 由调用方写 stderr 并丢弃，绝不让半截数据进入界面。
+ *
+ * 参考 docs/rpc-extension-ui.md 的字段表。
+ *
+ * @param record 原始 stdout 记录。
+ * @returns 归一化后的请求；无法识别时返回 null。
+ */
+export function normalizeExtensionUiRequest(record: PiRecord): ExtensionUiRequest | null {
+  const id = typeof record.id === "string" ? record.id : undefined;
+  const method = typeof record.method === "string" ? record.method : undefined;
+  if (!id || !method) return null;
+
+  /** 可选超时：非正数或非数字一律视为没有。 */
+  const timeout =
+    typeof record.timeout === "number" && record.timeout > 0 ? record.timeout : undefined;
+  const title = typeof record.title === "string" ? record.title : "";
+
+  switch (method) {
+    case "select": {
+      // 没有可选项的 select 无法呈现，直接判定为无效载荷。
+      const options = Array.isArray(record.options)
+        ? record.options.filter((item): item is string => typeof item === "string")
+        : [];
+      if (options.length === 0) return null;
+      return { id, method, title, options, timeout };
+    }
+
+    case "confirm":
+      return {
+        id,
+        method,
+        title,
+        message: typeof record.message === "string" ? record.message : undefined,
+        timeout,
+      };
+
+    case "input":
+      return {
+        id,
+        method,
+        title,
+        placeholder: typeof record.placeholder === "string" ? record.placeholder : undefined,
+        timeout,
+      };
+
+    case "editor":
+      return {
+        id,
+        method,
+        title,
+        prefill: typeof record.prefill === "string" ? record.prefill : undefined,
+        timeout,
+      };
+
+    case "notify": {
+      if (typeof record.message !== "string") return null;
+      const kind = record.notifyType;
+      return {
+        id,
+        method,
+        message: record.message,
+        notifyType: kind === "warning" || kind === "error" ? kind : "info",
+      };
+    }
+
+    case "setStatus": {
+      if (typeof record.statusKey !== "string") return null;
+      // statusText 缺省表示清除该键的条目。
+      return {
+        id,
+        method,
+        statusKey: record.statusKey,
+        statusText: typeof record.statusText === "string" ? record.statusText : undefined,
+      };
+    }
+
+    case "setWidget": {
+      if (typeof record.widgetKey !== "string") return null;
+      const lines = Array.isArray(record.widgetLines)
+        ? record.widgetLines.filter((line): line is string => typeof line === "string")
+        : undefined;
+      return {
+        id,
+        method,
+        widgetKey: record.widgetKey,
+        widgetLines: lines,
+        widgetPlacement: record.widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor",
+      };
+    }
+
+    case "setTitle":
+      return typeof record.title === "string" ? { id, method, title: record.title } : null;
+
+    case "set_editor_text":
+      return typeof record.text === "string" ? { id, method, text: record.text } : null;
+
+    default:
+      // 未知方法（未来新增）：静默忽略即可，不值得报错刷屏。
+      return null;
+  }
 }
 
 /**

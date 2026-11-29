@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（新增 M12–M14；Provider 设置页暂时隐藏）
+最后更新：2026-11-30（新增 M15 扩展 UI 子协议；Provider 设置页隐藏）
 
 ---
 
@@ -26,6 +26,7 @@
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 | M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
 | M14 标题栏快捷动作 | 终端/文件夹/复制改为图标按钮 + tooltip，动作指向生效 workspace | 已完成 |
+| M15 扩展 UI | `extension_ui_request` 子协议：对话框 / 通知 / 状态 / 组件 / 预填（§7.11） | 已完成 |
 
 ## 2. 验收记录
 
@@ -213,6 +214,22 @@
 | 面板不可达 | 面板渲染处同时受 `SHOW_PROVIDER_SETTINGS` 保护；`SettingsPane` 类型保留，改回 `true` 即可恢复 | 通过 |
 | 其它面板不受影响 | 依次点工具 / 技能 / MCP / 模型：内容正常、无控制台异常 | 通过 |
 | 主进程能力未移除 | Provider 相关 IPC 与 `models.json` 读写代码未改动（仅界面入口隐藏） | 通过 |
+
+### M15 扩展 UI 子协议
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `ask_user_question` 能弹出界面 | 隔离环境（临时 userData + 会话目录）用真实模型发一条必须调用该工具的请求：界面弹出「[选择] 选哪个？」+ 两个选项 | 通过 |
+| 回答能回送到工具 | 选 A 后：`toolResult` 文本为 `User has answered your questions: "选哪个？"="A"`，助手据此回复「你选了 A。」 | 通过 |
+| 取消语义 | 按 Esc 后连续取消剩余对话框：扩展收到 `undefined` / `false`，最终通知为 `{"ok":false}` | 通过 |
+| select / input / confirm / editor 四类 | 临时测试扩展（通过 `PI_GUI_PI_PATH` 的 shim 注入 `-e`）依次触发：标题、选项、预填（`line1\nline2`）、按钮文案均正确；提交后通知回报 `{"choice":"Banana","text":"hello-ui","ok":true,"edited":"line1\nline2"}` | 通过 |
+| notify | 上方结果以右上角提示出现，类型决定配色，5s 后自动消失（info） | 通过 |
+| setStatus / setWidget / set_editor_text | 执行测试扩展的 `/ui-panel`：状态栏出现 `ext-status-ok`、输入框上方出现两行 WIDGET、输入框被预填为 `PREFILL from extension` | 通过 |
+| 队列与来源标注 | 对话框副标题显示「来自扩展的请求」；排队时显示「还有 N 个请求排队」（代码路径，未构造并发用例） | 未验证 |
+| 超时自动收起 | 带 `timeout` 的请求会在 `timeout+250ms` 后自动关闭并补发取消（代码路径，未构造真实超时用例） | 未验证 |
+| 重载后补回弹窗 | `getPendingExtensionUi()` 在订阅后补一次（dev HMR 场景，未实测重载） | 未验证 |
+| 非法载荷 | 缺 `id` / 未知 `method` / 空选项：主进程写 stderr 并丢弃，不影响会话 | 未验证（代码路径，未构造非法请求） |
+| 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
 
 ### 跨里程碑（工程质量）
 

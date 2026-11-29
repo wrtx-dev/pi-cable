@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   IPC,
   IPC_CONFIG,
+  IPC_EXT_UI,
   IPC_EVENT,
   IPC_INSPECT,
   IPC_MCP,
@@ -35,6 +36,9 @@ import type {
   PromptDisposition,
   QueuedDisposition,
   SessionState,
+  ExtensionUiDialogRequest,
+  ExtensionUiRequest,
+  ExtensionUiResponse,
   SessionStats,
   SessionSummary,
   SettingsSection,
@@ -135,6 +139,14 @@ const piApi: PiApi = {
     ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_SET, text),
   getAppendPromptPath: (): Promise<string> =>
     ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_PATH),
+
+  // ---- 扩展 UI（docs/rpc-extension-ui.md）----
+  onExtensionUi: (listener: (request: ExtensionUiRequest) => void): (() => void) =>
+    subscribe<ExtensionUiRequest>(IPC_EVENT.EXTENSION_UI, listener),
+  respondExtensionUi: (response: ExtensionUiResponse): Promise<void> =>
+    ipcRenderer.invoke(IPC_EXT_UI.RESPOND, response),
+  getPendingExtensionUi: (): Promise<ExtensionUiDialogRequest[]> =>
+    ipcRenderer.invoke(IPC_EXT_UI.PENDING),
 
   // ---- 订阅 ----
   onSessionEvent: (listener: (event: PiSessionEvent) => void): (() => void) =>

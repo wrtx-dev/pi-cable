@@ -17,6 +17,7 @@ import {
   IPC,
   IPC_CONFIG,
   IPC_EVENT,
+  IPC_EXT_UI,
   IPC_INSPECT,
   IPC_MCP,
   IPC_PI_SETTINGS,
@@ -26,7 +27,7 @@ import {
   IPC_WINDOW,
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
-import type { AppSettingsPatch, SettingsSection } from "../shared/types";
+import type { AppSettingsPatch, ExtensionUiResponse, SettingsSection } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
@@ -296,6 +297,12 @@ function registerIpcHandlers(): void {
   );
 
   // ---- 统计与 System Prompt（§7.9、§7.8）----
+  // ---- 扩展 UI 子协议（docs/rpc-extension-ui.md）----
+  ipcMain.handle(IPC_EXT_UI.RESPOND, (_event, response: ExtensionUiResponse) =>
+    service.respondExtensionUi(response),
+  );
+  ipcMain.handle(IPC_EXT_UI.PENDING, () => service.getPendingExtensionUi());
+
   ipcMain.handle(IPC_INSPECT.SESSION_STATS, () => service.getSessionStats());
   ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () => service.getSystemPrompt());
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_GET, () => readAppendPrompt(app.getPath("userData")));
@@ -415,6 +422,7 @@ function wireServiceEvents(): void {
   service.onEvent((event) => broadcast(IPC_EVENT.SESSION_EVENT, event));
   service.onStatus((status) => broadcast(IPC_EVENT.STATUS, status));
   service.onStderr((chunk) => broadcast(IPC_EVENT.STDERR, chunk));
+  service.onExtensionUi((request) => broadcast(IPC_EVENT.EXTENSION_UI, request));
   store.onChange((snapshot) => broadcast(IPC_PUSH.CONFIG_CHANGED, snapshot));
 }
 

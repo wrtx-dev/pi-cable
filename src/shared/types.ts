@@ -369,6 +369,140 @@ export type PiSessionEvent =
   | { type: "thinking_level_changed"; level: string };
 
 // ---------------------------------------------------------------------------
+// 扩展 UI 子协议（docs/rpc-extension-ui.md）
+//
+// Pi 在 stdout 上发 `extension_ui_request`，客户端在 stdin 上回
+// `extension_ui_response`。两类方法：
+// - 对话框（select / confirm / input / editor）：必须回响应，扩展会阻塞等待；
+// - 通知类（notify / setStatus / setWidget / setTitle / set_editor_text）：
+//   只发不收，客户端可以不实现。
+// 我们的实现覆盖全部对话框 + notify / setStatus / setWidget / set_editor_text，
+// setTitle 有意忽略（窗口标题是产品标识的一部分，见 §7.5）。
+// ---------------------------------------------------------------------------
+
+/** 扩展 UI 请求的公共字段。 */
+interface ExtensionUiBase {
+  /** 关联 id，回答时必须原样带回。 */
+  id: string;
+}
+
+/** 单选列表。 */
+export interface ExtensionUiSelectRequest extends ExtensionUiBase {
+  method: "select";
+  /** 标题（由扩展提供，按纯文本渲染）。 */
+  title: string;
+  /** 候选项文案，按顺序展示。 */
+  options: string[];
+  /** 可选超时（毫秒）；Pi 侧到点自动 resolve，界面据此收起。 */
+  timeout?: number;
+}
+
+/** 是 / 否确认。 */
+export interface ExtensionUiConfirmRequest extends ExtensionUiBase {
+  method: "confirm";
+  title: string;
+  /** 追加说明，可能不存在。 */
+  message?: string;
+  timeout?: number;
+}
+
+/** 单行文本输入。 */
+export interface ExtensionUiInputRequest extends ExtensionUiBase {
+  method: "input";
+  title: string;
+  /** 输入框占位提示。 */
+  placeholder?: string;
+  timeout?: number;
+}
+
+/** 多行文本编辑。 */
+export interface ExtensionUiEditorRequest extends ExtensionUiBase {
+  method: "editor";
+  title: string;
+  /** 预填内容。 */
+  prefill?: string;
+  timeout?: number;
+}
+
+/** 需要用户回答的四类对话框请求。 */
+export type ExtensionUiDialogRequest =
+  | ExtensionUiSelectRequest
+  | ExtensionUiConfirmRequest
+  | ExtensionUiInputRequest
+  | ExtensionUiEditorRequest;
+
+/** 通知（fire-and-forget）。 */
+export interface ExtensionUiNotifyRequest extends ExtensionUiBase {
+  method: "notify";
+  message: string;
+  /** 未提供时按 `info` 处理。 */
+  notifyType?: "info" | "warning" | "error";
+}
+
+/** 状态栏条目（fire-and-forget）；`statusText` 缺省表示清除该键。 */
+export interface ExtensionUiStatusRequest extends ExtensionUiBase {
+  method: "setStatus";
+  statusKey: string;
+  statusText?: string;
+}
+
+/** 编辑器上方 / 下方的文本块（fire-and-forget）；`widgetLines` 缺省表示清除。 */
+export interface ExtensionUiWidgetRequest extends ExtensionUiBase {
+  method: "setWidget";
+  widgetKey: string;
+  widgetLines?: string[];
+  widgetPlacement?: "aboveEditor" | "belowEditor";
+}
+
+/** 窗口标题（fire-and-forget）。本应用有意忽略：标题属产品标识（§7.5）。 */
+export interface ExtensionUiTitleRequest extends ExtensionUiBase {
+  method: "setTitle";
+  title: string;
+}
+
+/** 预填输入框（fire-and-forget）。 */
+export interface ExtensionUiEditorTextRequest extends ExtensionUiBase {
+  method: "set_editor_text";
+  text: string;
+}
+
+/** Pi 发来的全部扩展 UI 请求。 */
+export type ExtensionUiRequest =
+  | ExtensionUiDialogRequest
+  | ExtensionUiNotifyRequest
+  | ExtensionUiStatusRequest
+  | ExtensionUiWidgetRequest
+  | ExtensionUiTitleRequest
+  | ExtensionUiEditorTextRequest;
+
+/** 给出值（select / input / editor）的响应。 */
+export interface ExtensionUiValueResponse {
+  type: "extension_ui_response";
+  id: string;
+  value: string;
+}
+
+/** confirm 的响应。 */
+export interface ExtensionUiConfirmedResponse {
+  type: "extension_ui_response";
+  id: string;
+  confirmed: boolean;
+}
+
+/** 任意对话框的取消。 */
+export interface ExtensionUiCancelledResponse {
+  type: "extension_ui_response";
+  id: string;
+  cancelled: true;
+}
+
+/** 回给 Pi 的响应联合。 */
+export type ExtensionUiResponse =
+  | ExtensionUiValueResponse
+  | ExtensionUiConfirmedResponse
+  | ExtensionUiCancelledResponse;
+
+// ---------------------------------------------------------------------------
 // 传输状态
 // ---------------------------------------------------------------------------
 
@@ -506,6 +640,17 @@ export interface PiApi {
   saveAppendPrompt(text: string): Promise<void>;
   /** 读取附加指令文件的绝对路径，供设置页只读展示。 */
   getAppendPromptPath(): Promise<string>;
+
+  // ---- 扩展 UI 子协议（docs/rpc-extension-ui.md）----
+  /**
+   * 订阅扩展 UI 请求。订阅时不会回放历史请求，
+   * 窗口或渲染层重载后需要补一次 `getPendingExtensionUi()`。
+   */
+  onExtensionUi(listener: (request: ExtensionUiRequest) => void): () => void;
+  /** 回一条 `extension_ui_response`；仅对话框方法需要调用。 */
+  respondExtensionUi(response: ExtensionUiResponse): Promise<void>;
+  /** 读取仍在等待回答的对话框请求（按到达顺序）。 */
+  getPendingExtensionUi(): Promise<ExtensionUiDialogRequest[]>;
 
   /**
    * 订阅已归一化的 Pi 会话事件。

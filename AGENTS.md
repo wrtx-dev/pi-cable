@@ -239,6 +239,10 @@ pi --mode rpc
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9） |
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 
+- `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
+  而处理函数常年在等用户回答扩展对话框 —— 因此该命令的超时单独放宽到 30 分钟，
+  其它命令仍是 120 秒（`REQUEST_TIMEOUT_MS` / `PROMPT_TIMEOUT_MS`）。
+
 ### 6.4 事件 → UI 映射
 
 | 事件 | UI 行为 |
@@ -256,6 +260,8 @@ pi --mode rpc
 | `session_info_changed` | 更新会话名 |
 
 **重建规则**：`message_update` 是增量（delta），需按 `contentIndex` 分块累积；`text_end`/`thinking_end`/`toolcall_end` 携带权威 content；`message_end.message` 是权威完整消息，收到后整体替换。
+
+**扩展 UI 不属于事件流**：`extension_ui_request` 是独立子协议（需要客户端回包），处理方式见 §7.11。
 
 ## 7. UI/UX 规范
 
@@ -675,6 +681,44 @@ Pi 的会话归属于一个工作目录（`cwd`）。当前实现只在子进程
 5. 传入相对路径或只读目录时，界面给出可读错误，不重启子进程。
 
 > 实现状态：除「目录选择对话框在 Wayland 下的可用性」外均已实现并验证（见 `PROGRESS.md` M5）。
+
+### 7.11 扩展 UI（`extension_ui_request`）
+
+**为什么必须有**：扩展可以调用 `ctx.ui.select/confirm/input/editor` 之类的对话框。
+在 RPC 模式下这些调用会变成 `extension_ui_request` 发到 stdout，**客户端不回包，
+扩展就会一直阻塞到超时**。不实现这一层，`ask_user_question` 这类工具点下去毫无反应 ——
+界面上什么都不会出现，用户只会觉得「工具坏了」。
+
+**协议**（`docs/rpc-extension-ui.md`）：请求带 `id` 与 `method`，响应是
+`{"type":"extension_ui_response","id":…,"value"| "confirmed" |"cancelled"}`。
+Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取消是安全的。
+
+| 方法 | 类型 | 界面 |
+|---|---|---|
+| `select` | 对话框 | 模态列表，点一项即回答 |
+| `confirm` | 对话框 | 模态确认，取消 = `confirmed:false` |
+| `input` | 对话框 | 单行输入，Enter 提交 |
+| `editor` | 对话框 | 多行编辑（`Ctrl/Cmd+Enter` 提交），`prefill` 作为初始草稿 |
+| `notify` | 单向 | 右上角提示，按 `info/warning/error` 配色，5/8/10 秒后自动消失 |
+| `setStatus` | 单向 | 状态栏追加一段等宽小字（`statusText` 缺省表示清除该键） |
+| `setWidget` | 单向 | 输入框上 / 下的等宽文本块，高度受限、内部滚动 |
+| `set_editor_text` | 单向 | 写入输入框（带自增 `seq`，同一段文本也能重复触发） |
+| `setTitle` | 单向 | **有意忽略**：窗口标题属于产品标识（§7.5），不允许扩展改写 |
+
+**交互规则**
+
+- 对话框**排队逐个展示**：多个弹窗叠在一起，用户分不清答的是哪个；
+  队列里还有请求时副标题显示「还有 N 个请求排队」。
+- 副标题固定标注「来自扩展的请求」，让用户知道这不是产品自带的弹窗。
+- `Esc` / 右上角关闭 / 「取消」等价于 `cancelled: true`。
+- 请求带 `timeout` 时，界面在 `timeout + 250ms` 后自动收起并补发取消
+  （Pi 到点已按默认值 resolve，这条响应会被它丢弃）。留 250ms 是为了避免与其竞态。
+- 窗口 / 渲染层重载后要靠 `getPendingExtensionUi()` 把仍在等待的对话框补回来，
+  否则 dev HMR 一次就会让扩展卡到超时。
+
+**安全**：请求来自第三方扩展，主进程先做归一化（`normalizeExtensionUiRequest`），
+缺字段 / 类型不对 / 选项为空一律丢弃并写 stderr；渲染层只渲染文本，不执行任何内容。
+响应也由主进程重新拼装，只允许 `value` / `confirmed` / `cancelled` 三种形态。
 
 ## 8. 状态管理（Renderer）
 

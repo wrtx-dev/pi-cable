@@ -1,0 +1,294 @@
+/**
+ * 扩展 UI 子协议的前端状态（docs/rpc-extension-ui.md）。
+ *
+ * 职责：
+ * - 订阅 `extension_ui_request`，把四类对话框排成队列（一次只展示一个，
+ *   避免多个模态互相遮挡），通知类请求转成一次性提示；
+ * - 把用户的回答 / 取消回给主进程，由主进程写回 Pi 的 stdin；
+ * - 维护 `setStatus` / `setWidget` / `set_editor_text` 这些 fire-and-forget 状态。
+ *
+ * 不做的事：不直接操作 Pi 的传输层，也不解析原始 JSON —— 主进程已经把载荷
+ * 收窄成 `ExtensionUiRequest`（`normalizeExtensionUiRequest`）。
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  ExtensionUiDialogRequest,
+  ExtensionUiRequest,
+  ExtensionUiResponse,
+} from "@shared/types";
+
+/** 自动过期的时长：警告与错误留久一点，方便读完。 */
+const TOAST_TTL_MS: Record<"info" | "warning" | "error", number> = {
+  info: 5000,
+  warning: 8000,
+  error: 10000,
+};
+
+/** 超时请求的收尾延迟：避免与 Pi 侧自动 resolve 抢同一条响应。 */
+const TIMEOUT_GRACE_MS = 250;
+
+/** 一条瞬时通知。 */
+export interface ExtensionUiToast {
+  /** 请求 id，用于去重与关闭。 */
+  id: string;
+  /** 文案。 */
+  message: string;
+  /** 严重程度，决定配色。 */
+  kind: "info" | "warning" | "error";
+}
+
+/** 编辑器区域的文本块。 */
+export interface ExtensionUiWidgetState {
+  /** 位于输入框上方。 */
+  above: string[];
+  /** 位于输入框下方。 */
+  below: string[];
+}
+
+/** 扩展 UI 控制器，供 App 组装界面。 */
+export interface ExtensionUiController {
+  /** 当前应展示的对话框；队列为空时为 null。 */
+  dialog: ExtensionUiDialogRequest | null;
+  /** 队列中剩余数量（>0 时界面可提示「还有 N 个」）。 */
+  queued: number;
+  /** 瞬时通知。 */
+  toasts: ExtensionUiToast[];
+  /** 扩展设置的状态栏条目，按插入顺序。 */
+  statuses: Array<{ key: string; text: string }>;
+  /** 输入框上 / 下的文本块。 */
+  widget: ExtensionUiWidgetState;
+  /**
+   * 最近一次 `set_editor_text`。
+   *
+   * 带 `seq` 是因为同一段文本可能被连续设置两次，靠引用比较会漏掉第二次。
+   */
+  editorText: { text: string; seq: number } | null;
+  /** 回答当前对话框：select/input/editor 传字符串，confirm 传布尔。 */
+  respond: (value: string | boolean) => void;
+  /** 取消当前对话框（扩展收到 undefined / false）。 */
+  cancel: () => void;
+  /** 手动关闭一条通知（也会在 TTL 到点后自动关闭）。 */
+  dismissToast: (id: string) => void;
+}
+
+/**
+ * 判断请求是否是「需要回答」的对话框。
+ *
+ * @param request 扩展 UI 请求。
+ * @returns 需要回答时返回 true。
+ */
+function isDialogRequest(request: ExtensionUiRequest): request is ExtensionUiDialogRequest {
+  return (
+    request.method === "select" ||
+    request.method === "confirm" ||
+    request.method === "input" ||
+    request.method === "editor"
+  );
+}
+
+/**
+ * 订阅扩展 UI 请求并维护界面所需状态。
+ *
+ * @returns 控制器对象；组件卸载时会退订并清掉未完成的定时器。
+ */
+export function useExtensionUi(): ExtensionUiController {
+  const [dialogs, setDialogs] = useState<ExtensionUiDialogRequest[]>([]);
+  const [toasts, setToasts] = useState<ExtensionUiToast[]>([]);
+  const [statuses, setStatuses] = useState<Record<string, string>>({});
+  const [widgets, setWidgets] = useState<Record<string, { lines: string[]; below: boolean }>>({});
+  const [editorText, setEditorText] = useState<{ text: string; seq: number } | null>(null);
+
+  /** 自增序号，用于让编辑器预填可以重复触发。 */
+  const editorSeqRef = useRef(0);
+  /**
+   * 队列的镜像。
+   *
+   * 回答动作要读「当前队首」，但 setState 的 updater 里不能带副作用
+   * （dev 下 StrictMode 会重复调用，等于给 Pi 发两条响应），
+   * 因此这里用 ref 读取最新队列，副作用留在事件处理器里。
+   */
+  const dialogsRef = useRef<ExtensionUiDialogRequest[]>([]);
+  /** 每个对话框的超时定时器，卸载时统一清理。 */
+  const dialogTimersRef = useRef(new Map<string, number>());
+  /** 每条通知的过期定时器。 */
+  const toastTimersRef = useRef(new Map<string, number>());
+
+  /**
+   * 从队列里移除某个对话框。
+   *
+   * @param id 请求 id。
+   */
+  const removeDialog = useCallback((id: string) => {
+    const timer = dialogTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      dialogTimersRef.current.delete(id);
+    }
+    setDialogs((previous) => previous.filter((item) => item.id !== id));
+  }, []);
+
+  /**
+   * 回答对话框。
+   *
+   * @param id 请求 id。
+   * @param response 响应载荷（不含 id 与 type）。
+   */
+  const answer = useCallback(
+    (id: string, response: Omit<ExtensionUiResponse, "id" | "type">) => {
+      removeDialog(id);
+      const payload = { type: "extension_ui_response", id, ...response } as ExtensionUiResponse;
+      // 传输层可能已停止（用户在弹窗期间重启了 Pi），此时忽略即可。
+      void window.piApi.respondExtensionUi(payload).catch(() => undefined);
+    },
+    [removeDialog],
+  );
+
+  const cancel = useCallback(() => {
+    const current = dialogsRef.current[0];
+    if (current) answer(current.id, { cancelled: true });
+  }, [answer]);
+
+  const respond = useCallback(
+    (value: string | boolean) => {
+      const current = dialogsRef.current[0];
+      if (!current) return;
+      if (typeof value === "boolean") answer(current.id, { confirmed: value });
+      else answer(current.id, { value });
+    },
+    [answer],
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((previous) => previous.filter((item) => item.id !== id));
+  }, []);
+
+  /**
+   * 处理一条扩展 UI 请求。
+   *
+   * @param request 主进程归一化后的请求。
+   */
+  const handleRequest = useCallback(
+    (request: ExtensionUiRequest) => {
+      // ---- 对话框：入队，并按 request.timeout 设置自动收起 ----
+      if (isDialogRequest(request)) {
+        setDialogs((previous) =>
+          // 重载后可能先补了 pending 再收到订阅回放，按 id 去重。
+          previous.some((item) => item.id === request.id) ? previous : [...previous, request],
+        );
+
+        if (typeof request.timeout === "number" && request.timeout > 0) {
+          const timer = window.setTimeout(() => {
+            dialogTimersRef.current.delete(request.id);
+            setDialogs((previous) => previous.filter((item) => item.id !== request.id));
+            // Pi 侧此时已按默认值 resolve，这条响应会被它静默丢弃（rpc-mode 会忽略未知 id）。
+            void window.piApi
+              .respondExtensionUi({ type: "extension_ui_response", id: request.id, cancelled: true })
+              .catch(() => undefined);
+          }, request.timeout + TIMEOUT_GRACE_MS);
+          dialogTimersRef.current.set(request.id, timer);
+        }
+        return;
+      }
+
+      switch (request.method) {
+        case "notify": {
+          const kind = request.notifyType ?? "info";
+          setToasts((previous) => [
+            ...previous.filter((item) => item.id !== request.id),
+            { id: request.id, message: request.message, kind },
+          ]);
+          const timer = window.setTimeout(() => {
+            toastTimersRef.current.delete(request.id);
+            setToasts((previous) => previous.filter((item) => item.id !== request.id));
+          }, TOAST_TTL_MS[kind]);
+          toastTimersRef.current.set(request.id, timer);
+          return;
+        }
+
+        case "setStatus": {
+          setStatuses((previous) => {
+            const next = { ...previous };
+            // statusText 缺省 = 清除该键，而不是显示空串。
+            if (request.statusText === undefined) delete next[request.statusKey];
+            else next[request.statusKey] = request.statusText;
+            return next;
+          });
+          return;
+        }
+
+        case "setWidget": {
+          setWidgets((previous) => {
+            const next = { ...previous };
+            if (request.widgetLines === undefined) delete next[request.widgetKey];
+            else
+              next[request.widgetKey] = {
+                lines: request.widgetLines,
+                below: request.widgetPlacement === "belowEditor",
+              };
+            return next;
+          });
+          return;
+        }
+
+        case "set_editor_text": {
+          editorSeqRef.current += 1;
+          setEditorText({ text: request.text, seq: editorSeqRef.current });
+          return;
+        }
+
+        // setTitle 有意忽略：窗口标题属于产品标识（§7.5）。
+        default:
+          return;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    dialogsRef.current = dialogs;
+  }, [dialogs]);
+
+  // 订阅 + 补齐窗口重载期间漏掉的对话框。
+  useEffect(() => {
+    const unsubscribe = window.piApi.onExtensionUi(handleRequest);
+    // 订阅不会回放历史请求，这里补一次当前仍在等待的对话框（dev HMR 尤其需要）。
+    void window.piApi.getPendingExtensionUi().then((pending) => {
+      setDialogs((previous) => {
+        const seen = new Set(previous.map((item) => item.id));
+        return [...previous, ...pending.filter((item) => !seen.has(item.id))];
+      });
+    });
+
+    return () => {
+      unsubscribe();
+      for (const timer of dialogTimersRef.current.values()) window.clearTimeout(timer);
+      for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+      dialogTimersRef.current.clear();
+      toastTimersRef.current.clear();
+    };
+  }, [handleRequest]);
+
+  const statusList = Object.entries(statuses).map(([key, text]) => ({ key, text }));
+  const widgetLines = Object.values(widgets);
+
+  return {
+    dialog: dialogs[0] ?? null,
+    queued: Math.max(0, dialogs.length - 1),
+    toasts,
+    statuses: statusList,
+    widget: {
+      above: widgetLines.filter((item) => !item.below).flatMap((item) => item.lines),
+      below: widgetLines.filter((item) => item.below).flatMap((item) => item.lines),
+    },
+    editorText,
+    respond,
+    cancel,
+    dismissToast,
+  };
+}

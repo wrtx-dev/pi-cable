@@ -10,12 +10,15 @@ import { AlertTriangle, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
+import { ExtensionUiToasts, ExtensionUiWidgets } from "@renderer/components/ExtensionUiToasts";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
 import { WorkspacePicker } from "@renderer/components/WorkspacePicker";
 import { TitleBar } from "@renderer/components/TitleBar";
+import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
@@ -80,6 +83,8 @@ function HealthError({
  */
 export function App(): JSX.Element {
   const controller = usePiAgent();
+  // 扩展 UI（docs/rpc-extension-ui.md）：对话框、通知、状态、预填。
+  const extUi = useExtensionUi();
   const { settings, t } = useSettings();
   const { chat, session, status, health, booting, needsWorkspace, switching } = controller;
 
@@ -349,6 +354,11 @@ export function App(): JSX.Element {
                 streaming={chat.streaming}
               />
 
+              {/* 扩展用 setWidget 投放的文本块：贴在输入框上方 / 下方。 */}
+              <div className="shrink-0 px-6">
+                <ExtensionUiWidgets widget={extUi.widget} label={t("extUi.widgetLabel")} />
+              </div>
+
               <Composer
                 onSend={controller.send}
                 onStop={controller.stop}
@@ -356,6 +366,7 @@ export function App(): JSX.Element {
                 queued={chat.queue.followUp}
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
+                prefill={extUi.editorText}
               />
             </div>
           )}
@@ -384,6 +395,7 @@ export function App(): JSX.Element {
         compacting={chat.compacting}
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
+        extensionStatuses={extUi.statuses}
         windowState={windowState}
         homeDir={health?.homeDir}
         onSelectModel={controller.setModel}
@@ -395,6 +407,14 @@ export function App(): JSX.Element {
         onOpenChange={setPromptOpen}
         appendPromptPath={appendPromptPath}
       />
+
+      {/* 扩展通知与对话框：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}
+      <ExtensionUiToasts
+        toasts={extUi.toasts}
+        onDismiss={extUi.dismissToast}
+        closeLabel={t("common.close")}
+      />
+      <ExtensionUiDialog controller={extUi} />
     </div>
   );
 }

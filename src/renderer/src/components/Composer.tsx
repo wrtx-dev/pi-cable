@@ -25,6 +25,7 @@ const MAX_HEIGHT_PX = 200;
  * @param props.queued 已排队的跟进消息文本，用于提示。
  * @param props.sendKey 发送快捷键。
  * @param props.escStops 按 Esc 是否中止生成。
+ * @param props.prefill 扩展通过 `set_editor_text` 写入的预填内容（按 seq 去重）。
  */
 export function Composer({
   onSend,
@@ -33,6 +34,7 @@ export function Composer({
   queued,
   sendKey,
   escStops,
+  prefill,
 }: {
   onSend: (text: string) => Promise<void>;
   onStop: () => Promise<void>;
@@ -40,12 +42,31 @@ export function Composer({
   queued: string[];
   sendKey: "enter" | "ctrlEnter";
   escStops: boolean;
+  prefill?: { text: string; seq: number } | null;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  /**
+   * 应用扩展的预填内容（`extension_ui_request` 的 `set_editor_text`）。
+   *
+   * 用 `seq` 而不是文本比较来判断「又设了一次」：扩展可能连续写入同一段文本。
+   */
+  useEffect(() => {
+    if (!prefill) return;
+    setValue(prefill.text);
+    // 等 React 把新值写进 DOM 后再聚焦，否则光标位置会落在旧文本末尾。
+    window.requestAnimationFrame(() => {
+      const element = textareaRef.current;
+      if (!element) return;
+      element.focus();
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+    });
+  }, [prefill]);
 
   /**
    * 依据内容重算输入框高度。

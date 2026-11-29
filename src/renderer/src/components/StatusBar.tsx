@@ -148,6 +148,7 @@ function basePart(path: string): string {
  * @param props.compacting 是否正在压缩上下文。
  * @param props.tokensPerSecond 实时/最终吞吐量。
  * @param props.entries 当前会话消息列表，用于取「本轮」缓存命中率（点击上下文占用可见）。
+ * @param props.extensionStatuses 扩展通过 `setStatus` 投放的状态条目。
  * @param props.windowState 窗口状态，用于按宽度降级。
  * @param props.onSelectModel 选择模型。
  * @param props.onSelectThinking 选择思考等级。
@@ -164,6 +165,7 @@ export function StatusBar({
   compacting,
   tokensPerSecond,
   entries,
+  extensionStatuses,
   windowState,
   onSelectModel,
   onSelectThinking,
@@ -179,6 +181,7 @@ export function StatusBar({
   compacting: boolean;
   tokensPerSecond: number | null;
   entries: ChatEntry[];
+  extensionStatuses: Array<{ key: string; text: string }>;
   windowState: WindowState | null;
   onSelectModel: (provider: string, modelId: string) => Promise<void>;
   onSelectThinking: (level: string) => Promise<void>;
@@ -257,6 +260,21 @@ export function StatusBar({
         >
           <span>{t("status.cache")}</span>
           <span>{sessionHitText}</span>
+        </span>
+      ) : null}
+
+      {/* 扩展状态：由 extension 自己维护的短文本，多了就让位给核心指标。 */}
+      {extensionStatuses.length > 0 ? (
+        <span className="hidden min-w-0 shrink items-center gap-2 min-[1000px]:flex">
+          {extensionStatuses.map((item) => (
+            <span
+              key={item.key}
+              className="max-w-[12rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem]"
+              title={`${item.text} · ${t("extUi.statusHint")}`}
+            >
+              {item.text}
+            </span>
+          ))}
         </span>
       ) : null}
 

@@ -122,6 +122,13 @@ const zhCN = {
   "thinking.max": "最大",
 
   // ---- 用量明细 ----
+  "extUi.fromExtension": "来自扩展的请求",
+  "extUi.queued": "还有 {n} 个请求排队",
+  "extUi.untitled": "扩展请求",
+  "extUi.confirm": "确认",
+  "extUi.submit": "提交",
+  "extUi.widgetLabel": "扩展信息",
+  "extUi.statusHint": "扩展状态",
   "usage.title": "本会话用量",
   "usage.input": "输入",
   "usage.output": "输出",
@@ -601,6 +608,13 @@ const enUS: Record<MessageKey, string> = {
   "thinking.xhigh": "X-High",
   "thinking.max": "Max",
 
+  "extUi.fromExtension": "Requested by an extension",
+  "extUi.queued": "{n} more waiting",
+  "extUi.untitled": "Extension request",
+  "extUi.confirm": "Confirm",
+  "extUi.submit": "Submit",
+  "extUi.widgetLabel": "Extension panel",
+  "extUi.statusHint": "Extension status",
   "usage.title": "Session usage",
   "usage.input": "Input",
   "usage.output": "Output",
