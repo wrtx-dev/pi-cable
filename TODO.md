@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-11-29（P0/P4/P5 大部分完成，见 PROGRESS.md M9）
+> 最后更新：2026-11-29（新增 M12 缓存命中率；新增 P1 会话目录扫描缺陷）
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
@@ -12,6 +12,12 @@
 |---|---|---|
 | 目录选择对话框（需人工） | `dialog.showOpenDialog` 在 Wayland 下是否可用未确认；原生对话框无法自动化驱动 | 在 Wayland 与 X11 各点一次「选择项目文件夹」 |
 | 窗口管理器图标（需人工） | 任务栏/Alt-Tab 是否取到图标无法在无 WM 环境下验证 | 在 GNOME / KDE / Hyprland 下各看一眼图标与 WM Class |
+
+## P1 — 缺陷修复
+
+| 项 | 说明 | 验证方式 |
+|---|---|---|
+| 自定义会话目录下列表为空 | Pi 在显式传 `--session-dir` 时把会话文件**平铺**写在该目录（只有默认目录才是 `<sessions>/<encoded-cwd>/`），而 `SessionIndex.list()` 只扫一层子目录，导致侧边栏「还没有历史会话」、状态栏 workspace 回退到启动时 cwd（详见 PROGRESS.md §3） | `SessionIndex.list()` 同时扫描根目录下的 `.jsonl`；用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话后，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
 
 ## P2 — 多语言收尾
 
