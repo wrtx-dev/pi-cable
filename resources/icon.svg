@@ -1,15 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    Pi Cable 应用图标（设计源文件）。
+
+    意象：3×3 端口网格上，左下角的那一格是插头（外壳里嵌着 π，两条腿即插脚），
+    一根缆线从插头接出，走一个「几」字形的直角路径，穿过上方与右侧的格子。
+
+    - 网格 = 工程/端口面板；
+    - 左下角的亮格 = 插头外壳，π 是它的插脚；
+    - 几字缆线 = 信号从插头走出去的那条路。
+
+    约束：只用几何与渐变，不用滤镜与字体（跨渲染器一致，且能被 Electron 正确栅格化）。
+  -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1c2129"/><stop offset="1" stop-color="#0b0e12"/>
+      <stop offset="0" stop-color="#1c2129"/>
+      <stop offset="1" stop-color="#0b0e12"/>
     </linearGradient>
     <linearGradient id="cell" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F2EEE4"/><stop offset="1" stop-color="#DFD8C9"/>
+      <stop offset="0" stop-color="#F2EEE4"/>
+      <stop offset="1" stop-color="#DFD8C9"/>
     </linearGradient>
   </defs>
 
+  <!-- 底板：圆角方形，深石墨渐变 -->
   <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg)"/>
 
+  <!-- 端口网格：3×3 -->
   <g stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="5" stroke-linecap="round">
     <line x1="176" y1="400" x2="848" y2="400"/>
     <line x1="176" y1="624" x2="848" y2="624"/>
@@ -17,18 +33,20 @@
     <line x1="624" y1="176" x2="624" y2="848"/>
   </g>
 
-  <!-- 缆线先画：从亮格底部穿出，向右下延伸后收平 -->
-  <path d="M568 668 C 574 722 612 752 674 756 L 776 756"
-        stroke="#EDE9DF" stroke-width="30" stroke-linecap="round" fill="none"/>
+  <!-- 几字形缆线：从插头向上，沿上方横向走，再在右侧下行 -->
+  <path d="M322 604 L322 470 L792 470 L792 744"
+        stroke="#EDE9DF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 
-  <rect x="384" y="384" width="256" height="256" rx="46" ry="46" fill="url(#cell)"/>
+  <!-- 插头外壳：左下角那一格 -->
+  <rect x="188" y="638" width="200" height="200" rx="40" ry="40" fill="url(#cell)"/>
 
-  <!-- 接头：跨在亮格底边的深色套环 -->
-  <rect x="546" y="604" width="44" height="66" rx="14" ry="14" fill="#12161C"/>
+  <!-- 接头套环：跨在外壳上边缘，缆线从这里穿出 -->
+  <rect x="296" y="604" width="52" height="74" rx="16" ry="16" fill="#12161C"/>
 
+  <!-- π = 插脚：横梁 + 两条腿，深色挖空 -->
   <g stroke="#12161C" stroke-width="30" stroke-linecap="round" fill="none">
-    <path d="M444 487 Q512 468 580 487"/>
-    <path d="M492 484 L482 574"/>
-    <path d="M536 484 L548 606"/>
+    <path d="M232 724 Q288 706 344 724"/>
+    <path d="M258 720 L252 790"/>
+    <path d="M318 722 L324 786"/>
   </g>
 </svg>
