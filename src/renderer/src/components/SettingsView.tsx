@@ -30,6 +30,17 @@ import type { MessageKey, ModelInfo, SessionState, SettingsSection } from "@shar
  */
 export type SettingsPane = SettingsSection | "tools" | "providers" | "skills" | "mcp";
 
+/**
+ * Provider 管理面板的显示开关（AGENTS.md §19.5）。
+ *
+ * 暂时隐藏：Provider（`models.json` 的 `providers` 段）怎么写、写到哪一层
+ * 仍在斟酌，先不把它暴露给用户，避免「界面能点但语义没定」。
+ *
+ * 代码、主进程能力与 IPC 全部保留：
+ * 把这个常量改回 `true` 即恢复入口，无需改其它文件。
+ */
+const SHOW_PROVIDER_SETTINGS = false;
+
 /** 设置页的分类定义。 */
 const SECTIONS: Array<{
   /** 面板标识。 */
@@ -46,7 +57,10 @@ const SECTIONS: Array<{
   { key: "model", labelKey: "settings.nav.model", icon: Sparkles, hintKey: "settings.nav.modelHint" },
   { key: "interaction", labelKey: "settings.nav.interaction", icon: MousePointerClick, hintKey: "settings.nav.interactionHint" },
   { key: "tools", labelKey: "settings.nav.tools", icon: Wrench, hintKey: "settings.nav.toolsHint" },
-  { key: "providers", labelKey: "settings.nav.providers", icon: Boxes, hintKey: "settings.nav.providersHint" },
+  // Provider 面板暂不展示，见 SHOW_PROVIDER_SETTINGS 的说明。
+  ...(SHOW_PROVIDER_SETTINGS
+    ? [{ key: "providers" as const, labelKey: "settings.nav.providers" as MessageKey, icon: Boxes, hintKey: "settings.nav.providersHint" as MessageKey }]
+    : []),
   { key: "skills", labelKey: "settings.nav.skills", icon: Puzzle, hintKey: "settings.nav.skillsHint" },
   { key: "mcp", labelKey: "settings.nav.mcp", icon: Plug, hintKey: "settings.nav.mcpHint" },
 ];
@@ -122,7 +136,9 @@ export function SettingsView({
           ) : null}
           {active === "interaction" ? <InteractionSettings /> : null}
           {active === "tools" ? <ToolsSettings onRestartPi={onRestartPi} /> : null}
-          {active === "providers" ? <ProviderSettings onRestartPi={onRestartPi} /> : null}
+          {active === "providers" && SHOW_PROVIDER_SETTINGS ? (
+            <ProviderSettings onRestartPi={onRestartPi} />
+          ) : null}
           {active === "skills" ? <SkillsSettings /> : null}
           {active === "mcp" ? <McpSettings /> : null}
         </div>

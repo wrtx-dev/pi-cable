@@ -1122,6 +1122,13 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 
 ### 19.5 Provider 管理（第三层）
 
+> **实现状态（2026-11-29）：界面暂时隐藏。**
+> 代码（`settings/ProviderSettings.tsx`）、主进程读写能力与 IPC 全部保留，
+> 只是不在设置页导航里出现 —— Provider 该写到哪一层、要不要支持「只为某项目生效」，
+> 尚未定稿，先不把一个语义未定的编辑器交给用户。
+> 恢复方式：`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS` 改为 `true`（单行改动）。
+> 本节其余内容仍然有效，描述的是恢复后的目标行为。
+
 写入 `models.json` 的 `providers` 段（格式见 Pi `docs/models.md`）：
 
 ```json

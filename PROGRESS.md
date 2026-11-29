@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（新增 M12–M14，P1 只剩自定义会话目录扫描）
+最后更新：2026-11-29（新增 M12–M14；Provider 设置页暂时隐藏）
 
 ---
 
@@ -205,6 +205,15 @@
 | 图标审查 | 逐个核对 `title` / `aria-label`：本次为标题栏 6 个图标按钮与状态栏主题三态补上 tooltip；会话条目 `⋯`、Markdown 复制、Composer 发送/停止、上下文占用触发器原本已有提示或自带文案，保持不变 | 通过 |
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
 
+### 设置页：隐藏 Provider 面板
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 导航不再出现 Provider | 产物与 dev 两通道打开设置页：左侧只有 7 项，文案与 `settings.nav.*` 一致，中英各看一遍 | 通过 |
+| 面板不可达 | 面板渲染处同时受 `SHOW_PROVIDER_SETTINGS` 保护；`SettingsPane` 类型保留，改回 `true` 即可恢复 | 通过 |
+| 其它面板不受影响 | 依次点工具 / 技能 / MCP / 模型：内容正常、无控制台异常 | 通过 |
+| 主进程能力未移除 | Provider 相关 IPC 与 `models.json` 读写代码未改动（仅界面入口隐藏） | 通过 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -244,6 +253,12 @@
 | 项 | 现状 | 处理 |
 |---|---|---|
 | userData 目录变更 | 产品名从 `pi-agent-gui` 改为 `Pi Cable` 后，配置路径变为 `~/.config/Pi Cable`，旧 `~/.config/pi-agent-gui/config.json` 不再读取 | 未迁移（仅主题与字号，重建成本极低）；如需保留可手工复制该文件 |
+
+### 产品决策（有意为之）
+
+| 项 | 现状 | 备注 |
+|---|---|---|
+| Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
 
 ### 技术债
 
