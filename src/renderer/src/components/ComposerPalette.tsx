@@ -147,9 +147,10 @@ export function ComposerPalette({
   if (items.length === 0) return null;
 
   return (
-    <div className="mx-auto w-full max-w-[46rem] px-1">
+    <div className="w-full">
       <div
-        className="mb-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-sm"
+        // 与输入框区分开：略浅一层的浮层底色 + 更强阴影，避免两块卡片「一样重」。
+        className="overflow-hidden rounded-xl border border-border bg-popover shadow-md"
         // 语言无关锚点：自动化与快捷键都靠它定位（与扩展抽屉同一约定）。
         data-composer-palette={mode}
         role="listbox"
@@ -164,7 +165,7 @@ export function ComposerPalette({
           </span>
         </div>
 
-        <div className="max-h-64 overflow-y-auto py-1">
+        <div className="max-h-56 overflow-y-auto py-1">
           {items.map((item, itemIndex) => {
             const Icon = iconFor(item.kind);
             return (
@@ -177,7 +178,11 @@ export function ComposerPalette({
                 onClick={() => onPick(item)}
                 className={cn(
                   "flex w-full items-center gap-2 px-3 py-1 text-left transition-colors",
-                  itemIndex === index ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+                  // 选中行除了底色，再加一条内嵌的左缘强调条：
+                  // 深色下 `--accent` 与卡片底色很接近，只靠底色几乎看不出选中（实测）。
+                  itemIndex === index
+                    ? "bg-accent text-accent-foreground shadow-[inset_2px_0_0_hsl(var(--primary))]"
+                    : "hover:bg-accent/50",
                 )}
               >
                 <Icon className="size-3 shrink-0 opacity-60" />

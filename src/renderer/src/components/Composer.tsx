@@ -10,7 +10,7 @@
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
 
-import { ArrowUp, Loader2, Square } from "lucide-react";
+import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
 import { Textarea } from "@renderer/components/ui/textarea";
@@ -371,45 +371,62 @@ export function Composer({
 
   const canSend = value.trim() !== "" && !busy;
   const queuedEntries = flattenQueue(queue);
+  const paletteOpen = trigger !== null && paletteItems.length > 0;
+
+  /** 主操作按钮（发送 / 追加）在不同状态下的外观：可发送才给实心，否则退成幽灵按钮。 */
+  const primaryActionClass = (enabled: boolean): string =>
+    cn(
+      "flex size-7 shrink-0 items-center justify-center rounded-lg transition-all duration-150",
+      enabled
+        ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-95"
+        : // 禁用态用幽灵样式：灰底会像「坏了」，这里表示「还不需要按」。
+          "text-muted-foreground/40",
+    );
 
   return (
-    <div className="shrink-0 px-6 pb-4 pt-2">
+    <div className="shrink-0 px-6 pb-3 pt-2">
       <div className="mx-auto w-full max-w-[46rem]">
         {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。 */}
-        {trigger && paletteItems.length > 0 ? (
-          <ComposerPalette
-            mode={trigger.kind as PaletteMode}
-            items={paletteItems}
-            index={paletteIndex}
-            onPick={pickPaletteItem}
-            onHover={setPaletteIndex}
-          />
+        {paletteOpen ? (
+          <div className="mb-2">
+            <ComposerPalette
+              mode={trigger.kind as PaletteMode}
+              items={paletteItems}
+              index={paletteIndex}
+              onPick={pickPaletteItem}
+              onHover={setPaletteIndex}
+            />
+          </div>
         ) : null}
 
         {/* 排队区：引导与跟进分开显示，用户能看清「哪条会先被投递」。 */}
         {queuedEntries.length > 0 ? (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {queuedEntries.map((item, index) => (
-              <span
-                key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
-                className={cn(
-                  "flex max-w-full items-center gap-1 truncate rounded-full border px-2.5 py-1 text-[0.6875rem]",
-                  item.mode === "steer"
-                    ? "border-ring/40 bg-accent/60 text-accent-foreground"
-                    : "border-border bg-muted/60 text-muted-foreground",
-                )}
-                title={item.text}
-              >
-                <span className="shrink-0 font-medium">
-                  {item.mode === "steer" ? t("composer.steer") : t("composer.followUp")}
+            {queuedEntries.map((item, index) => {
+              const Icon = item.mode === "steer" ? ArrowUpRight : CornerDownRight;
+              return (
+                <span
+                  key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
+                  className={cn(
+                    "flex max-w-[24rem] items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem]",
+                    item.mode === "steer"
+                      ? "border-ring/30 bg-accent/50 text-accent-foreground"
+                      : "border-border bg-muted/50 text-muted-foreground",
+                  )}
+                  title={item.text}
+                >
+                  <Icon className="size-3 shrink-0 opacity-60" />
+                  <span className="shrink-0 font-medium">
+                    {item.mode === "steer" ? t("composer.steer") : t("composer.followUp")}
+                  </span>
+                  <span className="min-w-0 truncate">{item.text}</span>
                 </span>
-                <span className="min-w-0 truncate">{item.text}</span>
-              </span>
-            ))}
+              );
+            })}
             <button
               type="button"
               onClick={() => void clearQueue()}
-              className="rounded-full border border-transparent px-2 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+              className="rounded-md px-2 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
               {t("composer.clearQueue")}
@@ -420,13 +437,43 @@ export function Composer({
         <div
           className={cn(
             // 控件行与输入行共用同一个边框容器：视觉上「模型/思考在输入框里」（§7.1）。
-            "rounded-xl border bg-card px-3 py-2 shadow-sm transition-colors",
-            "focus-within:border-ring",
+            "rounded-xl border border-border bg-card shadow-sm",
+            "transition-[border-color,box-shadow] duration-150",
+            // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
+            "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
           )}
         >
-          {toolbar ? <div className="mb-1.5 flex min-w-0 items-center">{toolbar}</div> : null}
+          {/* 顶部控件行：左侧模型/思考，右侧生成中的语义切换（不挤占底部动作区）。 */}
+          <div className="flex min-w-0 items-center gap-1 pl-2 pr-2 pt-1.5">
+            {toolbar}
+            {streaming ? (
+              <div
+                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md bg-muted/60 p-0.5 text-[0.625rem]"
+                role="group"
+                aria-label={t("composer.streamingModeLabel")}
+              >
+                {(["steer", "followUp"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onStreamingModeChange(mode)}
+                    aria-pressed={streamingMode === mode}
+                    title={mode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
+                    className={cn(
+                      "rounded px-1.5 py-0.5 transition-all duration-150",
+                      streamingMode === mode
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {mode === "steer" ? t("composer.steer") : t("composer.followUp")}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
 
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-1.5 py-1 pl-2 pr-2">
             <Textarea
               ref={textareaRef}
               value={value}
@@ -444,81 +491,54 @@ export function Composer({
                   : t("composer.placeholder")
               }
               rows={1}
-              className="max-h-[200px] min-h-[24px] py-1"
+              className="max-h-[200px] min-h-[30px] px-1.5 py-1"
             />
 
-            {/* 生成中：模式切换 + 追加 + 停止；空闲时只有发送。 */}
-            {streaming ? (
-              <>
-                <div
-                  className="flex shrink-0 items-center rounded-lg border border-border p-0.5 text-[0.625rem]"
-                  role="group"
-                  aria-label={t("composer.streamingModeLabel")}
-                >
-                  {(["steer", "followUp"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => onStreamingModeChange(mode)}
-                      aria-pressed={streamingMode === mode}
-                      title={mode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
-                      className={cn(
-                        "rounded px-1.5 py-0.5 transition-colors",
-                        streamingMode === mode
-                          ? "bg-accent text-accent-foreground"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {mode === "steer" ? t("composer.steer") : t("composer.followUp")}
-                    </button>
-                  ))}
-                </div>
+            {/* 生成中：追加 + 停止；空闲时只有发送。 */}
+            <div className="flex shrink-0 items-center gap-1 pb-0.5">
+              {streaming ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!canSend}
+                    onClick={() => void submit()}
+                    className={primaryActionClass(canSend)}
+                    aria-label={t("composer.append")}
+                    title={
+                      streamingMode === "steer"
+                        ? t("composer.appendSteerTooltip")
+                        : t("composer.appendFollowUpTooltip")
+                    }
+                  >
+                    {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                  </button>
 
+                  <button
+                    type="button"
+                    onClick={() => void onStop()}
+                    className={cn(
+                      "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border transition-colors",
+                      "text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
+                    )}
+                    aria-label={t("composer.stop")}
+                    title={t("composer.stopTooltip")}
+                  >
+                    <Square className="size-3 fill-current" />
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
                   disabled={!canSend}
                   onClick={() => void submit()}
-                  className={cn(
-                    "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors",
-                    canSend ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-muted text-muted-foreground",
-                  )}
-                  aria-label={t("composer.append")}
-                  title={
-                    streamingMode === "steer"
-                      ? t("composer.appendSteerTooltip")
-                      : t("composer.appendFollowUpTooltip")
-                  }
+                  className={primaryActionClass(canSend)}
+                  aria-label={t("composer.send")}
+                  title={t("composer.sendTooltip")}
                 >
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => void onStop()}
-                  className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
-                  aria-label={t("composer.stop")}
-                  title={t("composer.stopTooltip")}
-                >
-                  <Square className="size-3.5 fill-current" />
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={!canSend}
-                onClick={() => void submit()}
-                className={cn(
-                  "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors",
-                  canSend
-                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                    : "bg-muted text-muted-foreground",
-                )}
-                aria-label={t("composer.send")}
-                title={t("composer.sendTooltip")}
-              >
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-              </button>
-            )}
+              )}
+            </div>
           </div>
         </div>
 

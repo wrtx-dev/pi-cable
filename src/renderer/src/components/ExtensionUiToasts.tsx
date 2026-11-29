@@ -95,7 +95,7 @@ export function ExtensionUiWidget({
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-[46rem] px-1",
+        "w-full",
         placement === "above" ? "mb-1.5" : "mt-1.5",
       )}
       aria-label={label}

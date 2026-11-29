@@ -179,7 +179,7 @@ export function ExtensionUiDrawer({
   };
 
   return (
-    <div className="mx-auto w-full max-w-[46rem] px-1">
+    <div className="w-full">
       <div
         className={cn(
           "mb-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-sm",
