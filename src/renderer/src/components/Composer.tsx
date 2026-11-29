@@ -26,6 +26,7 @@ const MAX_HEIGHT_PX = 200;
  * @param props.sendKey 发送快捷键。
  * @param props.escStops 按 Esc 是否中止生成。
  * @param props.prefill 扩展通过 `set_editor_text` 写入的预填内容（按 seq 去重）。
+ * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  */
 export function Composer({
   onSend,
@@ -35,6 +36,7 @@ export function Composer({
   sendKey,
   escStops,
   prefill,
+  toolbar,
 }: {
   onSend: (text: string) => Promise<void>;
   onStop: () => Promise<void>;
@@ -43,6 +45,7 @@ export function Composer({
   sendKey: "enter" | "ctrlEnter";
   escStops: boolean;
   prefill?: { text: string; seq: number } | null;
+  toolbar?: React.ReactNode;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
@@ -171,50 +174,55 @@ export function Composer({
 
         <div
           className={cn(
-            "flex items-end gap-2 rounded-xl border bg-card px-3 py-2 shadow-sm transition-colors",
+            // 控件行与输入行共用同一个边框容器：视觉上「模型/思考在输入框里」（§7.1）。
+            "rounded-xl border bg-card px-3 py-2 shadow-sm transition-colors",
             "focus-within:border-ring",
           )}
         >
-          <Textarea
-            ref={textareaRef}
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              streaming ? t("composer.placeholderStreaming") : t("composer.placeholder")
-            }
-            rows={1}
-            className="max-h-[200px] min-h-[24px] py-1"
-          />
+          {toolbar ? <div className="mb-1.5 flex min-w-0 items-center">{toolbar}</div> : null}
 
-          {/* 生成中显示「停止」，否则显示「发送」。 */}
-          {streaming ? (
-            <button
-              type="button"
-              onClick={() => void onStop()}
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
-              aria-label={t("composer.stop")}
-              title={t("composer.stopTooltip")}
-            >
-              <Square className="size-3.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!canSend}
-              onClick={() => void submit()}
-              className={cn(
-                "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors",
-                canSend
-                  ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                  : "bg-muted text-muted-foreground",
-              )}
-              aria-label={t("composer.send")}
-              title={t("composer.sendTooltip")}
-            >
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-            </button>
-          )}
+          <div className="flex items-end gap-2">
+            <Textarea
+              ref={textareaRef}
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                streaming ? t("composer.placeholderStreaming") : t("composer.placeholder")
+              }
+              rows={1}
+              className="max-h-[200px] min-h-[24px] py-1"
+            />
+
+            {/* 生成中显示「停止」，否则显示「发送」。 */}
+            {streaming ? (
+              <button
+                type="button"
+                onClick={() => void onStop()}
+                className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
+                aria-label={t("composer.stop")}
+                title={t("composer.stopTooltip")}
+              >
+                <Square className="size-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!canSend}
+                onClick={() => void submit()}
+                className={cn(
+                  "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors",
+                  canSend
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                    : "bg-muted text-muted-foreground",
+                )}
+                aria-label={t("composer.send")}
+                title={t("composer.sendTooltip")}
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}

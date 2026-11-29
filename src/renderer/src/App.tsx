@@ -10,6 +10,7 @@ import { AlertTriangle, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
 import { ExtensionUiToasts, ExtensionUiWidgets } from "@renderer/components/ExtensionUiToasts";
 import { SettingsView } from "@renderer/components/SettingsView";
@@ -367,6 +368,15 @@ export function App(): JSX.Element {
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
                 prefill={extUi.editorText}
+                toolbar={
+                  <ComposerSelectors
+                    models={controller.models}
+                    thinkingLevels={controller.thinkingLevels}
+                    session={session}
+                    onSelectModel={controller.setModel}
+                    onSelectThinking={controller.setThinkingLevel}
+                  />
+                }
               />
             </div>
           )}
@@ -385,11 +395,8 @@ export function App(): JSX.Element {
       </div>
 
       <StatusBar
-        session={session}
         stats={controller.stats}
         workspace={workspace}
-        models={controller.models}
-        thinkingLevels={controller.thinkingLevels}
         status={status}
         streaming={chat.streaming}
         compacting={chat.compacting}
@@ -398,8 +405,6 @@ export function App(): JSX.Element {
         extensionStatuses={extUi.statuses}
         windowState={windowState}
         homeDir={health?.homeDir}
-        onSelectModel={controller.setModel}
-        onSelectThinking={controller.setThinkingLevel}
       />
 
       <SystemPromptDialog

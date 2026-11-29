@@ -174,7 +174,10 @@ export function UsagePopover({
 }
 
 /**
- * 上下文占用的进度条 + 数字。
+ * 上下文占用的紧凑形态：短进度条 + 百分比。
+ *
+ * 绝对 token 数不进状态栏，放在悬停提示与 popover 里 —— 状态栏要留给
+ * 「有没有问题」这个判断，而不是两组随时在变的数字（§7.9）。
  *
  * 颜色阈值（§7.9）：< 70% 中性，70–89% 预警，≥ 90% 危险。
  *
@@ -204,9 +207,9 @@ export function ContextUsage({
 
   return (
     <span className="flex items-center gap-1.5">
-      <span>{t("status.ctx")}</span>
-      {/* 进度条固定宽度，避免数字变化时抖动。 */}
-      <span className="relative block h-[3px] w-14 overflow-hidden rounded-full bg-border">
+      <span className="font-mono text-muted-foreground">{t("status.ctx")}</span>
+      {/* 进度条宽度固定，避免数字变化时抖动。 */}
+      <span className="relative block h-[3px] w-8 overflow-hidden rounded-full bg-border">
         <span
           className={cn(
             "absolute inset-y-0 left-0 rounded-full transition-[width]",
@@ -215,16 +218,8 @@ export function ContextUsage({
           style={{ width: percent === null ? "0%" : `${Math.min(100, Math.max(2, percent))}%` }}
         />
       </span>
-      <span className="font-mono">
-        {context === undefined
-          ? "—"
-          : context.tokens === null
-            ? `— / ${formatCompact(context.contextWindow)}`
-            : `${formatCompact(context.tokens)} / ${formatCompact(context.contextWindow)}`}
-      </span>
-      <span className="font-mono">
-        {percent === null ? "" : `${Math.round(percent)}%`}
-      </span>
+      {/* 只留百分比；`tokens / window` 在悬停提示与 popover 里。 */}
+      <span className="font-mono">{percent === null ? "—" : `${Math.round(percent)}%`}</span>
     </span>
   );
 }
