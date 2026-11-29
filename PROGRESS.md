@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（新增 M15 扩展 UI 子协议；Provider 设置页隐藏）
+最后更新：2026-11-30（M15 扩展 UI；补验危险命令批准/修改；Provider 页隐藏）
 
 ---
 
@@ -231,6 +231,16 @@
 | 非法载荷 | 缺 `id` / 未知 `method` / 空选项：主进程写 stderr 并丢弃，不影响会话 | 未验证（代码路径，未构造非法请求） |
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
 
+### 危险 bash 的批准 / 修改（M15 补充）
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 批准对话框能弹出 | 临时扩展在 `tool_call` 里对含 `rm -rf` 的 bash 调 `ctx.ui.select`，界面弹出「危险命令：…」+ 允许/阻止/修改后执行 | 通过 |
+| 放行 | 点「允许」：`/tmp/pc-approve/ws/target` 被删除，退出码 0，工具卡显示命令与输出 | 通过 |
+| 阻止 | 点「阻止」：目录仍在，会话中 `toolResult.isError = true`、内容「被测试扩展阻止」；展开工具卡可见「失败」+ 原因 | 通过 |
+| 修改后执行 | 点「修改后执行」→ 输入框改成 `rm -rf /tmp/pc-approve/ws/other` → 提交：`other` 被删、`target` 保留，证明执行的是新命令 | 通过 |
+| 修改后的记录一致性 | 同一用例核对会话 JSONL：assistant toolCall 仍是原始命令，`toolResult.details = null`，没有事件携带新命令 | 未通过（Pi 语义限制，已记入「平台限制」） |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -276,6 +286,12 @@
 | 项 | 现状 | 备注 |
 |---|---|---|
 | Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
+
+### 平台限制（Pi 语义，GUI 无法修复）
+
+| 项 | 现状 | 影响 |
+|---|---|---|
+| `tool_call` 修改后的参数不可见 | 扩展就地改 `event.input` 会生效，但 `tool_execution_start` 早于 `tool_call`，`bash` 的 `toolResult.details` 为 `null`，会话与事件里都没有最终参数 | 「修改后执行」时工具卡片仍显示模型原始命令，输出却来自新命令，看起来对不上；缓解：扩展自行 `notify` 新命令 |
 
 ### 技术债
 
