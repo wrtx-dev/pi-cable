@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M17 迁移后回归冒烟 + 代码审查，发现项待修）
+最后更新：2026-11-30（M18：审查发现的 15 项已修 + 引入 Vitest）
 
 ---
 
@@ -299,6 +299,31 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 直接调 `window.piApi.newSession()` / `startInWorkspace()` 会绕过 hook 的状态同步；
 未关闭的 Radix 模态会挡住后续点击；`Escape` 派发到 window 不会关闭 Radix 弹层。
 
+### M18 审查项修复
+
+| # | 修复方式 | 验证 |
+|---|---|---|
+| 1 | `broadcast()` 双判 `window/webContents.isDestroyed()` + try/catch | dev 下触发整页重载（改 preload/CSS），主进程日志不再出现 Render frame was disposed |
+| 2 | `handleExit()` 清 `pendingExtensionUi`；`useExtensionUi` 订阅 status，`exited/error` 时清空弹窗并停表 | 打开扩展弹窗后 `kill -9` pi 子进程：3s 内弹窗消失，`health().running=false` |
+| 3 | boot 用 `bootStartedRef` 只跑一次、cleanup 不再 `stop()`；`HealthReport.running` + boot 复用已在运行的 Pi | dev 启动只有一个 `pi` 子进程；连续两次 `Page.reload`，`sessionFile` 保持不变 |
+| 4 | SessionItem 改为 div 包裹「行按钮 + ⋯ 菜单」两个兄弟节点 | dev 控制台不再出现 `validateDOMnesting` 警告 |
+| 5 | `parseUnifiedPatch` 只在块外识别文件头 | 新增单测：hunk 内 `+++ b/x` / `index ` 开头的行被保留 |
+| 6 | 加 `will-navigate` 拦截（同文档 hash 放行）；`openExternal` 仅放行 http(s) | 代码路径 + 产物冒烟（链接仍走系统浏览器） |
+| 7 | skills 路径要求绝对路径且无控制字符；`extension_ui_response` 校验 id 与三选一载荷 | 单测不覆盖（需构造坏 IPC），代码路径已加校验与本地化错误 |
+| 8 | 临时配置文件 `writeFile(..., { mode: 0o600 })` | 代码路径；写入后 `chmod 600` 保留 |
+| 9 | `DialogContent` 增加 `closeLabel`，三个调用方传 `t("common.close")` | 英文界面下关闭按钮朗读文案正确 |
+| 10 | `applyAppearance(settings, resolvedLanguage)` 使用主进程解析结果 | 切换中英后 `<html lang>` 与界面语言一致 |
+| 11 | `start()` 失败分支把 `this.transport` 置空 | 代码路径 |
+| 12 | 删除 StatusBar 的 `windowState` 死代码与 App 中未使用的状态 | typecheck 通过，状态栏无 `data-maximized` 节点 |
+| 13 | `SessionIndex.list()` 同时扫根目录 `.jsonl` 与符号链接目录（顺带修掉 §9.1 的自定义会话目录缺陷） | 单测未覆盖（需真实目录）；手动用 `PI_GUI_SESSION_DIR` 待补验 |
+| 14 | 引入 Vitest 2 + `vitest.config.ts` + 6 个测试文件（27 例） | `npm test` 全绿 |
+| 15 | AGENTS §2.2/§7.6/§18.5 分类数改为 7 类并注明 Provider 隐藏 | 文档复查 |
+
+仍未验证（转入 TODO）：
+- #13 的自定义会话目录端到端（需要一次真实对话）；
+- #7 的非法 IPC 载荷（需要构造恶意渲染层调用）；
+- 扩展 UI 的「超时自动收起」「重载后补回」两条代码路径。
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -345,9 +370,9 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 |---|---|---|
 | Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
 
-### 代码审查发现（2026-11-30，未修复）
+### 代码审查发现（2026-11-30，已全部修复）
 
-按严重度排序；行号对应提交 `bbe42e7`。修复时需按 §15 单独立项提交，并同步 §14.2。
+按严重度排序；行号对应提交 `bbe42e7`。修复见文末「M18」，验证方式逐条列出。
 
 | # | 严重度 | 位置 | 问题 |
 |---|---|---|---|
