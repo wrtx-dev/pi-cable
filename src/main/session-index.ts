@@ -15,6 +15,7 @@
  * 因此这里直接读文件系统。
  */
 
+import type { Dirent } from "node:fs";
 import { type FileHandle, open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -90,32 +91,50 @@ export class SessionIndex {
    * @returns 会话摘要列表，新的在前。
    */
   async list(): Promise<SessionSummary[]> {
-    let directoryNames: string[];
+    let entries: Dirent[];
     try {
-      const entries = await readdir(this.rootDir, { withFileTypes: true });
-      directoryNames = entries.filter((entry) => entry.isDirectory()).map((e) => e.name);
+      entries = await readdir(this.rootDir, { withFileTypes: true });
     } catch {
       // 目录不存在（从未使用过 Pi）时返回空列表，而不是报错。
       return [];
     }
 
-    // 各会话文件互不依赖，并发解析以缩短首屏等待。
-    const perDirectory = await Promise.all(
-      directoryNames.map(async (directoryName) => {
-        const directoryPath = join(this.rootDir, directoryName);
-        let fileNames: string[];
-        try {
-          fileNames = (await readdir(directoryPath)).filter((name) => name.endsWith(".jsonl"));
-        } catch {
-          return [];
-        }
-        return Promise.all(
-          fileNames.map((fileName) => this.readSummary(join(directoryPath, fileName))),
-        );
-      }),
-    );
+    /** 会话文件路径集合：根目录下的平铺文件 + 各子目录里的文件。 */
+    const files: string[] = [];
 
-    const summaries = perDirectory.flat().filter((item): item is SessionSummary => item !== null);
+    // 情况一（默认布局）：<root>/<encoded-cwd>/<file>.jsonl
+    // 同时接受指向目录的符号链接（用户可能把 sessions 挪到别的磁盘）。
+    for (const entry of entries) {
+      const entryPath = join(this.rootDir, entry.name);
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const isDir = await stat(entryPath).then(
+        (info) => info.isDirectory(),
+        () => false,
+      );
+      if (!isDir) continue;
+
+      try {
+        const fileNames = await readdir(entryPath);
+        for (const name of fileNames) {
+          if (name.endsWith(".jsonl")) files.push(join(entryPath, name));
+        }
+      } catch {
+        // 单个目录不可读不影响其它目录。
+      }
+    }
+
+    // 情况二（自定义 --session-dir）：Pi 会把会话**平铺**写在根目录下。
+    // 只扫子目录会漏掉全部会话（AGENTS §9.1 的缺陷记录）。
+    for (const entry of entries) {
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      if (!entry.name.endsWith(".jsonl")) continue;
+      files.push(join(this.rootDir, entry.name));
+    }
+
+    // 各会话文件互不依赖，并发解析以缩短首屏等待。
+    const summaries = (
+      await Promise.all(files.map((filePath) => this.readSummary(filePath)))
+    ).filter((item): item is SessionSummary => item !== null);
 
     // 新的会话排在最前面；同一时间戳时用文件较大的排在前面，
     // 因为同秒内更长的文件通常是更晚写入的那个。
