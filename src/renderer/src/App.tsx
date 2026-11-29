@@ -12,6 +12,7 @@ import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
+import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
 import { ExtensionUiToasts, ExtensionUiWidgets } from "@renderer/components/ExtensionUiToasts";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
@@ -353,6 +354,13 @@ export function App(): JSX.Element {
               <div className="shrink-0 px-6">
                 <ExtensionUiWidgets widget={extUi.widget} label={t("extUi.widgetLabel")} />
               </div>
+
+              {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。 */}
+              {extUi.drawer ? (
+                <div className="shrink-0 px-6">
+                  <ExtensionUiDrawer controller={extUi} />
+                </div>
+              ) : null}
 
               <Composer
                 onSend={controller.send}

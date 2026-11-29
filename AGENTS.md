@@ -207,6 +207,9 @@ pi-agent-gui/
 │     │  │  ├─ Markdown.tsx
 │     │  │  ├─ Composer.tsx
 │     │  │  ├─ ComposerSelectors.tsx # 输入框内的模型 / 思考等级选择器（§7.1、§7.9）
+│     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
+│     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
+│     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
 │     │  │  └─ StatusBar.tsx
 │     │  ├─ lib/            # chat-state / session-groups / system-prompt / throughput / diff / theme / settings-schema / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
@@ -296,8 +299,11 @@ pi --mode rpc
 │  ＋新建会话          │  ┌ 消息流 ────────────────────┐     │
 │  ▾ pi-agent-gui (3) │  │ user / assistant          │     │
 │    · GUI 需求细化   │  │ ▾ 工具卡片 / ▾ 思考块        │     │
-│    · 启动这个项目   │  └──────────────────────────┘     │
-│  ▸ percho (2)       │  ┌ Composer ────────────────────┐   │
+│    · 启动这个项目   │  ┌ 扩展提问抽屉（§7.11）─────────┐   │
+│  ▸ percho (2)       │  │ 扩展提问  1/2  ‹ ›   ↑↓ Enter │   │
+│                     │  │ 题目 + 选项列表                │   │
+│                     │  └──────────────────────────────┘   │
+│                     │  ┌ Composer ────────────────────┐   │
 │                     │  │ [▣ deepseek] V4.1 Flash ▾ ✦ 高 ▾│   │
 │                     │  │ 输入……                    ↑ │   │
 │                     │  └─────────────────────────────┘   │
@@ -727,45 +733,51 @@ Pi 的会话归属于一个工作目录（`cwd`）。当前实现只在子进程
 `{"type":"extension_ui_response","id":…,"value"| "confirmed" |"cancelled"}`。
 Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取消是安全的。
 
-| 方法 | 类型 | 界面 |
+#### 两种呈现形态（按语义分，不是按实现方便分）
+
+| 方法 | 形态 | 位置 / 行为 |
 |---|---|---|
-| `select` | 对话框 | 模态列表，点一项即回答 |
-| `confirm` | 对话框 | 模态确认，取消 = `confirmed:false` |
-| `input` | 对话框 | 单行输入，Enter 提交 |
-| `editor` | 对话框 | 多行编辑（`Ctrl/Cmd+Enter` 提交），`prefill` 作为初始草稿 |
-| `notify` | 单向 | 右上角提示，按 `info/warning/error` 配色，5/8/10 秒后自动消失 |
-| `setStatus` | 单向 | 状态栏追加一段等宽小字（`statusText` 缺省表示清除该键） |
-| `setWidget` | 单向 | 输入框上 / 下的等宽文本块，高度受限、内部滚动 |
-| `set_editor_text` | 单向 | 写入输入框（带自增 `seq`，同一段文本也能重复触发） |
-| `setTitle` | 单向 | **有意忽略**：窗口标题属于产品标识（§7.5），不允许扩展改写 |
+| `select` / `input` / `editor` | **抽屉** | 紧贴输入框上方展开，不遮挡对话；可前后翻页 |
+| `confirm` | **模态** | 居中告警框；**点遮罩不关闭**，只能点按钮或按 Esc |
+| `notify` | 右上角提示 | 按 `info/warning/error` 配色，5/8/10 秒后自动消失 |
+| `setStatus` | 状态栏 | 追加一段等宽小字（`statusText` 缺省表示清除该键） |
+| `setWidget` | 输入框上/下 | 等宽文本块，高度受限、内部滚动 |
+| `set_editor_text` | 写入输入框 | 带自增 `seq`，同一段文本也能重复触发 |
+| `setTitle` | **有意忽略** | 窗口标题属产品标识（§7.5） |
 
-**交互规则**
+**为什么这么分**：`select` / `input` / `editor` 是**任务进行中向用户要数据**
+（`ask_user_question` 就是这种），用户往往还想翻上面的对话确认上下文，
+弹模态会把人挡住；而 `confirm` 是**告警 / 危险确认**，必须让用户明确表态，
+适合挡住界面。参考 opencode 桌面端的做法。
 
-- 对话框**排队逐个展示**：多个弹窗叠在一起，用户分不清答的是哪个；
-  队列里还有请求时副标题显示「还有 N 个请求排队」。
-- 副标题固定标注「来自扩展的请求」，让用户知道这不是产品自带的弹窗。
-- `Esc` / 右上角关闭 / 「取消」等价于 `cancelled: true`。
+#### 抽屉的交互规则
+
+- 标题栏：来源（「扩展提问」）+ 进度（`1/2`）+ `‹` `›` 翻页 + 键盘提示；
+  只有 1 个问题时**不显示进度与翻页**（避免无意义的控件）。
+- 多个「要数据」的请求**可以同时排队**（多个扩展，或扩展用 `Promise.all` 并发发问），
+  用户可以任意顺序回答，翻页不改变队列顺序。
+- `select`：点选项即提交；键盘 `↑`/`↓`（或 `k`/`j`）移动高亮、`Enter` 选中，首尾循环。
+- `input`：`Enter` 提交；`editor`：`Ctrl/Cmd+Enter` 提交，`Enter` 换行。
+- `Esc` = 取消（扩展收到 `undefined`），与模态里 confirm 的 `false` 语义对应。
+- 换题时重置草稿与高亮；`editor` 的 `prefill` 作为初始草稿。
+- 元素带 `data-ext-ui="drawer"`：它是**语言无关**的定位锚点，
+  自动化与快捷键都靠它（用 `aria-label` 定位会在切语言后失效，实测踩过）。
+
+#### 模态（告警）的交互规则
+
+- **点遮罩 / 点外部一律不关闭**（`onPointerDownOutside` / `onInteractOutside` 阻止默认）：
+  误点空白就消失会让用户以为自己回答过。
+- 只能点「取消」/「确认」，或按 `Esc`（显式表达取消意图 → `confirmed: false`）。
+- 标题前带告警图标，副标题写明「来自扩展的告警 · 需明确确认」，让用户知道这不是产品自带弹窗。
+
+#### 共同规则
+
 - 请求带 `timeout` 时，界面在 `timeout + 250ms` 后自动收起并补发取消
   （Pi 到点已按默认值 resolve，这条响应会被它丢弃）。留 250ms 是为了避免与其竞态。
-- 窗口 / 渲染层重载后要靠 `getPendingExtensionUi()` 把仍在等待的对话框补回来，
+- 窗口 / 渲染层重载后要靠 `getPendingExtensionUi()` 把仍在等待的请求补回来，
   否则 dev HMR 一次就会让扩展卡到超时。
-
-**危险操作的「批准 / 修改」闸门（`tool_call` 钩子）**
-
-Pi 没有内置的 bash 审批，审批由扩展在 `tool_call` 里用对话框实现 —— 我们只需保证
-对话框可用（本节其余部分），三类结果都已实测：
-
-| 扩展的返回 | 实际效果 | 界面表现 |
-|---|---|---|
-| 不返回（放行） | 命令按原样执行 | 工具卡正常显示 |
-| `{ block: true, reason }` | **不执行**，`toolResult.isError = true`，内容为 reason | 卡片摘要显示「失败」，展开可见原因 |
-| 就地改 `event.input.command` | 执行**修改后**的命令 | ⚠️ 卡片参数仍是模型原始参数，见下 |
-
-**已知透明度缺口（Pi 侧语义，GUI 无法修复）**：`tool_call` 晚于 `tool_execution_start`，
-且 `bash` 的 `toolResult.details` 为 `null` —— **没有任何事件或记录携带修改后的参数**。
-因此用户「修改后执行」时，卡片上写的是模型的原始命令，输出却是新命令的结果，看起来像对不上。
-缓解方式写进文档而非代码：扩展在修改后应自己 `notify` 出新命令（我们的对话框只负责传值）。
-若将来 Pi 提供携带最终参数的事件，再让卡片以它为准。
+- 子进程退出 / 启动失败时立即清空队列并停掉定时器（`status` 订阅），
+  否则界面会留下永远没人回答的控件。
 
 **安全**：请求来自第三方扩展，主进程先做归一化（`normalizeExtensionUiRequest`），
 缺字段 / 类型不对 / 选项为空一律丢弃并写 stderr；渲染层只渲染文本，不执行任何内容。

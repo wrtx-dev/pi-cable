@@ -2,8 +2,9 @@
  * 扩展 UI 子协议的前端状态（docs/rpc-extension-ui.md）。
  *
  * 职责：
- * - 订阅 `extension_ui_request`，把四类对话框排成队列（一次只展示一个，
- *   避免多个模态互相遮挡），通知类请求转成一次性提示；
+ * - 订阅 `extension_ui_request`，按「抽屉 / 模态」两类分流（§7.11）：
+ *   `select` / `input` / `editor` 进抽屉（贴输入框，可前后翻页），
+ *   `confirm` 走模态（告警必须让用户明确表态）；通知类转成一次性提示；
  * - 把用户的回答 / 取消回给主进程，由主进程写回 Pi 的 stdin；
  * - 维护 `setStatus` / `setWidget` / `set_editor_text` 这些 fire-and-forget 状态。
  *
@@ -12,7 +13,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ExtensionUiDrawerRequest,
+  clampIndex,
+  splitRequests,
+} from "@renderer/lib/extension-ui-queue";
 import type {
+  ExtensionUiConfirmRequest,
   ExtensionUiDialogRequest,
   ExtensionUiRequest,
   ExtensionUiResponse,
@@ -46,12 +53,22 @@ export interface ExtensionUiWidgetState {
   below: string[];
 }
 
+/** 抽屉当前展示的题目。 */
+export interface ExtensionUiDrawerState {
+  /** 当前题目。 */
+  request: ExtensionUiDrawerRequest;
+  /** 从 0 开始的序号（用于「2/3」与前进后退边界）。 */
+  index: number;
+  /** 抽屉队列总长度。 */
+  total: number;
+}
+
 /** 扩展 UI 控制器，供 App 组装界面。 */
 export interface ExtensionUiController {
-  /** 当前应展示的对话框；队列为空时为 null。 */
-  dialog: ExtensionUiDialogRequest | null;
-  /** 队列中剩余数量（>0 时界面可提示「还有 N 个」）。 */
-  queued: number;
+  /** 抽屉里的当前题目；没有「要数据」的请求时为 null。 */
+  drawer: ExtensionUiDrawerState | null;
+  /** 需要模态确认的告警（队首）；没有时为 null。 */
+  alert: ExtensionUiConfirmRequest | null;
   /** 瞬时通知。 */
   toasts: ExtensionUiToast[];
   /** 扩展设置的状态栏条目，按插入顺序。 */
@@ -64,10 +81,18 @@ export interface ExtensionUiController {
    * 带 `seq` 是因为同一段文本可能被连续设置两次，靠引用比较会漏掉第二次。
    */
   editorText: { text: string; seq: number } | null;
-  /** 回答当前对话框：select/input/editor 传字符串，confirm 传布尔。 */
-  respond: (value: string | boolean) => void;
-  /** 取消当前对话框（扩展收到 undefined / false）。 */
-  cancel: () => void;
+  /** 抽屉：回答当前题目（select 传选项文本，input/editor 传输入内容）。 */
+  respondDrawer: (value: string) => void;
+  /** 抽屉：取消当前题目（扩展收到 undefined）。 */
+  cancelDrawer: () => void;
+  /** 抽屉：翻到上一题；已在第一题时无动作。 */
+  prevDrawer: () => void;
+  /** 抽屉：翻到下一题；已在最后一题时无动作。 */
+  nextDrawer: () => void;
+  /** 告警：确认 / 拒绝。 */
+  respondAlert: (confirmed: boolean) => void;
+  /** 告警：取消（扩展收到 `false`）。 */
+  cancelAlert: () => void;
   /** 手动关闭一条通知（也会在 TTL 到点后自动关闭）。 */
   dismissToast: (id: string) => void;
 }
@@ -94,6 +119,13 @@ function isDialogRequest(request: ExtensionUiRequest): request is ExtensionUiDia
  */
 export function useExtensionUi(): ExtensionUiController {
   const [dialogs, setDialogs] = useState<ExtensionUiDialogRequest[]>([]);
+  /**
+   * 抽屉当前翻到第几题。
+   *
+   * 用户可能同时收到多个「要数据」的请求（多个扩展，或扩展并发发问），
+   * 允许他先在题目之间前后翻看，再决定回答顺序。
+   */
+  const [drawerIndex, setDrawerIndex] = useState(0);
   const [toasts, setToasts] = useState<ExtensionUiToast[]>([]);
   const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [widgets, setWidgets] = useState<Record<string, { lines: string[]; below: boolean }>>({});
@@ -144,20 +176,57 @@ export function useExtensionUi(): ExtensionUiController {
     [removeDialog],
   );
 
-  const cancel = useCallback(() => {
-    const current = dialogsRef.current[0];
-    if (current) answer(current.id, { cancelled: true });
-  }, [answer]);
+  /**
+   * 读取当前的分类视图（抽屉 / 告警）。
+   *
+   * 回答动作必须基于 ref 里的最新队列，理由见 `dialogsRef` 的注释。
+   */
+  const currentSplit = useCallback(() => splitRequests(dialogsRef.current), []);
 
-  const respond = useCallback(
-    (value: string | boolean) => {
-      const current = dialogsRef.current[0];
-      if (!current) return;
-      if (typeof value === "boolean") answer(current.id, { confirmed: value });
-      else answer(current.id, { value });
+  const cancelDrawer = useCallback(() => {
+    const { drawer } = currentSplit();
+    const target = drawer[clampIndex(drawerIndex, drawer.length)];
+    if (target) answer(target.id, { cancelled: true });
+  }, [answer, currentSplit, drawerIndex]);
+
+  const respondDrawer = useCallback(
+    (value: string) => {
+      const { drawer } = currentSplit();
+      const target = drawer[clampIndex(drawerIndex, drawer.length)];
+      if (target) answer(target.id, { value });
     },
-    [answer],
+    [answer, currentSplit, drawerIndex],
   );
+
+  const cancelAlert = useCallback(() => {
+    const { alerts } = currentSplit();
+    const target = alerts[0];
+    // confirm 的取消语义是 `confirmed: false`（docs/rpc-extension-ui.md）。
+    if (target) answer(target.id, { confirmed: false });
+  }, [answer, currentSplit]);
+
+  const respondAlert = useCallback(
+    (confirmed: boolean) => {
+      const { alerts } = currentSplit();
+      const target = alerts[0];
+      if (target) answer(target.id, { confirmed });
+    },
+    [answer, currentSplit],
+  );
+
+  const prevDrawer = useCallback(() => {
+    setDrawerIndex((previous) => {
+      const { drawer } = splitRequests(dialogsRef.current);
+      return clampIndex(previous - 1, drawer.length);
+    });
+  }, []);
+
+  const nextDrawer = useCallback(() => {
+    setDrawerIndex((previous) => {
+      const { drawer } = splitRequests(dialogsRef.current);
+      return clampIndex(previous + 1, drawer.length);
+    });
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -286,10 +355,16 @@ export function useExtensionUi(): ExtensionUiController {
 
   const statusList = Object.entries(statuses).map(([key, text]) => ({ key, text }));
   const widgetLines = Object.values(widgets);
+  const { drawer, alerts } = splitRequests(dialogs);
+  // 队列变短（答掉一题）时索引可能越界，读取时就地夹紧，不做额外 effect。
+  const safeIndex = clampIndex(drawerIndex, drawer.length);
+  const currentDrawer = drawer[safeIndex];
 
   return {
-    dialog: dialogs[0] ?? null,
-    queued: Math.max(0, dialogs.length - 1),
+    drawer: currentDrawer
+      ? { request: currentDrawer, index: safeIndex, total: drawer.length }
+      : null,
+    alert: alerts[0] ?? null,
     toasts,
     statuses: statusList,
     widget: {
@@ -297,8 +372,12 @@ export function useExtensionUi(): ExtensionUiController {
       below: widgetLines.filter((item) => item.below).flatMap((item) => item.lines),
     },
     editorText,
-    respond,
-    cancel,
+    respondDrawer,
+    cancelDrawer,
+    prevDrawer,
+    nextDrawer,
+    respondAlert,
+    cancelAlert,
     dismissToast,
   };
 }
