@@ -35,6 +35,7 @@ import type {
   ToolCall,
   ToolResultMessage,
   TransportStatus,
+  PiRuntimeSettings,
   Usage,
   WorkspaceResolution,
 } from "../shared/types";
@@ -95,6 +96,15 @@ export class PiService {
    * 运行中报告状态必须以这个字段为准。
    */
   private activeWorkspace: WorkspaceResolution | null = null;
+
+  /**
+   * 自动重试开关的本地镜像。
+   *
+   * 原因：Pi 的 `get_state` 只回报 `autoCompactionEnabled`，**不回报重试开关**。
+   * 若完全依赖 `get_state`，界面上这个开关会永远显示「开」。
+   * 因此这里记住本进程设过的值，并入运行时视图（§19.2 第一层）。
+   */
+  private autoRetryEnabled = true;
 
   /** 在途命令，按请求 id 索引。 */
   private readonly pending = new Map<string, PendingRequest>();
@@ -158,6 +168,12 @@ export class PiService {
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = (await this.appendPromptArgs()).slice();
+
+    // agent 目录必须与「本应用读写配置的目录」一致（§19.1）。
+    // 否则会出现：GUI 把 provider 写进 A 目录的 models.json，而 Pi 子进程读 B 目录 ——
+    // 界面上加完 provider，模型列表里却永远看不到它。
+    const agentDirOverride = process.env.PI_GUI_AGENT_DIR?.trim();
+    if (agentDirOverride) extraArgs.push("--agent-dir", agentDirOverride);
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；
@@ -332,6 +348,8 @@ export class PiService {
 
     this.transport = null;
     this.activeWorkspace = null;
+    // 子进程重建后运行时状态回到 Pi 的默认值，镜像也要复位。
+    this.autoRetryEnabled = true;
     this.detachTransport();
 
     // 在等待进程退出之前就拒掉在途请求，
@@ -746,6 +764,51 @@ export class PiService {
     // 用与传输层完全相同的启动器进行探测。
     const report = await runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
     return { ...report, workspace };
+  }
+
+  // -------------------------------------------------------------------------
+  // 运行时设置（第一层，§19.2）
+  // -------------------------------------------------------------------------
+
+  /**
+   * 读取运行时设置。
+   *
+   * 直接取 `get_state` 的真值而不是读配置文件：这些开关由 Pi 运行时持有，
+   * 配置文件里的值可能还没生效（§19.1）。
+   *
+   * @returns 运行时设置视图。
+   */
+  async getRuntimeSettings(): Promise<PiRuntimeSettings> {
+    const data = await this.request<Record<string, unknown>>("get_state");
+    const { buildRuntimeSettings } = await import("./pi-settings");
+    // get_state 不回报重试开关，用本地镜像补齐。
+    return { ...buildRuntimeSettings(data), autoRetry: this.autoRetryEnabled };
+  }
+
+  /**
+   * 修改运行时设置，立即生效。
+   *
+   * 每个开关对应一个 RPC 命令（docs/rpc-commands.md）：
+   * `set_steering_mode` / `set_follow_up_mode` / `set_auto_compaction` / `set_auto_retry`。
+   *
+   * @param patch 部分更新。
+   * @returns 更新后的运行时设置。
+   */
+  async updateRuntimeSettings(patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings> {
+    if (patch.steeringMode !== undefined) {
+      await this.request("set_steering_mode", { mode: patch.steeringMode });
+    }
+    if (patch.followUpMode !== undefined) {
+      await this.request("set_follow_up_mode", { mode: patch.followUpMode });
+    }
+    if (patch.autoCompaction !== undefined) {
+      await this.request("set_auto_compaction", { enabled: patch.autoCompaction });
+    }
+    if (patch.autoRetry !== undefined) {
+      await this.request("set_auto_retry", { enabled: patch.autoRetry });
+      this.autoRetryEnabled = patch.autoRetry;
+    }
+    return this.getRuntimeSettings();
   }
 
   // -------------------------------------------------------------------------

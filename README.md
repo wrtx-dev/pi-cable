@@ -17,6 +17,8 @@
   从桌面启动时若定位不到项目，会先让你选一次（不会在家目录乱建会话）。
 - **无边框窗口**：自绘标题栏（可拖拽、双击最大化、平台自适应窗口按钮），无系统菜单栏。
 - **中英双语**：界面语言可跟随系统或手动指定，切换立即生效（含主进程的错误提示）。
+- **Pi 自身设置**：工具集勾选、运行时开关（引导/跟进投递、自动压缩、自动重试）、
+  自定义 Provider（Ollama / vLLM / 兼容 endpoint）与 API Key 管理。
 - **设置页**：外观（主题/语言/字号）、后端（pi 路径/会话目录/工作目录）、模型（默认模型/思考等级/附加系统指令）、交互（发送键/Esc/默认展开）。
 - **快捷操作**：标题栏 workspace 菜单可直接在终端或文件管理器打开当前项目；`{}` 按钮查看生效的 System Prompt。
 - **运行状态**：workspace 完整路径、实时 token 吞吐（tok/s）、上下文窗口占用、token 与费用明细。
@@ -69,6 +71,8 @@ npm run dev:no-sandbox   # 同上，关闭 Chromium 沙箱（SUID sandbox 未配
 |---|---|
 | 应用配置 | `~/.config/Pi Cable/config.json`（Linux；由主进程原子写入） |
 | 附加系统指令 | `~/.config/Pi Cable/system-prompt-append.md`（为空则该功能关闭） |
+| Pi 自身设置 | `~/.pi/agent/settings.json`（工具集、压缩、提示开关；Pi 自己也会写运行时项） |
+| Pi 自定义 Provider | `~/.pi/agent/models.json`（可用 `PI_GUI_AGENT_DIR` 指向其它 agent 目录） |
 | 会话文件 | `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`（Pi 自身管理） |
 
 优先级：环境变量（`PI_GUI_PI_PATH` / `PI_GUI_SESSION_DIR`）> 配置文件 > 内置默认值。

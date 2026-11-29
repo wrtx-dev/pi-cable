@@ -988,3 +988,111 @@ npm run typecheck        # tsc --noEmit 全量类型检查
   选择项目引导页、错误页与错误边界。
 - 主进程：健康检查、传输层启动失败、工作目录校验、终端启动、命令超时、目录选择对话框。
 - 未覆盖（有意）：stderr 诊断日志、扩展/协议返回的原始错误文本。
+
+## 19. Pi 自身的设置与 Provider 管理
+
+### 19.1 为什么需要这一层
+
+此前设置页只覆盖应用自身（主题、字号、`pi` 路径…）与少量 Pi 运行时状态（模型、思考等级）。
+Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 GUI 里完成「加一个 provider」这类常规操作。
+
+**根本约束**：Pi 的 RPC **没有**读写自身配置的命令。
+`set_model` / `set_steering_mode` 等只改运行时状态，不落盘。
+因此凡是要持久化的 Pi 设置，只能**直接读写 Pi 的配置文件**：
+`<agentDir>/settings.json` 与 `<agentDir>/models.json`。
+
+- `agentDir` 默认 `~/.pi/agent`，可用 `PI_GUI_AGENT_DIR` 覆盖（测试与多配置目录场景）。
+- **`PI_GUI_AGENT_DIR` 必须同时传给 Pi 子进程**（`--agent-dir <dir>`）。
+  否则会出现：GUI 把 provider 写进 A 目录的 `models.json`，而 Pi 子进程读的是 B 目录 ——
+  界面上刚加完 provider，模型列表里却永远看不到它（实测踩过）。
+- 同理，**运行时开关（第一层）会被 Pi 写进它自己的 settings.json**，
+  所以「配置目录一致」不只影响第二三层，也影响第一层的可观测性。
+- 这两个文件是 Pi 的内部契约，**可能随版本变化**。下面的读写纪律就是为此设计的。
+
+### 19.2 三层划分（按风险递增）
+
+| 层 | 内容 | 落盘 | 生效 |
+|---|---|---|---|
+| 一 · 运行时 | `steeringMode`、`followUpMode`、自动压缩、自动重试 | **是（由 Pi 自己写）** | 立即（RPC setter） |
+| 二 · settings.json 镜像 | `defaultTools`、`compaction.*`、`enabledModels`、`notices.*` | 是 | 重启 Pi 后 |
+| 三 · Provider | `models.json` 的 `providers`（含 `apiKey`） | 是 | 重启 Pi 后（Pi 打开 `/model` 也会重载） |
+
+> 实测纠正：最初以为第一层「不落盘」，实测发现 Pi 会把这些值**自己**写进
+> `<agentDir>/settings.json`（`steeringMode` / `retry.enabled` / `compaction.enabled`）。
+> 也就是说第一层同样会持久化，只是写入方是 Pi 而不是本应用 ——
+> 本应用绝不能再写同名键，否则会与 Pi 互相覆盖。
+
+**明确不做的**（做了既无意义也易错）：
+
+- 终端 TUI 专属项：`theme`、`tuiMode`、`fullscreen*`、`editorPaddingX`、`autocompleteMaxVisible` 等 —— 与图形界面无关。
+- OAuth 的 GUI 内流程：浏览器回调无法在 Electron 里可靠完成。只提供「在终端执行 `pi auth login <provider>`」的复制按钮。
+- `defaultProjectTrust` 的写入：该键**只能在 agent 目录设置里生效**，写入其它位置会被 Pi 忽略，容易造成"以为改了"的错觉。只读展示。
+
+### 19.3 文件读写纪律（强制）
+
+写入 Pi 配置文件是本项目风险最高的操作，必须同时满足：
+
+1. **只改自己负责的键**：读取原文 → 解析 → 修改指定路径 → 序列化。未知字段、未知嵌套结构一律保留。
+2. **原子写**：临时文件 + `rename`；失败时原文件不受影响。
+3. **写前备份**：首次写入前把原文件复制为 `<name>.bak`，且只保留最近一份（避免无限增长）。
+4. **解析失败即拒绝**：`JSON.parse` 失败或顶层不是对象时，**不写入**，向用户报「设置文件损坏」并提供路径。
+5. **权限**：`settings.json` / `models.json` 写入后置 `0o600`（可能含密钥）。
+6. **不改 Pi 的版本字段**：`lastChangelogVersion`、`extensionChangelogVersions`、`packages` 等由 Pi 维护的键原样透传。
+7. **不做跨文件重排**：不把 `models-store.json`（Pi 运行时生成的模型缓存）当配置读写。
+
+### 19.4 工具集（`defaultTools`）
+
+- **展示**：当前生效的工具来自 `getSystemPrompt().tools`（重放后的真实清单，含扩展注册的工具），而不是读配置猜。
+- **修改**：写入 `defaultTools`，使用 Pi 的增量语法 —— `+name` 增加、`-name` 移除、裸名字替换默认集。
+  - GUI 采用**显式全量**写法：把用户勾选的结果与 Pi 内置默认集（`read/bash/edit/write`）比较，
+    生成 `["read","bash",...]` 或 `["-write"]` 形式，**不依赖隐式合并**，避免"PI 升级后默认集变化"导致行为漂移。
+  - 始终保留至少一个文件读工具（`read`）与 `bash` 的开关提示：禁用后 agent 基本无法工作，UI 需二次确认。
+- **分组**：内置工具（read/bash/edit/write 等）与扩展工具分开列；扩展工具不可写进 `defaultTools`（由扩展加载决定），只读展示。
+
+### 19.5 Provider 管理（第三层）
+
+写入 `models.json` 的 `providers` 段（格式见 Pi `docs/models.md`）：
+
+```json
+{ "providers": { "<name>": { "baseUrl": "...", "api": "openai-completions", "apiKey": "...", "models": [{ "id": "..." }] } } }
+```
+
+- **字段**：`name`（键名）、`baseUrl`、`api`（下拉：`openai-completions` / `anthropic-messages` 等 Pi 支持的枚举）、`apiKey`、`models[]`（至少一个 id）。
+- **apiKey 输入**：
+  - 输入框掩码显示；保存后**不再回读明文到界面**，列表里只显示 `已设置 / 未设置`。
+  - 允许 `$ENV_NAME` / `${ENV_NAME}` / `!command` 三种 Pi 支持的间接写法 —— 这类值不视为密钥，可回显。
+  - 明文值写入前必须提示「将以明文保存在 `models.json`，建议改用环境变量」。
+- **能力边界**：只支持「Pi 已支持其 API 协议的 endpoint」。需要自定义流式实现或鉴权的 provider 属于扩展，GUI 只给出 `pi auth login` 的复制按钮与文档链接。
+- **校验**：保存前检查键名合法（小写字母数字与 `-`）、`baseUrl` 是 http(s)、`models` 非空；不联网探测（探测属于运行时行为，由用户点「检测」触发）。
+
+### 19.6 冲突与优先级
+
+同一件事可能有两处设置，必须写清谁赢：
+
+| 事项 | Pi 设置（settings.json） | 本应用设置（config.json） | 生效 |
+|---|---|---|---|
+| 启动模型 / 思考等级 | `defaultProvider` / `defaultModel` / `defaultThinkingLevel` | `model.defaultModel` / `model.defaultThinkingLevel` | 应用设置**随后覆盖**；Pi 设置页对这两项**只读展示**并标注冲突 |
+
+- 应用启动顺序不变：Pi 按自身 settings 启动 → 应用按 config 覆盖（§7.6）。
+- 因此「Pi 设置」页的模型相关项一律只读，避免用户以为改了就生效。
+
+### 19.7 生效时机与提示
+
+- 第一层：立即生效，无需重启，也无需提示。
+- 第二、三层：写入后提示「已保存，重启 Pi 后生效」，复用 §7.6 的「保存并重启 Pi」。
+- 重启后必须刷新：模型列表（`get_available_models`）、工具清单（`getSystemPrompt().tools`）、Provider 列表（重新读 `models.json`）。
+
+### 19.8 验收标准
+
+1. 在「工具」页勾掉 `bash`，保存并重启后 `getSystemPrompt().tools` 不再含 `bash`。
+2. 在「Provider」页新增一个 `ollama` provider（baseUrl + 一个 model id），保存并重启后 `get_available_models` 出现该模型。
+3. `settings.json` 里原有的 `packages`、`lastChangelogVersion` 在写入后**逐字节保留**。
+4. 把 `settings.json` 改成非法 JSON，界面报「设置文件损坏」且**不写入**，原文件不变。
+5. 保存 `settings.json` 后文件权限为 `600`。
+6. 明文 apiKey 保存后界面上看不到明文，只有「已设置」。
+7. 第一层的四个开关改动后无需重启即生效（`get_state` 反映 `autoCompactionEnabled` 等）。
+8. `PI_GUI_AGENT_DIR` 设置时，Pi 子进程也使用同一目录（`--agent-dir`），
+   且写入该目录的 provider 在重启后出现在 `get_available_models` 里。
+
+> 实现状态：§19 三层均已实现，验收项 1–8 全部通过（见 `PROGRESS.md` M7）。
+> 已知 Pi 限制：`get_state` **不回报自动重试开关**，主进程用本地镜像补偿（§19.2 第一层）。

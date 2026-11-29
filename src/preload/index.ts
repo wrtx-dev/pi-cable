@@ -15,6 +15,7 @@ import {
   IPC_CONFIG,
   IPC_EVENT,
   IPC_INSPECT,
+  IPC_PI_SETTINGS,
   IPC_PUSH,
   IPC_SYSTEM,
   IPC_WINDOW,
@@ -37,6 +38,11 @@ import type {
   SettingsSection,
   StartResult,
   SystemPromptView,
+  PiAgentSettingsView,
+  PiProviderEntry,
+  PiProviderInput,
+  PiRuntimeSettings,
+  PiSettingsApi,
   TransportStatus,
   WindowApi,
   WindowState,
@@ -160,6 +166,30 @@ const windowApi: WindowApi = {
 };
 
 /**
+ * Pi 设置桥：`window.piSettingsApi`（§19）。
+ *
+ * 第二、三层的写入会改 Pi 的配置文件，纪律由主进程保证（§19.3）；
+ * 渲染层只负责收集表单值。
+ */
+const piSettingsApi: PiSettingsApi = {
+  get: (): Promise<PiAgentSettingsView> => ipcRenderer.invoke(IPC_PI_SETTINGS.GET),
+  update: (patch): Promise<PiAgentSettingsView> =>
+    ipcRenderer.invoke(IPC_PI_SETTINGS.UPDATE, patch),
+  getRuntime: (): Promise<PiRuntimeSettings> => ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_GET),
+  updateRuntime: (patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings> =>
+    ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_UPDATE, patch),
+  getProviders: (): Promise<{
+    providers: PiProviderEntry[];
+    modelsPath: string;
+    corrupt?: { path: string; error: string };
+  }> => ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDERS_GET),
+  saveProvider: (input: PiProviderInput): Promise<PiProviderEntry[]> =>
+    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_SAVE, input),
+  removeProvider: (name: string): Promise<PiProviderEntry[]> =>
+    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_REMOVE, name),
+};
+
+/**
  * 工作区桥：`window.workspaceApi`（§7.10）。
  *
  * 只暴露「让用户选」与「校验这个路径」两个动作：
@@ -188,3 +218,4 @@ contextBridge.exposeInMainWorld("configApi", configApi);
 contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);
 contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
+contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);

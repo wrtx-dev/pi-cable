@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-29（新增多语言支持与语言设置项）
+最后更新：2026-11-29（新增 Pi 自身设置与 Provider 管理）
 
 ---
 
@@ -18,8 +18,9 @@
 | M4 品牌与资产 | 产品名 Pi Cable、以「插座 + 缆线」为意象的 SVG 图标、多尺寸位图与 .ico、文档体系 | 已完成 |
 | M5 新建会话与工作区 | 启动决议、三入口建会话、切切换过渡、`lastWorkspace` 同步（§7.10） | 已完成 |
 | M6 多语言 | 中英字典、语言设置项、主进程文案同步（§18） | 已完成 |
-| M7 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M8 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M7 Pi 设置与 Provider | 工具集、运行时开关、settings.json 镜像、models.json provider（§19） | 已完成 |
+| M8 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
+| M9 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
 
 ## 2. 验收记录
 
@@ -108,6 +109,27 @@
 | 字典完整性 | `enUS` 声明为 `Record<MessageKey, string>`，漏翻即编译失败；typecheck 零错误 | 通过 |
 | 插值不拆句 | 提示语 `{key} to send · Shift+Enter for newline` 整句翻译，非分段拼接 | 通过 |
 | 英文长文本布局 | 设置页与状态栏在英文下无溢出（截图核对 763px 宽度） | 通过 |
+
+### M7 Pi 设置与 Provider（§19）
+
+全部写入测试在独立 agent 目录（`PI_GUI_AGENT_DIR=/tmp/pi-agent-sandbox`）进行，
+未触碰真实 `~/.pi/agent`。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 第一层立即生效 | `updateRuntime({steeringMode:"all"})` 后 `getRuntime` 返回 `all`；改回后恢复 | 通过 |
+| 自动压缩开关 | `autoCompaction` false/true 往返，`get_state.autoCompactionEnabled` 同步 | 通过 |
+| 自动重试开关 | 同上往返；因 `get_state` 不回报该字段，改用主进程本地镜像 | 通过（修正了「读回永远为开」的缺陷） |
+| 工具集写入 | 写 `defaultTools: ["read","edit","write"]`，文件中排序后正确落盘 | 通过 |
+| 未知字段保留 | 写入后 `packages` / `lastChangelogVersion` / `extensionChangelogVersions` / `modelThinkingLevels` 逐字保留 | 通过 |
+| 文件权限 | `settings.json` / `models.json` 及 `.bak` 均为 `600` | 通过 |
+| 写前备份 | 首次写入生成 `.bak`，内容为写入前原文件 | 通过 |
+| 损坏文件拒绝写入 | 把 settings.json 改成非法 JSON：`get()` 报 corrupt，`update()` 抛「已拒绝写入」，文件内容不变 | 通过 |
+| Provider 新增 | 写 `ollama`（baseUrl + 模型 id），重启后 `get_available_models` 出现 `qwen2.5-coder:7b` | 通过 |
+| 明文密钥不回显 | 写入 `sk-plaintext-…` 后 `getProviders()` 返回 `apiKey: null`、`hasSecret: true` | 通过 |
+| 间接密钥可回显 | `$OLLAMA_KEY` 原样回显；未定义环境变量时 Pi 不加载该 provider 的模型（符合预期） | 通过 |
+| agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | 通过（此前会误写真实文件，已修） |
+| Provider 输入校验 | 非法名称 / 非 http(s) baseUrl / 空模型列表分别返回中文错误 | 通过 |
 
 ### 跨里程碑（工程质量）
 

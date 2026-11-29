@@ -147,3 +147,25 @@ export const IPC_WORKSPACE = {
   /** 校验并准备一个目录（不存在则创建）。 */
   RESOLVE: "workspace:resolve",
 } as const;
+
+/**
+ * Pi 自身设置与 Provider 通道（AGENTS.md §19）。
+ *
+ * 第二、三层会改写 Pi 的配置文件，写入纪律见 §19.3（保留未知字段、原子写、备份、600 权限）。
+ */
+export const IPC_PI_SETTINGS = {
+  /** 读取 settings.json 的设置视图。 */
+  GET: "pi-settings:get",
+  /** 写入 settings.json。 */
+  UPDATE: "pi-settings:update",
+  /** 读取运行时设置（第一层）。 */
+  RUNTIME_GET: "pi-settings:runtime-get",
+  /** 修改运行时设置（第一层）。 */
+  RUNTIME_UPDATE: "pi-settings:runtime-update",
+  /** 读取 provider 列表。 */
+  PROVIDERS_GET: "pi-settings:providers-get",
+  /** 新增或更新 provider。 */
+  PROVIDER_SAVE: "pi-settings:provider-save",
+  /** 删除 provider。 */
+  PROVIDER_REMOVE: "pi-settings:provider-remove",
+} as const;

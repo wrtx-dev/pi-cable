@@ -7,9 +7,11 @@
  * 表单组件只负责渲染与收集值，写配置一律通过 `useSettings().update`。
  */
 
-import { Palette, Plug, Sparkles, MousePointerClick } from "lucide-react";
+import { Wrench, Boxes, Palette, Plug, Sparkles, MousePointerClick } from "lucide-react";
 import { useState } from "react";
 import { AppearanceSettings } from "@renderer/components/settings/AppearanceSettings";
+import { ProviderSettings } from "@renderer/components/settings/ProviderSettings";
+import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
 import { InteractionSettings } from "@renderer/components/settings/InteractionSettings";
 import { ModelSettings } from "@renderer/components/settings/ModelSettings";
@@ -17,10 +19,19 @@ import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { MessageKey, ModelInfo, SessionState, SettingsSection } from "@shared/types";
 
+/**
+ * 设置页的面板标识。
+ *
+ * 前四类对应应用自身配置（`AppSettings` 的键，可「重置本页」）；
+ * `tools` / `providers` 读写的是 Pi 自己的配置文件（§19），
+ * 不属于 `AppSettings`，因此单独列出。
+ */
+export type SettingsPane = SettingsSection | "tools" | "providers";
+
 /** 设置页的分类定义。 */
 const SECTIONS: Array<{
-  /** 配置分类键，与 `AppSettings` 对应。 */
-  key: SettingsSection;
+  /** 面板标识。 */
+  key: SettingsPane;
   /** 导航标签的文案键（§18）。 */
   labelKey: MessageKey;
   /** 图标。 */
@@ -32,6 +43,8 @@ const SECTIONS: Array<{
   { key: "backend", labelKey: "settings.nav.backend", icon: Plug, hintKey: "settings.nav.backendHint" },
   { key: "model", labelKey: "settings.nav.model", icon: Sparkles, hintKey: "settings.nav.modelHint" },
   { key: "interaction", labelKey: "settings.nav.interaction", icon: MousePointerClick, hintKey: "settings.nav.interactionHint" },
+  { key: "tools", labelKey: "settings.nav.tools", icon: Wrench, hintKey: "settings.nav.toolsHint" },
+  { key: "providers", labelKey: "settings.nav.providers", icon: Boxes, hintKey: "settings.nav.providersHint" },
 ];
 
 /**
@@ -57,7 +70,7 @@ export function SettingsView({
   onRefreshModels: () => Promise<void>;
 }): JSX.Element {
   const { t } = useSettings();
-  const [active, setActive] = useState<SettingsSection>("appearance");
+  const [active, setActive] = useState<SettingsPane>("appearance");
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -104,6 +117,8 @@ export function SettingsView({
             />
           ) : null}
           {active === "interaction" ? <InteractionSettings /> : null}
+          {active === "tools" ? <ToolsSettings onRestartPi={onRestartPi} /> : null}
+          {active === "providers" ? <ProviderSettings onRestartPi={onRestartPi} /> : null}
         </div>
       </div>
     </div>

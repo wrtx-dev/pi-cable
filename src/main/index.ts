@@ -16,6 +16,7 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } fr
 import {
   IPC,
   IPC_CONFIG,
+  IPC_PI_SETTINGS,
   IPC_EVENT,
   IPC_INSPECT,
   IPC_PUSH,
@@ -34,6 +35,13 @@ import {
 } from "./system-prompt";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
+import {
+  readAgentSettings,
+  readProviders,
+  removeProvider,
+  saveProvider,
+  writeAgentSettings,
+} from "./pi-settings";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
@@ -276,6 +284,23 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_PATH, () =>
     appendPromptPath(app.getPath("userData")),
   );
+
+  // ---- Pi 自身设置与 Provider（§19）----
+  ipcMain.handle(IPC_PI_SETTINGS.GET, () => readAgentSettings());
+  ipcMain.handle(IPC_PI_SETTINGS.UPDATE, (_event, patch: Parameters<typeof writeAgentSettings>[0]) =>
+    writeAgentSettings(patch),
+  );
+  ipcMain.handle(IPC_PI_SETTINGS.RUNTIME_GET, () => service.getRuntimeSettings());
+  ipcMain.handle(
+    IPC_PI_SETTINGS.RUNTIME_UPDATE,
+    (_event, patch: Parameters<typeof service.updateRuntimeSettings>[0]) =>
+      service.updateRuntimeSettings(patch),
+  );
+  ipcMain.handle(IPC_PI_SETTINGS.PROVIDERS_GET, () => readProviders());
+  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_SAVE, (_event, input: Parameters<typeof saveProvider>[0]) =>
+    saveProvider(input),
+  );
+  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_REMOVE, (_event, name: string) => removeProvider(name));
 
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, () => service.health());
