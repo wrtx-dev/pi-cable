@@ -208,6 +208,8 @@ pi-agent-gui/
 │     │  │  ├─ Composer.tsx
 │     │  │  ├─ ComposerSelectors.tsx # 输入框内的模型 / 思考等级选择器（§7.1、§7.9）
 │     │  │  ├─ ComposerPalette.tsx   # `/` 命令与 `@` 文件补全面板（§7.1）
+│     │  │  ├─ CompactionCard.tsx    # 压缩进行中 / 摘要卡片（§7.9）
+│     │  │  ├─ CompactDialog.tsx     # 压缩确认框（§7.9）
 │     │  │  ├─ RenameSessionDialog.tsx # 重命名会话（侧边栏与斜杠面板共用）
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
@@ -434,6 +436,12 @@ Windows / Linux:
 - **右侧**：System Prompt（`{}`）与设置（齿轮）；Windows/Linux 在其右侧再放 `─ □ ✕`。
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
   因为「只有图标的按钮」无法自解释；tooltip 文本必须与 `aria-label` 同源，避免两处文案漂移。
+  - **必须 portal 到 `document.body` 并用 `position: fixed`**：状态栏 `<footer>` 有
+    `overflow-hidden`（用于截断路径），早先的绝对定位提示会被整块裁掉 —— 悬停什么都看不到（真实缺陷）。
+  - 定位按触发元素的实际矩形计算并在视口内夹紧；`pointer-events-none` 避免挡住鼠标反复闪烁。
+- **图标按钮要配文字标签**：如果一个图标不足以让人一眼看懂它做什么（例如「压缩上下文」的
+  Archive 图标），就必须常驻一个短标签（状态栏的「压缩」），不能只靠 tooltip —— 提示要悬停才出现，
+  等于默认不可发现。
 - **窗口按钮状态**：最大化图标需随窗口状态切换（`□` ⇄ `❐`），由主进程监听 `maximize` / `unmaximize` 后推送 `window:state`。
 - 标题栏不存在时（预检失败、启动中）也应照常渲染，保证窗口可拖拽、可关闭。
 
@@ -654,8 +662,19 @@ interface SystemPromptView {
   **不放进浮层菜单**：这是主动的空间管理动作，藏在明细浮层里等于不可发现（用户明确要求）。
   - 点击弹确认框（`CompactDialog`）：展示当前占用 + 「较早的消息会被摘要替换」的风险说明，
     点「开始压缩」才执行 —— 不丢消息，但模型看不到原文，误触代价较大，因此不做一键直跑。
-  - 压缩期间按钮进入呼吸态、`aria-label` 变成「压缩中」（来自 `compaction_start/end`），
+  - 压缩期间按钮进入呼吸态、文字变成「压缩中」（来自 `compaction_start/end`），
     结束后刷新统计（上下文占用会下降；刚压缩完 `percent` 为 null，显示 `—`）。
+  - **压缩过程与结果都要出现在消息流里**（用户要求：不能只在状态栏一闪）：
+    - `compaction_start` → 消息流末尾出现「正在压缩上下文 / 压缩中」卡片（呼吸点）；
+    - `compaction_end` 成功 → 该卡片换成**摘要卡片**（默认展开，Markdown 渲染，可折叠，
+      标题旁显示「压缩前 N tokens」）。摘要同时由归并器作为一条 `compactionSummary` 消息插入，
+      因此会随消息流滚动、与历史会话里的同类卡片长得一样。
+    - 历史会话的摘要来自 `get_messages` 里 `role: "compactionSummary"` 的消息（Pi 自己会给），
+      所以切走再切回、重启应用后仍然看得到。
+  - **压缩何时可用由 Pi 决定**：`prepareCompaction` 找不到切点（例如最近一条消息本身就撑满
+    `keepRecentTokens`，或总量太小）就返回 `Nothing to compact (session too small)`。
+    自测时若想稳定触发，需要在隔离的 agent 目录里把 `compaction.keepRecentTokens` 调小
+    （`PI_CODING_AGENT_DIR` + 自带 `auth.json`），否则容易误判成「压缩坏了」。
   - 会话还短时 Pi 在 `compaction_end.errorMessage` 里给 `Nothing to compact (session too small)`，
     界面映射成「当前会话还短，暂时不需要压缩」，**不按故障展示**（需要主进程把 `errorMessage` 透传过来）。
   - 斜杠面板的「压缩上下文」应用动作走同一个确认框，两条入口行为一致。

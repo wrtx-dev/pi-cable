@@ -8,6 +8,7 @@
 
 import { ArrowDown, Sparkles, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CompactionRunningCard } from "@renderer/components/CompactionCard";
 import { MessageItem } from "@renderer/components/MessageItem";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -75,12 +76,15 @@ export function ChatView({
   session,
   workspace,
   streaming,
+  compacting,
 }: {
   entries: ChatEntry[];
   getToolRun: (toolCallId: string) => ToolRun | undefined;
   session: SessionState | null;
   workspace: string | undefined;
   streaming: boolean;
+  /** 是否正在压缩上下文（在消息流末尾显示一张进行中卡片）。 */
+  compacting: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   /** 滚动容器。 */
@@ -112,7 +116,7 @@ export function ChatView({
   // 内容增长时，仅在处于「跟随」状态才滚动，避免打断用户的回看。
   useEffect(() => {
     if (following) scrollToBottom("auto");
-  }, [entries, following, scrollToBottom]);
+  }, [compacting, entries, following, scrollToBottom]);
 
   // 切换会话（消息数量骤变）时强制回到底部。
   useEffect(() => {
@@ -139,6 +143,9 @@ export function ChatView({
             {entries.map((entry) => (
               <MessageItem key={entry.key} entry={entry} getToolRun={getToolRun} />
             ))}
+
+            {/* 压缩进行中：在消息流末尾给一张卡片，用户能看见它什么时候结束。 */}
+            {compacting ? <CompactionRunningCard /> : null}
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}

@@ -332,10 +332,36 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
     case "compaction_start":
       return { ...state, compacting: true };
 
-    case "compaction_end":
+    case "compaction_end": {
+      // 成功压缩：把摘要作为一条消息插到末尾，渲染成与历史会话
+      // （`get_messages` 给出的 `compactionSummary`）完全一致的卡片。
+      const summary = event.result?.summary?.trim();
+      const last = state.entries[state.entries.length - 1];
+      const alreadyShown =
+        last?.message.role === "compactionSummary" && last.message.summary === summary;
+
+      const entries =
+        summary && !alreadyShown
+          ? [
+              ...state.entries,
+              {
+                key: `entry-${state.nextKey}`,
+                message: {
+                  role: "compactionSummary" as const,
+                  summary,
+                  tokensBefore: event.result?.tokensBefore ?? 0,
+                  timestamp: Date.now(),
+                },
+                streaming: false,
+              },
+            ]
+          : state.entries;
+
       return {
         ...state,
         compacting: false,
+        entries,
+        nextKey: entries === state.entries ? state.nextKey : state.nextKey + 1,
         lastError: event.result
           ? null
           : event.aborted
@@ -344,6 +370,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
             // 否则放一个稳定的键值，由界面层翻译。
             : (event.errorMessage ?? "error.compactionFailed"),
       };
+    }
 
     // ---- 重试 ---------------------------------------------------------
     case "auto_retry_start":

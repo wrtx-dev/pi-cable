@@ -4,13 +4,15 @@
  * 三类消息分别处理（AGENTS.md §7.3）：
  * - 用户消息：右对齐、浅底气泡，保持阅读节奏；
  * - 助手消息：Markdown 正文 + 思考块 + 工具卡片，按内容块顺序交错渲染；
- * - shell 执行消息：等宽命令输出块。
+ * - shell 执行消息：等宽命令输出块；
+ * - 压缩摘要：可折叠卡片（历史与实时同一组件）。
  *
  * `toolResult` 消息不产生气泡：它已由工具卡片承载。
  */
 
 import { Suspense, lazy } from "react";
 import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
+import { CompactionSummaryCard } from "@renderer/components/CompactionCard";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -218,6 +220,10 @@ export function MessageItem({
 
     case "bashExecution":
       return <BashBubble message={message} />;
+
+    case "compactionSummary":
+      // 压缩摘要：历史会话里由 `get_messages` 提供，实时压缩时由归并器插入。
+      return <CompactionSummaryCard message={message} />;
 
     case "toolResult":
       // 工具结果由工具卡片承载，不单独成气泡。

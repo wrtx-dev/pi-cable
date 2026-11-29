@@ -371,6 +371,7 @@ export function App(): JSX.Element {
             <div className="flex min-h-0 flex-1 flex-col">
               <ChatView
                 entries={chat.entries}
+                compacting={chat.compacting}
                 getToolRun={controller.getToolRun}
                 session={session}
                 workspace={workspace}

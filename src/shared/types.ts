@@ -192,11 +192,28 @@ export interface BashExecutionMessage {
 }
 
 /** 会话中可能存放的任意消息。 */
+/**
+ * 压缩摘要消息（Pi 的 `createCompactionSummaryMessage`）。
+ *
+ * 历史会话里它由 `get_messages` 直接给出（role 为 `compactionSummary`）；
+ * 实时压缩结束后界面自己拼一条同样的结构，二者渲染一致。
+ */
+export interface CompactionSummaryMessage {
+  role: "compactionSummary";
+  /** 摘要正文（Markdown）。 */
+  summary: string;
+  /** 压缩前的 token 数。 */
+  tokensBefore: number;
+  /** Unix 纪元毫秒时间戳。 */
+  timestamp: number;
+}
+
 export type AgentMessage =
   | UserMessage
   | AssistantMessage
   | ToolResultMessage
-  | BashExecutionMessage;
+  | BashExecutionMessage
+  | CompactionSummaryMessage;
 
 // ---------------------------------------------------------------------------
 // 会话状态（docs/rpc-commands.md#get_state）

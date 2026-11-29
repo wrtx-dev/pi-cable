@@ -268,23 +268,22 @@ export function StatusBar({
         }
       />
 
-      {/* 压缩上下文：独立按钮，不藏进明细浮层（用户明确要求）。 */}
+      {/* 压缩上下文：独立按钮 + 文字标签，不藏进明细浮层（用户明确要求）。
+          只有图标时没人知道它是干什么的，因此常驻一个「压缩」标签。 */}
       {onCompactRequest ? (
-        <Tooltip label={compacting ? t("status.compacting") : t("status.compactTitle")} side="top">
+        <Tooltip label={t("status.compactHint")} side="top" align="start">
           <button
             type="button"
             onClick={onCompactRequest}
             disabled={compacting}
             className={cn(
-              "flex shrink-0 items-center justify-center rounded px-1 py-0.5 transition-colors",
+              "flex shrink-0 items-center gap-1 rounded px-1 py-0.5 transition-colors",
               "hover:bg-accent hover:text-foreground disabled:opacity-50",
             )}
             aria-label={t("status.compactTitle")}
-            title={compacting ? t("status.compacting") : t("status.compactTitle")}
           >
-            <span className={cn("flex items-center", compacting && "animate-pulse-dot")}>
-              <Archive className="size-3.5" />
-            </span>
+            <Archive className={cn("size-3.5", compacting && "animate-pulse-dot")} />
+            <span>{compacting ? t("status.compacting") : t("status.compact")}</span>
           </button>
         </Tooltip>
       ) : null}
