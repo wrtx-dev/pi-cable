@@ -117,9 +117,13 @@ function createWindow(): void {
     // 深色兜底：即使配置是浅色主题，启动瞬间也是深底，不会刺眼。
     backgroundColor: "#0b0b0c",
     // Linux 下窗口管理器读这个图标；macOS/Windows 由打包配置接管。
-    icon: join(__dirname, "../../resources/icons/icon-256.png"),
+    // 开发态从仓库的 resources/ 取，打包后由 `extraResource` 放到资源目录（§17.7）。
+    icon: app.isPackaged
+      ? join(process.resourcesPath, "icons", "icon-256.png")
+      : join(__dirname, "../../resources/icons/icon-256.png"),
     webPreferences: {
-      preload: join(__dirname, "../preload/index.js"),
+      // Forge 的 Vite 插件把 preload 产物固定成同目录下的 preload.cjs。
+      preload: join(__dirname, "preload.cjs"),
       // 三项安全开关缺一不可（AGENTS.md §10）。
       contextIsolation: true,
       nodeIntegration: false,
@@ -144,12 +148,14 @@ function createWindow(): void {
     return { action: "deny" };
   });
 
-  // 开发模式下加载 dev server（支持 HMR），生产模式加载打包后的 HTML。
-  const devServerUrl = process.env["ELECTRON_RENDERER_URL"];
-  if (devServerUrl) {
-    void mainWindow.loadURL(devServerUrl);
+  // 开发模式加载 dev server（支持 HMR），生产模式加载打包后的 HTML。
+  // 地址由 Forge 的 Vite 插件以编译期常量注入（见 src/forge-env.d.ts）。
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
   } else {
-    void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
+    void mainWindow.loadFile(
+      join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
+    );
   }
 }
 

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M16 状态栏瘦身与输入框选择器）
+最后更新：2026-11-30（M17 构建链从 electron-vite 迁到 Electron Forge）
 
 ---
 
@@ -28,6 +28,7 @@
 | M14 标题栏快捷动作 | 终端/文件夹/复制改为图标按钮 + tooltip，动作指向生效 workspace | 已完成 |
 | M15 扩展 UI | `extension_ui_request` 子协议：对话框 / 通知 / 状态 / 组件 / 预填（§7.11） | 已完成 |
 | M16 状态栏瘦身 | ctx 改紧凑形态、缓存常驻、模型/思考搬进输入框并带提供商徽标（§7.1、§7.9） | 已完成 |
+| M17 构建链迁移 | electron-vite → Electron Forge（`@electron-forge/plugin-vite`），dev 用 `npm start`（§3、§11） | 已完成 |
 
 ## 2. 验收记录
 
@@ -256,6 +257,21 @@
 | 深色 / 英文 | 深色截图核对徽标与文字对比度；切 en-US：`Select model` 提示、`Cache —`、思考显示 `High` | 通过 |
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 三目标成功 | 通过 |
 
+### M17 构建链迁移（Electron Forge）
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 移除 electron-vite | `package.json` 无 `electron-vite` 依赖与脚本；`electron.vite.config.ts` 删除，换成 `forge.config.ts` + 三个 `vite.*.config.ts`；`npm ls electron-vite` 为空 | 通过 |
+| dev 通道（`npm start`） | 窗口正常渲染，四个桥齐全；改 `globals.css` 出现 `[vite] hmr update`；改 preload 触发 `reload-renderers` | 通过 |
+| preload 产物路径 | 插件默认输出 `index.cjs`，与主进程写死的 `preload.cjs` 不一致导致首屏报 `Cannot read properties of undefined`；改为钉住 `entryFileNames` 后 `.vite/build/preload.cjs` 存在、桥可用 | 通过（发现并修正） |
+| 生产构建（`npm run package`） | 产出 `out/Pi Cable-darwin-arm64/Pi Cable.app`，启动后界面与 dev 一致（截图核对） | 通过 |
+| 渲染层产物位置 | 覆盖 `root` 后插件默认 outDir 落到 `src/renderer/.vite`，打包缺 index.html 报 `ERR_FILE_NOT_FOUND`；显式指回 `.vite/renderer/main_window` 后 app 内路径存在 | 通过（发现并修正） |
+| 打包资源 | Linux 图标用 `process.resourcesPath/icons/icon-256.png`（`extraResource` 复制），dev 仍取仓库 `resources/` | 通过 |
+| 分发产物 | `npm run make` 生成 `out/make/zip/darwin/arm64/*.zip` | 通过 |
+| 主进程热重启 | Forge 8 把 dev 构建放子进程，`hotRestart` 调 `requestAppRestart()` 无 handler：改 main 后 PID 不变（TTY 下同样不重启） | 未通过（上游限制，见「平台限制」与 §11） |
+| 沙箱前置检查 | 脚本加平台判断：macOS 不再打印无关的 Linux 指引；Linux 行为不变（代码路径，未在 Linux 复测） | 通过 |
+| 类型检查 | `npm run typecheck` 零错误 | 通过 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -285,7 +301,7 @@
 
 | 问题 | 现象 | 处理 |
 |---|---|---|
-| `chrome-sandbox` 无 setuid | `npm run dev` 直接 FATAL 退出 | `predev` 打印修复指引；临时用 `npm run dev:no-sandbox` |
+| `chrome-sandbox` 无 setuid | `npm start` 直接 FATAL 退出 | `prestart` 打印修复指引（仅 Linux 触发）；临时用 `npm run start:no-sandbox` |
 | Wayland 下 SIGSEGV | 无 `--ozone-platform=x11` 时启动即崩溃或白屏 | 加 `-- --ozone-platform=x11` |
 | GitHub 不可达 | electron 33.x 二进制下载超时 | 锁定本机缓存已有的 `electron@43.3.0` |
 | `--disable-gpu` 无法截图 | 软件合成下 `Page.captureScreenshot` 卡住 | 仅影响自动化截图，不影响人工使用 |
@@ -306,6 +322,7 @@
 
 | 项 | 现状 | 影响 |
 |---|---|---|
+| Forge 8 dev 不自动重启主进程 | `@electron-forge/plugin-vite` 在 dev 把 main/preload 构建放进子进程，`hotRestart` 在子进程里调 `requestAppRestart()` 找不到 handler（实测 PID 不变，TTY 与非 TTY 都一样） | 改完主进程需在 Forge 交互界面按 `r` 或重跑 `npm start`；electron-vite 时代的自动重启已不可用 |
 | `tool_call` 修改后的参数不可见 | 扩展就地改 `event.input` 会生效，但 `tool_execution_start` 早于 `tool_call`，`bash` 的 `toolResult.details` 为 `null`，会话与事件里都没有最终参数 | 「修改后执行」时工具卡片仍显示模型原始命令，输出却来自新命令，看起来对不上；缓解：扩展自行 `notify` 新命令 |
 
 ### 技术债

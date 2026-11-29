@@ -51,8 +51,12 @@ pi --version   # 先确认可用
 
 ```bash
 npm install
-npm run dev              # 三进程热更新：renderer HMR、preload 重建重载、main 重建重启
+npm start                # Electron Forge 开发模式：Vite dev server + React HMR
 ```
+
+> 开发时改 **主进程**代码需要手动重启应用：Forge 会重建 `.vite/build/main.cjs`，但不会自动重启
+> Electron（上游限制）。在 Forge 的交互界面按 `r` 重启，或中止后重跑 `npm start`。
+> 改渲染层代码有 HMR；改 preload 会自动整页重载。
 
 改了 `resources/icon.svg` 之后重新生成图标：
 
@@ -65,18 +69,18 @@ npm run icons            # 输出 icon-{16..512}.png、icon.png、icon.ico 到 r
 其他脚本：
 
 ```bash
-npm run build            # 产出 out/{main,preload,renderer}
-npm run start            # 预览构建产物
+npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/
+npm run make             # 在打包基础上产出 zip（out/make）
 npm run typecheck        # 全量类型检查
-npm run dev:no-sandbox   # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时）
+npm run start:no-sandbox # 开发模式，但关闭 Chromium 沙箱（SUID sandbox 未配置时）
 ```
 
 ### 常见环境问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `The SUID sandbox helper binary was found, but is not configured correctly` | `chrome-sandbox` 没有 `root:root` + `4755` | 用 `npm run dev:no-sandbox`；或修正该文件权限 |
-| 启动即 `SIGSEGV` / 白屏，日志出现 GPU 错误 | Wayland 会话下该 Electron 版本与合成器不兼容 | 强制 X11：`npx electron-vite dev --watch -- --ozone-platform=x11` |
+| `The SUID sandbox helper binary was found, but is not configured correctly` | `chrome-sandbox` 没有 `root:root` + `4755` | 用 `npm run start:no-sandbox`；或修正该文件权限 |
+| 启动即 `SIGSEGV` / 白屏，日志出现 GPU 错误 | Wayland 会话下该 Electron 版本与合成器不兼容 | 强制 X11：`npx electron-forge start -- --ozone-platform=x11` |
 | 界面提示「找不到可用的 Pi」 | `pi` 不在 `PATH` | 安装 Pi，或到「设置 › 后端」填可执行文件路径 |
 | 保存设置后提示重启 | 后端类设置只在启动子进程时读取 | 点「保存并重启 Pi」（同 workspace 下会自动切回原会话） |
 

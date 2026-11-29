@@ -38,6 +38,7 @@
 |---|---|
 | 技能安装的真实验证（需联网） | `pi install npm:…` 会改写真实 `packages` 并拉包；应在专用机器上验证 |
 | OAuth 完整登录（需真实 server） | 需要真实 OAuth server + 浏览器交互；目前只验证了错误路径 |
+| 跟踪 Forge `hotRestart` 上游修复 | Forge 8 的 dev 构建在子进程，主进程改动不会自动重启（见 PROGRESS「平台限制」）；若上游修复，恢复 §11 的自动重启并复测 |
 | 跟踪 `tool_call` 修改后的事件 | 若 Pi 未来提供携带最终参数的事件，工具卡应改以它为准（见 PROGRESS「平台限制」） |
 
 ## P4 — Pi 设置补完

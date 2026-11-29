@@ -58,14 +58,15 @@
 - fork / clone / 会话树可视化（底层 RPC 已支持，UI 后续再做）。
 - 多标签页 / 多窗口 / 多 workspace 并行。- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、MCP 配置 UI、扩展商店。
-- 打包发布（`electron-builder` 打发行包）——本轮以 `dev` 可运行、可 `build` 出产物为准，不打安装包。
+- 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
+  `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
 
 ## 3. 技术栈
 
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 桌面壳 | Electron | 主进程 Node.js |
-| 构建 | electron-vite + Vite | 统一打包 main / preload / renderer；dev 下三进程均支持热更新（renderer HMR，main/preload watch 重建 + 自动重启） |
+| 构建 | Electron Forge + Vite | `@electron-forge/plugin-vite` 分别编译 main / preload / renderer；dev 下 renderer 走 HMR、preload 重建后自动重载渲染层，**main 改动需手动重启**（见 §11） |
 | 语言 | TypeScript（全栈） | 严格模式 |
 | UI | React 18 | 函数组件 + hooks |
 | Markdown | react-markdown + remark-gfm | 消息渲染 |
@@ -142,15 +143,20 @@ pi-agent-gui/
 ├─ PROGRESS.md          # 进度追踪：里程碑、验收记录、已知问题（§14）
 ├─ TODO.md              # 待办事项：按优先级排列的下一步
 ├─ package.json
-├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
-├─ electron.vite.config.ts
+├─ tsconfig.json
+├─ forge.config.ts        # Electron Forge 配置（打包、maker、Vite 插件）
+├─ vite.main.config.ts    # 主进程构建配置（由 Forge 的 Vite 插件调用）
+├─ vite.preload.config.ts # preload 构建配置
+├─ vite.renderer.config.ts# 渲染层构建配置
 ├─ resources/
 │  ├─ icon.svg           # 图标设计源文件（唯一可编辑入口）
 │  └─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
+├─ .vite/                 # Forge 的 Vite 插件产物（已 gitignore）
 ├─ scripts/
-│  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题
+│  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题（仅 Linux 生效）
 │  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
 ├─ src/
+│  ├─ forge-env.d.ts    # Forge 注入的编译期常量（MAIN_WINDOW_VITE_*）
 │  ├─ shared/           # main/renderer 共享类型与常量
 │  │  ├─ types.ts       # PiApi / WindowApi / AppSettings、事件、消息、会话
 │  │  ├─ i18n.ts        # 中英字典 + translate()（主进程与渲染进程共用，§18）
@@ -830,18 +836,26 @@ Pi 没有内置的 bash 审批，审批由扩展在 `tool_call` 里用对话框�
 
 ```bash
 npm install
-npm run dev              # 三进程热更新（--watch）
-npm run dev:no-sandbox   # 同上，但关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
-npm run build            # 产出 out/ 下 main/preload/renderer 产物
-npm run start            # 预览构建产物
+npm start                # Electron Forge 开发模式（Vite dev server + HMR）
+npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
+npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
+npm run make             # 在 package 基础上产出 zip（out/make）
 npm run typecheck        # tsc --noEmit 全量类型检查
 ```
 
-- `npm run dev` 的 `predev` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示（不自动改权限、不自动关闭沙箱）。
-- **开发热更新（三个进程都必须支持）**：
-  - renderer：Vite dev server + React Fast Refresh（HMR），改组件即时生效且尽量不丢状态。
-  - preload：watch 重建，变更后自动重载，重新执行 `contextBridge` 注入（electron-vite 自动重启窗口/进程）。
-  - main：watch 重建，变更后自动重启 Electron 主进程；重启会重建 `PiService`/transport，因此 main 进程必须能干净退出并重启（遵守 §6 生命周期：stdin EOF + SIGTERM）。
+- `npm start` 的 `prestart` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示
+  （不自动改权限、不自动关闭沙箱）。该检查**仅 Linux 生效**：macOS / Windows 没有这个机制。
+- **开发热更新（实测结论）**：
+  - renderer：Vite dev server + React Fast Refresh，改组件即时生效（`[vite] hmr update`）。
+  - preload：watch 重建后插件通知渲染层整页重载（`reload-renderers`），重新执行 `contextBridge` 注入。
+  - main：watch 重建会更新 `.vite/build/main.cjs`，但 **Electron 不会自动重启**：
+    Forge 8 把 dev 构建放到子进程，插件的 `hotRestart` 在子进程里调 `requestAppRestart()`
+    找不到注册的 handler（实测重启前后 PID 不变）。当前做法：改完 main 在 Forge 交互界面按 `r`
+    重启，或中止后重跑 `npm start`。这属于上游限制，不是本项目可以修的。
+  - 因为 main 需要重启，main 进程仍必须能干净退出（`§6` 生命周期：stdin EOF + SIGTERM）。
+- 产物布局（`@electron-forge/plugin-vite` 约定，**不要手改**）：
+  `.vite/build/main.cjs`、`.vite/build/preload.cjs`、`.vite/renderer/main_window/index.html`；
+  打包后的 app 里这些路径不变，因此主进程用相对 `__dirname` 定位 preload 与 index.html。
 - 要求 Node ≥ 20、`pi` 在 PATH 上（或 `PI_GUI_PI_PATH` 指定）。
 - 首次运行前执行 `pi --version` 校验可用性。
 - 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
@@ -854,7 +868,7 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 - 图片输入、语音输入。
 - MCP / 扩展 / 技能管理 UI。
 - 命令面板（`/` 斜杠命令、skills、prompt templates）。
-- 打包发布（electron-builder 发行版、自动更新）。
+- 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。
 - 快捷键自定义、多窗口。
 - 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。
 
@@ -938,7 +952,7 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 ### 15.3 粒度与边界
 
 - **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
-- 提交前必须通过 `npm run typecheck` 与 `npm run build`。
+- 提交前必须通过 `npm run typecheck` 与 `npm run package`（构建 + 打包校验，替代已移除的 `npm run build`）。
 - 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
 - 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
 - 涉及需求变更时，`AGENTS.md` 的修改必须与代码在同一个提交里，保证规范与实现不脱节。
@@ -966,8 +980,8 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 
 | 通道 | 命令 | 必须确认 |
 |---|---|---|
-| dev 模式 | `npm run dev:no-sandbox`（或修好沙箱权限后用 `npm run dev`） | 窗口有内容、无控制台异常、热更新可用 |
-| 生产构建 | `npm run build` 后用 `npx electron .` | 产物可启动、功能与 dev 一致 |
+| dev 模式 | `npm start`（Linux 无沙箱权限时用 `npm run start:no-sandbox`） | 窗口有内容、无控制台异常、HMR 可用 |
+| 生产构建 | `npm run package` 后启动 `out/Pi Cable-<platform>-<arch>/Pi Cable.app`（Linux/Windows 为对应可执行文件） | 产物可启动、功能与 dev 一致 |
 
 两条通道的运行时差异（define 替换、dev server、HMR 注入）会掩盖不同类别的问题，只测一条等于没测。
 

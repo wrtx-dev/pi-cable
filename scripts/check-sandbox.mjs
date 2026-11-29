@@ -1,11 +1,14 @@
 /**
- * 开发前置检查（由 `npm run dev` 的 predev 触发）。
+ * 开发前置检查（由 `npm start` 的 prestart 触发）。
  *
  * 目的单一：把「Electron 因 chrome-sandbox 权限不对而 FATAL 退出」这种
  * 让人摸不着头脑的报错，换成一句能照做的提示。
  *
  * 只提示、不改权限、不降低安全设置 —— 是否放弃沙箱由用户显式选择
- * （`npm run dev:no-sandbox`）。
+ * （`npm run start:no-sandbox`）。
+ *
+ * 只在 Linux 生效：macOS / Windows 不需要 chrome-sandbox，也不存在这个文件，
+ * 早先没有平台判断，导致在这两个平台上每次 `npm start` 都打印一段无关的 Linux 指引。
  */
 
 import { statSync } from "node:fs";
@@ -29,6 +32,9 @@ function electronPackageDir() {
 
 /** 沙箱辅助程序期望的 setuid 权限位。 */
 const SETUID_BIT = 0o4000;
+
+// 非 Linux 平台没有 chrome-sandbox 机制，直接跳过。
+if (process.platform !== "linux") process.exit(0);
 
 const packageDir = electronPackageDir();
 if (!packageDir) {
@@ -58,10 +64,10 @@ process.stdout.write(
     "    sudo chmod 4755 node_modules/electron/dist/chrome-sandbox",
     "",
     "  方式二（放弃 Chromium 沙箱，仅本地开发用）：",
-    "    npm run dev:no-sandbox",
+    "    npm run start:no-sandbox",
     "",
     "  Wayland 下如果启动后闪退或白屏，再加 X11 参数：",
-    "    npx electron-vite dev --watch --noSandbox -- --ozone-platform=x11",
+    "    npx electron-forge start -- --no-sandbox --ozone-platform=x11",
     "",
   ].join("\n"),
 );
