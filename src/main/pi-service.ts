@@ -169,11 +169,10 @@ export class PiService {
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = (await this.appendPromptArgs()).slice();
 
-    // agent 目录必须与「本应用读写配置的目录」一致（§19.1）。
-    // 否则会出现：GUI 把 provider 写进 A 目录的 models.json，而 Pi 子进程读 B 目录 ——
-    // 界面上加完 provider，模型列表里却永远看不到它。
-    const agentDirOverride = process.env.PI_GUI_AGENT_DIR?.trim();
-    if (agentDirOverride) extraArgs.push("--agent-dir", agentDirOverride);
+    // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
+    // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
+    const sessionDir = process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
+    if (sessionDir) extraArgs.push("--session-dir", sessionDir);
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；

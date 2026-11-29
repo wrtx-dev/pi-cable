@@ -205,6 +205,8 @@ pi --mode rpc
   - 启动前必须校验该目录存在：`spawn` 在 cwd 不存在时同样报 ENOENT，不预检会被误判成「找不到 pi」，把用户引向错误方向。
 - 会话通过 `new_session` / `switch_session` 管理。
 - 可配置：`pi` 可执行路径（配置 `backend.piPath`，空则走 PATH）、会话目录（配置 `backend.sessionDir`，空则 `~/.pi/agent/sessions`）。
+  - 会话目录**必须传给子进程**（`--session-dir <dir>`）：否则界面里配的目录只影响本应用的列表扫描，
+    而 Pi 仍把会话写到自己的默认目录，列表与实际落盘位置对不上。
 - **附加系统指令**：当 `userData/system-prompt-append.md` 存在且内容非空时，追加 `--append-system-prompt <绝对路径>`。
   - 必须先 `stat` + 读长度确认文件存在且非空：该参数的语义是「文本或已存在的文件」，若文件不存在而直接传路径，可能被当成字面文本追加到 prompt。
   - 该内容会落到独立的 `addendum` 段，不影响 `preamble` / `tools` / `rules`（§7.8 有实测依据）。
@@ -1024,11 +1026,13 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 `<agentDir>/settings.json` 与 `<agentDir>/models.json`。
 
 - `agentDir` 默认 `~/.pi/agent`，可用 `PI_GUI_AGENT_DIR` 覆盖（测试与多配置目录场景）。
-- **`PI_GUI_AGENT_DIR` 必须同时传给 Pi 子进程**（`--agent-dir <dir>`）。
-  否则会出现：GUI 把 provider 写进 A 目录的 `models.json`，而 Pi 子进程读的是 B 目录 ——
-  界面上刚加完 provider，模型列表里却永远看不到它（实测踩过）。
-- 同理，**运行时开关（第一层）会被 Pi 写进它自己的 settings.json**，
-  所以「配置目录一致」不只影响第二三层，也影响第一层的可观测性。
+- **`PI_GUI_AGENT_DIR` 只影响本应用的文件读写，无法影响 Pi 子进程**：
+  实测 Pi 1.7.0 **不支持** `--agent-dir`（`--help` 里也没有，任何形式都报
+  `Unknown option`），因此不能让 Pi 换目录。
+  - 结论：这个变量只用于「让本应用读写另一份配置」，不是真正的隔离；
+    要隔离 Pi 自己的配置，只能改 `HOME` 或用容器。
+  - 同理，**运行时开关（第一层）会被 Pi 写进它自己的 settings.json**，
+    所以在 override 下，「界面里看到的设置」与「Pi 正在用的设置」可能不是同一份。
 - 这两个文件是 Pi 的内部契约，**可能随版本变化**。下面的读写纪律就是为此设计的。
 
 ### 19.2 三层划分（按风险递增）
