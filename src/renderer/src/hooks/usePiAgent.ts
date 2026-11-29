@@ -28,6 +28,7 @@ import {
   chatReducer,
   initialChatState,
 } from "@renderer/lib/chat-state";
+import { type QueuedMessages, emptyQueue } from "@renderer/lib/queue";
 import {
   idleThroughput,
   readDurationMs,
@@ -79,6 +80,12 @@ export interface PiAgentController {
 
   /** 发送消息；运行中自动转为跟进消息。 */
   send: (text: string) => Promise<void>;
+  /** 生成中插入一条引导（本轮工具调用结束后投递）。 */
+  steer: (text: string) => Promise<void>;
+  /** 生成中排队一条跟进（本轮结束后投递）。 */
+  followUp: (text: string) => Promise<void>;
+  /** 清空两条队列，并把被清掉的文本返回给调用方（用于回填输入框）。 */
+  clearQueue: () => Promise<QueuedMessages>;
   /** 中止当前运行，并丢弃排队消息。 */
   stop: () => Promise<void>;
   /** 新建会话。 */
@@ -386,28 +393,69 @@ export function usePiAgent(): PiAgentController {
   }, [refreshSessions, refreshStats, syncSessionState]);
 
   // ---- 操作 ----
+  /**
+   * 把一个失败转成界面可见的错误提示。
+   *
+   * @param error 捕获到的异常。
+   */
+  const reportError = useCallback((error: unknown) => {
+    dispatch({
+      type: "event",
+      event: { type: "auto_retry_end", success: false, attempt: 0, finalError: String(error) },
+    });
+  }, []);
+
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
       try {
-        // 运行中发送时，Pi 要求显式声明排队语义；
-        // 选 followUp 表示「等这一轮做完再处理」。
-        if (chat.streaming) {
-          await window.piApi.followUp(trimmed);
-          return;
-        }
+        // 运行中必须显式声明排队语义（docs/rpc-commands.md#prompt），
+        // 这里只处理「没在运行」的情况；生成中由 steer / followUp 负责。
         await window.piApi.prompt(trimmed);
       } catch (error) {
-        dispatch({
-          type: "event",
-          event: { type: "auto_retry_end", success: false, attempt: 0, finalError: String(error) },
-        });
+        reportError(error);
       }
     },
-    [chat.streaming],
+    [reportError],
   );
+
+  const steer = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      try {
+        await window.piApi.steer(trimmed);
+      } catch (error) {
+        reportError(error);
+      }
+    },
+    [reportError],
+  );
+
+  const followUp = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      try {
+        await window.piApi.followUp(trimmed);
+      } catch (error) {
+        reportError(error);
+      }
+    },
+    [reportError],
+  );
+
+  const clearQueue = useCallback(async () => {
+    try {
+      // 主进程返回被清掉的文本（协议本身只回数组，顺序即投递顺序）。
+      return await window.piApi.clearQueue();
+    } catch (error) {
+      reportError(error);
+      return emptyQueue;
+    }
+  }, [reportError]);
 
   const stop = useCallback(async () => {
     try {
@@ -603,6 +651,9 @@ export function usePiAgent(): PiAgentController {
       switching,
       stderrTail,
       send,
+      steer,
+      followUp,
+      clearQueue,
       stop,
       newSession,
       switchSession,
@@ -632,6 +683,9 @@ export function usePiAgent(): PiAgentController {
       switching,
       stderrTail,
       send,
+      steer,
+      followUp,
+      clearQueue,
       stop,
       newSession,
       switchSession,

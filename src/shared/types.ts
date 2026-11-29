@@ -848,6 +848,16 @@ export type ThemeMode = "light" | "dark" | "system";
 /** 发送快捷键。 */
 export type SendKey = "enter" | "ctrlEnter";
 
+/**
+ * 生成中发送的默认语义（docs/rpc-commands.md 的 `streamingBehavior`）。
+ *
+ * - `steer`：等当前这轮的工具调用跑完就插入，能让 agent 立刻改方向；
+ * - `followUp`：等 agent 自己停下来之后才投递，适合补充后续任务。
+ *
+ * 两种都能用，设置项只决定「点发送时默认发哪一种」，输入区仍可临时切换。
+ */
+export type StreamingSendMode = "steer" | "followUp";
+
 /** 外观类设置。 */
 export interface AppearanceSettings {
   /** 主题模式。 */
@@ -893,6 +903,8 @@ export interface InteractionSettings {
   sendKey: SendKey;
   /** 按 Esc 是否中止当前生成。 */
   escStops: boolean;
+  /** 生成中发送的默认语义：立即引导（steer）还是排队跟进（followUp）。 */
+  streamingSendMode: StreamingSendMode;
   /** 工具卡片默认展开。 */
   toolsExpanded: boolean;
   /** 思考块默认展开。 */

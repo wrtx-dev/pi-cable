@@ -11,7 +11,7 @@ import {
   Toggle,
 } from "@renderer/components/settings/SettingRow";
 import { useSettings } from "@renderer/hooks/useSettings";
-import type { SendKey } from "@shared/types";
+import type { SendKey, StreamingSendMode } from "@shared/types";
 
 /**
  * 交互设置表单。
@@ -23,7 +23,8 @@ export function InteractionSettings(): JSX.Element {
     return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
   }
 
-  const { sendKey, escStops, toolsExpanded, thinkingExpanded } = settings.interaction;
+  const { sendKey, escStops, streamingSendMode, toolsExpanded, thinkingExpanded } =
+    settings.interaction;
 
   return (
     <div>
@@ -42,6 +43,20 @@ export function InteractionSettings(): JSX.Element {
           options={[
             { value: "enter", label: t("composer.sendKeyEnter") },
             { value: "ctrlEnter", label: t("composer.sendKeyCtrlEnter") },
+          ]}
+        />
+      </SettingRow>
+
+      <SettingRow
+        label={t("settings.interaction.streamingSend")}
+        description={t("settings.interaction.streamingSendDesc")}
+      >
+        <SegmentedControl<StreamingSendMode>
+          value={streamingSendMode}
+          onChange={(next) => void update({ interaction: { streamingSendMode: next } })}
+          options={[
+            { value: "steer", label: t("composer.steer") },
+            { value: "followUp", label: t("composer.followUp") },
           ]}
         />
       </SettingRow>

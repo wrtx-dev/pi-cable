@@ -86,7 +86,7 @@ export function App(): JSX.Element {
   const controller = usePiAgent();
   // 扩展 UI（docs/rpc-extension-ui.md）：对话框、通知、状态、预填。
   const extUi = useExtensionUi();
-  const { settings, t } = useSettings();
+  const { settings, update, t } = useSettings();
   const { chat, session, status, health, booting, needsWorkspace, switching } = controller;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
@@ -364,9 +364,16 @@ export function App(): JSX.Element {
 
               <Composer
                 onSend={controller.send}
+                onSteer={controller.steer}
+                onFollowUp={controller.followUp}
+                onClearQueue={controller.clearQueue}
                 onStop={controller.stop}
                 streaming={chat.streaming}
-                queued={chat.queue.followUp}
+                queue={chat.queue}
+                streamingMode={settings?.interaction.streamingSendMode ?? "steer"}
+                onStreamingModeChange={(mode) =>
+                  void update({ interaction: { streamingSendMode: mode } })
+                }
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
                 prefill={extUi.editorText}

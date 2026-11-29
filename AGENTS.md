@@ -317,6 +317,16 @@ pi --mode rpc
 - Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
 - 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
 - 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成。
+- **生成中的发送（steer / follow-up）**：运行中 `prompt` 必须显式声明 `streamingBehavior`，
+  否则 Pi 直接拒绝。输入区因此提供两种语义，靠一个小切换控制本次发送：
+  - **引导（steer）**：本轮工具调用结束后立刻插入，能马上改方向（默认）；
+  - **跟进（follow-up）**：等 agent 自己停下来后再投递，适合补充后续任务。
+  - 默认值来自设置（`interaction.streamingSendMode`），在输入区临时切换会**写回配置**，
+    这样「我习惯哪种」只需表达一次。
+  - 排队中的消息以 chip 挂在输入框上方，`引导` 用强调色、`跟进` 用弱色，
+    顺序与投递顺序一致（引导在前）。旁边有「清空队列」：协议只能整体清空，
+    因此被清掉的文本**回填到输入框**，不让用户的内容凭空消失。
+  - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），避免用户猜当前会走哪条。
 - 会话列表按 **Workspace 分组**（§7.7）。
 - 标题栏图标：`{}` 打开 System Prompt 弹窗（§7.8），`⚙` 打开设置页（§7.6）。
 - 状态栏从左到右依次为：连接态 · workspace 路径 · 吞吐 · 缓存命中率 · 上下文占用（紧凑）· 主题（§7.9）。
@@ -439,6 +449,7 @@ Windows / Linux:
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
 | 交互 | 发送键：Enter / Ctrl+Enter | Enter | 立即 |
+| 交互 | 生成中发送语义：引导（steer）/ 跟进（follow-up） | 引导 | 立即 |
 | 交互 | `Esc` 中止当前生成 | 开 | 立即 |
 | 交互 | 工具卡片默认展开 | 关 | 立即 |
 | 交互 | 思考块默认展开 | 关 | 立即 |
@@ -794,7 +805,10 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 - 初始化：`start()` → `get_state` + `get_messages` + `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
-- 命令：`send` / `steer` / `stop` / `newSession` / `switchSession` / `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt`。
+- 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `newSession` / `switchSession` /
+  `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt`。
+  `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
+  避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 
 **`useSettings`（应用配置）**
 

@@ -37,6 +37,9 @@ const THEME_MODES = ["light", "dark", "system"] as const;
 /** 发送键的合法取值。 */
 const SEND_KEYS = ["enter", "ctrlEnter"] as const;
 
+/** 生成中发送语义的合法取值。 */
+const STREAMING_MODES = ["steer", "followUp"] as const;
+
 /** 字号允许范围的上下界（与设置页控件保持一致）。 */
 const FONT_SIZE_RANGE = { min: 12, max: 18 } as const;
 const CODE_FONT_SIZE_RANGE = { min: 11, max: 16 } as const;
@@ -74,6 +77,8 @@ export function defaultSettings(): AppSettings {
     interaction: {
       sendKey: "enter",
       escStops: true,
+      // 默认 steer：用户在本轮进行中发指令，多半是想让它立刻改方向。
+      streamingSendMode: "steer",
       toolsExpanded: false,
       thinkingExpanded: false,
     },
@@ -199,6 +204,9 @@ export function normalizeSettings(raw: unknown): AppSettings {
         ? (interaction.sendKey as AppSettings["interaction"]["sendKey"])
         : defaults.interaction.sendKey,
       escStops: asBoolean(interaction.escStops, defaults.interaction.escStops),
+      streamingSendMode: STREAMING_MODES.includes(interaction.streamingSendMode as never)
+        ? (interaction.streamingSendMode as AppSettings["interaction"]["streamingSendMode"])
+        : defaults.interaction.streamingSendMode,
       toolsExpanded: asBoolean(interaction.toolsExpanded, defaults.interaction.toolsExpanded),
       thinkingExpanded: asBoolean(
         interaction.thinkingExpanded,

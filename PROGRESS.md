@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M19：扩展提问改为抽屉，告警模态禁止点外部关闭）
+最后更新：2026-11-30（M20：生成中 steer / follow-up 与排队 UI）
 
 ---
 
@@ -31,6 +31,7 @@
 | M17 构建链迁移 | electron-vite → Electron Forge（`@electron-forge/plugin-vite`），dev 用 `npm start`（§3、§11） | 已完成 |
 | M18 审查修复 + 单测 | 15 项审查发现全部修复，引入 Vitest（27→32 例）（§3、§10、§11） | 已完成 |
 | M19 扩展提问抽屉 | select/input/editor 改为输入框上方抽屉、可翻页；confirm 模态禁止点外部关闭（§7.11） | 已完成 |
+| M20 steer / follow-up | 生成中二选一追加、排队 chips 分组、一键清空并回填（§7.1、§7.6、§8） | 已完成 |
 
 ## 2. 验收记录
 
@@ -347,6 +348,26 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 过程中两次误判（测试脚本问题，已修正后复测）：用 `className.includes('bg-accent')` 判高亮会命中
 非高亮项的 `hover:bg-accent/60`；用 `aria-label`（已翻译）定位抽屉在切语言后失效 ——
 因此给抽屉加了语言无关的 `data-ext-ui="drawer"` 锚点。
+
+### M20 steer / follow-up
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 生成中可切换语义 | 输入区出现「引导 / 跟进」两段切换；默认读 `interaction.streamingSendMode`（初始为 steer） | 通过 |
+| 切换写回配置 | 点「跟进」后 `configApi.get().settings.interaction.streamingSendMode === "followUp"` | 通过 |
+| 引导真的影响本轮 | 流式中追加「本轮回答的最后一行必须是 STEER_OK」→ 本轮 assistant 文本以 `STEER_OK` 结尾（脚本断言通过） | 通过 |
+| 跟进在本轮后投递 | 追加「之后请再说一句 FOLLOWUP_OK」→ 本轮结束后出现第二条 assistant 消息，含 `FOLLOWUP_OK` | 通过 |
+| 事件队列清空 | 两轮后 `getState().pendingMessageCount === 0` | 通过 |
+| 排队 chips 分组 | 两条排队消息同时存在：`引导 <文本>`（强调色，`bg-accent`）与 `跟进 <文本>`（弱色），顺序为引导在前 | 通过 |
+| 清空队列 | 点「清空队列」→ chip 消失、`pendingMessageCount` 归零、两条文本被回填进输入框（`"引导条目AAA\n跟进条目BBB"`） | 通过 |
+| 占位符随语义变化 | steer 显示「生成中：输入引导，本轮工具调用后立刻插入…」；切 follow-up 后显示「输入跟进，本轮结束后投递…」 | 通过 |
+| 设置页入口 | 设置 › 交互 出现「生成中发送」两段控件（引导 / 跟进） | 通过 |
+| 英文文案 | 切 en-US：切换器为 `Steer` / `Follow-up` | 通过 |
+| 产物通道 | 打包后：追加 UI 出现、排队 chip 出现、本轮输出含 `PROD_STEER`、控制台无异常 | 通过 |
+| 单元测试 | `queue.test.ts`：flatten 顺序、hasQueued、清空回填、`queue_update` 覆盖两队列、reset 清空；总计 37 例 | 通过 |
+
+测试脚本的一次误判（已修正）：最初用「输入框容器」的 innerText 找 chip，
+而 chips 渲染在容器**外面**（输入框上方一行），导致误报「chip 未出现」。
 
 ### 跨里程碑（工程质量）
 
