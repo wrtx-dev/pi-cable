@@ -46,7 +46,8 @@
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
 - **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化、移除默认菜单栏）。
-- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 四类设置，持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
+- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类（Provider 面板暂隐藏，§19.5），
+  持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
 - **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
@@ -76,6 +77,7 @@
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
 | 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
+| 测试 | Vitest 2（纯函数） | `npm test`；覆盖 JSONL 分帧、diff 解析、缓存命中率、会话分组、聊天归并、workspace 决议 |
 | 多语言 | 自建字典（无 i18n 库） | `src/shared/i18n.ts` 单一字典，主进程与渲染进程共用（§18） |
 
 ## 4. 架构
@@ -414,7 +416,8 @@ Windows / Linux:
 
 - 入口：标题栏齿轮按钮；退出：左上「← 返回」或 `Esc`。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
-- 布局：左侧分类导航（外观 / 后端 / 模型 / 交互），右侧表单；内容区最大宽度 ~640px，左侧导航宽度 ~180px。
+- 布局：左侧分类导航（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP），右侧表单；
+  内容区最大宽度 ~640px，左侧导航宽度 ~180px。Provider 面板暂时隐藏（§19.5）。
 - 设置项即刻生效（外观 / 交互）或需显式保存（后端 / 模型）。底部固定一条操作栏：`重置本页` / `保存`。
 
 | 分类 | 设置项 | 默认值 | 生效方式 |
@@ -831,6 +834,9 @@ Pi 没有内置的 bash 审批，审批由扩展在 `tool_call` 里用对话框�
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
 - 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
 - `shell.openExternal` 等敏感 API 仅在 main 中按白名单使用（如打开外部链接）。
+  - 只放行 `http(s)`：消息内容来自模型，`file:` / 自定义 scheme 可能唤起本机应用。
+  - 必须挂 `will-navigate` 拦截：窗口一旦导航到远程页面，preload 仍会注入，
+    远程页就能拿到 `piApi` / `configApi` 等桥（据此可改 `piPath` 等危险配置）。
 
 ## 11. 构建与运行
 
@@ -841,6 +847,7 @@ npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配
 npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
 npm run make             # 在 package 基础上产出 zip（out/make）
 npm run typecheck        # tsc --noEmit 全量类型检查
+npm test                 # Vitest 单元测试（纯函数，<1s）
 ```
 
 - `npm start` 的 `prestart` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示
@@ -952,7 +959,7 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 ### 15.3 粒度与边界
 
 - **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
-- 提交前必须通过 `npm run typecheck` 与 `npm run package`（构建 + 打包校验，替代已移除的 `npm run build`）。
+- 提交前必须通过 `npm run typecheck`、`npm test` 与 `npm run package`（打包校验替代已移除的 `npm run build`）。
 - 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
 - 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
 - 涉及需求变更时，`AGENTS.md` 的修改必须与代码在同一个提交里，保证规范与实现不脱节。
@@ -1154,7 +1161,7 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 
 ### 18.5 当前覆盖范围
 
-- 界面：标题栏、侧边栏、对话区、输入区、状态栏、设置页四个分类、System Prompt 弹窗、
+- 界面：标题栏、侧边栏、对话区、输入区、状态栏、设置页全部分类、System Prompt 弹窗、
   选择项目引导页、错误页与错误边界。
 - 主进程：健康检查、传输层启动失败、工作目录校验、终端启动、命令超时、目录选择对话框。
 - 未覆盖（有意）：stderr 诊断日志、扩展/协议返回的原始错误文本。
