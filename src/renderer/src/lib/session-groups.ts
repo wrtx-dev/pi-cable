@@ -7,6 +7,9 @@
 
 import type { SessionSummary } from "@shared/types";
 
+/** 空 cwd 的分组展示名占位；界面层会替换为本地化文案。 */
+export const UNKNOWN_WORKSPACE = "__unknown_workspace__";
+
 /** 一个 workspace 分组。 */
 export interface WorkspaceGroup {
   /** 分组键：workspace 绝对路径。 */
@@ -108,7 +111,8 @@ export function groupByWorkspace(
 
     groups.push({
       key,
-      label: key === "" ? "未知 workspace" : displayName(key, homeDir),
+      // 文案在界面层翻译：这里只放稳定标识（§18）。
+      label: key === "" ? UNKNOWN_WORKSPACE : displayName(key, homeDir),
       fullPath: key,
       sessions: sorted,
       latestAt: sorted[0]?.timestamp ?? "",

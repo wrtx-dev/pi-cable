@@ -63,6 +63,7 @@
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
 | 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
+| 多语言 | 自建字典（无 i18n 库） | `src/shared/i18n.ts` 单一字典，主进程与渲染进程共用（§18） |
 
 ## 4. 架构
 
@@ -140,10 +141,12 @@ pi-agent-gui/
 ├─ src/
 │  ├─ shared/           # main/renderer 共享类型与常量
 │  │  ├─ types.ts       # PiApi / WindowApi / AppSettings、事件、消息、会话
+│  │  ├─ i18n.ts        # 中英字典 + translate()（主进程与渲染进程共用，§18）
 │  │  └─ ipc-channels.ts
 │  ├─ main/
 │  │  ├─ index.ts            # app 生命周期、无边框窗口、IPC 注册
 │  │  ├─ config-store.ts     # config.json 读写、合并默认值、原子写入
+│  │  ├─ i18n.ts             # 主进程侧 tm()：跟随配置语言输出错误文案
 │  │  ├─ window-controls.ts  # 窗口按钮 IPC + 最大化状态推送
 │  │  ├─ system-actions.ts   # 打开终端 / 文件管理器（平台适配 + 白名单）
 │  │  ├─ system-prompt.ts    # 重放 system entry → SystemPromptView；附加指令文件读写
@@ -382,6 +385,7 @@ Windows / Linux:
 | 分类 | 设置项 | 默认值 | 生效方式 |
 |---|---|---|---|
 | 外观 | 主题：浅 / 深 / 跟随系统 | 跟随系统 | 立即（写配置） |
+| 外观 | 界面语言：跟随系统 / 简体中文 / English | 跟随系统 | 立即（无需重启，§18） |
 | 外观 | 消息字号 12–18px | 15 | 立即（CSS 变量） |
 | 外观 | 代码字号 11–16px | 13 | 立即（CSS 变量） |
 | 后端 | `pi` 可执行路径（空 = 走 PATH） | 空 | 保存后需重启 Pi |
@@ -926,3 +930,61 @@ npm run typecheck        # tsc --noEmit 全量类型检查
 | Linux 窗口图标 | `resources/icons/icon-256.png`（`BrowserWindow.icon`） |
 | 打包（未来） | `productName: "Pi Cable"` + `resources/icons/icon.png` / `icon.ico` |
 | 桌面入口（未来） | `.desktop` 的 `Icon=` 与 `StartupWMClass=` 需与 `productName` 对齐 |
+
+## 18. 多语言（i18n）
+
+### 18.1 设置项与解析
+
+- 配置字段：`appearance.language`，取值 `"system" | "zh-CN" | "en-US"`，默认 `"system"`。
+- `system` 的解析规则：系统 locale 以 `zh` 开头 → `zh-CN`，其余一律 `en-US`。
+  - 主进程用 `app.getLocale()`，渲染进程**不自行判断** —— 见下条。
+- 解析结果放进 `ConfigSnapshot.language`，渲染层直接消费。
+  这样「主进程产生的文案」与「界面文案」永远同语，不会出现「界面英文 + 报错中文」。
+- 切换语言立即生效：写配置 → 主进程广播 `config:changed` → 渲染层 `t` 换实现并重渲染，**不需要重启**。
+
+### 18.2 结构
+
+| 位置 | 作用 |
+|---|---|
+| `src/shared/i18n.ts` | 中英字典（`zhCN` 为唯一真源、`enUS` 必须完整覆盖）、`translate()`、`resolveLanguage()` |
+| `src/main/i18n.ts` | 主进程侧 `tm()`：模块级当前语言，由 `ConfigStore` 在加载/更新时刷新 |
+| `useSettings().t` / `.language` | 渲染层唯一的翻译入口 |
+
+**不引入 i18n 库**：只有两种语言、单窗口、无复数规则，字典 + 一个 `replace` 足够；
+引入库会带来运行时体积与配置复杂度，收益不足。
+
+**为什么 `zhCN` 是唯一真源**：`MessageKey = keyof typeof zhCN`，
+`enUS` 声明为 `Record<MessageKey, string>`，所以**漏翻或写错键名会直接编译失败**，
+不需要靠人工比对。新增文案的顺序固定为：先加中文 → 编译器要求补英文。
+
+### 18.3 硬性规则
+
+- **界面文案禁止硬编码**：所有面向用户的字符串必须经 `t()`（渲染层）或 `tm()`（主进程）。
+  允许保留中文的地方只有三类：日志/stderr 诊断、代码注释、以及渲染层不认识数据时的兜底 label。
+- **主进程的用户可见错误也必须翻译**：路径校验、找不到 `pi`、终端启动失败、命令超时等。
+  这些文案出现在界面上，漏掉就会破坏语言一致性。
+- **不要翻译的内容**：
+  - 产品名 `Pi Cable`；
+  - 用户数据（会话名、消息内容、workspace 路径）；
+  - 协议标识（`bash` / `edit` / `read`、模型 id、思考等级原始值 `off`/`high`…）；
+  - 命令与路径。
+- **段名映射双份是故意的**：`system-prompt.ts` 里的 `SECTION_LABELS` 只是兜底，
+  真正的标签由 `SystemPromptDialog` 按语言取字典；未知段名回退到原始 label，保证内容不丢。
+- **同步 DOM**：`<html lang>` 要随语言更新（`useSettings` 负责），供系统朗读与表单行为使用。
+- **日期与数字**：相对时间（`time.*`）走字典；绝对日期用 `toLocaleDateString()` 并传当前语言；
+  数字一律 `toLocaleString()`，不写死分隔符。
+
+### 18.4 新增文案的步骤（强制）
+
+1. 在 `zhCN` 里加键，命名形如 `<区域>.<含义>`（如 `settings.backend.cwd`）；
+2. 编译器会因 `enUS` 缺失而报错 —— 补齐英文；
+3. 组件里用 `t("...")`，主进程里用 `tm("...")`；
+4. 需要插值时用 `{name}` 占位符，不要把句子拆成多段拼接（语序会变）；
+5. 动过文案后按 §16 自测：**中英各看一遍**，重点检查长英文是否撑破布局。
+
+### 18.5 当前覆盖范围
+
+- 界面：标题栏、侧边栏、对话区、输入区、状态栏、设置页四个分类、System Prompt 弹窗、
+  选择项目引导页、错误页与错误边界。
+- 主进程：健康检查、传输层启动失败、工作目录校验、终端启动、命令超时、目录选择对话框。
+- 未覆盖（有意）：stderr 诊断日志、扩展/协议返回的原始错误文本。

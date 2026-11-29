@@ -39,6 +39,7 @@ function HealthError({
   message?: string;
   sessionDir: string;
 }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-8 text-center">
       <div className="flex size-11 items-center justify-center rounded-xl border border-destructive/40 bg-destructive/5">
@@ -46,28 +47,28 @@ function HealthError({
       </div>
 
       <div className="space-y-1.5">
-        <h2 className="text-sm font-medium">找不到可用的 Pi</h2>
+        <h2 className="text-sm font-medium">{t("health.title")}</h2>
         <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-          {message ?? "无法执行 pi 命令。"}
+          {message ?? t("health.fallback")}
         </p>
       </div>
 
       <div className="w-full max-w-md space-y-2 text-left">
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
           <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-            安装 Pi
+            {t("health.install")}
           </div>
           <code className="font-mono text-xs">npm i -g @earendil-works/pi-coding-agent</code>
         </div>
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
           <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-            或在设置页指定路径
+            {t("health.pathHint")}
           </div>
-          <code className="font-mono text-xs">设置 › 后端 › 可执行文件路径</code>
+          <code className="font-mono text-xs">{t("health.pathHintValue")}</code>
         </div>
         <div className="flex items-center gap-1.5 px-1 text-[0.6875rem] text-muted-foreground">
           <Terminal className="size-3" />
-          会话目录：<code className="font-mono">{sessionDir}</code>
+          {t("health.sessionDir")}<code className="font-mono">{sessionDir}</code>
         </div>
       </div>
     </div>
@@ -79,7 +80,7 @@ function HealthError({
  */
 export function App(): JSX.Element {
   const controller = usePiAgent();
-  const { settings } = useSettings();
+  const { settings, t } = useSettings();
   const { chat, session, status, health, booting, needsWorkspace, switching } = controller;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
@@ -195,7 +196,7 @@ export function App(): JSX.Element {
         <div className="flex flex-1 items-center justify-center">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-            正在连接 Pi…
+            {t("boot.connecting")}
           </div>
         </div>
       </div>
@@ -226,13 +227,22 @@ export function App(): JSX.Element {
     );
   }
 
+  /**
+   * 把 chat-state 中的错误转成可展示文案。
+   *
+   * 归并器只放稳定标识（`error.*`）或后端原始错误，因此这里区分两类：
+   * 有对应文案键的走字典，其余原样显示（多为主进程/提供方的原文）。
+   */
+  const translateError = (value: string): string =>
+    value.startsWith("error.") ? t(value as Parameters<typeof t>[0]) : value;
+
   const errorBanner =
     status.phase === "error"
       ? status.message
       : chat.lastError
-        ? chat.lastError
+        ? translateError(chat.lastError)
         : status.phase === "exited"
-          ? "Pi 进程已退出。可在设置 › 后端点「保存并重启 Pi」恢复。"
+          ? t("error.exitedBanner")
           : null;
 
   const titleName = session?.sessionName;
@@ -290,7 +300,7 @@ export function App(): JSX.Element {
                 type="button"
                 onClick={controller.clearError}
                 className="shrink-0 rounded p-0.5 transition-colors hover:bg-destructive/10"
-                aria-label="关闭提示"
+                aria-label={t("error.close")}
               >
                 <X className="size-3.5" />
               </button>
@@ -310,7 +320,7 @@ export function App(): JSX.Element {
             <div className="flex flex-1 items-center justify-center">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-                正在切换项目…
+                {t("chat.switchingWorkspace")}
               </div>
             </div>
           ) : (

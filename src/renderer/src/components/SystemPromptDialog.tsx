@@ -22,8 +22,26 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@renderer/components/ui/dialog";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
-import type { SystemPromptView } from "@shared/types";
+import type { MessageKey, SystemPromptView } from "@shared/types";
+
+/**
+ * 段名 → 文案键。
+ *
+ * 段名来自 Pi（`preamble` / `tools` / ...），标签必须随界面语言切换（§18）；
+ * 未知段回退到主进程给的原始 label，保证内容永远可见。
+ */
+const SECTION_LABEL_KEYS: Record<string, MessageKey> = {
+  preamble: "prompt.section.preamble",
+  tools: "prompt.section.tools",
+  rules: "prompt.section.rules",
+  docs: "prompt.section.docs",
+  addendum: "prompt.section.addendum",
+  project_context: "prompt.section.project_context",
+  skills: "prompt.section.skills",
+  cwd: "prompt.section.cwd",
+};
 
 /**
  * 把视图拼成可复制的纯文本。
@@ -53,6 +71,7 @@ export function SystemPromptDialog({
   onOpenChange: (open: boolean) => void;
   appendPromptPath: string | null;
 }): JSX.Element {
+  const { t } = useSettings();
   const [view, setView] = useState<SystemPromptView | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -116,11 +135,8 @@ export function SystemPromptDialog({
         <div className="flex items-start gap-3 pr-8">
           <Braces className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <DialogTitle>System Prompt</DialogTitle>
-            <DialogDescription>
-              由会话内 system 消息重放得到的生效内容。按 `sections` 覆盖规则合并，
-              因此这里显示的就是模型实际看到的提示词。
-            </DialogDescription>
+            <DialogTitle>{t("prompt.title")}</DialogTitle>
+            <DialogDescription>{t("prompt.desc")}</DialogDescription>
           </div>
 
           <Button
@@ -131,7 +147,7 @@ export function SystemPromptDialog({
             className="shrink-0"
           >
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            {copied ? "已复制" : "复制全文"}
+            {copied ? t("common.copied") : t("prompt.copyAll")}
           </Button>
         </div>
 
@@ -139,14 +155,14 @@ export function SystemPromptDialog({
           {loading ? (
             <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" />
-              正在读取…
+              {t("prompt.loading")}
             </div>
           ) : view === null ? (
             // 新会话尚未发送消息时 Pi 还没有写入 system 消息。
             <p className="py-8 text-center text-xs leading-relaxed text-muted-foreground">
-              本会话还没有 System Prompt。
+              {t("prompt.emptyTitle")}
               <br />
-              发送第一条消息后生成，再回来看这里。
+              {t("prompt.emptyHint")}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -160,12 +176,16 @@ export function SystemPromptDialog({
                     className="overflow-hidden rounded-lg border border-border"
                   >
                     <CollapsibleTrigger className="flex w-full items-center gap-2 bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-accent/40">
-                      <span className="text-xs font-medium">{section.label}</span>
+                      <span className="text-xs font-medium">
+                        {SECTION_LABEL_KEYS[section.name]
+                          ? t(SECTION_LABEL_KEYS[section.name]!)
+                          : section.label}
+                      </span>
                       <span className="font-mono text-[0.625rem] text-muted-foreground">
                         {section.name}
                       </span>
                       <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground">
-                        {section.text.length} 字
+                        {t("thinking.chars", { n: section.text.length })}
                       </span>
                     </CollapsibleTrigger>
 
@@ -174,7 +194,7 @@ export function SystemPromptDialog({
                         {/* 附加指令段额外标注来源，避免与本应用无关的误会。 */}
                         {section.name === "addendum" && appendPromptPath ? (
                           <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-1 text-[0.625rem] text-muted-foreground">
-                            来自设置页的附加指令：
+                            {t("prompt.addendumSource")}
                             <code className="truncate font-mono">{appendPromptPath}</code>
                           </div>
                         ) : null}
@@ -196,7 +216,7 @@ export function SystemPromptDialog({
               {view.tools.length > 0 ? (
                 <div className="rounded-lg border border-border px-3 py-2">
                   <div className="mb-1.5 text-xs font-medium">
-                    生效工具
+                    {t("prompt.tools")}
                     <span className="ml-1.5 font-mono text-[0.625rem] text-muted-foreground">
                       {view.tools.length}
                     </span>
@@ -220,7 +240,10 @@ export function SystemPromptDialog({
         {/* 底部：规模摘要。 */}
         {view ? (
           <div className="mt-3 shrink-0 border-t border-border pt-2 text-[0.6875rem] text-muted-foreground">
-            共 {view.sections.length} 段 · {view.totalChars.toLocaleString("zh-CN")} 字符
+            {t("prompt.summary", {
+              sections: view.sections.length,
+              chars: view.totalChars.toLocaleString(),
+            })}
           </div>
         ) : null}
       </DialogContent>

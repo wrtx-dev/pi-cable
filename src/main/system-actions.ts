@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { shell } from "electron";
+import { tm } from "./i18n";
 
 /** 某个终端模拟器的启动方式。 */
 interface TerminalSpec {
@@ -114,13 +115,13 @@ function launchDetached(bin: string, args: string[]): Promise<string | null> {
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
-      child.once("error", (error) => resolve(`启动 ${bin} 失败：${error.message}`));
+      child.once("error", (error) => resolve(tm("main.termLaunchFailed", { bin, detail: error.message })));
 
       // unref 后主进程不会因这个子进程而保持存活。
       child.unref();
       resolve(null);
     } catch (error) {
-      resolve(`启动 ${bin} 失败：${error instanceof Error ? error.message : String(error)}`);
+      resolve(tm("main.termLaunchFailed", { bin, detail: error instanceof Error ? error.message : String(error) }));
     }
   });
 }
@@ -177,7 +178,7 @@ export async function openTerminal(dir: string): Promise<string | null> {
     (info) => info.isDirectory(),
     () => false,
   );
-  if (!exists) return `目录不存在：${dir}`;
+  if (!exists) return tm("main.termDirMissing", { path: dir });
 
   if (process.platform === "darwin") {
     // macOS 的 Terminal.app 支持用目录作为参数打开新窗口。
@@ -217,7 +218,7 @@ export async function openTerminal(dir: string): Promise<string | null> {
     return launchDetached(spec.bin, spec.args(dir));
   }
 
-  return "未找到可用的终端模拟器（可设置 $TERMINAL 指定）";
+  return tm("main.termNotFound");
 }
 
 /**
@@ -231,7 +232,7 @@ export async function openFolder(dir: string): Promise<string | null> {
     (info) => info.isDirectory(),
     () => false,
   );
-  if (!exists) return `目录不存在：${dir}`;
+  if (!exists) return tm("main.termDirMissing", { path: dir });
 
   // `shell.openPath` 返回空字符串表示成功，非空字符串是错误描述。
   const error = await shell.openPath(dir);

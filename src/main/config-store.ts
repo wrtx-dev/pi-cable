@@ -15,6 +15,8 @@
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveLanguage, type Language } from "../shared/i18n";
+import { setMainLanguage } from "./i18n";
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -52,6 +54,8 @@ export function defaultSettings(): AppSettings {
     appearance: {
       // 默认跟随系统，符合 AGENTS.md §7.2。
       theme: "system",
+      // 语言同样默认跟随系统（§18）。
+      language: "system",
       fontSize: 15,
       codeFontSize: 13,
     },
@@ -166,6 +170,12 @@ export function normalizeSettings(raw: unknown): AppSettings {
       theme: THEME_MODES.includes(appearance.theme as never)
         ? (appearance.theme as AppSettings["appearance"]["theme"])
         : defaults.appearance.theme,
+      language:
+        appearance.language === "zh-CN" ||
+        appearance.language === "en-US" ||
+        appearance.language === "system"
+          ? appearance.language
+          : defaults.appearance.language,
       fontSize: asNumber(appearance.fontSize, defaults.appearance.fontSize, FONT_SIZE_RANGE),
       codeFontSize: asNumber(
         appearance.codeFontSize,
@@ -221,6 +231,12 @@ export function mergePatch(current: AppSettings, patch: AppSettingsPatch): AppSe
  * 配置存储：负责加载、合并、持久化与变更通知。
  */
 export class ConfigStore {
+  /**
+   * 系统 locale，由主进程在构造时注入（`app.getLocale()`）。
+   * 语言设置为 `system` 时用它解析实际语言。
+   */
+  private readonly systemLocale: string;
+
   /** 配置文件绝对路径。 */
   private readonly filePath: string;
 
@@ -239,7 +255,8 @@ export class ConfigStore {
   /**
    * @param userDataDir Electron 的 `app.getPath("userData")`。
    */
-  constructor(userDataDir: string) {
+  constructor(userDataDir: string, systemLocale: string = "en-US") {
+    this.systemLocale = systemLocale;
     this.filePath = join(userDataDir, CONFIG_FILE);
     this.backupPath = this.filePath + BACKUP_SUFFIX;
     this.settings = defaultSettings();
@@ -270,6 +287,8 @@ export class ConfigStore {
     }
 
     this.overrides = describeEnvOverrides();
+    // 主进程文案跟随界面语言，否则会出现「界面英文 + 报错中文」。
+    setMainLanguage(this.language());
     return this.snapshot();
   }
 
@@ -291,7 +310,19 @@ export class ConfigStore {
    * @returns 配置本体与环境变量覆盖说明。
    */
   snapshot(): ConfigSnapshot {
-    return { settings: structuredClone(this.settings), overrides: this.overrides };
+    return {
+      settings: structuredClone(this.settings),
+      overrides: this.overrides,
+      language: this.language(),
+    };
+  }
+
+  /**
+   * 当前生效语言（已把 `system` 解析为具体语言）。
+   * @returns 用于文案翻译的语言标识。
+   */
+  language(): Language {
+    return resolveLanguage(this.settings.appearance.language, this.systemLocale);
   }
 
   /**
@@ -321,6 +352,7 @@ export class ConfigStore {
     }
 
     this.settings = mergePatch(this.settings, sanitized);
+    setMainLanguage(this.language());
     await this.persist();
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
@@ -352,6 +384,7 @@ export class ConfigStore {
   async reset(section: SettingsSection): Promise<ConfigSnapshot> {
     const defaults = defaultSettings();
     this.settings = { ...this.settings, [section]: defaults[section] };
+    setMainLanguage(this.language());
     await this.persist();
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);

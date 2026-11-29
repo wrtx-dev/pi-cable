@@ -15,6 +15,7 @@ import { access, mkdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, normalize, resolve as resolvePath, sep } from "node:path";
 import type { AppSettings, WorkspaceResolution } from "../shared/types";
+import { tm } from "./i18n";
 
 /**
  * 判断某个路径是否**不像**用户的工作目录。
@@ -92,10 +93,10 @@ export async function prepareWorkspace(
   input: string,
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
   const raw = input.trim();
-  if (raw === "") return { ok: false, error: "路径不能为空" };
+  if (raw === "") return { ok: false, error: tm("main.wsEmptyPath") };
 
   if (!isAbsolute(raw)) {
-    return { ok: false, error: "请填写绝对路径（以 / 开头）" };
+    return { ok: false, error: tm("main.wsNotAbsolute") };
   }
 
   const target = normalize(resolvePath(raw));
@@ -107,22 +108,24 @@ export async function prepareWorkspace(
   } catch (error) {
     return {
       ok: false,
-      error: `无法创建目录：${error instanceof Error ? error.message : String(error)}`,
+      error: tm("main.wsMkdirFailed", {
+        detail: error instanceof Error ? error.message : String(error),
+      }),
     };
   }
 
   try {
     const info = await stat(target);
-    if (!info.isDirectory()) return { ok: false, error: "该路径不是目录" };
+    if (!info.isDirectory()) return { ok: false, error: tm("main.wsNotDirectory") };
   } catch {
-    return { ok: false, error: "目录不存在且无法创建" };
+    return { ok: false, error: tm("main.wsCreateFailed") };
   }
 
   try {
     // W_OK 检查比「读一下 stat」更可靠：目录存在但只读时，Pi 会写不了会话。
     await access(target, constants.W_OK);
   } catch {
-    return { ok: false, error: "该目录不可写" };
+    return { ok: false, error: tm("main.wsNotWritable") };
   }
 
   return { ok: true, path: target };

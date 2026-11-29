@@ -1,27 +1,33 @@
 /**
  * 组内单个会话条目（AGENTS.md §7.7）。
  *
- * 展示会话名（缺失时回退到首条消息预览）、相对时间与当前态。
- * 只负责一条的视觉与点击，分组逻辑在 `Sidebar` / `lib/session-groups.ts`。
+ * 展示会话名（缺失时回退到首条消息摘要）、相对时间与当前态。
+ * 文案经 i18n 字典，避免「界面英文 + 时间中文」（§18）。
  */
 
 import { MessageSquare } from "lucide-react";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, formatRelativeTime } from "@renderer/lib/utils";
 import type { SessionSummary } from "@shared/types";
 
 /**
  * 计算条目显示名。
  *
- * 优先级：用户设置的名称 → 首条消息预览 → 时间兜底。
+ * 优先级：用户设置的名称 → 首条消息摘要 → 相对时间兜底。
  *
  * @param session 会话摘要。
+ * @param t 翻译函数。
+ * @param locale 日期 locale。
  * @returns 单行显示文本。
  */
-export function sessionLabel(session: SessionSummary): string {
+export function sessionLabel(
+  session: SessionSummary,
+  t: ReturnType<typeof useSettings>["t"],
+  locale?: string,
+): string {
   if (session.name) return session.name;
   if (session.preview) return session.preview;
-  // 两者都缺时用时间占位，至少能与其他条目区分。
-  return formatRelativeTime(session.timestamp) || "未命名会话";
+  return formatRelativeTime(session.timestamp, t, locale) || t("sidebar.untitled");
 }
 
 /**
@@ -40,6 +46,8 @@ export function SessionItem({
   active: boolean;
   onSelect: () => void;
 }): JSX.Element {
+  const { t, language } = useSettings();
+
   return (
     <button
       type="button"
@@ -58,9 +66,11 @@ export function SessionItem({
       )}
 
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs leading-snug">{sessionLabel(session)}</span>
+        <span className="block truncate text-xs leading-snug">
+          {sessionLabel(session, t, language)}
+        </span>
         <span className="mt-0.5 block truncate text-[0.6875rem] text-muted-foreground">
-          {formatRelativeTime(session.timestamp)}
+          {formatRelativeTime(session.timestamp, t, language)}
         </span>
       </span>
     </button>

@@ -33,6 +33,7 @@ import {
   writeAppendPrompt,
 } from "./system-prompt";
 import { openFolder, openTerminal } from "./system-actions";
+import { tm } from "./i18n";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
@@ -156,7 +157,7 @@ function currentWorkspace(): string {
 function registerIpcHandlers(): void {
   const store = configStore;
   const service = piService;
-  if (!store || !service) throw new Error("主进程服务尚未初始化");
+  if (!store || !service) throw new Error(tm("main.serviceNotReady"));
 
   // ---- 配置（§9.2）----
   ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
@@ -196,9 +197,9 @@ function registerIpcHandlers(): void {
     // createDirectory 让用户能在对话框里直接新建项目文件夹；
     // 部分桌面环境（尤其 Wayland）不提供，因此界面另有手输路径的逃生口。
     const result = await dialog.showOpenDialog(window!, {
-      title: "选择项目文件夹",
+      title: tm("main.dialogPickFolder"),
       properties: ["openDirectory", "createDirectory"],
-      buttonLabel: "选择",
+      buttonLabel: tm("main.dialogPickButton"),
     });
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
@@ -307,7 +308,8 @@ function wireServiceEvents(): void {
 async function bootstrap(): Promise<void> {
   const userDataDir = app.getPath("userData");
 
-  configStore = new ConfigStore(userDataDir);
+  // 系统 locale 交给 ConfigStore：语言设置为 system 时用它解析（§18）。
+  configStore = new ConfigStore(userDataDir, app.getLocale());
   await configStore.load();
 
   const resolved = resolveBackend(configStore.current());

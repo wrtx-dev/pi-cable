@@ -11,6 +11,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
+import { tm } from "./i18n";
 
 /**
  * 从子进程 stdout 解码出的一条记录。
@@ -171,13 +172,11 @@ export class LocalProcessTransport implements PiTransport {
     if (target.kind !== "local") {
       // 这里选择明确报错而不是静默降级为本地启动：
       // 请求 SSH 却得到本地行为，会导致工具在错误的主机上执行。
-      throw new Error(
-        `不支持的传输目标 "${target.kind}"：本阶段仅实现 "local"。`,
-      );
+      throw new Error(tm("main.unsupportedTarget", { kind: target.kind }));
     }
 
     if (this.child) {
-      throw new Error("传输层已经启动");
+      throw new Error(tm("main.transportAlreadyStarted"));
     }
 
     // 重置每一轮运行的状态，确保崩溃后重启时从干净状态开始。
@@ -235,10 +234,9 @@ export class LocalProcessTransport implements PiTransport {
         (error as NodeJS.ErrnoException).code === "ENOENT"
           ? new Error(
               // cwd 不存在时 spawn 也报 ENOENT，因此提示两种可能，避免误判。
-              `无法启动 "pi"（${exe}）：可执行文件不在 PATH 上，或工作目录不存在。` +
-                `请检查安装，或在「设置 › 后端」核对可执行文件路径与工作目录。`,
+              tm("main.piStartNotFound", { exe }),
             )
-          : new Error(`启动 Pi 失败：${error.message}`);
+          : new Error(tm("main.piStartFailed", { detail: error.message }));
       this.handleExit(null, null);
     });
 
@@ -281,7 +279,11 @@ export class LocalProcessTransport implements PiTransport {
         settle(
           this.spawnError ??
             new Error(
-              `Pi 在启动阶段退出（code=${code ?? "null"}，signal=${signal ?? "null"}）。\n${this.stderrBuffer}`,
+              tm("main.piExitedDuringStartupSignal", {
+                code: code ?? "null",
+                signal: signal ?? "null",
+                stderr: this.stderrBuffer,
+              }),
             ),
         );
       };
@@ -297,7 +299,11 @@ export class LocalProcessTransport implements PiTransport {
         if (child.exitCode !== null) {
           settle(
             new Error(
-              `Pi 在启动阶段退出（code=${child.exitCode}）。"${exe}" 是可用的 Pi 安装吗？\n${this.stderrBuffer}`,
+              tm("main.piExitedDuringStartup", {
+                code: child.exitCode ?? "?",
+                exe,
+                stderr: this.stderrBuffer,
+              }),
             ),
           );
           return;
@@ -371,7 +377,7 @@ export class LocalProcessTransport implements PiTransport {
   send(command: Record<string, unknown>): void {
     const child = this.child;
     if (!child || !child.stdin.writable) {
-      throw new Error("无法发送命令：Pi 进程未运行。");
+      throw new Error(tm("main.cannotSend"));
     }
 
     this.writeQueue.push(encodeRecord(command));

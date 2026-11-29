@@ -7,6 +7,8 @@
 
 import { ChevronRight, Folder } from "lucide-react";
 import { SessionItem } from "@renderer/components/SessionItem";
+import { useSettings } from "@renderer/hooks/useSettings";
+import { UNKNOWN_WORKSPACE } from "@renderer/lib/session-groups";
 import { cn } from "@renderer/lib/utils";
 import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/session-groups";
 
@@ -32,6 +34,7 @@ export function WorkspaceGroup({
   onToggle: () => void;
   onSelectSession: (path: string) => void;
 }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className={cn("rounded-md", group.isCurrent && "bg-accent/30")}>
       <button
@@ -56,7 +59,7 @@ export function WorkspaceGroup({
             group.isCurrent ? "font-medium text-foreground" : "text-muted-foreground",
           )}
         >
-          {group.label}
+          {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
         </span>
 
         <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground/70">

@@ -36,17 +36,11 @@ import type {
  * @param level 协议中的等级标识。
  * @returns 中文标签；未知值原样返回。
  */
-function thinkingLabel(level: string): string {
-  const labels: Record<string, string> = {
-    off: "关闭",
-    minimal: "极低",
-    low: "低",
-    medium: "中",
-    high: "高",
-    xhigh: "极高",
-    max: "最大",
-  };
-  return labels[level] ?? level;
+function thinkingLabel(level: string, t: (key: import("@shared/i18n").MessageKey) => string): string {
+  const known = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+  return (known as readonly string[]).includes(level)
+    ? t(`thinking.${level}` as import("@shared/i18n").MessageKey)
+    : level;
 }
 
 /**
@@ -55,18 +49,21 @@ function thinkingLabel(level: string): string {
  * @param status 传输状态。
  * @returns 文案与类名。
  */
-function statusMeta(status: TransportStatus): { label: string; dotClass: string } {
+function statusMeta(status: TransportStatus): {
+  labelKey: import("@shared/i18n").MessageKey;
+  dotClass: string;
+} {
   switch (status.phase) {
     case "starting":
-      return { label: "启动中", dotClass: "bg-amber-500 animate-pulse-dot" };
+      return { labelKey: "status.starting", dotClass: "bg-amber-500 animate-pulse-dot" };
     case "ready":
-      return { label: "就绪", dotClass: "bg-emerald-500" };
+      return { labelKey: "status.ready", dotClass: "bg-emerald-500" };
     case "exited":
-      return { label: "已退出", dotClass: "bg-destructive" };
+      return { labelKey: "status.exited", dotClass: "bg-destructive" };
     case "error":
-      return { label: "异常", dotClass: "bg-destructive" };
+      return { labelKey: "status.error", dotClass: "bg-destructive" };
     default:
-      return { label: "未连接", dotClass: "bg-muted-foreground" };
+      return { labelKey: "status.disconnected", dotClass: "bg-muted-foreground" };
   }
 }
 
@@ -83,10 +80,11 @@ function ThemeToggle({
   mode: ThemeMode;
   onChange: (mode: ThemeMode) => void;
 }): JSX.Element {
+  const { t } = useSettings();
   const options: Array<{ value: ThemeMode; icon: typeof Sun; label: string }> = [
-    { value: "light", icon: Sun, label: "浅色" },
-    { value: "dark", icon: Moon, label: "深色" },
-    { value: "system", icon: Monitor, label: "跟随系统" },
+    { value: "light", icon: Sun, label: t("status.themeLight") },
+    { value: "dark", icon: Moon, label: t("status.themeDark") },
+    { value: "system", icon: Monitor, label: t("status.themeSystem") },
   ];
 
   return (
@@ -179,7 +177,7 @@ export function StatusBar({
   onSelectThinking: (level: string) => Promise<void>;
   homeDir: string | undefined;
 }): JSX.Element {
-  const { settings, update } = useSettings();
+  const { settings, update, t } = useSettings();
   const meta = statusMeta(status);
   const theme = settings?.appearance.theme ?? "system";
 
@@ -190,7 +188,7 @@ export function StatusBar({
       {/* 连接态：永不隐藏。 */}
       <span className="flex shrink-0 items-center gap-1.5">
         <span className={cn("size-1.5 rounded-full", meta.dotClass)} />
-        {meta.label}
+        {t(meta.labelKey)}
       </span>
 
       {/* workspace 路径：**永不隐藏**。窄窗口时压缩父目录、保留末段项目名，
@@ -206,13 +204,13 @@ export function StatusBar({
       {streaming ? (
         <span className="flex shrink-0 items-center gap-1.5 text-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-          生成中
+          {t("status.generating")}
         </span>
       ) : null}
       {compacting ? (
         <span className="flex shrink-0 items-center gap-1.5 text-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-          压缩中
+          {t("status.compacting")}
         </span>
       ) : null}
 
@@ -220,7 +218,9 @@ export function StatusBar({
       {tokensPerSecond !== null ? (
         <span
           className="hidden shrink-0 items-center gap-1 font-mono min-[900px]:flex"
-          title={streaming ? "本轮实时估算" : "上一轮平均值（含 Pi 记录的耗时）"}
+          title={
+            streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")
+          }
         >
           {/* 结束后加 ~ 标记，提示这是估算值而非当前速度。 */}
           {streaming ? "" : "~"}
@@ -235,7 +235,7 @@ export function StatusBar({
           <button
             type="button"
             className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 font-mono transition-colors hover:bg-accent hover:text-foreground"
-            title="查看 token 与费用明细"
+            title={t("status.ctxTitle")}
           >
             <ContextUsage stats={stats} />
           </button>
@@ -250,13 +250,13 @@ export function StatusBar({
         >
           <Cpu className="size-3" />
           <span className="max-w-[12rem] truncate font-mono">
-            {session?.model?.name ?? "未选择模型"}
+            {session?.model?.name ?? t("status.noModel")}
           </span>
           <ChevronDown className="size-3 opacity-60" />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent align="start" side="top" className="max-h-80 w-72 overflow-y-auto">
-          <DropdownMenuLabel>模型</DropdownMenuLabel>
+          <DropdownMenuLabel>{t("status.model")}</DropdownMenuLabel>
           {models.map((model) => {
             const key = `${model.provider}/${model.id}`;
             return (
@@ -267,8 +267,9 @@ export function StatusBar({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs">{model.name}</span>
                   <span className="block truncate text-[0.625rem] text-muted-foreground">
-                    {model.provider} · {formatCompact(model.contextWindow)} 上下文
-                    {model.reasoning ? " · 支持思考" : ""}
+                    {model.provider} ·{" "}
+                    {t("status.contextWindow", { size: formatCompact(model.contextWindow) })}
+                    {model.reasoning ? t("status.reasoningSupported") : ""}
                   </span>
                 </span>
                 {key === currentModelKey ? <Check className="size-3.5 shrink-0" /> : null}
@@ -282,16 +283,16 @@ export function StatusBar({
       {thinkingLevels.length > 1 ? (
         <DropdownMenu>
           <DropdownMenuTrigger className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground">
-            <span className="hidden lg:inline">思考</span>
-            <span className="font-mono">{thinkingLabel(session?.thinkingLevel ?? "off")}</span>
+            <span className="hidden lg:inline">{t("status.thinking")}</span>
+            <span className="font-mono">{thinkingLabel(session?.thinkingLevel ?? "off", t)}</span>
             <ChevronDown className="size-3 opacity-60" />
           </DropdownMenuTrigger>
 
           <DropdownMenuContent align="start" side="top">
-            <DropdownMenuLabel>思考等级</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("status.thinkingLevels")}</DropdownMenuLabel>
             {thinkingLevels.map((level) => (
               <DropdownMenuItem key={level} onSelect={() => void onSelectThinking(level)}>
-                <span className="flex-1 text-xs">{thinkingLabel(level)}</span>
+                <span className="flex-1 text-xs">{thinkingLabel(level, t)}</span>
                 {session?.thinkingLevel === level ? <Check className="size-3.5" /> : null}
               </DropdownMenuItem>
             ))}

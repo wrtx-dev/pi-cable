@@ -8,6 +8,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { translate, type Language } from "@shared/i18n";
 
 /** 错误边界的 props。 */
 interface Props {
@@ -62,13 +63,19 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error, componentStack } = this.state;
     if (!error) return this.props.children;
 
+    // 错误边界包在 SettingsProvider 之外（必须如此），拿不到 hook，
+    // 因此从 <html lang> 反推语言 —— 它由 useSettings 在应用外观时写入。
+    const language: Language = document.documentElement.lang.startsWith("zh") ? "zh-CN" : "en-US";
+
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 bg-background px-8 text-foreground">
         <div className="w-full max-w-2xl space-y-3">
           <div>
-            <h1 className="text-sm font-semibold">界面渲染出错</h1>
+            <h1 className="text-sm font-semibold">
+              {translate(language, "error.renderTitle")}
+            </h1>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              这是前端异常，不是 Pi 后端的问题。可以先重载界面；若持续出现，请把下面的信息附在问题里。
+              {translate(language, "error.renderDesc")}
             </p>
           </div>
 
@@ -83,14 +90,14 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={() => window.location.reload()}
               className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              重载界面
+              {translate(language, "error.reload")}
             </button>
             <button
               type="button"
               onClick={() => this.setState({ error: null, componentStack: "" })}
               className="rounded-md border border-border px-3 py-1.5 text-xs transition-colors hover:bg-accent"
             >
-              重试渲染
+              {translate(language, "error.retryRender")}
             </button>
           </div>
         </div>

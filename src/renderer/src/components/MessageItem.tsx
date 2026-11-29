@@ -13,6 +13,7 @@ import { MarkdownContent } from "@renderer/components/Markdown";
 import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type {
   AssistantMessage,
@@ -136,6 +137,7 @@ function AssistantBubble({
  * @param props.message shell 执行消息。
  */
 function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="my-2 overflow-hidden rounded-lg border border-border">
       <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
@@ -148,7 +150,7 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
             message.exitCode === 0 ? "text-muted-foreground" : "text-destructive",
           )}
         >
-          {message.cancelled ? "已中止" : `exit ${message.exitCode ?? "?"}`}
+          {message.cancelled ? t("tool.failed") : `exit ${message.exitCode ?? "?"}`}
         </span>
       </div>
       {message.output.trim() !== "" ? (
@@ -158,8 +160,8 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
       ) : null}
       {message.truncated ? (
         <div className="border-t border-border px-3 py-1 text-[0.6875rem] text-muted-foreground">
-          输出已截断
-          {message.fullOutputPath ? `，完整内容见 ${message.fullOutputPath}` : ""}
+          {t("tool.truncated")}
+          {message.fullOutputPath ? ` ${message.fullOutputPath}` : ""}
         </div>
       ) : null}
     </div>

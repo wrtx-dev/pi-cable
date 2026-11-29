@@ -5,6 +5,7 @@
  * 让四个分类表单保持同样的排版节奏。
  */
 
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -26,6 +27,7 @@ export function SettingRow({
   children: React.ReactNode;
   overridden?: string;
 }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="border-b border-border py-3 last:border-b-0">
       <div className="flex items-start justify-between gap-6">
@@ -180,6 +182,7 @@ export function NumberStepper({
   max: number;
   onChange: (value: number) => void;
 }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="inline-flex items-center gap-0.5 rounded-md border border-border p-0.5">
       <button
@@ -187,7 +190,7 @@ export function NumberStepper({
         onClick={() => onChange(Math.max(min, value - 1))}
         disabled={value <= min}
         className="rounded px-2 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
-        aria-label="减小"
+        aria-label={t("common.decrease")}
       >
         −
       </button>
@@ -197,7 +200,7 @@ export function NumberStepper({
         onClick={() => onChange(Math.min(max, value + 1))}
         disabled={value >= max}
         className="rounded px-2 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
-        aria-label="增大"
+        aria-label={t("common.increase")}
       >
         +
       </button>

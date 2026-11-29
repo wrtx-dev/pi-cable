@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "@renderer/components/ui/dialog";
 import { Input } from "@renderer/components/ui/input";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace, summarizeGroups } from "@renderer/lib/session-groups";
 import type { SessionState, SessionSummary } from "@shared/types";
 
@@ -85,6 +86,7 @@ export function Sidebar({
   onNewInWorkspace: (path: string) => Promise<void>;
   busy: boolean;
 }): JSX.Element {
+  const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed());
@@ -169,18 +171,18 @@ export function Sidebar({
             >
               <span className="flex items-center gap-2">
                 <Plus className="size-3.5" />
-                新建会话
+                {t("sidebar.newSession")}
               </span>
               <ChevronDown className="size-3.5 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
 
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel>在当前项目新建</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("sidebar.newSessionInCurrent")}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => void onNew()}>
               <FolderTree className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate">
-                {workspace ? workspace.split("/").pop() || workspace : "未选择项目"}
+                {workspace ? workspace.split("/").pop() || workspace : t("sidebar.noProjects")}
               </span>
             </DropdownMenuItem>
 
@@ -190,12 +192,12 @@ export function Sidebar({
             <DropdownMenuSub>
               <DropdownMenuSubTrigger disabled={workspaceGroups.length === 0}>
                 <History className="size-3.5 shrink-0" />
-                在其他项目新建
+                {t("sidebar.newSessionInOther")}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
                 {workspaceGroups.length === 0 ? (
                   <div className="px-2 py-1.5 text-[0.6875rem] text-muted-foreground">
-                    还没有其他项目
+                    {t("sidebar.noOtherProjects")}
                   </div>
                 ) : (
                   workspaceGroups.map((group) => (
@@ -217,7 +219,7 @@ export function Sidebar({
 
             <DropdownMenuItem onSelect={() => void onPickWorkspace()}>
               <FolderPlus className="size-3.5 shrink-0" />
-              新建项目文件夹…
+              {t("sidebar.newSessionInNewFolder")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -226,9 +228,9 @@ export function Sidebar({
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {groups.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
-            还没有历史会话
+            {t("sidebar.emptyTitle")}
             <br />
-            发送第一条消息后会出现在这里
+            {t("sidebar.emptyHint")}
           </p>
         ) : (
           <div className="space-y-0.5">
@@ -236,7 +238,7 @@ export function Sidebar({
             {!currentSessionFile && workspace ? (
               <div className="flex items-center gap-2 rounded-md bg-accent/60 py-1.5 pl-6 pr-2 text-xs">
                 <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
-                <span className="truncate">新会话</span>
+                <span className="truncate">{t("sidebar.newSessionBadge")}</span>
               </div>
             ) : null}
 
@@ -263,7 +265,7 @@ export function Sidebar({
           disabled={!session}
         >
           <Pencil className="size-3.5" />
-          重命名
+          {t("sidebar.rename")}
         </Button>
         <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground/60">
           {sessionCount}
@@ -272,10 +274,8 @@ export function Sidebar({
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent>
-          <DialogTitle>重命名会话</DialogTitle>
-          <DialogDescription>
-            名称会写入会话文件，并在列表里替代首条消息预览。
-          </DialogDescription>
+          <DialogTitle>{t("sidebar.renameTitle")}</DialogTitle>
+          <DialogDescription>{t("sidebar.renameDesc")}</DialogDescription>
 
           <form
             className="mt-4 space-y-3"
@@ -288,14 +288,14 @@ export function Sidebar({
               autoFocus
               value={draftName}
               onChange={(event) => setDraftName(event.target.value)}
-              placeholder="例如：重构鉴权模块"
+              placeholder={t("sidebar.renamePlaceholder")}
             />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming(false)}>
-                取消
+                {t("common.cancel")}
               </Button>
               <Button type="submit" size="sm" disabled={draftName.trim() === ""}>
-                保存
+                {t("common.save")}
               </Button>
             </div>
           </form>

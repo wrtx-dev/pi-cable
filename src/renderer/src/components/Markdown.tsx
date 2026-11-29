@@ -13,6 +13,7 @@ import * as React from "react";
 import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -28,6 +29,7 @@ function CodeBlock({
   className?: string;
   children?: React.ReactNode;
 }): JSX.Element {
+  const { t } = useSettings();
   const [copied, setCopied] = React.useState(false);
   /** 指向 <pre> 的引用，复制时用 innerText 取得纯文本。 */
   const preRef = React.useRef<HTMLPreElement>(null);
@@ -64,10 +66,10 @@ function CodeBlock({
             "flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground",
             "transition-colors hover:bg-accent hover:text-foreground",
           )}
-          aria-label="复制代码"
+          aria-label={t("common.copy")}
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          {copied ? "已复制" : "复制"}
+          {copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
 

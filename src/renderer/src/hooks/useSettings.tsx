@@ -17,10 +17,12 @@ import {
   useMemo,
   useState,
 } from "react";
+import { translate, type Language, type MessageKey, type MessageParams } from "@shared/i18n";
 import type {
   AppSettings,
   AppSettingsPatch,
   ConfigSnapshot,
+  LanguageSetting,
   SettingsOverride,
   SettingsSection,
 } from "@shared/types";
@@ -39,6 +41,10 @@ interface SettingsContextValue {
   update: (patch: AppSettingsPatch) => Promise<void>;
   /** 把某一分类重置为默认值。 */
   reset: (section: SettingsSection) => Promise<void>;
+  /** 已解析的生效语言（主进程已把 `system` 解析为具体语言，§18）。 */
+  language: Language;
+  /** 翻译一条文案；参数用 `{name}` 插值。 */
+  t: (key: MessageKey, params?: MessageParams) => string;
 }
 
 /** 上下文；默认值仅在 Provider 缺失时兜底，正常路径不会用到。 */
@@ -49,6 +55,8 @@ const SettingsContext = createContext<SettingsContextValue>({
   isOverridden: () => false,
   update: async () => undefined,
   reset: async () => undefined,
+  language: "en-US",
+  t: (key) => key,
 });
 
 /**
@@ -69,6 +77,9 @@ function applyAppearance(settings: AppSettings): void {
   root.classList.toggle("dark", dark);
   // 同步原生控件（滚动条、输入框）的配色方案。
   root.style.colorScheme = dark ? "dark" : "light";
+
+  // 语言：写到 <html lang>，供系统朗读与表单行为使用（§18）。
+  root.lang = settings.appearance.language === "system" ? (navigator.language || "en-US") : settings.appearance.language;
 
   // 字号：组件通过 var(--font-size-*) 读取（§7.2）。
   root.style.setProperty("--font-size-message", `${fontSize}px`);
@@ -143,6 +154,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
     [snapshot],
   );
 
+  // 语言以主进程解析结果为准：主进程的错误文案与界面必须一致（§18）。
+  const language: Language = snapshot?.language ?? "en-US";
+
+  /**
+   * 翻译函数的引用随语言变化，保证切换语言后组件重新渲染出新文案。
+   */
+  const t = useCallback(
+    (key: MessageKey, params?: MessageParams) => translate(language, key, params),
+    [language],
+  );
+
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings: snapshot?.settings ?? null,
@@ -151,8 +173,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
       isOverridden,
       update,
       reset,
+      language,
+      t,
     }),
-    [snapshot, isOverridden, update, reset],
+    [snapshot, isOverridden, update, reset, language, t],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

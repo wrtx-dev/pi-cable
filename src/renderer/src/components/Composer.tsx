@@ -10,6 +10,7 @@
 import { ArrowUp, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Textarea } from "@renderer/components/ui/textarea";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
 /** 输入框最大高度（像素）；超过后内部滚动。 */
@@ -40,6 +41,7 @@ export function Composer({
   sendKey: "enter" | "ctrlEnter";
   escStops: boolean;
 }): JSX.Element {
+  const { t } = useSettings();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
@@ -140,7 +142,7 @@ export function Composer({
                 className="max-w-full truncate rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[0.6875rem] text-muted-foreground"
                 title={text}
               >
-                排队中：{text}
+                {t("composer.queued", { text })}
               </span>
             ))}
           </div>
@@ -157,7 +159,9 @@ export function Composer({
             value={value}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={streaming ? "输入跟进消息，本轮结束后处理…" : "向 Pi 描述你的任务…"}
+            placeholder={
+              streaming ? t("composer.placeholderStreaming") : t("composer.placeholder")
+            }
             rows={1}
             className="max-h-[200px] min-h-[24px] py-1"
           />
@@ -168,8 +172,8 @@ export function Composer({
               type="button"
               onClick={() => void onStop()}
               className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
-              aria-label="停止生成"
-              title="停止生成（Esc）"
+              aria-label={t("composer.stop")}
+              title={t("composer.stopTooltip")}
             >
               <Square className="size-3.5 fill-current" />
             </button>
@@ -184,8 +188,8 @@ export function Composer({
                   ? "bg-primary text-primary-foreground hover:bg-primary/90"
                   : "bg-muted text-muted-foreground",
               )}
-              aria-label="发送"
-              title="发送（Enter）"
+              aria-label={t("composer.send")}
+              title={t("composer.sendTooltip")}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
             </button>
@@ -195,9 +199,12 @@ export function Composer({
         {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}
         <div className="mt-1.5 flex items-center justify-between px-1 text-[0.6875rem] text-muted-foreground">
           <span>
-            {sendKey === "enter" ? "Enter" : "Ctrl+Enter"} 发送 · Shift+Enter 换行
+            {t("composer.hintSend", {
+              key:
+                sendKey === "enter" ? t("composer.sendKeyEnter") : t("composer.sendKeyCtrlEnter"),
+            })}
           </span>
-          <span>{streaming && escStops ? "Esc 停止" : ""}</span>
+          <span>{streaming && escStops ? t("composer.hintStop") : ""}</span>
         </div>
       </div>
     </div>

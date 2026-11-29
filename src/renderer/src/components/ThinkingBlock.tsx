@@ -28,7 +28,7 @@ export function ThinkingBlock({
   text: string;
   streaming?: boolean;
 }): JSX.Element {
-  const { settings } = useSettings();
+  const { settings, t } = useSettings();
   // 默认收起，除非用户在设置里改为默认展开（§7.6）。
   const [open, setOpen] = useState(settings?.interaction.thinkingExpanded ?? false);
 
@@ -47,10 +47,10 @@ export function ThinkingBlock({
         {/* 展开时箭头旋转 90 度，作为唯一的展开状态指示。 */}
         <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
         <Brain className={cn("size-3.5", streaming && "animate-pulse-dot")} />
-        <span>{streaming ? "思考中…" : "思考过程"}</span>
+        <span>{streaming ? t("thinking.streaming") : t("thinking.title")}</span>
         {/* 折叠时显示字数，给出内容规模的暗示。 */}
         <span className={cn("ml-auto font-mono text-[0.6875rem] opacity-60", open && "hidden")}>
-          {text.length} 字
+          {t("thinking.chars", { n: text.length })}
         </span>
       </CollapsibleTrigger>
 

@@ -30,7 +30,7 @@ export function BackendSettings({
   onRestartPi: () => Promise<void>;
   onRefreshModels: () => Promise<void>;
 }): JSX.Element {
-  const { settings, update, isOverridden } = useSettings();
+  const { settings, update, isOverridden, t } = useSettings();
 
   /** 本地草稿；null 表示尚未从配置初始化。 */
   const [draft, setDraft] = useState<BackendSettingsModel | null>(null);
@@ -58,7 +58,7 @@ export function BackendSettings({
   }, [settings, dirty]);
 
   if (!settings || !draft) {
-    return <p className="text-xs text-muted-foreground">正在读取配置…</p>;
+    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
   }
 
   /**
@@ -128,19 +128,19 @@ export function BackendSettings({
   return (
     <div>
       <SettingsGroup
-        title="Pi 进程"
-        description="这三项只在启动子进程时读取，改动后需要重启 Pi 才会生效。"
+        title={t("settings.backend.group")}
+        description={t("settings.backend.groupDesc")}
       />
 
       <SettingRow
-        label="可执行文件路径"
-        description="留空表示使用 PATH 上的 pi。"
+        label={t("settings.backend.piPath")}
+        description={t("settings.backend.piPathDesc")}
         overridden={isOverridden("backend.piPath") ? "PI_GUI_PI_PATH" : undefined}
       >
         <Input
           value={draft.piPath}
           onChange={(event) => patchDraft("piPath", event.target.value)}
-          placeholder="留空使用 PATH"
+          placeholder={t("settings.backend.piPathPlaceholder")}
           disabled={isOverridden("backend.piPath")}
           className="w-64 font-mono text-xs"
           spellCheck={false}
@@ -148,25 +148,28 @@ export function BackendSettings({
       </SettingRow>
 
       <SettingRow
-        label="会话目录"
-        description="留空表示 ~/.pi/agent/sessions。用于列出历史会话。"
+        label={t("settings.backend.sessionDir")}
+        description={t("settings.backend.sessionDirDesc")}
         overridden={isOverridden("backend.sessionDir") ? "PI_GUI_SESSION_DIR" : undefined}
       >
         <Input
           value={draft.sessionDir}
           onChange={(event) => patchDraft("sessionDir", event.target.value)}
-          placeholder="留空使用默认目录"
+          placeholder={t("settings.backend.sessionDirPlaceholder")}
           disabled={isOverridden("backend.sessionDir")}
           className="w-64 font-mono text-xs"
           spellCheck={false}
         />
       </SettingRow>
 
-      <SettingRow label="工作目录" description="agent 读写文件的根目录。留空表示应用启动时的目录。">
+      <SettingRow
+        label={t("settings.backend.cwd")}
+        description={t("settings.backend.cwdDesc")}
+      >
         <Input
           value={draft.cwd}
           onChange={(event) => patchDraft("cwd", event.target.value)}
-          placeholder="留空使用启动目录"
+          placeholder={t("settings.backend.cwdPlaceholder")}
           className="w-64 font-mono text-xs"
           spellCheck={false}
         />
@@ -176,18 +179,18 @@ export function BackendSettings({
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => void save()} disabled={!dirty || saving}>
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
-          保存
+          {t("settings.backend.save")}
         </Button>
 
         <Button size="sm" variant="ghost" onClick={() => void probePi()} disabled={probing}>
           {probing ? <Loader2 className="size-3.5 animate-spin" /> : null}
-          检测
+          {t("settings.backend.probe")}
         </Button>
 
         {needsRestart ? (
           <Button size="sm" variant="secondary" onClick={() => void restart()} disabled={restarting}>
             {restarting ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            保存并重启 Pi
+            {t("settings.backend.saveAndRestart")}
           </Button>
         ) : null}
       </div>
@@ -195,7 +198,7 @@ export function BackendSettings({
       {/* 提示区：需要重启 / 检测结果 / 错误 */}
       {needsRestart ? (
         <p className="mt-2 text-[0.6875rem] leading-relaxed text-amber-600 dark:text-amber-500">
-          配置已保存。改动将在重启 Pi 后生效 —— 重启会中断当前对话。
+          {t("settings.backend.needsRestart")}
         </p>
       ) : null}
 

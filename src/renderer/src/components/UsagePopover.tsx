@@ -6,6 +6,7 @@
  */
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { SessionStats } from "@shared/types";
 
@@ -73,6 +74,7 @@ export function UsagePopover({
   stats: SessionStats | null;
   trigger: React.ReactNode;
 }): JSX.Element {
+  const { t } = useSettings();
   const context = stats?.contextUsage;
 
   return (
@@ -81,27 +83,31 @@ export function UsagePopover({
 
       <DropdownMenuContent align="start" side="top" className="w-64 p-3">
         <div className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-          本会话用量
+          {t("usage.title")}
         </div>
 
         {stats ? (
           <>
-            <StatRow label="输入" value={formatCompact(stats.tokens.input)} />
-            <StatRow label="输出" value={formatCompact(stats.tokens.output)} />
+            <StatRow label={t("usage.input")} value={formatCompact(stats.tokens.input)} />
+            <StatRow label={t("usage.output")} value={formatCompact(stats.tokens.output)} />
             {/* 缓存命中能显著降低成本，单独列出更有参考价值。 */}
-            <StatRow label="缓存读取" value={formatCompact(stats.tokens.cacheRead)} />
-            <StatRow label="缓存写入" value={formatCompact(stats.tokens.cacheWrite)} />
+            <StatRow label={t("usage.cacheRead")} value={formatCompact(stats.tokens.cacheRead)} />
+            <StatRow label={t("usage.cacheWrite")} value={formatCompact(stats.tokens.cacheWrite)} />
 
             <div className="my-2 border-t border-border" />
-            <StatRow label="合计 token" value={formatCompact(stats.tokens.total)} />
-            <StatRow label="费用" value={formatCost(stats.cost)} />
+            <StatRow label={t("usage.total")} value={formatCompact(stats.tokens.total)} />
+            <StatRow label={t("usage.cost")} value={formatCost(stats.cost)} />
 
             <div className="my-2 border-t border-border" />
-            <StatRow label="消息" value={String(stats.totalMessages)} hint={`${stats.userMessages} 问`} />
             <StatRow
-              label="工具调用"
+              label={t("usage.messages")}
+              value={String(stats.totalMessages)}
+              hint={t("usage.asks", { n: stats.userMessages })}
+            />
+            <StatRow
+              label={t("usage.toolCalls")}
               value={String(stats.toolCalls)}
-              hint={`${stats.toolResults} 结果`}
+              hint={t("usage.results", { n: stats.toolResults })}
             />
 
             {context ? (
@@ -109,7 +115,7 @@ export function UsagePopover({
                 <div className="my-2 border-t border-border" />
                 {/* tokens / percent 为 null 时说明刚压缩完，尚无有效用量。 */}
                 <StatRow
-                  label="上下文"
+                  label={t("usage.context")}
                   value={
                     context.tokens === null
                       ? "—"
@@ -121,7 +127,7 @@ export function UsagePopover({
             ) : null}
           </>
         ) : (
-          <p className="py-2 text-[0.6875rem] text-muted-foreground">统计尚未就绪</p>
+          <p className="py-2 text-[0.6875rem] text-muted-foreground">{t("usage.notReady")}</p>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -141,6 +147,7 @@ export function ContextUsage({
 }: {
   stats: SessionStats | null;
 }): JSX.Element {
+  const { t } = useSettings();
   const context = stats?.contextUsage;
   const percent = context?.percent ?? null;
 
@@ -158,7 +165,7 @@ export function ContextUsage({
 
   return (
     <span className="flex items-center gap-1.5">
-      <span>ctx</span>
+      <span>{t("status.ctx")}</span>
       {/* 进度条固定宽度，避免数字变化时抖动。 */}
       <span className="relative block h-[3px] w-14 overflow-hidden rounded-full bg-border">
         <span

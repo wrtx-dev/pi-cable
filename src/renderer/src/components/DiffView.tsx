@@ -9,6 +9,7 @@
 import { FileCode } from "lucide-react";
 import { useMemo } from "react";
 import { extractDiffTarget, extractDiffText, parseUnifiedPatch } from "@renderer/lib/diff";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -24,6 +25,7 @@ export function DiffView({
   details: unknown;
   fallbackPath?: string;
 }): JSX.Element | null {
+  const { t } = useSettings();
   // 解析开销与 patch 长度线性相关，用 useMemo 避免每次渲染重算。
   const parsed = useMemo(() => {
     const text = extractDiffText(details);
@@ -47,11 +49,11 @@ export function DiffView({
       <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
         <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate font-mono text-xs text-muted-foreground" title={path}>
-          {path ?? "差异"}
+          {path ?? t("diff.title")}
         </span>
         {target.created ? (
           <span className="rounded bg-[hsl(var(--diff-add))] px-1.5 py-0.5 text-[0.625rem] text-[hsl(var(--diff-add-foreground))]">
-            新建
+            {t("diff.created")}
           </span>
         ) : null}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[0.6875rem]">

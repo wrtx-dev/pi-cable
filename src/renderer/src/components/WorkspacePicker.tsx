@@ -12,6 +12,7 @@ import { FolderOpen, Keyboard, Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
 import { cn, formatRelativeTime } from "@renderer/lib/utils";
 import type { SessionSummary } from "@shared/types";
@@ -41,6 +42,7 @@ export function WorkspacePicker({
   onPick: () => Promise<void>;
   onChoose: (path: string) => Promise<void>;
 }): JSX.Element {
+  const { t, language } = useSettings();
   const [manual, setManual] = useState("");
   const [showManual, setShowManual] = useState(false);
 
@@ -63,11 +65,8 @@ export function WorkspacePicker({
     <div className="flex h-full items-center justify-center px-8">
       <div className="w-full max-w-lg">
         <div className="mb-6 text-center">
-          <h1 className="text-sm font-semibold">先选一个项目</h1>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            Pi Cable 需要知道在哪个目录工作。会话、文件读写与命令执行都发生在这个目录里，
-            所以第一次使用要指定一次。
-          </p>
+          <h1 className="text-sm font-semibold">{t("guide.title")}</h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{t("guide.desc")}</p>
         </div>
 
         {/* 主入口：目录选择器 */}
@@ -77,7 +76,7 @@ export function WorkspacePicker({
           disabled={busy}
         >
           {busy ? <Loader2 className="size-4 animate-spin" /> : <FolderOpen className="size-4" />}
-          选择项目文件夹…
+          {t("guide.pick")}
         </Button>
 
         {/* 逃生口：目录选择器在部分桌面环境下不好用，必须能手输 */}
@@ -93,13 +92,13 @@ export function WorkspacePicker({
               autoFocus
               value={manual}
               onChange={(event) => setManual(event.target.value)}
-              placeholder="/home/you/projects/my-app"
+              placeholder={t("guide.manualPlaceholder")}
               spellCheck={false}
               className="font-mono text-xs"
               disabled={busy}
             />
             <Button type="submit" variant="secondary" size="sm" disabled={busy || manual.trim() === ""}>
-              确定
+              {t("guide.confirm")}
             </Button>
           </form>
         ) : (
@@ -110,7 +109,7 @@ export function WorkspacePicker({
             onClick={() => setShowManual(true)}
           >
             <Keyboard className="size-3.5" />
-            手动输入路径
+            {t("guide.manual")}
           </Button>
         )}
 
@@ -118,7 +117,7 @@ export function WorkspacePicker({
         {recent.length > 0 ? (
           <div className="mt-6">
             <div className="mb-2 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-              最近的项目
+              {t("guide.recent")}
             </div>
             <ul className="space-y-0.5">
               {recent.map((group) => (
@@ -140,7 +139,7 @@ export function WorkspacePicker({
                       </span>
                     </span>
                     <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
-                      {formatRelativeTime(group.latestAt)}
+                      {formatRelativeTime(group.latestAt, t, language)}
                     </span>
                   </button>
                 </li>

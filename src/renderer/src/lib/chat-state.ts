@@ -340,7 +340,8 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
           ? null
           : event.aborted
             ? null
-            : "上下文压缩失败，详情见 stderr 诊断。",
+            // 由界面层在展示时翻译：此处只放一个稳定的键值。
+            : "error.compactionFailed",
       };
 
     // ---- 重试 ---------------------------------------------------------
@@ -359,7 +360,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
         ...state,
         retry: null,
         // 重试最终失败时保留错误信息，让用户知道发生了什么。
-        lastError: event.success ? null : (event.finalError ?? "自动重试失败。"),
+        lastError: event.success ? null : (event.finalError ?? "error.retryFailed"),
       };
 
     // ---- 其他状态 -----------------------------------------------------

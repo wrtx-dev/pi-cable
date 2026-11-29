@@ -8,6 +8,7 @@
 
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
+import { tm } from "./i18n";
 import type { HealthReport } from "../shared/types";
 
 /** `pi --version` 的允许耗时，超过则判定探针失败。 */
@@ -57,8 +58,8 @@ export async function runPiVersion(
             // 由 PiService.health() 覆盖为真实决议结果；probe 本身不读配置。
             workspace: { path: null, source: "none" },
             message: missing
-              ? `找不到 "pi" 可执行文件（"${exe}"）。请安装 Pi，或设置 PI_GUI_PI_PATH。`
-              : `"${exe} --version" 执行失败：${(stderr || error.message).trim()}`,
+              ? tm("main.piPathMissing", { exe })
+              : tm("main.piVersionFailed", { exe, detail: (stderr || error.message).trim() }),
           });
           return;
         }

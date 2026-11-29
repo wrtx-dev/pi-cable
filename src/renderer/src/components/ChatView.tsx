@@ -10,6 +10,7 @@ import { ArrowDown, Sparkles, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageItem } from "@renderer/components/MessageItem";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
 
@@ -28,6 +29,7 @@ function EmptyState({
   session: SessionState | null;
   workspace: string | undefined;
 }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
       <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-card">
@@ -35,10 +37,9 @@ function EmptyState({
       </div>
 
       <div className="space-y-1.5">
-        <h2 className="text-sm font-medium">开始与 Pi 协作</h2>
+        <h2 className="text-sm font-medium">{t("chat.emptyTitle")}</h2>
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-          描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。
-          工具调用与文件差异都会实时展示在对话中。
+          {t("chat.emptyDesc")}
         </p>
       </div>
 
@@ -52,7 +53,7 @@ function EmptyState({
         </div>
       ) : session?.sessionId ? (
         <div className="font-mono text-[0.6875rem] text-muted-foreground">
-          会话 {session.sessionId.slice(0, 8)}
+          {session.sessionId.slice(0, 8)}
         </div>
       ) : null}
     </div>
@@ -81,6 +82,7 @@ export function ChatView({
   workspace: string | undefined;
   streaming: boolean;
 }): JSX.Element {
+  const { t } = useSettings();
   /** 滚动容器。 */
   const scrollRef = useRef<HTMLDivElement>(null);
   /** 是否自动跟随底部；由用户滚动位置决定。 */
@@ -159,7 +161,7 @@ export function ChatView({
           )}
         >
           <ArrowDown className="size-3.5" />
-          回到底部
+          {t("chat.backToBottom")}
         </button>
       ) : null}
     </div>

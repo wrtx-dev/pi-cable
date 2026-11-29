@@ -7,6 +7,10 @@
  * 渲染进程绝不能依赖该包；GUI 也只需要协议的一个子集。
  */
 
+import type { Language, LanguageSetting } from "./i18n";
+
+export type { Language, LanguageSetting, MessageKey, MessageParams } from "./i18n";
+
 // ---------------------------------------------------------------------------
 // 传输目标
 // ---------------------------------------------------------------------------
@@ -691,6 +695,12 @@ export type SendKey = "enter" | "ctrlEnter";
 export interface AppearanceSettings {
   /** 主题模式。 */
   theme: ThemeMode;
+  /**
+   * 界面语言。`system` 表示跟随系统（§18）。
+   * 主进程按 `app.getLocale()` 解析，并把结果放进 `ConfigSnapshot.language`，
+   * 保证主进程产生的错误文案与界面语言一致。
+   */
+  language: LanguageSetting;
   /** 消息正文字号（px），允许 12–18。 */
   fontSize: number;
   /** 代码块字号（px），允许 11–16。 */
@@ -768,12 +778,19 @@ export interface SettingsOverride {
   envVar: string;
 }
 
-/** `config:get` 的返回：配置本体 + 环境变量覆盖信息。 */
+/** `config:get` 的返回：配置本体 + 环境变量覆盖信息 + 生效语言。 */
 export interface ConfigSnapshot {
   /** 合并默认值后的完整配置。 */
   settings: AppSettings;
   /** 被环境变量强制覆盖的字段列表；这些字段在 UI 中只读。 */
   overrides: SettingsOverride[];
+  /**
+   * 已解析的生效语言（`system` 已按系统 locale 解析）。
+   *
+   * 放在快照里而不是让渲染层自己判断：主进程也会产生面向用户的文案
+   * （路径校验、找不到 pi 等），两边必须用同一份语言。
+   */
+  language: Language;
 }
 
 /** 暴露给渲染层的配置桥（`window.configApi`）。 */

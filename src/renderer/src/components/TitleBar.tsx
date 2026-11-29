@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { WorkspaceMenu } from "@renderer/components/WorkspaceMenu";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { WindowState } from "@shared/types";
 
@@ -68,9 +69,10 @@ function WindowButton({
  * @param props.maximized 当前是否最大化，决定第二个按钮的图标与行为。
  */
 function WindowControls({ maximized }: { maximized: boolean }): JSX.Element {
+  const { t } = useSettings();
   return (
     <div className="flex shrink-0 items-stretch">
-      <WindowButton label="最小化" onClick={() => void window.windowApi.minimize()}>
+      <WindowButton label={t("window.minimize")} onClick={() => void window.windowApi.minimize()}>
         {/* 用 SVG 画细线图标：字符 ─ 在不同字体下宽度不一致。 */}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M0 5h10" stroke="currentColor" strokeWidth="1" />
@@ -78,7 +80,7 @@ function WindowControls({ maximized }: { maximized: boolean }): JSX.Element {
       </WindowButton>
 
       <WindowButton
-        label={maximized ? "还原" : "最大化"}
+        label={maximized ? t("window.restore") : t("window.maximize")}
         onClick={() => void window.windowApi.toggleMaximize()}
       >
         {maximized ? (
@@ -93,7 +95,7 @@ function WindowControls({ maximized }: { maximized: boolean }): JSX.Element {
         )}
       </WindowButton>
 
-      <WindowButton label="关闭" variant="close" onClick={() => void window.windowApi.close()}>
+      <WindowButton label={t("window.close")} variant="close" onClick={() => void window.windowApi.close()}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" />
         </svg>
@@ -142,6 +144,7 @@ export function TitleBar({
   onOpenTerminal: () => void;
   onOpenFolder: () => void;
 }): JSX.Element {
+  const { t } = useSettings();
   const [windowState, setWindowState] = useState<WindowState | null>(null);
 
   // 订阅窗口状态：首帧会立即回放，因此不需要额外的初始请求。
@@ -181,19 +184,19 @@ export function TitleBar({
             type="button"
             onClick={onBackToChat}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            aria-label="返回对话"
-            title="返回对话（Esc）"
+            aria-label={t("titlebar.back")}
+            title={t("titlebar.backTooltip")}
           >
             <ArrowLeft className="size-3.5" />
-            返回
+            {t("titlebar.back")}
           </button>
         ) : (
           <button
             type="button"
             onClick={onToggleSidebar}
             className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
-            title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+            aria-label={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
+            title={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="size-4" />
@@ -223,7 +226,7 @@ export function TitleBar({
         {streaming ? (
           <span
             className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-foreground"
-            aria-label="正在生成"
+            aria-label={t("titlebar.generating")}
           />
         ) : null}
       </div>
@@ -234,8 +237,8 @@ export function TitleBar({
           type="button"
           onClick={onInspectPrompt}
           className="flex h-10 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          aria-label="查看 System Prompt"
-          title="查看 System Prompt"
+          aria-label={t("titlebar.inspectPrompt")}
+          title={t("titlebar.inspectPrompt")}
         >
           <Braces className="size-4" />
         </button>
@@ -247,8 +250,8 @@ export function TitleBar({
             "flex h-10 w-9 items-center justify-center transition-colors hover:bg-accent hover:text-foreground",
             view === "settings" ? "text-foreground" : "text-muted-foreground",
           )}
-          aria-label="设置"
-          title="设置"
+          aria-label={t("titlebar.settings")}
+          title={t("titlebar.settings")}
         >
           <Settings className="size-4" />
         </button>
@@ -259,8 +262,8 @@ export function TitleBar({
             type="button"
             onClick={onOpenFolder}
             className="flex h-10 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            aria-label="打开文件夹"
-            title="在文件管理器中打开"
+            aria-label={t("titlebar.openFolder")}
+            title={t("titlebar.openFolderTooltip")}
           >
             <FolderTree className="size-4" />
           </button>

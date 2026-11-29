@@ -27,6 +27,12 @@ const APPEND_PROMPT_FILE = "system-prompt-append.md";
  * 段名来自 Pi 实际写入的 system 消息（经实测确认，见 AGENTS.md §7.8 的映射表）。
  * 未列出的段保持原名显示 —— 宁可露出英文 key，也不能丢内容。
  */
+/**
+ * 段名 → 中文标签。
+ *
+ * 注意：**真正展示的标签由渲染层按当前语言翻译**（§18），
+ * 这里的 label 只作为「渲染层不认识该段名」时的兜底。
+ */
 const SECTION_LABELS: Record<string, string> = {
   preamble: "基础设定",
   tools: "工具清单",

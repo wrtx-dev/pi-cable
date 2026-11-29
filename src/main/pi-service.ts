@@ -42,6 +42,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
+import { tm } from "./i18n";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
 import { resolveInitialWorkspace } from "./workspace";
@@ -176,8 +177,8 @@ export class PiService {
         () => false,
       );
       if (!isDirectory) {
-        this.setStatus({ phase: "error", message: `工作目录不存在：${target.cwd}` });
-        throw new Error(`工作目录不存在：${target.cwd}（可在「设置 › 后端」修改）`);
+        this.setStatus({ phase: "error", message: tm("main.cwdMissing", { path: target.cwd }) });
+        throw new Error(tm("main.cwdMissing", { path: target.cwd }));
       }
     }
 
@@ -261,7 +262,7 @@ export class PiService {
       try {
         await this.setModel(model.provider, model.id);
       } catch (error) {
-        this.emitStderr(`[启动] 应用默认模型失败：${String(error)}\n`);
+        this.emitStderr(`[start] ${tm("main.defaultModelFailed", { detail: String(error) })}\n`);
       }
     }
 
@@ -269,7 +270,7 @@ export class PiService {
       try {
         await this.setThinkingLevel(level);
       } catch (error) {
-        this.emitStderr(`[启动] 应用默认思考等级失败：${String(error)}\n`);
+        this.emitStderr(`[start] ${tm("main.defaultThinkingFailed", { detail: String(error) })}\n`);
       }
     }
   }
@@ -311,7 +312,7 @@ export class PiService {
       (info) => info.isDirectory(),
       () => false,
     );
-    if (!isDirectory) throw new Error(`工作目录不存在：${cwd}`);
+    if (!isDirectory) throw new Error(tm("main.cwdMissing", { path: cwd }));
 
     await this.stop();
     return this.start({ cwd });
@@ -335,7 +336,7 @@ export class PiService {
 
     // 在等待进程退出之前就拒掉在途请求，
     // 避免调用方被 `STOP_GRACE_MS` 拖住。
-    this.rejectAll(new TransportGoneError("Pi 进程已被停止。"));
+    this.rejectAll(new TransportGoneError(tm("main.transportNotRunning")));
 
     await transport.stop();
     this.setStatus({ phase: "idle" });
@@ -359,7 +360,11 @@ export class PiService {
 
     this.rejectAll(
       new TransportGoneError(
-        `Pi 进程已退出（code=${info.code ?? "null"}，signal=${info.signal ?? "null"}）。`,
+        tm("main.piExitedDuringStartupSignal", {
+          code: info.code ?? "null",
+          signal: info.signal ?? "null",
+          stderr: "",
+        }),
       ),
     );
 
@@ -409,7 +414,7 @@ export class PiService {
 
     if (!id) {
       // 命令格式错误时返回的响应不带 id，无法关联到任何请求。
-      this.emitStderr(`[协议] ${command}：${String(record.error ?? "未知错误")}\n`);
+      this.emitStderr(`${tm("main.commandRejected", { command, detail: String(record.error ?? "unknown") })}\n`);
       return;
     }
 
@@ -420,7 +425,7 @@ export class PiService {
     clearTimeout(pending.timer);
 
     if (record.success === false) {
-      pending.reject(new Error(String(record.error ?? `${command} 执行失败`)));
+      pending.reject(new Error(String(record.error ?? tm("main.commandFailed", { command }))));
       return;
     }
 
@@ -440,7 +445,7 @@ export class PiService {
   private request<T>(command: string, payload: Record<string, unknown> = {}): Promise<T> {
     const transport = this.transport;
     if (!transport) {
-      return Promise.reject(new TransportGoneError("Pi 进程未运行。"));
+      return Promise.reject(new TransportGoneError(tm("main.transportNotRunning")));
     }
 
     const id = `req-${this.nextRequestId++}`;
@@ -449,7 +454,7 @@ export class PiService {
       // 先登记再发送：响应极快时不能与登记产生竞态。
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`${command} 在 ${REQUEST_TIMEOUT_MS}ms 后超时`));
+        reject(new Error(tm("main.commandTimeout", { command, ms: REQUEST_TIMEOUT_MS })));
       }, REQUEST_TIMEOUT_MS);
 
       this.pending.set(id, {

@@ -13,24 +13,25 @@ import { AppearanceSettings } from "@renderer/components/settings/AppearanceSett
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
 import { InteractionSettings } from "@renderer/components/settings/InteractionSettings";
 import { ModelSettings } from "@renderer/components/settings/ModelSettings";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
-import type { ModelInfo, SessionState, SettingsSection } from "@shared/types";
+import type { MessageKey, ModelInfo, SessionState, SettingsSection } from "@shared/types";
 
 /** 设置页的分类定义。 */
 const SECTIONS: Array<{
   /** 配置分类键，与 `AppSettings` 对应。 */
   key: SettingsSection;
-  /** 导航标签。 */
-  label: string;
+  /** 导航标签的文案键（§18）。 */
+  labelKey: MessageKey;
   /** 图标。 */
   icon: typeof Palette;
-  /** 一句话说明，帮助用户判断该去哪里找。 */
-  hint: string;
+  /** 一句话说明的文案键。 */
+  hintKey: MessageKey;
 }> = [
-  { key: "appearance", label: "外观", icon: Palette, hint: "主题与字号" },
-  { key: "backend", label: "后端", icon: Plug, hint: "Pi 路径与会话目录" },
-  { key: "model", label: "模型", icon: Sparkles, hint: "默认模型与附加指令" },
-  { key: "interaction", label: "交互", icon: MousePointerClick, hint: "发送键与默认展开" },
+  { key: "appearance", labelKey: "settings.nav.appearance", icon: Palette, hintKey: "settings.nav.appearanceHint" },
+  { key: "backend", labelKey: "settings.nav.backend", icon: Plug, hintKey: "settings.nav.backendHint" },
+  { key: "model", labelKey: "settings.nav.model", icon: Sparkles, hintKey: "settings.nav.modelHint" },
+  { key: "interaction", labelKey: "settings.nav.interaction", icon: MousePointerClick, hintKey: "settings.nav.interactionHint" },
 ];
 
 /**
@@ -55,6 +56,7 @@ export function SettingsView({
   onRestartPi: () => Promise<void>;
   onRefreshModels: () => Promise<void>;
 }): JSX.Element {
+  const { t } = useSettings();
   const [active, setActive] = useState<SettingsSection>("appearance");
 
   return (
@@ -62,7 +64,7 @@ export function SettingsView({
       {/* 左侧分类导航 */}
       <nav className="w-[180px] shrink-0 border-r border-border p-2">
         <ul className="space-y-0.5">
-          {SECTIONS.map(({ key, label, icon: Icon, hint }) => (
+          {SECTIONS.map(({ key, labelKey, icon: Icon, hintKey }) => (
             <li key={key}>
               <button
                 type="button"
@@ -76,9 +78,9 @@ export function SettingsView({
               >
                 <Icon className="mt-0.5 size-3.5 shrink-0" />
                 <span className="min-w-0">
-                  <span className="block text-xs font-medium">{label}</span>
+                  <span className="block text-xs font-medium">{t(labelKey)}</span>
                   <span className="block truncate text-[0.625rem] text-muted-foreground">
-                    {hint}
+                    {t(hintKey)}
                   </span>
                 </span>
               </button>

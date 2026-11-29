@@ -52,28 +52,35 @@ export function formatDuration(ms: number): string {
  * 把 ISO 时间戳格式化为相对时间。
  *
  * 侧边栏用相对时间而非绝对时间，因为用户更关心「多久以前」。
+ * 文案来自 i18n 字典，避免出现「界面英文 + 时间中文」（§18）。
  *
  * @param iso ISO 8601 时间字符串。
- * @returns 例如 `刚刚`、`12 分钟前`、`3 天前`。
+ * @param t 翻译函数。
+ * @param locale 超过一个月时使用的日期 locale。
+ * @returns 例如 `刚刚`、`12 分钟前`、`3 天前`、`just now`。
  */
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(
+  iso: string,
+  t: (key: import("@shared/i18n").MessageKey, params?: Record<string, string | number>) => string,
+  locale?: string,
+): string {
   const timestamp = Date.parse(iso);
   if (Number.isNaN(timestamp)) return "";
 
   const diffMs = Date.now() - timestamp;
   const minutes = Math.floor(diffMs / 60_000);
 
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return t("time.justNow");
+  if (minutes < 60) return t("time.minutesAgo", { n: minutes });
 
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("time.hoursAgo", { n: hours });
 
   const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30) return t("time.daysAgo", { n: days });
 
   // 超过一个月直接显示日期，相对时间已失去意义。
-  return new Date(timestamp).toLocaleDateString("zh-CN");
+  return new Date(timestamp).toLocaleDateString(locale);
 }
 
 /**

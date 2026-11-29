@@ -62,7 +62,11 @@ function iconFor(toolName: string) {
  * @param args 工具参数。
  * @returns 单行摘要文本。
  */
-function summarize(toolName: string, args: Record<string, unknown>): string {
+function summarize(
+  toolName: string,
+  args: Record<string, unknown>,
+  t: (key: import("@shared/i18n").MessageKey, params?: Record<string, string | number>) => string,
+): string {
   const asString = (value: unknown): string | undefined =>
     typeof value === "string" ? value : undefined;
 
@@ -80,7 +84,7 @@ function summarize(toolName: string, args: Record<string, unknown>): string {
 
   // 其他工具：退回参数个数提示，总比空着好。
   const keyCount = Object.keys(args).length;
-  return keyCount > 0 ? `${keyCount} 个参数` : "";
+  return keyCount > 0 ? t("tool.paramCount", { n: keyCount }) : "";
 }
 
 /**
@@ -118,11 +122,14 @@ function writtenContent(toolName: string, args: Record<string, unknown>): string
  * @param props.run 工具执行状态；未就绪时由父组件跳过渲染。
  */
 export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
-  const { settings } = useSettings();
+  const { settings, t } = useSettings();
   // 初始展开态来自设置（§7.6）；之后完全由用户控制，不被设置变动强行改变。
   const [open, setOpen] = useState(settings?.interaction.toolsExpanded ?? false);
   const Icon = iconFor(run.toolName);
-  const summary = useMemo(() => summarize(run.toolName, run.args), [run.toolName, run.args]);
+  const summary = useMemo(
+    () => summarize(run.toolName, run.args, t),
+    [run.toolName, run.args, t],
+  );
 
   // 差异展示优先于原始输出：用户更关心改了什么，而不是 JSON 详情。
   const showDiff = hasDiff(run.toolName, run);
@@ -169,17 +176,19 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {run.status === "running" ? (
             <>
               <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-              运行中
+              {t("tool.running")}
             </>
           ) : run.status === "error" ? (
             <>
               <AlertCircle className="size-3.5 text-destructive" />
-              失败
+              {t("tool.failed")}
             </>
           ) : (
             <>
               <Check className="size-3.5" />
-              {run.durationMs !== undefined ? formatDuration(run.durationMs) : "完成"}
+              {run.durationMs !== undefined
+                ? formatDuration(run.durationMs)
+                : t("tool.done")}
             </>
           )}
         </span>
@@ -191,7 +200,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {Object.keys(argsForDisplay).length > 0 ? (
             <div>
               <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-                参数
+                {t("tool.params")}
               </div>
               <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
                 {JSON.stringify(argsForDisplay, null, 2)}
@@ -203,8 +212,10 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {content !== null ? (
             <div>
               <div className="mb-1 flex items-center gap-2 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-                <span>写入内容</span>
-                <span className="font-mono lowercase">{content.split("\n").length} 行</span>
+                <span>{t("tool.written")}</span>
+                <span className="font-mono lowercase">
+                  {t("tool.lines", { n: content.split("\n").length })}
+                </span>
               </div>
               <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
                 {content}
@@ -216,7 +227,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {showDiff ? (
             <div>
               <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-                改动
+                {t("tool.changes")}
               </div>
               <DiffView
                 details={run.details}
@@ -231,7 +242,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {run.output.trim() !== "" ? (
             <div>
               <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-                输出
+                {t("tool.output")}
               </div>
               <pre
                 className={cn(

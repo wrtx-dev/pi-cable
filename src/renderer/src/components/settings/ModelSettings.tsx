@@ -45,7 +45,7 @@ export function ModelSettings({
   thinkingLevels: string[];
   session: SessionState | null;
 }): JSX.Element {
-  const { settings, update } = useSettings();
+  const { settings, update, t } = useSettings();
 
   /** 附加指令草稿与已保存值；用于判断是否脏。 */
   const [appendDraft, setAppendDraft] = useState("");
@@ -73,7 +73,7 @@ export function ModelSettings({
   }, []);
 
   if (!settings) {
-    return <p className="text-xs text-muted-foreground">正在读取配置…</p>;
+    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
   }
 
   const { defaultModel, defaultThinkingLevel } = settings.model;
@@ -99,13 +99,13 @@ export function ModelSettings({
   return (
     <div>
       <SettingsGroup
-        title="默认模型"
-        description="仅在启动或新建会话后应用；手动切换过的会话不会被覆盖。"
+        title={t("settings.model.group")}
+        description={t("settings.model.groupDesc")}
       />
 
       <SettingRow
-        label="模型"
-        description={`当前生效：${session?.model?.name ?? "未知"}`}
+        label={t("settings.model.model")}
+        description={t("settings.model.current", { value: session?.model?.name ?? t("common.unknown") })}
       >
         <DropdownMenu>
           <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-[0.6875rem] transition-colors hover:bg-accent">
@@ -113,14 +113,14 @@ export function ModelSettings({
               {defaultModel
                 ? (models.find((m) => m.provider === defaultModel.provider && m.id === defaultModel.id)
                     ?.name ?? `${defaultModel.provider}/${defaultModel.id}`)
-                : "不指定（用 Pi 当前选择）"}
+                : t("settings.model.notSpecified")}
             </span>
           </DropdownMenuTrigger>
 
           <DropdownMenuContent align="end" className="max-h-80 w-72 overflow-y-auto">
-            <DropdownMenuLabel>默认模型</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("settings.model.group")}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => void update({ model: { defaultModel: null } })}>
-              <span className="flex-1 text-xs">不指定</span>
+              <span className="flex-1 text-xs">{t("common.none")}</span>
               {defaultModel === null ? <Check className="size-3.5" /> : null}
             </DropdownMenuItem>
 
@@ -151,18 +151,20 @@ export function ModelSettings({
       </SettingRow>
 
       <SettingRow
-        label="思考等级"
-        description={`当前生效：${session?.thinkingLevel ?? "off"}`}
+        label={t("settings.model.thinking")}
+        description={t("settings.model.thinkingCurrent", {
+          value: session?.thinkingLevel ?? "off",
+        })}
       >
         <DropdownMenu>
           <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-[0.6875rem] transition-colors hover:bg-accent">
-            <span className="font-mono">{defaultThinkingLevel ?? "不指定"}</span>
+            <span className="font-mono">{defaultThinkingLevel ?? t("common.none")}</span>
           </DropdownMenuTrigger>
 
           <DropdownMenuContent align="end">
-            <DropdownMenuLabel>默认思考等级</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("settings.model.thinking")}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => void update({ model: { defaultThinkingLevel: null } })}>
-              <span className="flex-1 text-xs">不指定</span>
+              <span className="flex-1 text-xs">{t("common.none")}</span>
               {defaultThinkingLevel === null ? <Check className="size-3.5" /> : null}
             </DropdownMenuItem>
 
@@ -181,8 +183,8 @@ export function ModelSettings({
 
       {/* ---- 附加系统指令 ---- */}
       <SettingsGroup
-        title="附加系统指令"
-        description="追加到 Pi 原生提示词之后（落在 addendum 段），不会影响工具声明与行为规则。"
+        title={t("settings.model.promptGroup")}
+        description={t("settings.model.promptGroupDesc")}
       />
 
       <div className="border-b border-border py-3">
@@ -194,7 +196,7 @@ export function ModelSettings({
           }}
           rows={7}
           spellCheck={false}
-          placeholder="例如：回答使用中文；改动前先读现有实现。"
+          placeholder={t("settings.model.promptPlaceholder")}
           className={cn(
             "w-full resize-y rounded-md border border-border bg-transparent px-3 py-2",
             "font-mono leading-relaxed placeholder:text-muted-foreground",
@@ -206,25 +208,27 @@ export function ModelSettings({
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => void saveAppend()} disabled={!appendDirty || savingAppend}>
             {savingAppend ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            保存指令
+            {t("settings.model.savePrompt")}
           </Button>
 
           <span className="font-mono text-[0.625rem] text-muted-foreground">
-            {appendDraft.length}
-            {appendDraft.length > APPEND_SOFT_LIMIT ? ` / 建议 ≤ ${APPEND_SOFT_LIMIT}` : ""} 字符
+            {t("settings.model.chars", { n: appendDraft.length })}
+            {appendDraft.length > APPEND_SOFT_LIMIT
+              ? t("settings.model.softLimit", { limit: APPEND_SOFT_LIMIT })
+              : ""}
           </span>
 
           {/* 超出软上限只告警：用户明确知道代价就行，不静默截断。 */}
           {appendDraft.length > APPEND_SOFT_LIMIT ? (
             <span className="text-[0.625rem] text-amber-600 dark:text-amber-500">
-              偏长，会持续占用每次请求的上下文
+              {t("settings.model.tooLong")}
             </span>
           ) : null}
         </div>
 
         {savedHint ? (
           <p className="mt-2 text-[0.6875rem] leading-relaxed text-amber-600 dark:text-amber-500">
-            已保存。重启 Pi 后生效（到「后端」页点「保存并重启 Pi」）。
+            {t("settings.model.savedHint")}
           </p>
         ) : null}
 

@@ -18,6 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
+import { useSettings } from "@renderer/hooks/useSettings";
 import { baseName, cn } from "@renderer/lib/utils";
 
 /**
@@ -47,6 +48,7 @@ export function WorkspaceMenu({
   onOpenTerminal: () => void;
   onOpenFolder: () => void;
 }): JSX.Element {
+  const { t } = useSettings();
   /** 复制成功的短暂反馈。 */
   const [copied, setCopied] = useState(false);
   /** 主进程返回的错误信息（例如找不到终端）。 */
@@ -99,17 +101,17 @@ export function WorkspaceMenu({
 
         <DropdownMenuItem onSelect={() => void runAction(() => window.systemApi.openTerminal())}>
           <Terminal className="size-3.5 shrink-0" />
-          在终端中打开
+          {t("workspace.openTerminal")}
         </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={() => void runAction(() => window.systemApi.openFolder())}>
           <FolderOpen className="size-3.5 shrink-0" />
-          在文件管理器中打开
+          {t("workspace.openFolder")}
         </DropdownMenuItem>
 
         <DropdownMenuItem onSelect={() => void copyPath()}>
           <Copy className="size-3.5 shrink-0" />
-          {copied ? "已复制路径" : "复制路径"}
+          {copied ? t("workspace.copiedPath") : t("workspace.copyPath")}
         </DropdownMenuItem>
 
         {/* 失败原因就地展示，不静默。 */}
