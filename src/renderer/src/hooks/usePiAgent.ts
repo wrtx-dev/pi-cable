@@ -166,6 +166,13 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const bootStartedRef = useRef(false);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
+  /**
+   * 是否已经完成过首次载入。
+   *
+   * `booting` 只用于「还没有任何内容可显示」的首屏；切会话时若再翻成 true，
+   * App 会把整块聊天区换成「正在连接 Pi」占位 —— 用户看到的就是「窗口闪一下」（实测）。
+   */
+  const bootedRef = useRef(false);
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
@@ -293,11 +300,15 @@ export function usePiAgent(runtimeId: string): PiAgentController {
           message: error instanceof Error ? error.message : String(error),
         });
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          bootedRef.current = true;
+          setBooting(false);
+        }
       }
     };
 
-    setBooting(true);
+    // 只在首屏置 booting：之后切换运行时保持现有内容，靠「载入中」轻提示过渡。
+    if (!bootedRef.current) setBooting(true);
     void load();
 
     // 卸载（关闭该运行时的界面）不做清理：子进程由主进程管理，

@@ -82,7 +82,6 @@ const zhCN = {
   "chat.loadEarlier": "载入更早的 {n} 条",
   "chat.truncated": "内容过长已截断（原文 {n} 字符），完整内容仍在会话文件里",
   "chat.backToBottom": "回到底部",
-  "chat.switchingWorkspace": "正在切换项目…",
 
   // ---- 输入区 ----
   "composer.placeholder": "向 Pi 描述你的任务…",
@@ -660,7 +659,6 @@ const enUS: Record<MessageKey, string> = {
   "chat.loadEarlier": "Load {n} earlier",
   "chat.truncated": "Truncated for display ({n} chars in full); the session file keeps everything",
   "chat.backToBottom": "Back to bottom",
-  "chat.switchingWorkspace": "Switching project…",
 
   "composer.placeholder": "Tell Pi what to do…",
   "composer.placeholderStreaming": "Generating: type an instruction to queue…",

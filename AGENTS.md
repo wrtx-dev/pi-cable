@@ -1042,6 +1042,9 @@ busy = streaming                                   // 正在生成
   `streaming` / `compacting` 两个入参。
 - 退出流程里 `broadcast` 直接短路（`isQuitting`）：此时渲染帧已销毁，Electron 会自己打印
   `Error sending from webFrameMain: Render frame was disposed`，`try/catch` 拦不住。
+- **切换会话/项目时不许整块替换界面**：`booting` 只用于首屏（`bootedRef`），
+  切换过程靠顶部一条「正在载入会话…」轻提示过渡，现有消息与输入框保持可见。
+  否则每切一次都会先闪一帧「正在连接 Pi」的空窗口（实测）。
 - 新建但还未落盘的会话（没有 sessionFile）在侧边栏没有条目，因此**暂时没有圆点**；
   它在**第一次生成时**落盘，主进程在 `agent_start` 时会补一次 `get_state` 把
   `sessionFile` 同步进运行时（否则会话键会一直停在 `#new`、侧边栏也找不到它）。

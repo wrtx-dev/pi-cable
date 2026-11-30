@@ -439,16 +439,22 @@ export function App(): JSX.Element {
               onPick={pickWorkspace}
               onChoose={chooseWorkspace}
             />
-          ) : switching ? (
-            <div className="flex flex-1 items-center justify-center">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-                {t("chat.switchingWorkspace")}
-              </div>
-            </div>
           ) : (
-            /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。 */
-            <div className="flex min-h-0 flex-1 flex-col">
+            /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。
+               切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
+               改为在顶部挂一条轻提示，现有内容保持可见。 */
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {switching ? (
+                <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
+                  <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-[0.6875rem] text-muted-foreground shadow-sm">
+                    <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+                    {/* 这句同时覆盖「切会话」与「切项目」：两者都是 ensure + 载入，
+                        原先写「正在切换项目…」在点会话时读起来不对。 */}
+                    {t("chat.loadingSession")}
+                  </span>
+                </div>
+              ) : null}
+
               <ChatView
                 entries={chat.entries}
                 compacting={chat.compacting}
