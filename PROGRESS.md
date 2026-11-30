@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M36：自动重试的状态指引）
+最后更新：2026-11-30（M37：切回正在生成的会话后发送被拒）
 
 ---
 
@@ -48,6 +48,7 @@
 | M34 最小窗口布局 | 880×600 + 抽屉 + 两块 widget + 多行草稿时输入框被顶出窗口 / 被抽屉覆盖（§7.11 空间分配） | 已完成 |
 | M35 晋升前审查 | 对 M33 / M34 的改动做代码审查，8 项发现（2 项会直接影响可用性）全部处理（§7.11） | 已完成 |
 | M36 重试状态指引 | 请求失败后的自动重试此前完全没有指引：补消息流卡片 + 状态栏进度 + 两条重试通道（§7.9.1） | 已完成 |
+| M37 切回会话后发送被拒 | 切走再切回一个仍在生成的会话，消息发不出去（`Agent is already processing`）：运行态没从 `get_state` 同步（§7.12） | 已完成 |
 
 ## 2. 验收记录
 
@@ -835,6 +836,48 @@ Pi 1.7.0 的扩展 UI 子协议共 **9 种方法**：4 种要回答的（`select
 - 状态栏在重试期间**替换**「生成中」—— 那一轮已经失败，继续写「生成中」会误导；
 - 两条通道共用一张卡片，标题按 `kind` / `source` 区分；
 - `get_state` 不回报自动重试开关（只有 `autoCompactionEnabled`），开关仍由运行时镜像维护（§19.2）。
+
+### M37 切回正在生成的会话后，消息发不出去
+
+**现象**（用户日志）：切走再切回同一个会话，在输入框回车后报
+`Error invoking remote method 'runtime:prompt': Error: Agent is already processing.
+Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
+
+**成因**：`prompt` 在生成中会被 Pi 拒，正确的做法是走 `steer` / `followUp`；而走哪条由
+渲染层的 `chat.streaming` 决定。多运行时下切回一个**仍在后台生成**的会话时，
+`usePiAgent` 会 `dispatch({ type: "reset", entries })` 整体重置消息流，而 `reset` 把
+`streaming` 固定成 false —— 界面于是认为空闲，composer 发 `prompt`，被 Pi 拒掉。
+`get_state` 明明返回了 `isStreaming: true`，只是没人用它。
+
+**修法**：
+
+1. `chat-state` 的 `reset` 接受 `streaming` / `compacting`（来自 `get_state`），新增
+   `setRunState` 用于纠正过期判断；`agent_settled` / `markStopped` 仍会清运行态；
+2. `usePiAgent` 的 `load()` 与 `switchSession()` 在重置时带上 `state.isStreaming` /
+   `state.isCompacting`（`switchSession` 顺便改成先取状态再重置）；
+3. 兜底：`send` 收到「already processing」时改投 `steer` 并提示
+   「这一轮还在生成，消息已作为引导插入」，而不是把原始报错甩给用户。
+   判定抽成 `lib/pi-errors.ts` 的 `isAlreadyProcessing()`（有单测钉住文案）。
+
+顺带修掉日志里另一条噪音：退出时 `RuntimeManager.disposeAll` → `setStatus` →
+`broadcast` 会在渲染帧已销毁后 `send`，Electron 自己打印
+`Error sending from webFrameMain: Render frame was disposed`。现在 `broadcast` 在
+`isQuitting` 时直接短路（`before-quit` 置位）。
+
+验证：
+
+| 用例 | 验证方式 | 结果 |
+|---|---|---|
+| 复现（修前） | 临时撤掉 `load()` 的 `streaming` 参数：A 跑 `sleep 90` → 点 B → 点回 A → 输入框占位仍是「向 Pi 描述你的任务…」（应为「生成中：输入引导…」） | 通过（确认成因） |
+| 修后状态同步 | 同样路径：切回 A 后占位变为「生成中：输入引导，本轮工具调用后立刻插入…」，状态栏显示「生成中」 | 通过 |
+| 修后能发出去 | 生成中回车：无 `already processing` 报错、未走兜底、消息出现在会话里 | 通过 |
+| 兜底判定 | `isAlreadyProcessing()` 3 例单测（原文 / 大小写 / 不误判） | 通过 |
+| 退出不再刷日志 | 打包产物启动 → `kill -TERM` → 日志中 `Render frame was disposed` 计数 0 | 通过 |
+| 双通道 | dev 与 `npm run package` 产物各跑一遍上面的用例 | 通过 |
+| `typecheck` / `npm test` | 零错误 / 78 例通过（新增 3 例） | 通过 |
+
+**没做的事**：没有在 `send` 里先做一次 `get_state` 判断（每条消息多一个往返）；
+也没有把 `prompt` 被拒当成「悄悄重试」——只有明确命中那一条文案才改投 `steer`。
 
 ### 跨里程碑（工程质量）
 

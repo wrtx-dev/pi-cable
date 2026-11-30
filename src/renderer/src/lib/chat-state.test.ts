@@ -206,7 +206,10 @@ describe("重试的收尾", () => {
     });
 
   it("agent_settled 清掉重试卡片", () => {
-    const state = chatReducer(startRetry(), { type: "event", event: { type: "agent_settled" } });
+    const state = chatReducer(startRetry(), {
+      type: "event",
+      event: { type: "agent_settled", aborted: false },
+    });
     expect(state.retry).toBeNull();
   });
 

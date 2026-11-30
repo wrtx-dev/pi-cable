@@ -100,7 +100,16 @@ export interface ChatState {
 
 /** 聊天状态支持的 action。 */
 export type ChatAction =
-  | { type: "reset"; entries: AgentMessage[] }
+  /**
+   * 整体重置（切换 / 新建会话、重新载入快照）。
+   *
+   * `streaming` / `compacting` 必须由 `get_state` 传入：切回一个**还在跑**的会话时，
+   * 若一律置为 false，界面会以为空闲，于是发送走 `prompt` —— Pi 直接报
+   * 「Agent is already processing」，消息发不出去（实测）。
+   */
+  | { type: "reset"; entries: AgentMessage[]; streaming?: boolean; compacting?: boolean }
+  /** 只改运行态（用于纠正过期的本地判断，例如 `prompt` 被拒后）。 */
+  | { type: "setRunState"; streaming?: boolean; compacting?: boolean }
   /** `at` 为事件到达时间（毫秒），用于「还剩几秒」的倒计时；省略时按 0 处理。 */
   | { type: "event"; event: PiSessionEvent; at?: number }
   | { type: "clearError" }
@@ -258,8 +267,18 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         entries,
         nextKey,
         toolRuns: deriveToolRuns(action.entries),
+        // 运行态来自 `get_state`：会话可能在后台还在生成（§7.12）。
+        streaming: action.streaming === true,
+        compacting: action.compacting === true,
       };
     }
+
+    case "setRunState":
+      return {
+        ...state,
+        streaming: action.streaming ?? state.streaming,
+        compacting: action.compacting ?? state.compacting,
+      };
 
     case "clearError":
       return state.lastError === null ? state : { ...state, lastError: null };
