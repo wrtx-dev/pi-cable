@@ -627,6 +627,16 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 顺带确认的边界（已写入 AGENTS.md §7.12）：新建但**尚未落盘**的会话（无 sessionFile）
 在侧边栏没有条目，因此不会显示圆点；产生第一条消息后正常出现。
 
+### 构建产物清理（chore）
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 一键清理构建产物 | 新增 `scripts/clean.mjs` 与 `npm run clean` / `npm run clean:all`；执行后 `out/`（425.2 MB）与 `.vite/`（1.0 MB）被删除，打印「共释放 426.2 MB」 | 通过 |
+| 清理后仍能构建 | `npm run clean` 之后重跑 `npm run package` 成功、`out/` 重新生成，`npm test` 60 例与 `typecheck` 均通过 | 通过 |
+| 防误删 | 脚本对仓库外路径（如 `/`）直接拒绝；目录不存在时打印「跳过」而不是报错 | 通过 |
+
+选择自写脚本而不是引入 `rimraf`：只删三个固定目录，不需要依赖，且能顺手打印释放空间。
+
 ### 虚拟列表现状（核查结论，非改动）
 
 | 项 | 事实 |

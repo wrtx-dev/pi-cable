@@ -1081,7 +1081,14 @@ npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app 
 npm run make             # 在 package 基础上产出 zip（out/make）
 npm run typecheck        # tsc --noEmit 全量类型检查
 npm test                 # Vitest 单元测试（纯函数，<1s）
+npm run clean            # 删除 out/ 与 .vite/（构建产物与 dev 缓存，可随时重建）
+npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 ```
+
+- `out/` 是 Forge 的打包产物，本机常有 400MB+；`.vite/` 是 dev 构建缓存。
+  两者都在 `.gitignore` 里，但占本地磁盘，换分支或交给别人之前先 `npm run clean`。
+- 清理走 `scripts/clean.mjs` 而不是 `rm -rf`：Windows 的 cmd 没有 `rm`；
+  脚本只接受仓库内的相对路径（拒绝 `/` 这类误输入），并打印释放了多少空间。
 
 - `npm start` 的 `prestart` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示
   （不自动改权限、不自动关闭沙箱）。该检查**仅 Linux 生效**：macOS / Windows 没有这个机制。
