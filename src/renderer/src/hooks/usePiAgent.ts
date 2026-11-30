@@ -199,7 +199,10 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     } catch {
       // 统计失败不影响主流程，保留上一次的值。
     }
-  }, []);
+    // `runtimeId` 必须进依赖：少了它，闭包停在挂载时那个 id（启动瞬间是空串），
+    // 于是 `if (runtimeId === "") return` 永远命中 —— 状态栏的 ctx / 缓存 / 累计 token
+    // 一直是 `—` 与 `0 tokens`，而主进程明明返回了数据（实测踩到）。
+  }, [runtimeId]);
 
   /**
    * 拉取斜杠命令与 workspace 文件列表（补全数据源）。
@@ -215,7 +218,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     ]);
     setCommands(nextCommands);
     setFiles(nextFiles);
-  }, []);
+  }, [runtimeId]);
 
   /**
    * 拉取一次会话状态并同步到界面。
@@ -227,7 +230,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     const next = await window.runtimeApi.getState(runtimeId);
     setSession(next);
     return next;
-  }, []);
+  }, [runtimeId]);
 
   // ---- 载入：运行时已由 App 确保存在，这里只拉一次完整快照 ----
   useEffect(() => {
