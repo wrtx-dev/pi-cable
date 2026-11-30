@@ -59,6 +59,10 @@ export function useRuntimes(): RuntimesController {
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeId;
 
+  /** 运行时列表镜像：主进程推送「已关闭」时要在这里找「还剩谁」。 */
+  const runtimesRef = useRef<RuntimeInfo[]>([]);
+  runtimesRef.current = runtimes;
+
   /**
    * 合并一个运行时到列表（新建或更新）。
    *
@@ -137,7 +141,13 @@ export function useRuntimes(): RuntimesController {
       window.runtimeApi.onRuntime((payload) => {
         if ("closed" in payload) {
           setRuntimes((previous) => previous.filter((item) => item.id !== payload.id));
-          if (activeRef.current === payload.id) setActiveId(null);
+          if (activeRef.current === payload.id) {
+            // 当前这个被关掉（用户点了「结束运行」，或进程崩溃被主进程摘除）：
+            // 还有别的运行时就直接切过去，否则界面会停在「未连接」这个死路上。
+            const next = runtimesRef.current.find((item) => item.id !== payload.id);
+            if (next) activate(next.id);
+            else setActiveId(null);
+          }
           return;
         }
         upsert(payload);
@@ -165,8 +175,11 @@ export function useRuntimes(): RuntimesController {
     [activate, upsert],
   );
 
-  const dispose = useCallback(async (runtimeId: string) => {
+  const dispose = useCallback(async (runtimeId: string, abort = true) => {
     try {
+      // `abort` 先礼后兵：让 Pi 把这一轮收尾（工具进程、会话落盘），
+      // 再停子进程；主进程在 `dispose` 里也会兜一次，这里显式说明意图。
+      if (abort) await window.runtimeApi.abort(runtimeId).catch(() => undefined);
       await window.runtimeApi.dispose(runtimeId);
     } catch {
       // 子进程可能已经退出：从列表里移除即可。

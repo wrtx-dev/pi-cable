@@ -183,13 +183,13 @@ export function App(): JSX.Element {
   );
 
   /**
-   * 运行时签名：id + 会话文件 + 运行态。
+   * 运行时签名：id + 会话文件 + 是否有任务（`busy`）。
    *
-   * 只要这三者之一变化就重扫一次会话列表 —— 新会话刚落盘、或某个会话开始生成时，
-   * 侧边栏才有条目可以用来打「运行中」的圆点（只按 length 判断会漏掉这两次变化）。
+   * 只要这三者之一变化就重扫一次会话列表 —— 新会话刚落盘、或某个会话开始生成 /
+   * 开始等扩展提问时，侧边栏才有条目可以用来打圆点（只按 length 判断会漏掉这些变化）。
    */
   const runtimeSignature = runtimes.runtimes
-    .map((item) => `${item.id}:${item.sessionFile ?? ""}:${item.streaming ? 1 : 0}`)
+    .map((item) => `${item.id}:${item.sessionFile ?? ""}:${item.busy ? 1 : 0}`)
     .join("|");
 
   useEffect(() => {
@@ -281,13 +281,6 @@ export function App(): JSX.Element {
     if (!picked) return;
     await chooseWorkspace(picked);
   }, [chooseWorkspace]);
-
-  /**
-   * 重新拉取模型列表。
-   */
-  const refreshModels = useCallback(async () => {
-    // 模型列表来自 Pi，重启后需要重新读取；这里复用 restart 的结果。
-  }, []);
 
   // 启动中：给出明确反馈，避免用户误以为界面卡死。
   // 注意标题栏仍然渲染，保证窗口可拖拽、可关闭（§7.5）。
@@ -514,7 +507,6 @@ export function App(): JSX.Element {
             thinkingLevels={controller.thinkingLevels}
             session={session}
             onRestartPi={restartPi}
-            onRefreshModels={refreshModels}
           />
         ) : null}
       </div>

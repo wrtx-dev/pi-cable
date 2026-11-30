@@ -195,7 +195,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const refreshStats = useCallback(async () => {
     if (runtimeId === "") return;
     try {
-      setStats(await window.runtimeApi.getSessionStats(runtimeId, ));
+      setStats(await window.runtimeApi.getSessionStats(runtimeId));
     } catch {
       // 统计失败不影响主流程，保留上一次的值。
     }
@@ -210,8 +210,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const refreshPaletteSources = useCallback(async () => {
     if (runtimeId === "") return;
     const [nextCommands, nextFiles] = await Promise.all([
-      window.runtimeApi.getCommands(runtimeId, ).catch(() => []),
-      window.runtimeApi.listWorkspaceFiles(runtimeId, ).catch(() => []),
+      window.runtimeApi.getCommands(runtimeId).catch(() => []),
+      window.runtimeApi.listWorkspaceFiles(runtimeId).catch(() => []),
     ]);
     setCommands(nextCommands);
     setFiles(nextFiles);
@@ -231,9 +231,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
 
   // ---- 载入：运行时已由 App 确保存在，这里只拉一次完整快照 ----
   useEffect(() => {
-    // 还没有活动运行时（启动瞬间 / 刚结束）：不请求任何会话级接口。
+    // 还没有活动运行时（启动瞬间 / 刚结束）：不请求任何会话级接口，
+    // 同时把上一个运行时的残留状态清掉 —— 否则它的「生成中 / tok/s」会挂在状态栏上，
+    // 明明进程已经没了（实测：杀掉最后一个 pi 进程后状态栏仍显示「生成中」）。
     if (runtimeId === "") {
       setBooting(false);
+      dispatch({ type: "reset", entries: [] });
+      setSession(null);
+      setStatus({ phase: "idle" });
+      setThroughput(idleThroughput);
+      turnStartedAtRef.current = null;
       return;
     }
     let cancelled = false;
@@ -415,10 +422,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const send = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (runtimeId === "") return;
-      if (runtimeId === "") return;
-      if (runtimeId === "") return;
-      if (!trimmed) return;
+      if (runtimeId === "" || !trimmed) return;
 
       try {
         // 运行中必须显式声明排队语义（docs/rpc-commands.md#prompt），
@@ -428,7 +432,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         reportError(error);
       }
     },
-    [reportError],
+    // `runtimeId` 必须在依赖里：少了它，切换会话后闭包仍指向旧运行时，
+    // 消息会发给上一个会话（静态阅读看不出来，单测也覆盖不到）。
+    [reportError, runtimeId],
   );
 
   const steer = useCallback(
@@ -441,7 +447,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         reportError(error);
       }
     },
-    [reportError],
+    [reportError, runtimeId],
   );
 
   const followUp = useCallback(
@@ -454,19 +460,19 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         reportError(error);
       }
     },
-    [reportError],
+    [reportError, runtimeId],
   );
 
   const clearQueue = useCallback(async () => {
     if (runtimeId === "") return emptyQueue;
     try {
       // 主进程返回被清掉的文本（协议本身只回数组，顺序即投递顺序）。
-      return await window.runtimeApi.clearQueue(runtimeId, );
+      return await window.runtimeApi.clearQueue(runtimeId);
     } catch (error) {
       reportError(error);
       return emptyQueue;
     }
-  }, [reportError]);
+  }, [reportError, runtimeId]);
 
   /**
    * 手动压缩上下文（`compact`）。
@@ -477,7 +483,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const compact = useCallback(async () => {
     if (runtimeId === "") return null;
     try {
-      const summary = await window.runtimeApi.compact(runtimeId, );
+      const summary = await window.runtimeApi.compact(runtimeId);
       await refreshStats();
       return summary;
     } catch (error) {
@@ -495,15 +501,15 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       });
       return null;
     }
-  }, [refreshStats]);
+  }, [refreshStats, runtimeId]);
 
   const stop = useCallback(async () => {
     if (runtimeId === "") return;
     try {
       // 先清队列再中止：文档建议的顺序，
       // 使中止后不会立刻被排队消息继续驱动（docs/rpc-commands.md#clear_queue）。
-      await window.runtimeApi.clearQueue(runtimeId, );
-      await window.runtimeApi.abort(runtimeId, );
+      await window.runtimeApi.clearQueue(runtimeId);
+      await window.runtimeApi.abort(runtimeId);
     } catch {
       // 中止失败通常意味着进程已退出，继续走本地状态收尾。
     } finally {
@@ -512,7 +518,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       // 中止后用量已定稿，刷新一次统计。
       void refreshStats();
     }
-  }, [refreshStats]);
+  }, [refreshStats, runtimeId]);
 
   const newSession = useCallback(async () => {
     if (runtimeId === "") return;
@@ -522,7 +528,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     setThroughput(idleThroughput);
     await syncSessionState();
     await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
-  }, [refreshPaletteSources, refreshSessions, refreshStats, syncSessionState]);
+  }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId, syncSessionState]);
 
   const switchSession = useCallback(
     async (path: string) => {
@@ -535,19 +541,19 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         if (result.cancelled) return;
 
         // 切换后整体回填：历史消息与工具状态都从服务端重新推导。
-        const messages = await window.runtimeApi.getMessages(runtimeId, );
+        const messages = await window.runtimeApi.getMessages(runtimeId);
         dispatch({ type: "reset", entries: messages });
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
         await syncSessionState();
-        setThinkingLevels(await window.runtimeApi.getThinkingLevels(runtimeId, ));
+        setThinkingLevels(await window.runtimeApi.getThinkingLevels(runtimeId));
         // 列表 / 统计 / 补全数据源不阻塞：先让消息出来，再后台刷新。
         void Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
       } finally {
         setLoadingSession(false);
       }
     },
-    [refreshPaletteSources, refreshSessions, refreshStats, syncSessionState],
+    [refreshPaletteSources, refreshSessions, refreshStats, runtimeId, syncSessionState],
   );
 
   const renameSession = useCallback(
@@ -558,7 +564,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       setSession((previous) => (previous ? { ...previous, sessionName: trimmed } : previous));
       await refreshSessions();
     },
-    [refreshSessions],
+    [refreshSessions, runtimeId],
   );
 
   const setModel = useCallback(async (provider: string, modelId: string) => {
@@ -566,18 +572,18 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     await window.runtimeApi.setModel(runtimeId, provider, modelId);
     // 换模型会改变可用的思考等级与上下文窗口，因此状态与统计一起刷新。
     const [nextState, levels] = await Promise.all([
-      window.runtimeApi.getState(runtimeId, ),
-      window.runtimeApi.getThinkingLevels(runtimeId, ),
+      window.runtimeApi.getState(runtimeId),
+      window.runtimeApi.getThinkingLevels(runtimeId),
     ]);
     setSession(nextState);
     setThinkingLevels(levels);
-  }, []);
+  }, [runtimeId]);
 
   const setThinkingLevel = useCallback(async (level: string) => {
     if (runtimeId === "") return;
     await window.runtimeApi.setThinkingLevel(runtimeId, level);
     setSession((previous) => (previous ? { ...previous, thinkingLevel: level } : previous));
-  }, []);
+  }, [runtimeId]);
 
     const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
 

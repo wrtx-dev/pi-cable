@@ -72,20 +72,17 @@ const SECTIONS: Array<{
  * @param props.thinkingLevels 可用思考等级。
  * @param props.session 当前会话状态，用于展示当前实际生效值。
  * @param props.onRestartPi 重启 Pi 子进程（让后端类设置生效）。
- * @param props.onRefreshModels 重新拉取模型列表（后端改动后可能变化）。
  */
 export function SettingsView({
   models,
   thinkingLevels,
   session,
   onRestartPi,
-  onRefreshModels,
 }: {
   models: ModelInfo[];
   thinkingLevels: string[];
   session: SessionState | null;
   onRestartPi: () => Promise<void>;
-  onRefreshModels: () => Promise<void>;
 }): JSX.Element {
   const { t } = useSettings();
   const [active, setActive] = useState<SettingsPane>("appearance");
@@ -125,7 +122,7 @@ export function SettingsView({
         <div className="mx-auto w-full max-w-[640px]">
           {active === "appearance" ? <AppearanceSettings /> : null}
           {active === "backend" ? (
-            <BackendSettings onRestartPi={onRestartPi} onRefreshModels={onRefreshModels} />
+            <BackendSettings onRestartPi={onRestartPi} />
           ) : null}
           {active === "model" ? (
             <ModelSettings
