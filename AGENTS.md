@@ -1163,6 +1163,8 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
 
 ## 15. 提交规范（Git）
 
+分支怎么开、什么时候能合、谁能进 `master`，见 §15.5；本节先说提交本身怎么写、什么时候推。
+
 ### 15.1 语言
 
 - **提交信息一律中文**：标题与正文都用中文；仅类型前缀与代码标识符保留英文（如 `fix: 修复 dev 模式白屏`）。
@@ -1189,6 +1191,7 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
 ### 15.3 粒度与边界
 
 - **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
+- 提交只能在特性分支上产生（`master` / `develop` 上只允许合并节点，见 §15.5）。
 - 提交前必须通过 `npm run typecheck`、`npm test` 与 `npm run package`（打包校验替代已移除的 `npm run build`）。
 - 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
 - 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
@@ -1208,6 +1211,106 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
   - **鉴权 / 网络失败**：把原始错误输出贴出来报告，不得只写「推送失败」了事。
   - **无远端**：明确告知用户「本仓库没有 remote，提交只存在于本地」，不要假装已推送。
 - 只推送本次相关的分支与提交；不顺手推其他分支、不改远端记录。
+- 推送的是**当前特性分支**；`develop` / `master` 的更新只通过 §15.5 的合并动作产生，不单独推送本地改动。
+
+### 15.5 分支模型（master / develop / 特性分支）
+
+三个层级，职责不重叠：**特性分支做一件事 → `develop` 汇合与测试 → `master` 只放已审查的发布**。
+
+| 分支 | 角色 | 允许进来的东西 | 保护规则 |
+|---|---|---|---|
+| `master` | 发布分支：任何提交都代表可交付状态 | 只接受 `develop` 的合并（紧急情况另见 `hotfix/*`） | **禁止直接提交**；禁止 force push |
+| `develop` | 集成分支：功能在这里汇合、测试、被审查 | 只接受特性分支的合并 | **禁止直接提交**（连文档勘误也走分支）；禁止 force push |
+| 特性分支 | 一件事的临时容器 | 从 `develop` 最新提交切出 | 合并后删除（本地 + 远端） |
+
+**命名**
+
+- 前缀与提交类型一一对应：`feat/`、`fix/`、`refactor/`、`perf/`、`docs/`、`chore/`、`test/`、`hotfix/`。
+- `<主题>` 用小写英文短横线、2–4 个词，说清「这一件事是什么」：`feat/multi-runtime`、`fix/dot-not-clearing`。
+- 分支名与实际内容不符（`feat/xxx` 里全是 fix）说明该拆分支，先拆再干活。
+
+**开分支（唯一入口）**
+
+```bash
+git switch develop
+git pull --ff-only
+git switch -c feat/<主题>
+git push -u origin feat/<主题>      # 首个提交前就建好远端分支，换机器能接着做
+```
+
+- **只能从 `develop` 最新提交切出**：不从 `master` 切（那会把未进 develop 的提交带进来），也不从别的特性分支切（两个特性会互相纠缠）。
+- 开分支前 `develop` 必须是干净的、与远端一致的。
+
+**特性分支上的日常**
+
+- 沿用 §15.1–§15.4：中文提交信息、一次一件事、提交后立即推送。
+- 与 `develop` 同步用 **rebase**：`git switch feat/x && git rebase develop`。
+  - 不要 `git merge develop` 到特性分支 —— 会产生「反向合并」，把别人的合并节点混进特性历史，之后既难 review 也难 revert。
+  - rebase 改写了已推送的历史时，只允许对**特性分支**用 `git push --force-with-lease`；这是整个仓库唯一允许 force 的场景。
+
+**合入 `develop` 的门禁**（五条全过才准合）
+
+1. `npm run typecheck` 零错误；
+2. `npm test` 全绿（新增纯逻辑必须补用例）；
+3. `npm run package` 成功；
+4. 按 §16 做双通道自测，结果已写进 `PROGRESS.md` 的验收记录；
+5. 已 `rebase develop` 且无冲突。
+
+```bash
+git switch develop && git pull --ff-only
+git merge --no-ff feat/<主题> -m "merge: <主题> 合入 develop"
+git push
+git branch -d feat/<主题>
+git push origin --delete feat/<主题>
+```
+
+- 用 `--no-ff`：每个特性在 `develop` 上留下一个合并节点，出问题可以整体 `git revert -m 1 <合并提交>`。
+- 合并提交的正文写清「做了什么 + 验证结论」，方便以后追「这个特性什么时候进的 develop」。
+
+**提升到 `master`（发布动作，必须由用户显式点头）**
+
+门禁比合入 `develop` 更严，**缺一条就不提**：
+
+1. `develop` 已完成 §16 双通道测试（本轮所有里程碑，不只是最后一个提交）；
+2. **代码审查已完成**：结论写进 `PROGRESS.md` 的「审查记录」，发现的问题要么修完、要么记为「不修的理由」；
+3. `typecheck` / `test` / `package` 三绿，且产物**实际启动过一次**；
+4. `PROGRESS.md` 的里程碑状态与 `TODO.md` 已同步（`PROGRESS` 里标「未验证」的，`TODO` 的 P0 必须有对应条目，见 §14.4）；
+5. 用户明确说「可以合 master」——不自行决定提升，也不顺手提升。
+
+```bash
+git switch master && git pull --ff-only
+git merge --no-ff develop -m "merge: 发布 <里程碑范围> 到 master"
+git push
+```
+
+- 前提：`develop` 必须包含 `master` 的全部提交（`git log master..develop` 与 `git log develop..master` 只允许后者为空）。
+  后者非空说明有人在 `master` 上直接提交过 —— 先查清原因再合并，不要用合并掩盖。
+- 提升后在 `PROGRESS.md` 记一行「`master` 已包含到 `<commit>`」，作为发布点。
+
+**缺陷修复的路径**
+
+- 一般缺陷：从 `develop` 切 `fix/<主题>` → 修复 + 补回归用例 → 合入 `develop`（同上五条门禁）→ 随下一次提升进 `master`。
+- `master` 上已发布版本存在**阻断性**缺陷、而 `develop` 暂时不可发布时，才用 `hotfix/<主题>`：
+
+```bash
+git switch master && git pull --ff-only && git switch -c hotfix/<主题>
+# 修复 + 验证 + 提交 + 推送
+git switch master  && git merge --no-ff hotfix/<主题> && git push
+git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须回灌
+```
+
+  回灌这一步不能省：否则下次 `develop` 提升到 `master` 时会把修好的版本覆盖回去。
+  提交信息里注明 `hotfix` 与对应的 `master` 提交号，`PROGRESS.md` 记一条。
+
+**禁止清单**
+
+- 禁止直接 commit / push 到 `master`、`develop`；这两个分支上新增的提交只能是合并节点。
+- 禁止对 `master`、`develop` 使用 `--force` / `--force-with-lease`。
+- 禁止从 `master` 或另一个特性分支切特性分支。
+- 禁止让特性分支跨过两个里程碑还不合并（该拆或该合）。
+- 禁止让 `master` 与 `develop` 分叉（`master` 必须是 `develop` 的祖先）。
+
+**当前分支状态**不写在这里（会过期）：以 `git branch -vv` 与 `PROGRESS.md` 的发布记录为准。
 
 ## 16. 自测要求（功能完成后强制执行）
 
