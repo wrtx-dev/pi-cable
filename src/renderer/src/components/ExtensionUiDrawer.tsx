@@ -21,13 +21,13 @@ import { cn } from "@renderer/lib/utils";
 
 /** 主按钮样式（提交）。 */
 const PRIMARY_BUTTON = cn(
-  "rounded-md bg-primary px-2.5 py-1 text-[0.6875rem] font-medium text-primary-foreground",
+  "rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground",
   "transition-colors hover:bg-primary/90",
 );
 
 /** 次按钮样式（取消）。 */
 const SECONDARY_BUTTON = cn(
-  "rounded-md border border-border px-2.5 py-1 text-[0.6875rem]",
+  "rounded-md border border-border px-2.5 py-1 text-2xs",
   "transition-colors hover:bg-accent",
 );
 
@@ -218,12 +218,12 @@ export function ExtensionUiDrawer({
         {/* 头部：来源 + 进度 + 翻页 */}
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
           <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">
+          <span className="text-2xs font-medium text-muted-foreground">
             {t("extUi.drawerFrom")}
           </span>
           {drawer.total > 1 ? (
             <>
-              <span className="font-mono text-[0.6875rem] text-muted-foreground">
+              <span className="font-mono text-2xs text-muted-foreground">
                 {drawer.index + 1}/{drawer.total}
               </span>
               <span className="flex items-center gap-0.5">
@@ -250,7 +250,7 @@ export function ExtensionUiDrawer({
               </span>
             </>
           ) : null}
-          <span className="ml-auto shrink-0 text-[0.625rem] text-muted-foreground">
+          <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
             {isSelect ? t("extUi.selectHint") : isEditor ? t("extUi.editorHint") : t("extUi.inputHint")}
           </span>
         </div>
@@ -258,7 +258,7 @@ export function ExtensionUiDrawer({
         {/* 题干区：可压缩且**可滚动**。
             窗口矮 + 标题很长时，如果把滚动放在选项列表上，列表会被压成 0 高 ——
             用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
+        <div className="selectable min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           <p className="whitespace-pre-wrap break-words text-xs font-medium">
             {question.title || t("extUi.untitled")}
           </p>

@@ -210,7 +210,7 @@ export function TitleBar({
 
       {/* ---- 中部：应用名 · workspace · 会话名 ---- */}
       <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
-        <span className="shrink-0 text-xs font-semibold tracking-tight">Pi Cable</span>
+        <span className="t-display shrink-0 text-sm">Pi Cable</span>
 
         {/* workspace chip + 三个快捷动作（终端 / 文件夹 / 复制路径）。 */}
         {workspace ? (
@@ -221,7 +221,9 @@ export function TitleBar({
           />
         ) : null}
 
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{sessionName}</span>
+        <span className="t-label min-w-0 truncate text-xs text-muted-foreground">
+          {sessionName}
+        </span>
 
         {/* 生成中：在标题栏给一个不占布局的呼吸点。 */}
         {streaming ? (

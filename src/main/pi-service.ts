@@ -1392,6 +1392,25 @@ export function normalizeEvent(record: PiRecord): PiSessionEvent | null {
         finalError: typeof record.finalError === "string" ? record.finalError : undefined,
       };
 
+    // 压缩 / 分支摘要的重试：与助手回合的重试是两条独立通道（docs/json.md）。
+    case "summarization_retry_scheduled":
+      return {
+        type: "summarization_retry_scheduled",
+        attempt: Number(record.attempt ?? 0),
+        maxAttempts: Number(record.maxAttempts ?? 0),
+        delayMs: Number(record.delayMs ?? 0),
+        errorMessage: String(record.errorMessage ?? ""),
+      };
+
+    case "summarization_retry_attempt_start":
+      return {
+        type: "summarization_retry_attempt_start",
+        source: record.source === "branchSummary" ? "branchSummary" : "compaction",
+      };
+
+    case "summarization_retry_finished":
+      return { type: "summarization_retry_finished" };
+
     // ---- 其他状态 ------------------------------------------------------
     case "session_info_changed":
       return {

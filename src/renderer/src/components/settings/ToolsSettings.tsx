@@ -167,7 +167,7 @@ export function ToolsSettings({
   return (
     <div>
       {corrupt ? (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[0.6875rem] text-destructive">
+        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-all">
             {t("settings.tools.corrupt", { path: corrupt.path, error: corrupt.error })}
@@ -181,7 +181,7 @@ export function ToolsSettings({
       />
 
       <div className="border-b border-border py-3">
-        <div className="mb-2 text-[0.6875rem] font-medium text-muted-foreground">
+        <div className="mb-2 text-2xs font-medium text-muted-foreground">
           {t("settings.tools.builtin")}
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -194,7 +194,7 @@ export function ToolsSettings({
                 onClick={() => toggleTool(name)}
                 disabled={!!corrupt}
                 className={cn(
-                  "rounded-md border px-2 py-1 font-mono text-[0.6875rem] transition-colors",
+                  "rounded-md border px-2 py-1 font-mono text-2xs transition-colors",
                   checked
                     ? "border-transparent bg-primary text-primary-foreground"
                     : "border-border text-muted-foreground hover:bg-accent",
@@ -210,7 +210,7 @@ export function ToolsSettings({
 
       {extensionTools.length > 0 ? (
         <div className="border-b border-border py-3">
-          <div className="mb-2 text-[0.6875rem] font-medium text-muted-foreground">
+          <div className="mb-2 text-2xs font-medium text-muted-foreground">
             {t("settings.tools.extension")}
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -218,13 +218,13 @@ export function ToolsSettings({
               <span
                 key={name}
                 title={t("settings.tools.extensionHint")}
-                className="rounded-md border border-dashed border-border px-2 py-1 font-mono text-[0.6875rem] text-muted-foreground"
+                className="rounded-md border border-dashed border-border px-2 py-1 font-mono text-2xs text-muted-foreground"
               >
                 {name}
               </span>
             ))}
           </div>
-          <p className="mt-2 text-[0.625rem] leading-relaxed text-muted-foreground">
+          <p className="mt-2 text-2xs leading-relaxed text-muted-foreground">
             {t("settings.tools.extensionHint")}
           </p>
         </div>
@@ -244,7 +244,7 @@ export function ToolsSettings({
       </div>
 
       {needsRestart ? (
-        <p className="mt-2 text-[0.6875rem] text-amber-600 dark:text-amber-500">
+        <p className="mt-2 text-2xs text-amber-600 dark:text-amber-500">
           {t("settings.tools.needsRestart")}
         </p>
       ) : null}
@@ -256,7 +256,7 @@ export function ToolsSettings({
       />
 
       {/* 说清副作用：这些开关由 Pi 自己写进它的 settings.json（§19.2 实测） */}
-      <p className="-mt-1 mb-2 text-[0.625rem] leading-relaxed text-amber-600 dark:text-amber-500">
+      <p className="-mt-1 mb-2 text-2xs leading-relaxed text-amber-600 dark:text-amber-500">
         {t("settings.runtime.persistedHint")}
       </p>
 
@@ -423,12 +423,12 @@ export function ToolsSettings({
         </>
       ) : null}
 
-      <p className="mt-3 break-all font-mono text-[0.625rem] leading-relaxed text-muted-foreground">
+      <p className="mt-3 break-all font-mono text-2xs leading-relaxed text-muted-foreground">
         {view.settingsPath}
       </p>
 
       {error ? (
-        <p className="mt-2 break-all text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+        <p className="mt-2 break-all text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
     </div>
   );

@@ -72,8 +72,11 @@ export function SessionItem({
     // （React 会报 validateDOMNesting，键盘焦点也会乱）。行与菜单是兄弟节点。
     <div
       className={cn(
-        "group/session flex items-start rounded-md transition-colors",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+        "group/session relative flex items-start rounded-md transition-colors",
+        // 当前会话用左侧竖条 + 底色双重标记：只靠底色在深色主题下几乎看不出来。
+        active
+          ? "bg-accent text-accent-foreground before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-full before:bg-foreground/70"
+          : "hover:bg-accent/50",
       )}
     >
       <button
@@ -95,11 +98,16 @@ export function SessionItem({
         )}
 
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs leading-snug">
+          <span
+            className={cn(
+              "block truncate text-xs leading-snug",
+              active ? "font-semibold text-foreground" : "font-medium text-foreground/90",
+            )}
+          >
             {sessionLabel(session, t, language)}
           </span>
-          <span className="mt-0.5 block truncate text-[0.6875rem] text-muted-foreground">
-            {formatRelativeTime(session.timestamp, t, language)}
+          <span className="t-meta mt-0.5 block truncate">
+            {formatRelativeTime(session.updatedAt ?? session.timestamp, t, language)}
           </span>
         </span>
       </button>

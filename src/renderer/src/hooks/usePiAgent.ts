@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { isAlreadyProcessing } from "@renderer/lib/pi-errors";
 import type {
   HealthReport,
   ModelInfo,
@@ -165,6 +166,13 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const bootStartedRef = useRef(false);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
+  /**
+   * 是否已经完成过首次载入。
+   *
+   * `booting` 只用于「还没有任何内容可显示」的首屏；切会话时若再翻成 true，
+   * App 会把整块聊天区换成「正在连接 Pi」占位 —— 用户看到的就是「窗口闪一下」（实测）。
+   */
+  const bootedRef = useRef(false);
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
@@ -269,7 +277,14 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         ]);
         if (cancelled) return;
 
-        dispatch({ type: "reset", entries: messages });
+        // 会话可能在后台还在跑（切回一个正在生成的会话）：运行态必须取自 get_state，
+        // 否则 composer 会以为空闲、发送走 prompt，被 Pi 拒掉（§7.12）。
+        dispatch({
+          type: "reset",
+          entries: messages,
+          streaming: state.isStreaming,
+          compacting: state.isCompacting === true,
+        });
         setStatus(currentStatus);
         setSession(state);
         setModels(nextModels);
@@ -285,11 +300,15 @@ export function usePiAgent(runtimeId: string): PiAgentController {
           message: error instanceof Error ? error.message : String(error),
         });
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          bootedRef.current = true;
+          setBooting(false);
+        }
       }
     };
 
-    setBooting(true);
+    // 只在首屏置 booting：之后切换运行时保持现有内容，靠「载入中」轻提示过渡。
+    if (!bootedRef.current) setBooting(true);
     void load();
 
     // 卸载（关闭该运行时的界面）不做清理：子进程由主进程管理，
@@ -307,9 +326,17 @@ export function usePiAgent(runtimeId: string): PiAgentController {
      * @param event 归一化后的事件。
      */
     const handleEvent = (event: PiSessionEvent): void => {
-      dispatch({ type: "event", event });
+      // `at` 是重试倒计时的起算点：协议只给 delayMs，界面得自己知道「什么时候开始等」。
+      dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
+        case "message_start": {
+          // 用户刚发出消息：会话文件被写入，侧边栏顺序应立刻反映这次活动。
+          // 注意**切换会话不会触发这里**，所以列表不会因为点一下而重排（§7.7）。
+          if (event.message.role === "user") void refreshSessions();
+          break;
+        }
+
         case "agent_start": {
           // 记录真实起点，供 `durationMs` 缺失时计算吞吐。
           turnStartedAtRef.current = Date.now();
@@ -415,10 +442,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    *
    * @param error 捕获到的异常。
    */
+  /**
+   * 把错误放进 `lastError` 供横幅展示。
+   *
+   * `App` 的 `translateError` 只认「以 `error.` 开头」的稳定键，其余原样显示；
+   * 而 `String(new Error("error.xxx"))` 会带上 `Error: ` 前缀，导致本地化失效、
+   * 界面上出现 `Error: error.sentAsSteer` 这种半成品文案（实测）。这里统一剥掉前缀。
+   *
+   * @param error 错误对象或错误键。
+   */
   const reportError = useCallback((error: unknown) => {
+    const raw = String(error).replace(/^Error:\s*/u, "");
     dispatch({
       type: "event",
-      event: { type: "auto_retry_end", success: false, attempt: 0, finalError: String(error) },
+      event: { type: "auto_retry_end", success: false, attempt: 0, finalError: raw },
     });
   }, []);
 
@@ -432,6 +469,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         // 这里只处理「没在运行」的情况；生成中由 steer / followUp 负责。
         await window.runtimeApi.prompt(runtimeId, trimmed);
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // 兜底：本地以为空闲、Pi 其实还在跑（后台生成 / 事件丢失 / 刚切回会话）。
+        // Pi 会明确拒掉这条 prompt，因此改投 steer 是安全的 —— 不会重复发送。
+        // 正常路径不该走到这里：运行态已由 `get_state` 同步（见 switchSession / load）。
+        if (isAlreadyProcessing(message)) {
+          try {
+            await window.runtimeApi.steer(runtimeId, trimmed);
+            dispatch({ type: "setRunState", streaming: true });
+            reportError(new Error("error.sentAsSteer"));
+            return;
+          } catch {
+            // 连 steer 都失败：退回原始错误，至少让用户看到真实原因。
+          }
+        }
         reportError(error);
       }
     },
@@ -545,10 +596,18 @@ export function usePiAgent(runtimeId: string): PiAgentController {
 
         // 切换后整体回填：历史消息与工具状态都从服务端重新推导。
         const messages = await window.runtimeApi.getMessages(runtimeId);
-        dispatch({ type: "reset", entries: messages });
+        // 先取状态再重置：会话可能仍在生成（多运行时下切走再切回很常见），
+        // 这时候必须保持「生成中」，否则发送会走 prompt 并被拒。
+        const nextState = await window.runtimeApi.getState(runtimeId);
+        dispatch({
+          type: "reset",
+          entries: messages,
+          streaming: nextState.isStreaming,
+          compacting: nextState.isCompacting === true,
+        });
+        setSession(nextState);
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
-        await syncSessionState();
         setThinkingLevels(await window.runtimeApi.getThinkingLevels(runtimeId));
         // 列表 / 统计 / 补全数据源不阻塞：先让消息出来，再后台刷新。
         void Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
@@ -556,7 +615,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         setLoadingSession(false);
       }
     },
-    [refreshPaletteSources, refreshSessions, refreshStats, runtimeId, syncSessionState],
+    [refreshPaletteSources, refreshSessions, refreshStats, runtimeId],
   );
 
   const renameSession = useCallback(

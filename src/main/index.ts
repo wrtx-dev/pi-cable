@@ -187,6 +187,9 @@ function createWindow(): void {
   }
 }
 
+/** 是否已进入退出流程（退出时不再推送，见 `broadcast`）。 */
+let isQuitting = false;
+
 /**
  * 向所有存活窗口广播一条推送消息。
  *
@@ -194,6 +197,11 @@ function createWindow(): void {
  * @param payload 任意可结构化克隆的载荷。
  */
 function broadcast(channel: string, payload: unknown): void {
+  // 退出过程中渲染帧已经销毁，而 Electron 是**自己**去打那条
+  // "Error sending from webFrameMain: Render frame was disposed" 日志的，
+  // try/catch 拦不住。这里直接短路：退出时没人会读这些推送。
+  if (isQuitting) return;
+
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
 
@@ -809,6 +817,7 @@ if (!app.requestSingleInstanceLock()) {
 
   // 退出前停掉全部 Pi 子进程，避免留下一批孤儿进程。
   app.on("before-quit", () => {
+    isQuitting = true;
     void runtimeManager?.disposeAll();
   });
 }

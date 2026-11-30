@@ -200,7 +200,7 @@ export function ProviderSettings({
   return (
     <div>
       {corrupt ? (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[0.6875rem] text-destructive">
+        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-all">
             {t("settings.tools.corrupt", { path: corrupt.path, error: corrupt.error })}
@@ -215,7 +215,7 @@ export function ProviderSettings({
 
       {/* 已有 provider 列表 */}
       {providers.length === 0 ? (
-        <p className="border-b border-border py-3 text-[0.6875rem] text-muted-foreground">
+        <p className="border-b border-border py-3 text-2xs text-muted-foreground">
           {t("settings.providers.empty")}
         </p>
       ) : (
@@ -228,19 +228,19 @@ export function ProviderSettings({
                   {entry.hasSecret ? (
                     <span
                       title={t("settings.providers.hasSecret")}
-                      className="rounded bg-muted px-1 py-0.5 text-[0.625rem] text-muted-foreground"
+                      className="rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground"
                     >
                       <KeyRound className="mr-0.5 inline size-2.5" />
                       {t("settings.providers.hasSecretShort")}
                     </span>
                   ) : null}
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[0.625rem] text-muted-foreground">
+                <div className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
                   {entry.api} · {entry.baseUrl}
                 </div>
                 {entry.unknownKeys.length > 0 ? (
                   <div
-                    className="mt-0.5 truncate text-[0.625rem] text-muted-foreground/70"
+                    className="mt-0.5 truncate text-2xs text-muted-foreground/70"
                     title={entry.unknownKeys.join(", ")}
                   >
                     {t("settings.providers.preservedFields", { keys: entry.unknownKeys.join(", ") })}
@@ -250,7 +250,7 @@ export function ProviderSettings({
                   {entry.models.map((id) => (
                     <span
                       key={id}
-                      className="rounded bg-muted px-1 py-0.5 font-mono text-[0.625rem] text-muted-foreground"
+                      className="rounded bg-muted px-1 py-0.5 font-mono text-2xs text-muted-foreground"
                     >
                       {id}
                     </span>
@@ -288,7 +288,7 @@ export function ProviderSettings({
       {/* 新增 / 编辑表单 */}
       {draft ? (
         <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
-          <div className="text-[0.6875rem] font-medium">
+          <div className="text-2xs font-medium">
             {draft.existing ? t("settings.providers.editTitle", { name: draft.name }) : t("settings.providers.addTitle")}
           </div>
 
@@ -360,7 +360,7 @@ export function ProviderSettings({
 
           {draft.existing ? (
             <div className="flex items-center justify-between border-b border-border pb-2">
-              <span className="text-[0.6875rem] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 {t("settings.providers.clearKey")}
               </span>
               <Toggle
@@ -373,10 +373,10 @@ export function ProviderSettings({
           {/* 明文密钥警告：必须确认才允许保存（§19.5）。 */}
           {needsPlainKeyWarning ? (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
-              <p className="text-[0.6875rem] leading-relaxed text-amber-700 dark:text-amber-500">
+              <p className="text-2xs leading-relaxed text-amber-700 dark:text-amber-500">
                 {t("settings.providers.plainKeyWarning")}
               </p>
-              <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-[0.6875rem]">
+              <label className="mt-1.5 flex cursor-pointer items-center gap-1.5 text-2xs">
                 <input
                   type="checkbox"
                   checked={plainKeyAcknowledged}
@@ -410,7 +410,7 @@ export function ProviderSettings({
             {probe ? (
               <span
                 className={cn(
-                  "font-mono text-[0.625rem]",
+                  "font-mono text-2xs",
                   probe.reachable ? "text-emerald-600 dark:text-emerald-400" : "text-destructive",
                 )}
               >
@@ -422,7 +422,7 @@ export function ProviderSettings({
                   : t("settings.providers.probeFail", { detail: probe.detail ?? "" })}
               </span>
             ) : (
-              <span className="text-[0.625rem] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 {t("settings.providers.probeHint")}
               </span>
             )}
@@ -430,7 +430,7 @@ export function ProviderSettings({
 
           {/* 编辑已存在的 provider 时，明确告知其它字段不会被删 */}
           {draft.existing && editingEntry && editingEntry.unknownKeys.length > 0 ? (
-            <p className="text-[0.625rem] leading-relaxed text-muted-foreground">
+            <p className="text-2xs leading-relaxed text-muted-foreground">
               {t("settings.providers.preservedFields", {
                 keys: editingEntry.unknownKeys.join(", "),
               })}
@@ -483,7 +483,7 @@ export function ProviderSettings({
       )}
 
       {needsRestart ? (
-        <p className="mt-2 text-[0.6875rem] text-amber-600 dark:text-amber-500">
+        <p className="mt-2 text-2xs text-amber-600 dark:text-amber-500">
           {t("settings.providers.needsRestart")}
         </p>
       ) : null}
@@ -498,7 +498,7 @@ export function ProviderSettings({
           type="button"
           onClick={() => void copyAuthCommand("anthropic")}
           className={cn(
-            "rounded-md border border-border px-2 py-1 font-mono text-[0.6875rem]",
+            "rounded-md border border-border px-2 py-1 font-mono text-2xs",
             "text-muted-foreground transition-colors hover:bg-accent",
           )}
         >
@@ -507,18 +507,18 @@ export function ProviderSettings({
         <button
           type="button"
           onClick={() => void copyAuthCommand("openai")}
-          className="rounded-md border border-border px-2 py-1 font-mono text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent"
+          className="rounded-md border border-border px-2 py-1 font-mono text-2xs text-muted-foreground transition-colors hover:bg-accent"
         >
           pi auth login openai
         </button>
       </div>
 
-      <p className="mt-3 break-all font-mono text-[0.625rem] leading-relaxed text-muted-foreground">
+      <p className="mt-3 break-all font-mono text-2xs leading-relaxed text-muted-foreground">
         {modelsPath}
       </p>
 
       {error ? (
-        <p className="mt-2 break-all text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+        <p className="mt-2 break-all text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
     </div>
   );

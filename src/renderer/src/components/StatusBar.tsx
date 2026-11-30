@@ -165,7 +165,7 @@ export function StatusBar({
   );
 
   return (
-    <footer className="flex h-9 shrink-0 items-center gap-3 overflow-hidden border-t border-border px-3 text-[0.6875rem] text-muted-foreground">
+    <footer className="t-meta flex h-9 shrink-0 items-center gap-3 overflow-hidden border-t border-border px-3">
       {/* 连接态：永不隐藏。 */}
       <span className="flex shrink-0 items-center gap-1.5">
         <span className={cn("size-1.5 rounded-full", meta.dotClass)} />
@@ -182,6 +182,8 @@ export function StatusBar({
       ) : null}
 
       {/* 运行状态。 */}
+      {/* 重试的进度只放消息流里的卡片：状态栏位置太靠边，用户看不到（用户反馈）。
+          这里仍显示「生成中」，因为那一轮确实还没结束。 */}
       {streaming ? (
         <span className="flex shrink-0 items-center gap-1.5 text-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
@@ -240,7 +242,7 @@ export function StatusBar({
           {extensionStatuses.map((item) => (
             <span
               key={item.key}
-              className="max-w-[12rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem]"
+              className="max-w-[12rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-2xs"
               title={`${item.text} · ${t("extUi.statusHint")}`}
             >
               {item.text}

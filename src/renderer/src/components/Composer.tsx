@@ -408,13 +408,33 @@ export function Composer({
 
   return (
     // 始终 `shrink-0`：输入区（含补全面板 / 排队区 / 发送按钮）不该被压出窗口。
-    // 需要给扩展抽屉让位时由 `dense` 限制输入框自身高度（见 `resize`），
-    // 而不是把整个块压扁 —— 压扁会把面板与按钮裁掉（§7.11）。
-    <div className="shrink-0 px-6 pb-3 pt-2">
-      <div className="mx-auto w-full max-w-[46rem]">
-        {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。 */}
+    // 需要给扩展抽屉让位时由 `dense` 限制输入框自身高度（见 `resize`）。
+    // 再加一道「视口上限 + 内部滚动」的兜底：补全面板 + 20 行草稿 + 抽屉同时出现时，
+    // 无论怎么组合都不会把输入框顶出窗口（880×600 实测溢出 62px）。
+    <div
+      className={cn(
+        "flex shrink-0 flex-col px-6 pb-3 pt-2",
+        // 视口上限：留出标题栏 40 + 状态栏 36 + 对话区最小 96 = 172。
+        // 抽屉开着时再扣掉抽屉的下限 150（对话区此时可压到 0）。
+        // 达到上限时由**补全面板**先收缩（它内部可滚动），输入框与发送按钮保持可见 ——
+        // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
+        dense ? "max-h-[calc(100dvh-322px)]" : "max-h-[calc(100dvh-176px)]",
+      )}
+    >
+      <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-col">
+        {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。
+            高度按视口夹紧：铺满 256px 时，880×600 + 抽屉 + 多行草稿会把它和输入框一起挤出窗口
+            （实测抽屉会盖住输入框 70px）。列表自带滚动，压矮不影响使用。 */}
         {paletteOpen ? (
-          <div className="mb-2">
+          <div
+            className={cn(
+              "mb-2 min-h-0 shrink overflow-hidden",
+              // 上限按「最坏情况」定死：输入框自己最高 200px，补全面板再高就会把它们
+              // 一起挤出窗口（880×600 实测）。列表自带滚动，压矮不影响使用。
+              // 抽屉开着时再压低一档：抽屉自己有 150px 的下限，补全面板必须让位于它。
+              dense ? "max-h-[130px]" : "max-h-[200px]",
+            )}
+          >
             <ComposerPalette
               mode={trigger.kind as PaletteMode}
               items={paletteItems}
@@ -427,14 +447,14 @@ export function Composer({
 
         {/* 排队区：引导与跟进分开显示，用户能看清「哪条会先被投递」。 */}
         {queuedEntries.length > 0 ? (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <div className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5">
             {queuedEntries.map((item, index) => {
               const Icon = item.mode === "steer" ? ArrowUpRight : CornerDownRight;
               return (
                 <span
                   key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
                   className={cn(
-                    "flex max-w-[24rem] items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem]",
+                    "flex max-w-[24rem] items-center gap-1 rounded-md border px-2 py-0.5 text-2xs",
                     item.mode === "steer"
                       ? "border-ring/30 bg-accent/50 text-accent-foreground"
                       : "border-border bg-muted/50 text-muted-foreground",
@@ -452,7 +472,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => void clearQueue()}
-              className="rounded-md px-2 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
               {t("composer.clearQueue")}
@@ -463,7 +483,7 @@ export function Composer({
         <div
           className={cn(
             // 一个边框容器装两行：上面写字，下面左元信息 / 右动作（§7.1）。
-            "rounded-xl border border-border bg-card shadow-sm",
+            "shrink-0 rounded-xl border border-border bg-card shadow-sm",
             "transition-[border-color,box-shadow] duration-150",
             // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
             "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
@@ -492,8 +512,9 @@ export function Composer({
             />
           </div>
 
-          {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。 */}
-          <div className="flex min-w-0 items-center gap-1 px-2 pb-1.5 pt-0.5">
+          {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。
+              与输入行之间一条极细线：把「写什么」和「用什么写」分开，读起来有层次。 */}
+          <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border/60 px-2 pb-1.5 pt-1">
             {toolbar}
 
             {streaming ? (
@@ -501,7 +522,7 @@ export function Composer({
                 type="button"
                 onClick={cycleStreamingMode}
                 className={cn(
-                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem]",
+                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs",
                   "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                 )}
                 title={streamingMode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
@@ -566,7 +587,7 @@ export function Composer({
         </div>
 
         {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}
-        <div className="mt-1.5 flex items-center justify-between px-1 text-[0.6875rem] text-muted-foreground">
+        <div className="mt-1.5 flex items-center justify-between px-1 text-2xs text-muted-foreground">
           <span>
             {t("composer.hintSend", {
               key:

@@ -72,12 +72,12 @@ export function ExtensionUiDialog({
             {alert.title || t("extUi.untitled")}
           </span>
         </DialogTitle>
-        <DialogDescription className="mt-1 pl-6 text-[0.6875rem]">
+        <DialogDescription className="mt-1 pl-6 text-2xs">
           {t("extUi.alertFromExtension")}
         </DialogDescription>
 
         {alert.message ? (
-          <p className="mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words pl-6 text-xs text-muted-foreground">
+          <p className="selectable mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words pl-6 text-xs text-muted-foreground">
             {alert.message}
           </p>
         ) : null}

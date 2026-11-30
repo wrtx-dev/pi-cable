@@ -28,7 +28,7 @@
     --secondary-foreground: 240 6% 20%;
 
     --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;
+    --muted-foreground: 240 4% 42%;
 
     --accent: 240 5% 94%;
     --accent-foreground: 240 6% 16%;
@@ -82,7 +82,7 @@
     --secondary-foreground: 240 6% 90%;
 
     --muted: 240 4% 14%;
-    --muted-foreground: 240 5% 62%;
+    --muted-foreground: 240 5% 66%;
 
     --accent: 240 4% 17%;
     --accent-foreground: 240 6% 92%;
@@ -108,6 +108,25 @@
     --code-type: 195 55% 65%;
   }
 
+  /* 代码块与行内代码无论出现在哪里都可选中（它们永远是内容）。 */
+  pre,
+  code,
+  kbd,
+  samp {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
+  /* 输入控件例外：始终可选中、文本光标（浏览器的原生行为，这里显式声明）。 */
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
   /* 基础重置：使用令牌色，禁止在中途引入硬编码颜色。 */
   * {
     @apply border-border;
@@ -120,8 +139,22 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    @apply bg-background text-foreground;
     font-family: var(--font-sans);
+    /*
+     * 默认「不可选中」：桌面应用里点标签、会话名、状态栏不该出现文字选区，
+     * 也不该出现文本光标（I-beam）。真正要复制的**内容**由 `.selectable`
+     * 显式打开（消息正文、代码、diff、工具输出、错误原文…），见 §7.2。
+     */
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
+    /*
+     * 界面文案 500、正文 450、标题 600，三档把层级拉开（§7.2）。
+     * 400 在 Retina 上偏细，所以整体提一档；另外**不要**用 `antialiased`：
+     * 它在 macOS 上会把字压得更细。
+     */
+    font-weight: 500;
     /* 桌面应用不需要页面级滚动，滚动都发生在内部区域。 */
     overflow: hidden;
   }
@@ -148,6 +181,66 @@
 }
 
 /**
+ * 可复制的「内容」（AGENTS.md §7.2）。
+ *
+ * 界面默认 `user-select: none`，只有这些区域允许选中与复制：
+ * - 消息正文（Markdown 全量）、代码块 / 行内代码；
+ * - diff、工具输出与参数、System Prompt、错误原文；
+ * - 输入框与 textarea（浏览器原生行为，这里显式兜底）。
+ *
+ * 注意：**不要**给按钮、标签、会话名、状态栏加这个类 —— 它们是操作而不是内容。
+ */
+@layer components {
+  .selectable,
+  .selectable * {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
+  /* 代码与 diff 里的空白也应可选（否则选中会跳过缩进）。 */
+  .selectable ::selection,
+  .message-prose ::selection,
+  pre ::selection {
+    background: hsl(var(--foreground) / 0.18);
+  }
+}
+
+/**
+ * 排版语义类（AGENTS.md §7.2）。
+ *
+ * 界面里原来几乎每个位置都是同一个字号 + 同一个字重，看上去「到处一样」。
+ * 这里把四种角色固定下来，组件用类名而不是各写各的 `text-xs font-medium`：
+ * - `.t-display`：产品名、空态大标题（600，负字距）
+ * - `.t-section`：分组 / 面板标题（600，小字号 + 宽字距）
+ * - `.t-label`：表单标签、按钮、会话名（500）
+ * - `.t-meta`：时间、计数、耗时、路径等元信息（450，等宽数字）
+ */
+@layer components {
+  .t-display {
+    @apply font-semibold;
+    letter-spacing: -0.015em;
+  }
+
+  .t-section {
+    @apply font-semibold uppercase;
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+  }
+
+  .t-label {
+    font-weight: 500;
+  }
+
+  .t-meta {
+    font-size: 0.6875rem;
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--muted-foreground));
+  }
+}
+
+/**
  * 消息正文排版。
  *
  * 手写而非引入 @tailwindcss/typography：聊天消息需要克制的间距，
@@ -157,18 +250,26 @@
   /* 字号由配置下发的 CSS 变量决定，组件不得写死（§7.2）。 */
   .message-prose {
     font-size: var(--font-size-message, 0.9375rem);
-    @apply leading-relaxed;
+    /*
+     * 行高 1.55：1.7 在中文字号 15px 时一行占得太高，一屏装不下几句话。
+     * 1.55 仍然比纯英文阅读舒适的 1.5 略松，同时把密度找回来。
+     */
+    line-height: 1.55;
+    /* 正文比界面标签重一点点，读起来才不像「到处一样」。 */
+    font-weight: 450;
   }
 
   .message-prose > * + * {
-    @apply mt-3;
+    @apply mt-2.5;
   }
 
   .message-prose h1,
   .message-prose h2,
   .message-prose h3,
   .message-prose h4 {
-    @apply font-semibold tracking-tight;
+    @apply font-semibold;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
   }
   /* 标题按正文比例缩放，保证调大字号后层级关系仍在。 */
   .message-prose h1 {
@@ -183,10 +284,10 @@
   }
 
   .message-prose ul {
-    @apply list-disc space-y-1 pl-5;
+    @apply list-disc space-y-0.5 pl-5;
   }
   .message-prose ol {
-    @apply list-decimal space-y-1 pl-5;
+    @apply list-decimal space-y-0.5 pl-5;
   }
 
   .message-prose a {
@@ -203,7 +304,8 @@
 
   /* 行内代码：等宽、淡背景，与块级代码视觉区分。 */
   .message-prose :not(pre) > code {
-    font-size: calc(var(--font-size-code, 0.8125rem) * 1);
+    /* 行内代码比正文小 1.5px 左右：既区分「这是代码」，又不把行高顶开。 */
+    font-size: calc(var(--font-size-code, 0.75rem));
     @apply rounded bg-muted px-1.5 py-0.5 font-mono;
   }
 

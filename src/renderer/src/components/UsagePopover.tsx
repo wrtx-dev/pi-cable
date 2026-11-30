@@ -71,8 +71,8 @@ function StatRow({
 }): JSX.Element {
   return (
     <div className="flex items-baseline justify-between gap-4 py-0.5">
-      <span className="text-[0.6875rem] text-muted-foreground">{label}</span>
-      <span className="font-mono text-[0.6875rem] text-foreground">
+      <span className="text-2xs text-muted-foreground">{label}</span>
+      <span className="font-mono text-2xs text-foreground">
         {value}
         {hint ? <span className="ml-1.5 text-muted-foreground">{hint}</span> : null}
       </span>
@@ -122,7 +122,7 @@ export function UsagePopover({
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
 
       <DropdownMenuContent align="start" side="top" className="w-64 p-3">
-        <div className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
+        <div className="mb-2 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
           {t("usage.title")}
         </div>
 
@@ -181,7 +181,7 @@ export function UsagePopover({
 
           </>
         ) : (
-          <p className="py-2 text-[0.6875rem] text-muted-foreground">{t("usage.notReady")}</p>
+          <p className="py-2 text-2xs text-muted-foreground">{t("usage.notReady")}</p>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

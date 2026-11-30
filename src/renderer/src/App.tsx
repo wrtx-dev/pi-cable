@@ -59,25 +59,25 @@ function HealthError({
 
       <div className="space-y-1.5">
         <h2 className="text-sm font-medium">{t("health.title")}</h2>
-        <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
+        <p className="selectable max-w-md text-xs leading-relaxed text-muted-foreground">
           {message ?? t("health.fallback")}
         </p>
       </div>
 
       <div className="w-full max-w-md space-y-2 text-left">
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("health.install")}
           </div>
           <code className="font-mono text-xs">npm i -g @earendil-works/pi-coding-agent</code>
         </div>
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("health.pathHint")}
           </div>
           <code className="font-mono text-xs">{t("health.pathHintValue")}</code>
         </div>
-        <div className="flex items-center gap-1.5 px-1 text-[0.6875rem] text-muted-foreground">
+        <div className="flex items-center gap-1.5 px-1 text-2xs text-muted-foreground">
           <Terminal className="size-3" />
           {t("health.sessionDir")}<code className="font-mono">{sessionDir}</code>
         </div>
@@ -410,7 +410,7 @@ export function App(): JSX.Element {
             <div
               className={cn(
                 "flex items-start gap-2 border-b border-destructive/30 bg-destructive/5",
-                "px-4 py-2 text-xs text-destructive",
+                "px-4 py-2 text-xs text-destructive selectable",
               )}
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -439,16 +439,22 @@ export function App(): JSX.Element {
               onPick={pickWorkspace}
               onChoose={chooseWorkspace}
             />
-          ) : switching ? (
-            <div className="flex flex-1 items-center justify-center">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-                {t("chat.switchingWorkspace")}
-              </div>
-            </div>
           ) : (
-            /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。 */
-            <div className="flex min-h-0 flex-1 flex-col">
+            /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。
+               切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
+               改为在顶部挂一条轻提示，现有内容保持可见。 */
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {switching ? (
+                <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
+                  <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
+                    <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+                    {/* 这句同时覆盖「切会话」与「切项目」：两者都是 ensure + 载入，
+                        原先写「正在切换项目…」在点会话时读起来不对。 */}
+                    {t("chat.loadingSession")}
+                  </span>
+                </div>
+              ) : null}
+
               <ChatView
                 entries={chat.entries}
                 compacting={chat.compacting}
@@ -457,6 +463,7 @@ export function App(): JSX.Element {
                 session={session}
                 workspace={workspace}
                 streaming={chat.streaming}
+                retry={chat.retry}
                 compact={Boolean(extUi.drawer)}
               />
 

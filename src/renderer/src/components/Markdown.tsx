@@ -56,14 +56,14 @@ function CodeBlock({
     <div className="group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]">
       {/* 顶部条：左侧语言，右侧复制按钮。始终占位，避免悬停时布局跳动。 */}
       <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
-        <span className="font-mono text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+        <span className="font-mono text-2xs uppercase tracking-wide text-muted-foreground">
           {language ?? "text"}
         </span>
         <button
           type="button"
           onClick={() => void handleCopy()}
           className={cn(
-            "flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground",
+            "flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground",
             "transition-colors hover:bg-accent hover:text-foreground",
           )}
           aria-label={t("common.copy")}
@@ -75,7 +75,9 @@ function CodeBlock({
 
       <pre
         ref={preRef}
-        className="overflow-x-auto px-3 py-2.5 font-mono text-[0.8125rem] leading-relaxed"
+        className="overflow-x-auto px-3 py-2 font-mono leading-[1.5]"
+        // 代码字号由设置下发（§7.2），不要写死：14px 的等宽在正文 15px 旁边会显得过大。
+        style={{ fontSize: "var(--font-size-code, 0.8125rem)" }}
       >
         <code className={className}>{children}</code>
       </pre>
@@ -97,7 +99,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   className?: string;
 }): JSX.Element {
   return (
-    <div className={cn("message-prose", className)}>
+    <div className={cn("message-prose selectable", className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         // detect: false —— 不自动猜测语言，避免高亮错误地改变配色。

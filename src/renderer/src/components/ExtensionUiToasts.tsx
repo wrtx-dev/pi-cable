@@ -52,7 +52,7 @@ export function ExtensionUiToasts({
             )}
           >
             <Icon className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs">
+            <span className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-xs">
               {toast.message}
             </span>
             <button
@@ -100,7 +100,7 @@ export function ExtensionUiWidget({
       aria-label={label}
       title={label}
     >
-      <pre className="max-h-32 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[0.6875rem] leading-relaxed text-muted-foreground">
+      <pre className="max-h-32 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-2xs leading-relaxed text-muted-foreground">
         {lines.join("\n")}
       </pre>
     </div>

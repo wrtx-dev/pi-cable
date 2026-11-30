@@ -79,7 +79,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </p>
           </div>
 
-          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-[0.6875rem] leading-relaxed">
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-2xs leading-relaxed">
             {error.message}
             {componentStack ? `\n${componentStack}` : ""}
           </pre>

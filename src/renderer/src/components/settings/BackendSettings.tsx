@@ -193,7 +193,7 @@ export function BackendSettings({
 
       {/* 提示区：需要重启 / 检测结果 / 错误 */}
       {needsRestart ? (
-        <p className="mt-2 text-[0.6875rem] leading-relaxed text-amber-600 dark:text-amber-500">
+        <p className="mt-2 text-2xs leading-relaxed text-amber-600 dark:text-amber-500">
           {t("settings.backend.needsRestart")}
         </p>
       ) : null}
@@ -201,7 +201,7 @@ export function BackendSettings({
       {probe ? (
         <p
           className={cn(
-            "mt-2 break-all font-mono text-[0.6875rem] leading-relaxed",
+            "mt-2 break-all font-mono text-2xs leading-relaxed",
             probe.ok ? "text-muted-foreground" : "text-destructive",
           )}
         >
@@ -210,7 +210,7 @@ export function BackendSettings({
       ) : null}
 
       {error ? (
-        <p className="mt-2 text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+        <p className="mt-2 text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
     </div>
   );

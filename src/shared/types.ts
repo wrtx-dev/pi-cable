@@ -322,8 +322,16 @@ export interface SessionSummary {
   id: string;
   /** 该会话所属的工作目录。 */
   cwd: string;
-  /** 首行 header 中的 ISO 时间戳。 */
+  /** 首行 header 中的 ISO 时间戳（会话创建时间）。 */
   timestamp: string;
+  /**
+   * 会话文件最后一次被写入的时间（ISO）。
+   *
+   * 侧边栏用它排序：**只有真的写入了内容**（用户发消息、Pi 追加记录）才算「有新活动」。
+   * 用创建时间排会导致「切到旧会话时列表不动、发完消息也不动」（实测），
+   * 而用「当前会话」置顶又会让每次切换都跳一下 —— 两者都不对。
+   */
+  updatedAt?: string;
   /** 用户设置的显示名，当会话文件中存在时。 */
   name?: string;
   /** 首条用户消息，用作无名称时的回退标签。 */
@@ -446,6 +454,16 @@ export type PiSessionEvent =
       errorMessage: string;
     }
   | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+  // ---- 压缩 / 分支摘要的重试（docs/json.md "Retry events" 后半段）----
+  | {
+      type: "summarization_retry_scheduled";
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      errorMessage: string;
+    }
+  | { type: "summarization_retry_attempt_start"; source: "compaction" | "branchSummary" }
+  | { type: "summarization_retry_finished" }
   // ---- 其他状态 ----
   | { type: "session_info_changed"; name?: string }
   | { type: "thinking_level_changed"; level: string };

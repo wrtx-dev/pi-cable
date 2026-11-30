@@ -179,9 +179,13 @@ export class SessionIndex {
       return null;
     }
 
+    // `updatedAt` 用文件 mtime：它只在真有内容写入时变（用户发消息 / Pi 追加记录），
+    // 单纯「切到这条会话」不会改它 —— 侧边栏因此不会因为切换而重排（§7.7）。
+    const updatedAt = new Date(fileStat.mtimeMs).toISOString();
+
     const cached = this.cache.get(filePath);
     if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
-      return { path: filePath, size: fileStat.size, ...cached.parsed };
+      return { path: filePath, size: fileStat.size, updatedAt, ...cached.parsed };
     }
 
     let handle: FileHandle | null = null;
@@ -191,7 +195,7 @@ export class SessionIndex {
       if (!parsed) return null;
 
       this.cache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
-      return { path: filePath, size: fileStat.size, ...parsed };
+      return { path: filePath, size: fileStat.size, updatedAt, ...parsed };
     } catch {
       return null;
     } finally {
