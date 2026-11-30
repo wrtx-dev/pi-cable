@@ -164,6 +164,17 @@ export class RuntimeManager {
   }
 
   /**
+   * 取单个运行时的描述（可直接送去 IPC —— 不含 `service` 这类不可克隆的字段）。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 描述；不存在时 null。
+   */
+  info(runtimeId: string): RuntimeInfo | null {
+    const entry = this.find(runtimeId);
+    return entry ? this.toInfo(entry) : null;
+  }
+
+  /**
    * 列出全部运行时。
    *
    * @returns 按创建顺序排列的描述列表。

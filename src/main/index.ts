@@ -556,9 +556,10 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.CLEAR_QUEUE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.clearQueue(),
   );
-  ipcMain.handle(IPC_RUNTIME.GET_STATUS, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.getStatus(),
-  );
+  ipcMain.handle(IPC_RUNTIME.GET_STATUS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getStatus() : ({ phase: "idle" } as const);
+  });
   ipcMain.handle(IPC_RUNTIME.GET_STATE, async (_event, runtimeId: string) => {
     const state = await requireRuntime(runtimeId).service.getState();
     // 会话文件 / 名称 / 生成态随时可能变，这里顺手同步到运行时描述（侧边栏标记用）。
@@ -609,15 +610,18 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.SET_THINKING_LEVEL, (_event, runtimeId: string, level: string) =>
     requireRuntime(runtimeId).service.setThinkingLevel(level),
   );
-  ipcMain.handle(IPC_RUNTIME.SESSION_STATS, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.getSessionStats(),
-  );
-  ipcMain.handle(IPC_RUNTIME.COMMANDS, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.getCommands(),
-  );
-  ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) =>
-    listWorkspaceFiles(requireRuntime(runtimeId).workspace),
-  );
+  ipcMain.handle(IPC_RUNTIME.SESSION_STATS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getSessionStats() : null;
+  });
+  ipcMain.handle(IPC_RUNTIME.COMMANDS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getCommands() : [];
+  });
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? listWorkspaceFiles(entry.workspace) : [];
+  });
   ipcMain.handle(IPC_RUNTIME.COMPACT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.compact(),
   );
@@ -629,9 +633,12 @@ function registerRuntimeHandlers(): void {
     (_event, runtimeId: string, response: ExtensionUiResponse) =>
       requireRuntime(runtimeId).service.respondExtensionUi(response),
   );
-  ipcMain.handle(IPC_RUNTIME.PENDING_EXT_UI, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.getPendingExtensionUi(),
-  );
+  // 只读接口在运行时已消失时返回空值：渲染层可能正好在切换/关闭的瞬间问一次，
+  // 抛错只会在终端刷一屏堆栈，对用户没有意义。
+  ipcMain.handle(IPC_RUNTIME.PENDING_EXT_UI, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getPendingExtensionUi() : [];
+  });
 }
 
 /**
@@ -660,8 +667,10 @@ async function bootstrap(): Promise<void> {
     () => new PiService(sessionIndex!, () => configStore!.current(), userDataDir),
     (runtimeId) => {
       // 生成状态变化时把最新的运行时描述推给侧边栏（运行中标记）。
-      const entry = runtimeManager?.get(runtimeId);
-      if (entry) broadcast(IPC_RUNTIME_EVENT.INFO, { ...entry, id: runtimeId });
+      // 注意必须用 info()：直接展开内部条目会把 `service` 也带上，
+      // 结构化克隆会失败（"Failed to serialize arguments"）。
+      const info = runtimeManager?.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
     },
     (runtimeId, service) => wireRuntimeEvents(runtimeId, service),
   );

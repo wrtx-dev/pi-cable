@@ -573,11 +573,16 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 | 状态补齐 | 切换运行时后状态栏不再显示「未连接」（`runtimeApi.getStatus` 在绑定运行时补齐） | 通过 |
 | 符号链接路径 | 圆点改用**文件名**匹配：`/tmp` 与 `/private/tmp` 写法不同也能对上（此前圆点为 0） | 通过（发现并修正） |
 | 类型与单测 | `typecheck` 零错误；`npm test` 60 例通过 | 通过 |
+| 启动/关闭无报错 | 启动 + 跑一轮 + 关闭运行时后，主进程日志中 `Error occurred in handler` 与 `Failed to serialize` 均为 0 | 通过 |
 
 过程中修掉的问题：
 1. 删除单运行时 IPC 时误删了全局的 `pi:list-sessions` → 侧边栏直接报「No handler registered」；
 2. 侧边栏圆点用完整路径比较，`/tmp` 与 `/private/tmp` 对不上，圆点永远是 0；
-3. 切换运行时后状态栏显示「未连接」，因为 `onStatus` 只推增量 —— 补了 `runtimeApi.getStatus()`。
+3. 切换运行时后状态栏显示「未连接」，因为 `onStatus` 只推增量 —— 补了 `runtimeApi.getStatus()`；
+4. 没有活动运行时，渲染层仍用空 id 调 `runtime:*`，终端刷屏「会话进程已结束」——
+   在 hook 里加空 id 守卫，并让只读接口在运行时消失时返回空值（不再抛错）；
+5. 广播运行时信息时直接展开内部条目，把 `PiService` 实例也带上了，
+   结构化克隆失败（`Failed to serialize arguments`）—— 改为 `manager.info(id)` 只发纯数据。
 
 仍未验证（转入 TODO P1）：
 - 「结束运行」确认弹窗的完整交互（只验证了菜单项出现与 `dispose` 本身）；

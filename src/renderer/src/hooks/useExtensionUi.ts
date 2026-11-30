@@ -169,6 +169,8 @@ export function useExtensionUi(runtimeId: string): ExtensionUiController {
   const answer = useCallback(
     (id: string, response: Omit<ExtensionUiResponse, "id" | "type">) => {
       removeDialog(id);
+      // 运行时已经结束（例如用户关掉了会话）：丢弃响应即可，不必报错。
+      if (runtimeId === "") return;
       const payload = { type: "extension_ui_response", id, ...response } as ExtensionUiResponse;
       // 传输层可能已停止（用户在弹窗期间重启了 Pi），此时忽略即可。
       void window.runtimeApi.respondExtensionUi(runtimeId, payload).catch(() => undefined);
@@ -329,6 +331,8 @@ export function useExtensionUi(runtimeId: string): ExtensionUiController {
 
   // 订阅 + 补齐窗口重载期间漏掉的对话框。
   useEffect(() => {
+    // 没有活动运行时不订阅：此时任何请求都无处投递。
+    if (runtimeId === "") return;
     // 只处理本运行时的请求：多个会话并行时，别的会话的弹窗不该出现在这里。
     const unsubscribe = window.runtimeApi.onExtensionUi((request, id) => {
       if (id === runtimeId) handleRequest(request);
