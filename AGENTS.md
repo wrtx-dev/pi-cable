@@ -1294,8 +1294,12 @@ git merge --no-ff develop -m "merge: 发布 <里程碑范围> 到 master"
 git push
 ```
 
-- 前提：`develop` 必须包含 `master` 的全部提交（`git log master..develop` 与 `git log develop..master` 只允许后者为空）。
-  后者非空说明有人在 `master` 上直接提交过 —— 先查清原因再合并，不要用合并掩盖。
+- 前提：**`master` 必须包含 `develop` 的全部提交**，即 `git log master..develop` 为空。
+  非空说明 `develop` 上有还没发布的内容，或有人往 `master` 直接提交过导致分叉 —— 先查清再合并，
+  不要用合并掩盖。
+  - 反方向（`git log develop..master`）在发布后**不会**为空：`--no-ff` 产生的那一个合并节点
+    只存在于 `master` 上。它允许存在，但应当**只有合并节点**（`git log --merges develop..master`），
+    出现普通提交就说明有人绕过了流程。
 - 提升后在 `PROGRESS.md` 记一行「`master` 已包含到 `<commit>`」，作为发布点。
 
 **缺陷修复的路径**
