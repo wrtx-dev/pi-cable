@@ -65,8 +65,8 @@ export class RuntimeManager {
 
   /**
    * @param createService 创建 `PiService` 的工厂（注入以便测试）。
-   * @param onStatus 状态变化回调，参数带上运行时 id。
    * @param onStatus 任务状态变化回调（生成 / 等待扩展 UI 回答），用于侧边栏圆点。
+   * @param onCreate 运行时创建后的回调，用来挂事件监听（此时 id 已就绪）。
    */
   constructor(
     private readonly createService: (workspace: string) => PiService,
@@ -88,6 +88,24 @@ export class RuntimeManager {
   private static keyOf(options: EnsureRuntimeOptions): string {
     const workspace = normalize(resolve(options.workspace));
     return options.sessionFile ? normalize(resolve(options.sessionFile)) : `${workspace}#new`;
+  }
+
+  /**
+   * 重建某个运行时的会话键。
+   *
+   * 一个运行时在任一时刻只应对应**一个**键：有会话文件时是文件路径，
+   * 没有（新建未落盘）时是 `<workspace>#new`。早期版本只增不删，
+   * 于是新建会话拿到文件后 `#new` 仍指向它、切换会话后旧路径也仍指向它 ——
+   * 再 `ensure` 就会复用到「其实是另一个会话」的进程（实测能把消息发错会话）。
+   *
+   * @param entry 运行时条目。
+   */
+  private reindex(entry: RuntimeEntry): void {
+    for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
+    this.byKey.set(
+      RuntimeManager.keyOf({ workspace: entry.workspace, sessionFile: entry.sessionFile }),
+      entry.id,
+    );
   }
 
   /**
@@ -121,7 +139,7 @@ export class RuntimeManager {
     const existing = existingId ? this.entries.get(existingId) : undefined;
     if (existing) {
       const state = await existing.service.getState();
-      existing.streaming = state.isStreaming;
+      this.refreshFlags(existing, state.isStreaming);
       return { info: this.toInfo(existing), state };
     }
 
@@ -130,7 +148,7 @@ export class RuntimeManager {
     const byKey = existingIdByKey ? this.entries.get(existingIdByKey) : undefined;
     if (byKey) {
       const state = await byKey.service.getState();
-      byKey.streaming = state.isStreaming;
+      this.refreshFlags(byKey, state.isStreaming);
       return { info: this.toInfo(byKey), state };
     }
 
@@ -152,8 +170,8 @@ export class RuntimeManager {
     try {
       const state = await start(service, options);
       entry.sessionFile = state.sessionFile ?? entry.sessionFile;
-      if (entry.sessionFile) this.byKey.set(RuntimeManager.keyOf({ workspace, sessionFile: entry.sessionFile }), entry.id);
-      entry.streaming = state.isStreaming;
+      this.reindex(entry);
+      this.refreshFlags(entry, state.isStreaming);
       entry.title = state.sessionName;
       return { info: this.toInfo(entry), state };
     } catch (error) {
@@ -195,6 +213,34 @@ export class RuntimeManager {
   }
 
   /**
+   * 把运行时迁到另一个工作目录（`switch_session` 会带来别的 workspace 的会话）。
+   *
+   * @param runtimeId 运行时 id。
+   * @param workspace 新的绝对路径。
+   * @returns 迁过去了返回 true；运行时不存在返回 false。
+   */
+  moveTo(runtimeId: string, workspace: string): boolean {
+    const entry = this.entries.get(runtimeId);
+    if (!entry) return false;
+    entry.workspace = normalize(resolve(workspace));
+    this.reindex(entry);
+    return true;
+  }
+
+  /**
+   * 同步「生成中 / 有任务」两个标记。
+   *
+   * `busy` 由 `streaming` 与「是否有等待回答的扩展请求」共同决定（§7.12）。
+   *
+   * @param entry 运行时条目。
+   * @param streaming 当前是否在生成。
+   */
+  private refreshFlags(entry: RuntimeEntry, streaming: boolean): void {
+    entry.streaming = streaming;
+    entry.busy = streaming || entry.service.getPendingExtensionUi().length > 0;
+  }
+
+  /**
    * 关闭一个运行时：先尝试优雅停止子进程，再从表中移除。
    *
    * @param runtimeId 运行时 id。
@@ -205,7 +251,9 @@ export class RuntimeManager {
     if (!entry) return false;
     this.entries.delete(entry.id);
     for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
-    await entry.service.stop();
+    // 停止失败（进程已退出）不该让「关闭」在界面上变成红色报错：条目已经摘除，
+    // 调用方的目的（释放这个运行时）已经达成。
+    await entry.service.stop().catch(() => undefined);
     return true;
   }
 
@@ -227,18 +275,20 @@ export class RuntimeManager {
    */
   update(
     runtimeId: string,
-    patch: { sessionFile?: string; title?: string; streaming?: boolean; busy?: boolean },
+    patch: {
+      /** 新的会话文件；传 `null` 表示「回到新建未落盘状态」（`new_session` 之后）。 */
+      sessionFile?: string | null;
+      title?: string;
+      streaming?: boolean;
+      busy?: boolean;
+    },
   ): void {
     const entry = this.entries.get(runtimeId);
     if (!entry) return;
     if (patch.sessionFile !== undefined) {
-      entry.sessionFile = patch.sessionFile;
-      if (patch.sessionFile) {
-        this.byKey.set(
-          RuntimeManager.keyOf({ workspace: entry.workspace, sessionFile: patch.sessionFile }),
-          entry.id,
-        );
-      }
+      entry.sessionFile = patch.sessionFile ?? undefined;
+      // 键必须随会话一起搬：否则旧路径与 `#new` 都会指向这个进程。
+      this.reindex(entry);
     }
     if (patch.title !== undefined) entry.title = patch.title;
     // 只有**真的变了**才推送：圆点点亮与熄灭都要推，否则界面会残留一个亮着的圆点

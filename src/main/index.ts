@@ -440,6 +440,20 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     // 侧边栏的「运行中」标记只依赖这些事件，不必轮询状态。
     if (event.type === "agent_start") {
       runtimeManager?.update(runtimeId, { streaming: true, busy: true });
+      // 新建会话在**第一次生成时**才落盘，而 `new_session` 之后运行时手里没有文件路径。
+      // 不补这一步，侧边栏永远找不到这个会话（打不上圆点），会话键也停在 `#new` 上。
+      if (!runtimeManager?.get(runtimeId)?.sessionFile) {
+        void service.getState().then((state) => {
+          if (state.sessionFile) {
+            runtimeManager?.update(runtimeId, {
+              sessionFile: state.sessionFile,
+              title: state.sessionName,
+            });
+            const info = runtimeManager?.info(runtimeId);
+            if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+          }
+        }).catch(() => undefined);
+      }
     } else if (event.type === "agent_settled") {
       // 生成结束，但可能仍在等扩展 UI 回答（`ask_user_question` 这类）：
       // 那种情况也算「有任务」，不能回收进程。
@@ -448,7 +462,9 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
         busy: service.getPendingExtensionUi().length > 0,
       });
       // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
-      if (runtimeId !== activeRuntimeId) {
+      // 但「跑完」不等于「空闲」：若还在等扩展提问的回答（busy），回收会连带
+      // 杀掉那条扩展命令，因此这里必须再看一次 busy。
+      if (runtimeId !== activeRuntimeId && !runtimeManager?.get(runtimeId)?.busy) {
         void runtimeManager?.dispose(runtimeId).then(() => {
           broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
         });
@@ -459,8 +475,15 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
     // 生成中状态同时更新侧边栏标记。
     if (status.phase === "exited" || status.phase === "error") {
-      // 进程没了：生成态与任务态一起清掉，否则侧边栏会留一个永远亮着的圆点。
+      // 进程没了：生成态与任务态一起清掉，否则侧边栏会留一个永远亮着的圆点；
+      // 表项也要摘掉 —— 否则侧边栏里那条会话还能点，点了只会得到「进程已结束」。
       runtimeManager?.update(runtimeId, { streaming: false, busy: false });
+      if (runtimeManager?.get(runtimeId)) {
+        void runtimeManager.dispose(runtimeId).then((closed) => {
+          if (closed) broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+          if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+        });
+      }
     }
   });
   service.onStderr((chunk) => broadcast(IPC_RUNTIME_EVENT.STDERR, { runtimeId, chunk }));
@@ -542,8 +565,11 @@ function registerRuntimeHandlers(): void {
   };
 
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
+    // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
+    // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
+    if (runtimeId && !manager.get(runtimeId)) return;
     activeRuntimeId = runtimeId;
-    await recycleIdleExcept(runtimeId);
+    await recycleIdleExcept(activeRuntimeId);
   });
 
   ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
@@ -631,7 +657,9 @@ function registerRuntimeHandlers(): void {
   );
   ipcMain.handle(IPC_RUNTIME.NEW_SESSION, async (_event, runtimeId: string) => {
     const result = await requireRuntime(runtimeId).service.newSession();
-    if (!result.cancelled) manager.update(runtimeId, { sessionFile: undefined, title: undefined });
+    // `null` 才是「清空」：传 `undefined` 在 update 里表示「不改这个字段」，
+    // 早期就是这么写的，结果新会话仍挂着上一个会话文件（侧边栏会指错）。
+    if (!result.cancelled) manager.update(runtimeId, { sessionFile: null, title: undefined });
     return result;
   });
   ipcMain.handle(IPC_RUNTIME.SWITCH_SESSION, async (_event, runtimeId: string, path: string) => {
@@ -641,7 +669,12 @@ function registerRuntimeHandlers(): void {
       manager.update(runtimeId, { sessionFile: path });
       // 会话的 cwd 决定该运行时的工作目录（§6.1）。
       const cwd = await sessionIndex!.cwdForPath(path);
-      if (cwd) entry.workspace = cwd;
+      if (cwd) {
+        manager.moveTo(runtimeId, cwd);
+        // §7.10：切换会话也会改 workspace，`lastWorkspace` 必须同步，
+        // 否则下次启动仍回到旧项目（这条不经过重启路径，最容易漏）。
+        await store.setLastWorkspace(cwd);
+      }
     }
     return result;
   });
