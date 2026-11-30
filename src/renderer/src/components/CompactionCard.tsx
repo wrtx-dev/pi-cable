@@ -27,7 +27,7 @@ const MarkdownContent = lazy(() =>
 export function CompactionRunningCard(): JSX.Element {
   const { t } = useSettings();
   return (
-    <div className="my-2 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+    <div className="my-1.5 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5">
       <Archive className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-xs font-medium">{t("compact.runningTitle")}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
@@ -59,7 +59,7 @@ export function CompactionSummaryCard({
       <button
         type="button"
         onClick={() => setOpen((previous) => !previous)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/40"
+        className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-accent/40"
         aria-expanded={open}
       >
         <ChevronRight

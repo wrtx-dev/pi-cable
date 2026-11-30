@@ -39,7 +39,7 @@ function EmptyState({
       </div>
 
       <div className="space-y-2">
-        <h2 className="t-display text-base">{t("chat.emptyTitle")}</h2>
+        <h2 className="t-display text-sm">{t("chat.emptyTitle")}</h2>
         <p className="mx-auto max-w-sm text-xs leading-relaxed text-muted-foreground">
           {t("chat.emptyDesc")}
         </p>
@@ -206,7 +206,7 @@ export function ChatView({
           </div>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
-          <div className="mx-auto w-full max-w-[46rem] space-y-4 px-6 py-5">
+          <div className="mx-auto w-full max-w-[46rem] space-y-3 px-6 py-4">
             {/* 更早的消息按需展开：默认只挂最近一屏，避免上千条一起渲染。 */}
             {hidden > 0 ? (
               <button

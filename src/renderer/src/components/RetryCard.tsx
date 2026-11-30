@@ -47,7 +47,7 @@ export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
     <div
       className={cn(
         // 黑白主色：用「深色描边 + 淡底 + 等宽数字」表达「这一轮在等你」，不引入彩色。
-        "my-2 rounded-lg border border-foreground/20 bg-muted/60 px-3 py-2",
+        "my-1.5 rounded-lg border border-foreground/20 bg-muted/60 px-3 py-1.5",
         "text-foreground",
       )}
       role="status"

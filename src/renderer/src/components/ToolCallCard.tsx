@@ -333,11 +333,11 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        "my-2 overflow-hidden rounded-lg border bg-card/50",
+        "my-1.5 overflow-hidden rounded-lg border bg-card/50",
         run.status === "error" ? "border-destructive/40" : "border-border",
       )}
     >
-      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/40">
+      <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-accent/40">
         <ChevronRight
           className={cn(
             "size-3.5 shrink-0 text-muted-foreground transition-transform",
@@ -378,7 +378,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="space-y-2 border-t border-border/60 px-3 py-2.5">
+        <div className="space-y-2 border-t border-border/60 px-3 py-2">
           {/* bash：命令 / 状态 / 输出（不看参数 JSON）。 */}
           {run.toolName === "bash" ? <BashBody run={run} /> : null}
 
