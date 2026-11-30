@@ -34,6 +34,8 @@ import type { PiCommandInfo, StreamingSendMode, WorkspaceFileEntry } from "@shar
 
 /** 输入框最大高度（像素）；超过后内部滚动。 */
 const MAX_HEIGHT_PX = 200;
+/** 扩展抽屉打开时的输入框高度上限（约 4 行）：把空间让给抽屉。 */
+const DENSE_MAX_HEIGHT_PX = 96;
 
 /**
  * 消息输入框。
@@ -72,6 +74,7 @@ export function Composer({
   commands,
   files,
   onAppAction,
+  dense = false,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -89,6 +92,13 @@ export function Composer({
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
   onAppAction: (id: "compact" | "newSession" | "renameSession") => void;
+  /**
+   * 是否允许被压缩（扩展抽屉打开时置 true）。
+   *
+   * 窗口最矮 880×600 且抽屉内容较多时，输入框必须让位：它会收缩并内部滚动，
+   * 而不会把抽屉或自己顶出窗口。
+   */
+  dense?: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
@@ -246,12 +256,15 @@ export function Composer({
   const resize = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
+    // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方，
+    // 草稿仍可滚动查看，不会被裁掉。
+    const limit = dense ? DENSE_MAX_HEIGHT_PX : MAX_HEIGHT_PX;
     element.style.height = "0px";
-    const next = Math.min(element.scrollHeight, MAX_HEIGHT_PX);
+    const next = Math.min(element.scrollHeight, limit);
     element.style.height = `${next}px`;
     // 内容超过上限时允许内部滚动。
-    element.style.overflowY = element.scrollHeight > MAX_HEIGHT_PX ? "auto" : "hidden";
-  }, []);
+    element.style.overflowY = element.scrollHeight > limit ? "auto" : "hidden";
+  }, [dense]);
 
   // 内容变化后重算高度，保证粘贴大段文本时也能正确伸缩。
   useEffect(() => {
@@ -394,6 +407,9 @@ export function Composer({
   };
 
   return (
+    // 始终 `shrink-0`：输入区（含补全面板 / 排队区 / 发送按钮）不该被压出窗口。
+    // 需要给扩展抽屉让位时由 `dense` 限制输入框自身高度（见 `resize`），
+    // 而不是把整个块压扁 —— 压扁会把面板与按钮裁掉（§7.11）。
     <div className="shrink-0 px-6 pb-3 pt-2">
       <div className="mx-auto w-full max-w-[46rem]">
         {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。 */}

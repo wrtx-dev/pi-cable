@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M32：develop 晋升前的多运行时代码审查与修复）
+最后更新：2026-11-30（M35：晋升前代码审查：M33/M34 改动）
 
 ---
 
@@ -44,6 +44,9 @@
 | M30 多会话并行 | 每个会话一个 pi 子进程；侧边栏圆点、切换即见、结束运行（§7.12） | 已完成 |
 | M31 运行态语义与补验 | 「有任务」= 生成中或等扩展回答（`busy`）；圆点熄灭、扩展 UI 状态隔离；M30 遗留 4 项补验（§7.12） | 已完成 |
 | M32 晋升前代码审查 | `master..develop`（19 文件 / +1720−493）逐文件审查，17 项发现全部修复并有端到端验证（§7.12、§15.5） | 已完成 |
+| M33 扩展 UI 全模式核查 | 对照 `docs/rpc-extension-ui.md` 核对 9 种 `extension_ui_request`，补 3 处形态缺陷并重拍 README 截图（§7.11） | 已完成 |
+| M34 最小窗口布局 | 880×600 + 抽屉 + 两块 widget + 多行草稿时输入框被顶出窗口 / 被抽屉覆盖（§7.11 空间分配） | 已完成 |
+| M35 晋升前审查 | 对 M33 / M34 的改动做代码审查，8 项发现（2 项会直接影响可用性）全部处理（§7.11） | 已完成 |
 
 ## 2. 验收记录
 
@@ -694,6 +697,118 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 - 用 `runtimeApi.ensure()` 直接切运行时**不会**改变渲染层的 `activeId`（那是 `useRuntimes` 的职责），
   验证「切换后界面状态」必须点侧边栏，否则测的是假路径。
 
+### M33 扩展 UI 全模式核查（`docs/rpc-extension-ui.md`）
+
+Pi 1.7.0 的扩展 UI 子协议共 **9 种方法**：4 种要回答的（`select` / `confirm` / `input` / `editor`）
+与 5 种 fire-and-forget 的（`notify` / `setStatus` / `setWidget` / `setTitle` / `set_editor_text`）。
+逐一核对「主进程归一化 → 渲染层形态 → 实测」，结论：
+
+| 方法 | 界面形态 | 实测方式 | 结果 |
+|---|---|---|---|
+| `select` | 输入框上方抽屉：候选列表 + 高亮 + `↑↓`/`j`/`k` + `Enter`、可翻页 | 测试扩展 `/demo-select`，抽屉出现、点选项后扩展收到值 | 通过 |
+| `confirm` | 居中模态：告警图标 + 「来自扩展的告警 · 需明确确认」；点遮罩不关闭，取消 = `false` | `/demo-confirm`，弹窗文案与按钮回调正确；回车落在「取消」 | 通过 |
+| `input` | 抽屉单行输入，带 `placeholder` | `/demo-input`：`rows=1`、`placeholder="feat/short-name"` | 通过 |
+| `editor` | 抽屉多行输入（`rows=6`），带 `prefill` | `/demo-editor`：`rows=6`、`value` 为预填的三行提交信息 | 通过 |
+| `notify` | 右上角 toast，按 `info/warning/error` 配色，5/8/10s 自动消失 | `/demo-notify`，截图可见 toast；过期后 DOM 中消失 | 通过 |
+| `setStatus` | 状态栏 chip（多键并存、整体截断） | `/demo-status`，状态栏出现「同步 3 个远程分支…」 | 通过（修正后，见下） |
+| `setWidget` | `aboveEditor` 在输入框上方、`belowEditor` 在输入框下方 | `/demo-widget` 同时投两块，实测 `top` 分别 521 / 912（composer 在 807） | 通过（修正后） |
+| `set_editor_text` | 写入输入框（`seq` 去重，重复同一文本也会再写一次） | `/demo-editor-text`，输入框出现「帮我把 CHANGELOG 补上 v0.2 的条目」 | 通过 |
+| `setTitle` | **有意忽略**（窗口标题属产品标识，§7.5） | `/demo-title` 不改变标题栏，仅扩展自己 notify 提示 | 通过（设计如此） |
+
+协议文档 Limitations 一节列出的 `custom()` / `onTerminalInput()` / `setWorkingTheme()` 等
+在 RPC 模式下**不会发出请求**，界面无从提供形态，因此不在核查范围。
+
+本轮修掉的 3 处形态缺陷：
+
+| # | 问题 | 后果 | 修法 |
+|---|---|---|---|
+| 1 | `widgetPlacement: "belowEditor"` 被渲染到输入框**上方**（两块都走同一个插槽） | 扩展想贴在下方的提示跑到上方，与协议语义相反 | `App` 把两块拆开：`above` 在 `Composer` 前、`below` 在 `Composer` 后，并给下方块留 `pb-1.5` 免得贴着状态栏 |
+| 2 | `setStatus` 的 chip 在 <1000px 时整块 `hidden` | 窄窗口下扩展进度条完全消失 | 改为始终显示、只做整体截断 |
+| 3 | `edit` 卡片把参数 JSON 排在 diff 前面 | diff 被挤出可视区，展开卡片看不到改动 | diff 提到前面，参数区在有 diff 时压到 `max-h-24` |
+
+顺带修掉的两个（探路时发现，走各自的分支）：
+
+| # | 问题 | 分支 |
+|---|---|---|
+| 4 | `usePiAgent` 的 `refreshStats` / `refreshPaletteSources` / `syncSessionState` 依赖数组为空 → 状态栏 ctx / 缓存 / 累计 token 恒为 `—` / `0 tokens` | `fix/status-stats-stale` |
+| 5 | 渲染层重载（Ctrl+R / HMR 全量刷新）后标题栏把 macOS 当成 Windows，画出 `─ □ ✕` | `fix/window-state-reload` |
+
+截图（`docs/screenshots/`，用隔离环境 + 虚构项目 `/tmp/pc-shot/demo/{shop,blog}` 重拍）：
+
+| 文件 | 内容 |
+|---|---|
+| `chat.png` | 用户消息 → 思考折叠 → `bash` → `edit`（`+2 −2` 的真实 diff）→ 参数 → 输出；底部状态栏有 ctx / 缓存 / token |
+| `extension-ui.png` | 抽屉（`select`）+ 上下两块 `setWidget` + `notify` toast + `setStatus` chip + 侧边栏绿点 |
+| `confirm.png` | `confirm` 模态（遮罩不可关闭，取消键默认聚焦） |
+| `settings.png` | 设置页「工具」分类（工具集 + Pi 运行时开关），替代此前拍摄于 Provider 页隐藏之前的旧图 |
+
+截图流程本身也是验证：每一步都用 CDP 读取真实 DOM 的位置/文本确认形态正确，再落图；
+过程中暴露的 5 个缺陷都已修复并复测。
+
+### M34 最小窗口（880×600）下输入区被挤出窗口
+
+**现象**：窗口拉到最小尺寸 880×600，同时有「上下两块 `setWidget` + 扩展提问抽屉 + 多行草稿」时，
+输入框被顶到窗口外（实测 `textarea` 底部 762，窗口高 600），或者反过来被抽屉盖住
+（抽屉按内容撑高溢出父容器，绘制在输入框上层）。1180×820 下不易复现，所以之前没发现。
+
+**根因**：输入区是对话区之下的若干「`shrink-0` 块」，总额超出可用高度时没有任何一块肯让位；
+抽屉卡片外层还多包了一层 `w-full`，导致卡片永远按内容撑高、不受父容器约束。
+
+**修法**（按「谁更重要」排空间，§7.11 有表）：
+
+| 块 | 改动 |
+|---|---|
+| 抽屉 | 去掉多余包装层；卡片 `flex min-h-[150px] flex-col`，正文区 `overflow-y-auto`（标题跟着滚，选项不会被压没） |
+| 输入框 | 新增 `dense` 属性：抽屉开着时可收缩、内部滚动；平时仍 `shrink-0` |
+| `widget` | 两块改为可压缩（`flex min-h-0` + `pre flex-1`），先于抽屉让位 |
+| 对话区 | 平时 `min-h-[96px]`；抽屉开着时 `min-h-0`（`compact` 属性） |
+
+验证（CDP 读真实 DOM 的 `getBoundingClientRect`，两个尺寸 × 有/无抽屉）：
+
+| 用例 | 结果 |
+|---|---|
+| 1180×820 无抽屉：输入框在窗口内 | 通过（`outside=-205`） |
+| 1180×820 长标题抽屉：不覆盖输入框 / 不被顶出 / 抽屉高 229 | 通过 |
+| 880×600 无抽屉：输入框在窗口内 | 通过（`outside=-174`） |
+| 880×600 长标题抽屉：不覆盖（`overlap=-21`）、不被顶出（`outside=-103`）、抽屉高 156 | 通过 |
+| 880×600 + 两块 widget + 12 行 editor 抽屉：抽屉内输入框 145 高、输入框与状态栏间隙为正 | 通过 |
+| `typecheck` / `npm test`（60 例）/ `npm run package` | 通过 |
+
+**没有做的事**：没有引入布局库，也没有给窗口加新的最小尺寸限制 —— 880×600 是 §7.5 推出来的
+可用下限，修的是「内容超了没人让位」，而不是把下限改大。
+
+### M35 晋升前的代码审查（M33 / M34 改动）
+
+范围：`master..develop` 里 M33（扩展 UI 形态 + 截图）与 M34（最小窗口布局）的代码
+（7 个源文件 + `scripts/clean.mjs`）。方法：逐个文件读完整实现，再用 CDP 在真实界面上
+针对「可疑点」跑定向用例（不是只看 diff）。
+
+| # | 严重度 | 位置 | 问题 | 处理 |
+|---|---|---|---|---|
+| 1 | 高 | `ExtensionUiDrawer.tsx` | M34 把滚动从选项列表挪到了题干区，但键盘 `↑/↓` 移动高亮后没有把它滚进可视区：选项多、抽屉矮时用户看不到「回车会选哪个」 | 加 `scrollIntoView({ block: "nearest" })`（effect 依赖高亮下标 + 题目 id），实测连按 9 次 ↓ 高亮始终可见 |
+| 2 | 中 | `Composer.tsx` | `dense` 用「整块可收缩」实现：真被压缩时补全面板 / 排队区 / 发送按钮会被裁掉（只是当时的用例没触发） | 改为**始终 `shrink-0`**，`dense` 只把输入框自身高度上限 200 → 96px，草稿内部滚动 |
+| 3 | 中 | `scripts/clean.mjs` | 仓库内路径判定用 `path.startsWith(cwd + "/")`：Windows 分隔符是 `\`，`C:\repo\out` 会被判成仓库外，脚本直接拒绝干活 | 改用 `path.relative()`（`""` / `..` 开头 / 绝对路径都拒绝） |
+| 4 | 低 | `ExtensionUiToasts.tsx` | 文件头 JSDoc 有一行漏了 `*`，注释结构被破坏 | 补 `*` |
+| 5 | 低 | `StatusBar.tsx` | 扩展状态条处残留旧注释「多了就让位给核心指标」，与新行为（始终可见）相反 | 删除旧注释 |
+| 6 | 低 | `App.tsx` | widget 区块两条注释重复表述同一件事 | 合并 |
+| 7 | 低 | `ExtensionUiDrawer.tsx` | 删掉外层包装后缩进错位；`count` 的三元判断在 `!isSelect` 已返回后属于冗余 | 整理缩进、简化判断 |
+
+**记录为「不修」**：抽屉里的选项仍是 `<button>`，没有换成 `listbox` / `option` 语义。
+改成 listbox 需要连带做焦点管理与 `aria-activedescendant`，收益（读屏会读「按钮 + 文案」）
+不抵风险；留作后续无障碍专项（TODO P2）。
+
+复查（修复后用 CDP 读真实 DOM，dev 与 `npm run package` 产物各跑一遍）：
+
+| 用例 | 结果 |
+|---|---|
+| widget 上下两块高度（回归 `flex-1` 塌陷） | 通过（128 / 86） |
+| 状态栏两个扩展 chip 在 880px 宽不横向溢出 | 通过（`scrollWidth === clientWidth`） |
+| 880×600 + 两块 widget + 10 行草稿 + 长标题抽屉：抽屉底 302 ≤ 输入框顶 323 | 通过 |
+| 同上：输入框与状态栏间隙 145、草稿高度 96 且 `overflow-y: auto`、抽屉高 164 | 通过 |
+| 1180×820：间隙 169、抽屉 225、草稿上限 200 | 通过 |
+| 连按 9 次 ↓：高亮项始终在可视区（`scrollTop` 0 → 203） | 通过 |
+| `typecheck` / `npm test`（60 例）/ `npm run package` | 通过 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -790,6 +905,7 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 |---|---|---|
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
+| 2026-11-30 | **第二次提升**：M30–M35（多运行时、扩展 UI 全模式、最小窗口布局、状态栏统计、窗口状态、清理脚本、分支模型）提升到 `master`。门禁逐条核对：M32 / M35 审查结论已入档；`typecheck` 零错误、`npm test` 60 例、`npm run package` 成功且产物启动冒烟（1180×820 与 880×600 两档布局用例全过）；`PROGRESS` 的「未验证」项与 `TODO` P0 已对齐（本次补齐「打开文件夹 / 错误边界 / 渲染层写 lastWorkspace」三条）；用户明确同意 | `develop` @ `a1a3dec` → `master` |
 
 ## 5. 下一步
 

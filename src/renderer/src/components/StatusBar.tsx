@@ -233,9 +233,10 @@ export function StatusBar({
         </span>
       </span>
 
-      {/* 扩展状态：由 extension 自己维护的短文本，多了就让位给核心指标。 */}
+      {/* 扩展状态条：内容由扩展决定（如「Turn 3 running…」），窄窗口也不隐藏，
+          只做整体截断 —— 它可能是用户在等的唯一进度来源。 */}
       {extensionStatuses.length > 0 ? (
-        <span className="hidden min-w-0 shrink items-center gap-2 min-[1000px]:flex">
+        <span className="flex min-w-0 shrink items-center gap-2">
           {extensionStatuses.map((item) => (
             <span
               key={item.key}

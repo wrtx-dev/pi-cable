@@ -145,7 +145,10 @@ export function TitleBar({
   // 订阅窗口状态：首帧会立即回放，因此不需要额外的初始请求。
   useEffect(() => window.windowApi.onState(setWindowState), []);
 
-  const isMac = windowState?.platform === "darwin";
+  // `windowState` 到位前不猜平台：未知时两边都不画（macOS 有原生红绿灯，
+  // Windows 要等状态到了再画自绘按钮），否则 macOS 首帧会闪出一排 `─ □ ✕`。
+  const platform = windowState?.platform;
+  const isMac = platform === "darwin";
   const maximized = windowState?.maximized ?? false;
 
   /**
@@ -256,7 +259,7 @@ export function TitleBar({
           </button>
         </Tooltip>
 
-        {!isMac ? <WindowControls maximized={maximized} /> : null}
+        {platform && !isMac ? <WindowControls maximized={maximized} /> : null}
       </div>
     </header>
   );
