@@ -20,7 +20,7 @@ export interface WorkspaceGroup {
   fullPath: string;
   /** 组内会话，按时间倒序。 */
   sessions: SessionSummary[];
-  /** 组内最新会话的时间戳，用于组间排序。 */
+  /** 组内最近一次活动时间（文件 mtime），用于组间排序。 */
   latestAt: string;
   /** 该组是否包含当前活动会话。 */
   isCurrent: boolean;
@@ -65,12 +65,24 @@ function isUnder(path: string, directory: string): boolean {
 }
 
 /**
+ * 会话的排序时间：优先用「最后一次写入」时间，缺省回退到创建时间。
+ *
+ * @param session 会话摘要。
+ * @returns 可比较的 ISO 时间串。
+ */
+function sortTime(session: SessionSummary): string {
+  return session.updatedAt ?? session.timestamp;
+}
+
+/**
  * 把会话按 workspace 分组并排序。
  *
  * 排序规则（§7.7）：
- * 1. 当前 workspace 置顶；
- * 2. 其余按组内最新会话时间倒序；
- * 3. 组内按会话时间倒序。
+ * 1. 组间按「组内最近活动时间」倒序；
+ * 2. 组内按「最近活动时间」倒序。
+ *
+ * **不看「哪个会话是当前会话」**：切换会话不改变任何文件，顺序因此保持不动；
+ * 用户在某个会话里发了消息后，该文件 mtime 变化，它才移到最前（§7.7）。
  *
  * @param sessions 会话摘要列表。
  * @param currentSessionFile 当前会话文件路径，用于标记 `isCurrent`。
@@ -100,8 +112,12 @@ export function groupByWorkspace(
   const groups: WorkspaceGroup[] = [];
 
   for (const [key, bucketSessions] of buckets) {
-    // 组内按时间倒序：最近的会话排在最上面。
-    const sorted = [...bucketSessions].sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1));
+    // 组内按「最近活动」倒序：刚发过消息的会话排最上面。
+    const sorted = [...bucketSessions].sort((a, b) => {
+      const left = sortTime(a);
+      const right = sortTime(b);
+      return left < right ? 1 : left > right ? -1 : 0;
+    });
 
     // 两种判定：会话文件命中，或（会话尚未落盘时）路径等于当前生效 workspace。
     const fileMatches = currentSessionFile
@@ -115,14 +131,13 @@ export function groupByWorkspace(
       label: key === "" ? UNKNOWN_WORKSPACE : displayName(key, homeDir),
       fullPath: key,
       sessions: sorted,
-      latestAt: sorted[0]?.timestamp ?? "",
+      latestAt: sorted[0] ? sortTime(sorted[0]) : "",
       isCurrent: fileMatches || workspaceMatches,
     });
   }
 
-  // 当前 workspace 置顶，其余按最新时间倒序。
+  // 只按最近活动排序：把「当前」也算进去会让每次切换都重排一遍（用户明确不要）。
   groups.sort((a, b) => {
-    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
     if (a.latestAt !== b.latestAt) return a.latestAt < b.latestAt ? 1 : -1;
     return a.label.localeCompare(b.label, "zh-CN");
   });
