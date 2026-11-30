@@ -194,7 +194,10 @@ export function ChatView({
           // 注意 EmptyState 自带 `h-full`：必须让它待在 `flex-1` 容器里，否则它会占满
           // 整个滚动区，把卡片挤到可视区之外（实测：卡片在 DOM 里但看不见）。
           <div className="flex h-full flex-col">
-            <div className="flex min-h-0 flex-1">
+            {/* 这里必须是**块级**容器：`EmptyState` 靠 `h-full` + `items-center`
+                在自身盒子里居中，一旦放进 flex 行容器，它会缩成内容宽度，
+                看起来就像是「左对齐」而不是居中（实测）。 */}
+            <div className="min-h-0 flex-1">
               <EmptyState session={session} workspace={workspace} />
             </div>
             {compacting || retry ? (
