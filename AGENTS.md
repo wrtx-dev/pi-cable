@@ -428,6 +428,9 @@ pi --mode rpc
 
 - `edit` 工具结果携带 Pi 已经算好的 unified `patch`，直接解析渲染（绿=新增、红=删除、行号、`@@` 块头、±N 统计）。
   不自建 diff 算法：Pi 的 patch 与它实际写入文件的结果完全一致。
+- `edit` 卡片的顺序是**先 diff、后参数**：`oldText/newText` 与 diff 表达的是同一件事，
+  但 diff 才是人能读的那份；参数 JSON 顶在上面会把 diff 挤出可视区（实测）。
+  有 diff 时参数区额外压缩高度，只作「原样参数」的留证。
 - `write` 工具不提供修改前内容，**不做伪造差异**，而是把写入内容作为代码块展示（带行数）。
 - 简洁呈现，不引入完整代码编辑器（后续可加「在编辑器中打开」）。
 
@@ -876,11 +879,11 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 |---|---|---|
 | `select` / `input` / `editor` | **抽屉** | 紧贴输入框上方展开，不遮挡对话；可前后翻页 |
 | `confirm` | **模态** | 居中告警框；**点遮罩不关闭**，只能点按钮或按 Esc |
-| `notify` | 右上角提示 | 按 `info/warning/error` 配色，5/8/10 秒后自动消失 |
-| `setStatus` | 状态栏 | 追加一段等宽小字（`statusText` 缺省表示清除该键） |
-| `setWidget` | 输入框上/下 | 等宽文本块，高度受限、内部滚动 |
+| `notify` | 右上角提示 | 按 `info/warning/error` 配色，5/8/10 秒后自动消失，可手动关 |
+| `setStatus` | 状态栏 | 追加一段等宽小字（`statusText` 缺省表示清除该键）；**窄窗口也不隐藏**，只整体截断 —— 它可能是用户在等的唯一进度来源 |
+| `setWidget` | 输入框上 / 下 | `aboveEditor` 在输入框上方、`belowEditor` 在**输入框下方**（两块分别渲染，顺序即视觉顺序）；等宽文本块，高度受限、内部滚动 |
 | `set_editor_text` | 写入输入框 | 带自增 `seq`，同一段文本也能重复触发 |
-| `setTitle` | **有意忽略** | 窗口标题属产品标识（§7.5） |
+| `setTitle` | **有意忽略** | 窗口标题属产品标识（§7.5）；协议允许客户端忽略该类通知 |
 
 **为什么这么分**：`select` / `input` / `editor` 是**任务进行中向用户要数据**
 （`ask_user_question` 就是这种），用户往往还想翻上面的对话确认上下文，
@@ -915,6 +918,24 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
   否则 dev HMR 一次就会让扩展卡到超时。
 - 子进程退出 / 启动失败时立即清空队列并停掉定时器（`status` 订阅），
   否则界面会留下永远没人回答的控件。
+
+#### 覆盖范围（`docs/rpc-extension-ui.md` 的 9 种方法逐一对应）
+
+| 方法 | 主进程归一化 | 渲染层 | 备注 |
+|---|---|---|---|
+| `select` | ✔（选项为空直接丢弃） | 抽屉 + 高亮 + 键盘 | — |
+| `confirm` | ✔ | 模态（禁点遮罩关闭） | 取消 = `confirmed: false` |
+| `input` | ✔ | 抽屉单行输入（占位提示） | `Enter` 提交 |
+| `editor` | ✔ | 抽屉多行输入（`rows=6`，带 `prefill`） | `Ctrl/Cmd+Enter` 提交 |
+| `notify` | ✔（`notifyType` 兜底 `info`） | 右上角 toast | — |
+| `setStatus` | ✔（缺 `statusText` = 清除） | 状态栏 chip | 始终可见 |
+| `setWidget` | ✔（`widgetPlacement` 兜底 `aboveEditor`） | 输入框上 / 下两块 | — |
+| `setTitle` | ✔ | 忽略 | 见上表 |
+| `set_editor_text` | ✔ | 写入输入框（`seq` 去重） | 会覆盖用户草稿 |
+
+协议里另有若干**在 RPC 模式下本就不可用**的 `ctx.ui` 方法（`custom()`、`onTerminalInput()`、
+`setWorkingMessage()`、`setTheme()` 等，见同一文档的 Limitations 一节）—— 它们不会发出
+`extension_ui_request`，因此界面不需要（也无法）为它们提供形态。
 
 **安全**：请求来自第三方扩展，主进程先做归一化（`normalizeExtensionUiRequest`），
 缺字段 / 类型不对 / 选项为空一律丢弃并写 stderr；渲染层只渲染文本，不执行任何内容。

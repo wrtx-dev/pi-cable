@@ -385,20 +385,6 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {/* read：读取摘要 + 文本预览 + 图片缩略图。 */}
           {run.toolName === "read" ? <ReadBody run={run} /> : null}
 
-          {/* 参数区：bash / read 已有专用视图，这里只给其余工具。 */}
-          {run.toolName !== "bash" &&
-          run.toolName !== "read" &&
-          Object.keys(argsForDisplay).length > 0 ? (
-            <div>
-              <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
-                {t("tool.params")}
-              </div>
-              <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
-                {JSON.stringify(argsForDisplay, null, 2)}
-              </pre>
-            </div>
-          ) : null}
-
           {/* `write`：展示写入的文件内容，带行数角标便于判断规模。 */}
           {content !== null ? (
             <div>
@@ -414,7 +400,8 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
             </div>
           ) : null}
 
-          {/* 差异区：写操作的核心展示。 */}
+          {/* 差异区放在参数前面：`edit` 的 `oldText/newText` 与 diff 是同一件事，
+              但 diff 才是人能读的那份。参数 JSON 顶在上面会把 diff 挤出可视区（实测）。 */}
           {showDiff ? (
             <div>
               <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
@@ -426,6 +413,26 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
                   typeof run.args.path === "string" ? baseName(run.args.path) : undefined
                 }
               />
+            </div>
+          ) : null}
+
+          {/* 参数区：bash / read 已有专用视图，这里只给其余工具。
+              有 diff 时把它压得更矮 —— 它只是「原样参数」的留证，不是主视图。 */}
+          {run.toolName !== "bash" &&
+          run.toolName !== "read" &&
+          Object.keys(argsForDisplay).length > 0 ? (
+            <div>
+              <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+                {t("tool.params")}
+              </div>
+              <pre
+                className={cn(
+                  "overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed",
+                  showDiff ? "max-h-24" : "max-h-48",
+                )}
+              >
+                {JSON.stringify(argsForDisplay, null, 2)}
+              </pre>
             </div>
           ) : null}
 

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M32：develop 晋升前的多运行时代码审查与修复）
+最后更新：2026-11-30（M33：扩展 UI 全模式核查 + README 截图重拍）
 
 ---
 
@@ -44,6 +44,7 @@
 | M30 多会话并行 | 每个会话一个 pi 子进程；侧边栏圆点、切换即见、结束运行（§7.12） | 已完成 |
 | M31 运行态语义与补验 | 「有任务」= 生成中或等扩展回答（`busy`）；圆点熄灭、扩展 UI 状态隔离；M30 遗留 4 项补验（§7.12） | 已完成 |
 | M32 晋升前代码审查 | `master..develop`（19 文件 / +1720−493）逐文件审查，17 项发现全部修复并有端到端验证（§7.12、§15.5） | 已完成 |
+| M33 扩展 UI 全模式核查 | 对照 `docs/rpc-extension-ui.md` 核对 9 种 `extension_ui_request`，补 3 处形态缺陷并重拍 README 截图（§7.11） | 已完成 |
 
 ## 2. 验收记录
 
@@ -693,6 +694,54 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
   `undefined`，表现为「命令执行成功但没有弹窗」（`extension_error: Cannot read properties of undefined (reading 'select')`）。
 - 用 `runtimeApi.ensure()` 直接切运行时**不会**改变渲染层的 `activeId`（那是 `useRuntimes` 的职责），
   验证「切换后界面状态」必须点侧边栏，否则测的是假路径。
+
+### M33 扩展 UI 全模式核查（`docs/rpc-extension-ui.md`）
+
+Pi 1.7.0 的扩展 UI 子协议共 **9 种方法**：4 种要回答的（`select` / `confirm` / `input` / `editor`）
+与 5 种 fire-and-forget 的（`notify` / `setStatus` / `setWidget` / `setTitle` / `set_editor_text`）。
+逐一核对「主进程归一化 → 渲染层形态 → 实测」，结论：
+
+| 方法 | 界面形态 | 实测方式 | 结果 |
+|---|---|---|---|
+| `select` | 输入框上方抽屉：候选列表 + 高亮 + `↑↓`/`j`/`k` + `Enter`、可翻页 | 测试扩展 `/demo-select`，抽屉出现、点选项后扩展收到值 | 通过 |
+| `confirm` | 居中模态：告警图标 + 「来自扩展的告警 · 需明确确认」；点遮罩不关闭，取消 = `false` | `/demo-confirm`，弹窗文案与按钮回调正确；回车落在「取消」 | 通过 |
+| `input` | 抽屉单行输入，带 `placeholder` | `/demo-input`：`rows=1`、`placeholder="feat/short-name"` | 通过 |
+| `editor` | 抽屉多行输入（`rows=6`），带 `prefill` | `/demo-editor`：`rows=6`、`value` 为预填的三行提交信息 | 通过 |
+| `notify` | 右上角 toast，按 `info/warning/error` 配色，5/8/10s 自动消失 | `/demo-notify`，截图可见 toast；过期后 DOM 中消失 | 通过 |
+| `setStatus` | 状态栏 chip（多键并存、整体截断） | `/demo-status`，状态栏出现「同步 3 个远程分支…」 | 通过（修正后，见下） |
+| `setWidget` | `aboveEditor` 在输入框上方、`belowEditor` 在输入框下方 | `/demo-widget` 同时投两块，实测 `top` 分别 521 / 912（composer 在 807） | 通过（修正后） |
+| `set_editor_text` | 写入输入框（`seq` 去重，重复同一文本也会再写一次） | `/demo-editor-text`，输入框出现「帮我把 CHANGELOG 补上 v0.2 的条目」 | 通过 |
+| `setTitle` | **有意忽略**（窗口标题属产品标识，§7.5） | `/demo-title` 不改变标题栏，仅扩展自己 notify 提示 | 通过（设计如此） |
+
+协议文档 Limitations 一节列出的 `custom()` / `onTerminalInput()` / `setWorkingTheme()` 等
+在 RPC 模式下**不会发出请求**，界面无从提供形态，因此不在核查范围。
+
+本轮修掉的 3 处形态缺陷：
+
+| # | 问题 | 后果 | 修法 |
+|---|---|---|---|
+| 1 | `widgetPlacement: "belowEditor"` 被渲染到输入框**上方**（两块都走同一个插槽） | 扩展想贴在下方的提示跑到上方，与协议语义相反 | `App` 把两块拆开：`above` 在 `Composer` 前、`below` 在 `Composer` 后，并给下方块留 `pb-1.5` 免得贴着状态栏 |
+| 2 | `setStatus` 的 chip 在 <1000px 时整块 `hidden` | 窄窗口下扩展进度条完全消失 | 改为始终显示、只做整体截断 |
+| 3 | `edit` 卡片把参数 JSON 排在 diff 前面 | diff 被挤出可视区，展开卡片看不到改动 | diff 提到前面，参数区在有 diff 时压到 `max-h-24` |
+
+顺带修掉的两个（探路时发现，走各自的分支）：
+
+| # | 问题 | 分支 |
+|---|---|---|
+| 4 | `usePiAgent` 的 `refreshStats` / `refreshPaletteSources` / `syncSessionState` 依赖数组为空 → 状态栏 ctx / 缓存 / 累计 token 恒为 `—` / `0 tokens` | `fix/status-stats-stale` |
+| 5 | 渲染层重载（Ctrl+R / HMR 全量刷新）后标题栏把 macOS 当成 Windows，画出 `─ □ ✕` | `fix/window-state-reload` |
+
+截图（`docs/screenshots/`，用隔离环境 + 虚构项目 `/tmp/pc-shot/demo/{shop,blog}` 重拍）：
+
+| 文件 | 内容 |
+|---|---|
+| `chat.png` | 用户消息 → 思考折叠 → `bash` → `edit`（`+2 −2` 的真实 diff）→ 参数 → 输出；底部状态栏有 ctx / 缓存 / token |
+| `extension-ui.png` | 抽屉（`select`）+ 上下两块 `setWidget` + `notify` toast + `setStatus` chip + 侧边栏绿点 |
+| `confirm.png` | `confirm` 模态（遮罩不可关闭，取消键默认聚焦） |
+| `settings.png` | 设置页「工具」分类（工具集 + Pi 运行时开关），替代此前拍摄于 Provider 页隐藏之前的旧图 |
+
+截图流程本身也是验证：每一步都用 CDP 读取真实 DOM 的位置/文本确认形态正确，再落图；
+过程中暴露的 5 个缺陷都已修复并复测。
 
 ### 跨里程碑（工程质量）
 

@@ -15,7 +15,10 @@ import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
 import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
-import { ExtensionUiToasts, ExtensionUiWidgets } from "@renderer/components/ExtensionUiToasts";
+import {
+  ExtensionUiToasts,
+  ExtensionUiWidget,
+} from "@renderer/components/ExtensionUiToasts";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
@@ -456,9 +459,14 @@ export function App(): JSX.Element {
                 streaming={chat.streaming}
               />
 
-              {/* 扩展用 setWidget 投放的文本块：贴在输入框上方 / 下方。 */}
+              {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 贴在输入框上方，
+                  `belowEditor` 放到输入框下面（协议里两种位置语义不同，不能都堆在上面）。 */}
               <div className="shrink-0 px-6">
-                <ExtensionUiWidgets widget={extUi.widget} label={t("extUi.widgetLabel")} />
+                <ExtensionUiWidget
+                  lines={extUi.widget.above}
+                  placement="above"
+                  label={t("extUi.widgetLabel")}
+                />
               </div>
 
               {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。 */}
@@ -496,6 +504,16 @@ export function App(): JSX.Element {
                   />
                 }
               />
+
+              {/* `setWidget` 的 `belowEditor`：输入框正下方，与上方那块分开渲染。
+                  `pb-1.5` 是给状态栏留的呼吸位，否则文本块会贴着状态栏上沿。 */}
+              <div className="shrink-0 px-6 pb-1.5">
+                <ExtensionUiWidget
+                  lines={extUi.widget.below}
+                  placement="below"
+                  label={t("extUi.widgetLabel")}
+                />
+              </div>
             </div>
           )}
         </main>
