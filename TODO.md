@@ -21,7 +21,7 @@
 
 | 项 | 说明 | 验证方式 |
 |---|---|---|
-| 多运行时合入 | `feat/multi-runtime` 已通过 M30 + M31 全部验收，待确认后 ff-only 合回 master 并删分支 | `git merge --ff-only feat/multi-runtime`，再按 §16 双通道跑一遍 |
+| `develop` 提升到 `master` | `develop` 已含 M30 + M31（均通过双通道验收）；按 §15.5 的发布门禁走：审查记录、三绿、产物启动、文档同步，并需用户明确同意 | `git merge --no-ff develop`，再按 §16 双通道跑一遍产物 |
 | 自定义会话目录端到端补验（代码已修） | `SessionIndex.list()` 现在同时扫描根目录下的 `.jsonl` 与符号链接目录，针对「自定义 `--session-dir` 时 Pi 平铺写文件」的缺陷（§9.1）；尚缺一次真实对话验证 | 用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
 | 渲染层写 `lastWorkspace` 被拒绝的端到端用例 | 主进程已在 `config:set` 拒绝该字段，但只有单测级的约定，没有端到端证据 | 在 DevTools 里调 `window.piApi.setConfig({ backend: { lastWorkspace: "/tmp" } })`，应被拒且 `config.json` 不变 |
 
