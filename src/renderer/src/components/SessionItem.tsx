@@ -86,7 +86,7 @@ export function SessionItem({
         {running ? (
           <span
             className="mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
-            title="运行中"
+            title={t("sidebar.runningHint")}
           />
         ) : active ? (
           <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground" />
