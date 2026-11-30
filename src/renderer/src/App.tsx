@@ -457,11 +457,13 @@ export function App(): JSX.Element {
                 session={session}
                 workspace={workspace}
                 streaming={chat.streaming}
+                compact={Boolean(extUi.drawer)}
               />
 
               {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 贴在输入框上方，
                   `belowEditor` 放到输入框下面（协议里两种位置语义不同，不能都堆在上面）。 */}
-              <div className="shrink-0 px-6">
+              {/* 两块 widget 都可压缩：窗口矮时它们先让位，把空间留给抽屉与输入框。 */}
+              <div className="flex min-h-0 px-6">
                 <ExtensionUiWidget
                   lines={extUi.widget.above}
                   placement="above"
@@ -469,9 +471,13 @@ export function App(): JSX.Element {
                 />
               </div>
 
-              {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。 */}
+              {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。
+                  这里**不写 shrink-0**：窗口矮 + 选项多时抽屉要能让位并内部滚动，
+                  否则它会把下面的输入框顶出窗口（实测 880×600 时溢出 160px）。 */}
               {extUi.drawer ? (
-                <div className="shrink-0 px-6">
+                // 外层用 `flex`（行方向）：抽屉作为子项会被拉伸到「被压缩后的高度」，
+                // 内部再按需滚动。只写 min-h-0 的话抽屉仍按内容撑高，会盖住输入框（实测）。
+                <div className="flex min-h-0 px-6">
                   <ExtensionUiDrawer controller={extUi} />
                 </div>
               ) : null}
@@ -494,6 +500,7 @@ export function App(): JSX.Element {
                 commands={controller.commands}
                 files={controller.files}
                 onAppAction={runAppAction}
+                dense={Boolean(extUi.drawer)}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -507,7 +514,7 @@ export function App(): JSX.Element {
 
               {/* `setWidget` 的 `belowEditor`：输入框正下方，与上方那块分开渲染。
                   `pb-1.5` 是给状态栏留的呼吸位，否则文本块会贴着状态栏上沿。 */}
-              <div className="shrink-0 px-6 pb-1.5">
+              <div className="flex min-h-0 px-6 pb-1.5">
                 <ExtensionUiWidget
                   lines={extUi.widget.below}
                   placement="below"

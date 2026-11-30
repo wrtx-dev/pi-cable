@@ -93,13 +93,14 @@ export function ExtensionUiWidget({
   return (
     <div
       className={cn(
-        "w-full",
+        // 可收缩：窗口矮时先让 widget 让位，把空间留给「等你回答」的抽屉。
+        "flex min-h-0 w-full",
         placement === "above" ? "mb-1.5" : "mt-1.5",
       )}
       aria-label={label}
       title={label}
     >
-      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[0.6875rem] leading-relaxed text-muted-foreground">
+      <pre className="max-h-32 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[0.6875rem] leading-relaxed text-muted-foreground">
         {lines.join("\n")}
       </pre>
     </div>

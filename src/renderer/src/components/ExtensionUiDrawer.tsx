@@ -55,7 +55,7 @@ function OptionList({
   onPick: (value: string) => void;
 }): JSX.Element {
   return (
-    <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+    <div className="mt-2 space-y-1">
       {options.map((option, index) => (
         <button
           key={`${index}-${option.slice(0, 16)}`}
@@ -179,10 +179,16 @@ export function ExtensionUiDrawer({
   };
 
   return (
-    <div className="w-full">
-      <div
+    // 只有一层：外层 `w-full` 包装会让卡片退回「按内容撑高」，
+    // 从而溢出父容器、盖住输入框（实测）。卡片自己就是被压缩的那一项。
+    <div
         className={cn(
-          "mb-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-sm",
+          // `flex min-h-0 flex-col`：抽屉是「输入区」里唯一可收缩的块，
+          // 窗口矮（最小 880×600）时有 10 个选项 + 上下 widget + 多行输入一起出现，
+          // 抽屉必须让位并内部滚动，否则会把输入框顶出窗口（实测）。
+          // `min-h-[150px]`：至少让标题 + 一两个选项可见；空间不够时由 widget / 对话区让位。
+          "flex min-h-[150px] w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm",
+          "mb-1.5",
           // 边框用主题 ring 色：让用户一眼看出「这里在等你回答」，但不抢视觉。
           "ring-1 ring-ring/40",
         )}
@@ -233,8 +239,10 @@ export function ExtensionUiDrawer({
           </span>
         </div>
 
-        {/* 题干 */}
-        <div className="px-3 pb-2 pt-2">
+        {/* 题干区：可压缩且**可滚动**。
+            窗口矮 + 标题很长时，如果把滚动放在选项列表上，列表会被压成 0 高 ——
+            用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           <p className="whitespace-pre-wrap break-words text-xs font-medium">
             {question.title || t("extUi.untitled")}
           </p>
@@ -249,7 +257,7 @@ export function ExtensionUiDrawer({
               onKeyDown={handleInputKeyDown}
               placeholder={question.method === "input" ? question.placeholder : undefined}
               rows={isEditor ? 6 : 1}
-              className={cn("mt-2", isEditor ? "min-h-[120px]" : "min-h-[32px]")}
+              className={cn("mt-2 resize-none", isEditor ? "min-h-[88px]" : "min-h-[32px]")}
             />
           )}
         </div>
@@ -276,7 +284,6 @@ export function ExtensionUiDrawer({
             </button>
           )}
         </div>
-      </div>
     </div>
   );
 }
