@@ -4,7 +4,7 @@
  * 两个小组件：
  * - `ExtensionUiToasts`：`notify` 的瞬时提示，右上角堆叠，点关闭或到点自动消失；
  * - `ExtensionUiWidget`：`setWidget` 的文本块，按 `widgetPlacement` 渲染在输入框上 / 下
-  （两块分别由 `App` 放在 `Composer` 的前后，顺序即视觉顺序）。
+ *   （两块分别由 `App` 放在 `Composer` 的前后，顺序即视觉顺序）。
  *
  * 都只负责展示，状态由 `useExtensionUi` 维护。
  */

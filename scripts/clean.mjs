@@ -11,7 +11,7 @@
  */
 
 import { rm, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
 /** 要清理的目录（相对仓库根目录，由调用方传入）。 */
 const targets = process.argv.slice(2);
@@ -64,7 +64,10 @@ for (const target of targets) {
     continue;
   }
   // 只允许删仓库内的相对目录：避免 `node scripts/clean.mjs /` 这类误操作。
-  if (!path.startsWith(resolve(process.cwd()) + "/")) {
+  // 用 `relative()` 而不是字符串前缀：Windows 的分隔符是 `\`，前缀比较会把
+  // `C:\repo\out` 判成「仓库外」，导致脚本在 Windows 上直接拒绝干活。
+  const rel = relative(process.cwd(), path);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     console.error(`拒绝清理仓库外的路径：${path}`);
     process.exit(1);
   }

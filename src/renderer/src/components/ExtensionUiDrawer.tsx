@@ -49,17 +49,21 @@ function OptionList({
   options,
   highlight,
   onPick,
+  listRef,
 }: {
   options: string[];
   highlight: number;
   onPick: (value: string) => void;
+  listRef: React.RefObject<HTMLDivElement>;
 }): JSX.Element {
   return (
-    <div className="mt-2 space-y-1">
+    <div ref={listRef} className="mt-2 space-y-1">
       {options.map((option, index) => (
         <button
           key={`${index}-${option.slice(0, 16)}`}
           type="button"
+          // 键盘上下移动时要能把它滚进可视区（题干区整体滚动，见下方 effect）。
+          data-option-index={index}
           onClick={() => onPick(option)}
           // 高亮项加边框与底色：键盘操作时用户需要看到「回车会选哪个」。
           className={cn(
@@ -94,6 +98,8 @@ export function ExtensionUiDrawer({
   /** select 的高亮下标。 */
   const [highlight, setHighlight] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 选项容器：键盘移动高亮时用它把目标项滚进可视区。 */
+  const listRef = useRef<HTMLDivElement>(null);
 
   const question = drawer?.request ?? null;
   const questionId = question?.id ?? null;
@@ -115,6 +121,16 @@ export function ExtensionUiDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionId]);
 
+  // 键盘移动高亮后把它滚进可视区：题干区是整体滚动的，
+  // 选项多、抽屉矮时高亮项会跑到可视区外，用户看不到「回车会选哪个」（实测）。
+  useEffect(() => {
+    if (question?.method !== "select") return;
+    const node = listRef.current?.querySelector<HTMLElement>(
+      `[data-option-index="${highlight}"]`,
+    );
+    node?.scrollIntoView({ block: "nearest" });
+  }, [highlight, question?.id, question?.method]);
+
   if (!drawer || !question) return null;
 
   const isSelect = question.method === "select";
@@ -135,7 +151,7 @@ export function ExtensionUiDrawer({
     }
     if (!isSelect) return;
 
-    const count = question.method === "select" ? question.options.length : 0;
+    const count = question.options.length;
     if (event.key === "ArrowDown" || event.key === "j") {
       event.preventDefault();
       setHighlight((previous) => (count === 0 ? 0 : (previous + 1) % count));
@@ -182,23 +198,23 @@ export function ExtensionUiDrawer({
     // 只有一层：外层 `w-full` 包装会让卡片退回「按内容撑高」，
     // 从而溢出父容器、盖住输入框（实测）。卡片自己就是被压缩的那一项。
     <div
-        className={cn(
-          // `flex min-h-0 flex-col`：抽屉是「输入区」里唯一可收缩的块，
-          // 窗口矮（最小 880×600）时有 10 个选项 + 上下 widget + 多行输入一起出现，
-          // 抽屉必须让位并内部滚动，否则会把输入框顶出窗口（实测）。
-          // `min-h-[150px]`：至少让标题 + 一两个选项可见；空间不够时由 widget / 对话区让位。
-          "flex min-h-[150px] w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm",
-          "mb-1.5",
-          // 边框用主题 ring 色：让用户一眼看出「这里在等你回答」，但不抢视觉。
-          "ring-1 ring-ring/40",
-        )}
-        onKeyDown={handleKeyDown}
-        role="group"
-        // `data-ext-ui` 是不随语言变化的锚点：自动化与未来的快捷键都靠它定位，
-        // 用 aria-label 定位会在切语言后失效（实测踩过）。
-        data-ext-ui="drawer"
-        aria-label={t("extUi.drawerLabel")}
-      >
+      className={cn(
+        // 抽屉是「输入区」里唯一可收缩的块：窗口矮（最小 880×600）时有多个选项 +
+        // 上下 widget + 多行草稿一起出现，抽屉必须让位并内部滚动，
+        // 否则会把输入框顶出窗口（实测溢出 160px）。
+        "flex min-h-[150px] w-full flex-col overflow-hidden rounded-xl border border-border",
+        "bg-card shadow-sm",
+        "mb-1.5",
+        // 边框用主题 ring 色：让用户一眼看出「这里在等你回答」，但不抢视觉。
+        "ring-1 ring-ring/40",
+      )}
+      onKeyDown={handleKeyDown}
+      role="group"
+      // `data-ext-ui` 是不随语言变化的锚点：自动化与未来的快捷键都靠它定位，
+      // 用 aria-label 定位会在切语言后失效（实测踩过）。
+      data-ext-ui="drawer"
+      aria-label={t("extUi.drawerLabel")}
+    >
         {/* 头部：来源 + 进度 + 翻页 */}
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
           <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
@@ -248,7 +264,12 @@ export function ExtensionUiDrawer({
           </p>
 
           {isSelect ? (
-            <OptionList options={question.options} highlight={highlight} onPick={respondDrawer} />
+            <OptionList
+              options={question.options}
+              highlight={highlight}
+              onPick={respondDrawer}
+              listRef={listRef}
+            />
           ) : (
             <Textarea
               ref={textareaRef}

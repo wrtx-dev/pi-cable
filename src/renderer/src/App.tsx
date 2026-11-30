@@ -460,9 +460,8 @@ export function App(): JSX.Element {
                 compact={Boolean(extUi.drawer)}
               />
 
-              {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 贴在输入框上方，
-                  `belowEditor` 放到输入框下面（协议里两种位置语义不同，不能都堆在上面）。 */}
-              {/* 两块 widget 都可压缩：窗口矮时它们先让位，把空间留给抽屉与输入框。 */}
+              {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 在输入框上方，`belowEditor` 在下方
+                  （协议里两种位置语义不同，不能都堆在上面）。两块都可压缩：窗口矮时先让位。 */}
               <div className="flex min-h-0 px-6">
                 <ExtensionUiWidget
                   lines={extUi.widget.above}
