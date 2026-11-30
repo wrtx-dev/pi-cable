@@ -46,17 +46,18 @@ export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
   return (
     <div
       className={cn(
-        "my-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2",
-        "text-amber-700 dark:text-amber-400",
+        // 黑白主色：用「深色描边 + 淡底 + 等宽数字」表达「这一轮在等你」，不引入彩色。
+        "my-2 rounded-lg border border-foreground/20 bg-muted/60 px-3 py-2",
+        "text-foreground",
       )}
       role="status"
       aria-live="polite"
       data-retry-card=""
     >
       <div className="flex items-center gap-2">
-        <RotateCcw className="size-3.5 shrink-0" />
-        <span className="text-xs font-medium">{title}</span>
-        <span className="ml-auto shrink-0 font-mono text-[0.6875rem]">
+        <RotateCcw className="size-3.5 shrink-0 animate-spin [animation-duration:2.5s]" />
+        <span className="t-label text-xs">{title}</span>
+        <span className="t-meta ml-auto shrink-0 font-mono">
           {t("retry.countdown", {
             seconds,
             attempt: retry.attempt,
@@ -67,14 +68,14 @@ export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
 
       {retry.errorMessage ? (
         <p
-          className="mt-1 break-words font-mono text-[0.6875rem] leading-relaxed opacity-90"
+          className="mt-1 break-words font-mono text-2xs leading-relaxed opacity-90"
           title={retry.errorMessage}
         >
           {t("retry.reason", { message: retry.errorMessage })}
         </p>
       ) : null}
 
-      <p className="mt-1 text-[0.625rem] opacity-70">{t("retry.hint")}</p>
+      <p className="mt-1 text-2xs opacity-70">{t("retry.hint")}</p>
     </div>
   );
 }

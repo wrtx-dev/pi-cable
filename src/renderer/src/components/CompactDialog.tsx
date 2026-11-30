@@ -52,12 +52,12 @@ export function CompactDialog({
           <Archive className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           {t("compact.title")}
         </DialogTitle>
-        <DialogDescription className="mt-1 pl-6 text-[0.6875rem]">
+        <DialogDescription className="mt-1 pl-6 text-2xs">
           {t("compact.desc")}
         </DialogDescription>
 
         {context ? (
-          <div className="mt-3 flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-1.5 pl-6 text-[0.6875rem]">
+          <div className="mt-3 flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-1.5 pl-6 text-2xs">
             <span className="text-muted-foreground">{t("compact.current")}</span>
             <span className="font-mono">
               {context.tokens === null
@@ -67,7 +67,7 @@ export function CompactDialog({
           </div>
         ) : null}
 
-        <p className="mt-3 pl-6 text-[0.6875rem] leading-relaxed text-muted-foreground">
+        <p className="mt-3 pl-6 text-2xs leading-relaxed text-muted-foreground">
           {t("compact.warning")}
         </p>
 

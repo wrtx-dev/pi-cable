@@ -107,7 +107,7 @@ export function SettingsView({
                 <Icon className="mt-0.5 size-3.5 shrink-0" />
                 <span className="min-w-0">
                   <span className="block text-xs font-medium">{t(labelKey)}</span>
-                  <span className="block truncate text-[0.625rem] text-muted-foreground">
+                  <span className="block truncate text-2xs text-muted-foreground">
                     {t(hintKey)}
                   </span>
                 </span>

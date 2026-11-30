@@ -43,7 +43,7 @@ function thinkingLabel(level: string, t: (key: MessageKey) => string): string {
 /** 选择器按钮的公共样式：小、克制、与输入框同一容器。 */
 const TRIGGER_CLASS = cn(
   "flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5",
-  "text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+  "text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
   "disabled:pointer-events-none disabled:opacity-50",
 );
 
@@ -54,7 +54,7 @@ const TRIGGER_CLASS = cn(
  */
 function ProviderBadge({ provider }: { provider: string }): JSX.Element {
   return (
-    <span className="shrink-0 rounded bg-muted px-1 py-px font-mono text-[0.5625rem] uppercase tracking-wide text-muted-foreground">
+    <span className="shrink-0 rounded border border-border/70 bg-muted px-1 py-px font-mono text-2xs uppercase tracking-widest text-foreground/70">
       {provider}
     </span>
   );
@@ -107,7 +107,7 @@ function ModelSelector({
                   <ProviderBadge provider={model.provider} />
                   <span className="truncate text-xs">{model.name}</span>
                 </span>
-                <span className="mt-0.5 block truncate text-[0.625rem] text-muted-foreground">
+                <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
                   {t("status.contextWindow", { size: formatCompact(model.contextWindow) })}
                   {model.reasoning ? t("status.reasoningSupported") : ""}
                 </span>
@@ -117,7 +117,7 @@ function ModelSelector({
           );
         })}
         <DropdownMenuSeparator />
-        <p className="px-2 py-1 text-[0.625rem] leading-relaxed text-muted-foreground">
+        <p className="px-2 py-1 text-2xs leading-relaxed text-muted-foreground">
           {t("composer.modelHint")}
         </p>
       </DropdownMenuContent>

@@ -72,7 +72,7 @@ export function ExtensionUiDialog({
             {alert.title || t("extUi.untitled")}
           </span>
         </DialogTitle>
-        <DialogDescription className="mt-1 pl-6 text-[0.6875rem]">
+        <DialogDescription className="mt-1 pl-6 text-2xs">
           {t("extUi.alertFromExtension")}
         </DialogDescription>
 

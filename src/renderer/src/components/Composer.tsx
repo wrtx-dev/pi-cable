@@ -434,7 +434,7 @@ export function Composer({
                 <span
                   key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
                   className={cn(
-                    "flex max-w-[24rem] items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem]",
+                    "flex max-w-[24rem] items-center gap-1 rounded-md border px-2 py-0.5 text-2xs",
                     item.mode === "steer"
                       ? "border-ring/30 bg-accent/50 text-accent-foreground"
                       : "border-border bg-muted/50 text-muted-foreground",
@@ -452,7 +452,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => void clearQueue()}
-              className="rounded-md px-2 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
               {t("composer.clearQueue")}
@@ -492,8 +492,9 @@ export function Composer({
             />
           </div>
 
-          {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。 */}
-          <div className="flex min-w-0 items-center gap-1 px-2 pb-1.5 pt-0.5">
+          {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。
+              与输入行之间一条极细线：把「写什么」和「用什么写」分开，读起来有层次。 */}
+          <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border/60 px-2 pb-1.5 pt-1">
             {toolbar}
 
             {streaming ? (
@@ -501,7 +502,7 @@ export function Composer({
                 type="button"
                 onClick={cycleStreamingMode}
                 className={cn(
-                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem]",
+                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs",
                   "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                 )}
                 title={streamingMode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
@@ -566,7 +567,7 @@ export function Composer({
         </div>
 
         {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}
-        <div className="mt-1.5 flex items-center justify-between px-1 text-[0.6875rem] text-muted-foreground">
+        <div className="mt-1.5 flex items-center justify-between px-1 text-2xs text-muted-foreground">
           <span>
             {t("composer.hintSend", {
               key:

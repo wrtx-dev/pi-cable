@@ -65,6 +65,19 @@ module.exports = {
         sans: ["var(--font-sans)"],
         mono: ["var(--font-mono)"],
       },
+      /**
+       * 字号刻度（AGENTS.md §7.2）。
+       *
+       * 比 Tailwind 默认整体上调一档：桌面端 10–11px 的中文在 Retina 上偏细，
+       * 且原来 10/11/12/14px 四档挤在一起、层级看不出来。现在固定 11 / 12.5 / 14 / 15.5，
+       * 再把字重（450 / 500 / 600）叠上去，才有「标题—正文—元信息」的区分。
+       */
+      fontSize: {
+        "2xs": ["0.6875rem", { lineHeight: "1.05rem", letterSpacing: "0.01em" }],
+        xs: ["0.78125rem", { lineHeight: "1.15rem" }],
+        sm: ["0.875rem", { lineHeight: "1.35rem" }],
+        base: ["0.96875rem", { lineHeight: "1.55rem" }],
+      },
       keyframes: {
         // 新消息入场：轻微上移 + 淡入，避免生硬跳变。
         "fade-in": {

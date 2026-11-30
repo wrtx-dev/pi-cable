@@ -116,7 +116,7 @@ export function WorkspacePicker({
         {/* 历史项目 */}
         {recent.length > 0 ? (
           <div className="mt-6">
-            <div className="mb-2 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+            <div className="mb-2 text-2xs uppercase tracking-wide text-muted-foreground">
               {t("guide.recent")}
             </div>
             <ul className="space-y-0.5">
@@ -134,11 +134,11 @@ export function WorkspacePicker({
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs">{group.label}</span>
-                      <span className="block truncate font-mono text-[0.625rem] text-muted-foreground">
+                      <span className="block truncate font-mono text-2xs text-muted-foreground">
                         {group.fullPath}
                       </span>
                     </span>
-                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                       {formatRelativeTime(group.latestAt, t, language)}
                     </span>
                   </button>
@@ -149,7 +149,7 @@ export function WorkspacePicker({
         ) : null}
 
         {error ? (
-          <p className="mt-4 text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+          <p className="mt-4 text-2xs leading-relaxed text-destructive">{error}</p>
         ) : null}
       </div>
     </div>

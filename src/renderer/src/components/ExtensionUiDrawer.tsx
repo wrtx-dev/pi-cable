@@ -21,13 +21,13 @@ import { cn } from "@renderer/lib/utils";
 
 /** 主按钮样式（提交）。 */
 const PRIMARY_BUTTON = cn(
-  "rounded-md bg-primary px-2.5 py-1 text-[0.6875rem] font-medium text-primary-foreground",
+  "rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground",
   "transition-colors hover:bg-primary/90",
 );
 
 /** 次按钮样式（取消）。 */
 const SECONDARY_BUTTON = cn(
-  "rounded-md border border-border px-2.5 py-1 text-[0.6875rem]",
+  "rounded-md border border-border px-2.5 py-1 text-2xs",
   "transition-colors hover:bg-accent",
 );
 
@@ -218,12 +218,12 @@ export function ExtensionUiDrawer({
         {/* 头部：来源 + 进度 + 翻页 */}
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
           <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">
+          <span className="text-2xs font-medium text-muted-foreground">
             {t("extUi.drawerFrom")}
           </span>
           {drawer.total > 1 ? (
             <>
-              <span className="font-mono text-[0.6875rem] text-muted-foreground">
+              <span className="font-mono text-2xs text-muted-foreground">
                 {drawer.index + 1}/{drawer.total}
               </span>
               <span className="flex items-center gap-0.5">
@@ -250,7 +250,7 @@ export function ExtensionUiDrawer({
               </span>
             </>
           ) : null}
-          <span className="ml-auto shrink-0 text-[0.625rem] text-muted-foreground">
+          <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
             {isSelect ? t("extUi.selectHint") : isEditor ? t("extUi.editorHint") : t("extUi.inputHint")}
           </span>
         </div>

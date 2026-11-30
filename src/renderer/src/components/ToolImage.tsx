@@ -74,7 +74,7 @@ export function ToolImage({ image, inline = false }: { image: ToolImageRef; inli
 
   if (missing) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/40 px-2 py-1 text-[0.6875rem] text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/40 px-2 py-1 text-2xs text-muted-foreground">
         <ImageOff className="size-3.5" />
         {t("tool.imageUnavailable", { size: formatBytes(image.chars) })}
       </span>
@@ -100,11 +100,11 @@ export function ToolImage({ image, inline = false }: { image: ToolImageRef; inli
           />
         ) : (
           // 取图期间占位，避免布局跳动。
-          <span className="flex h-24 w-40 items-center justify-center bg-muted/40 text-[0.6875rem] text-muted-foreground">
+          <span className="flex h-24 w-40 items-center justify-center bg-muted/40 text-2xs text-muted-foreground">
             {t("common.loading")}
           </span>
         )}
-        <span className="absolute bottom-1 right-1 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+        <span className="absolute bottom-1 right-1 rounded bg-background/85 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
           {formatBytes(image.chars)}
         </span>
       </button>

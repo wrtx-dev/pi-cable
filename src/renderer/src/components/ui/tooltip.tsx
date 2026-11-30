@@ -99,7 +99,7 @@ export function Tooltip({
               className={cn(
                 // pointer-events-none：提示不能挡住鼠标，否则会在按钮边缘反复闪烁。
                 "pointer-events-none fixed z-[60] -translate-y-full rounded-md border border-border",
-                "bg-popover px-2 py-1 text-[0.6875rem] leading-none text-popover-foreground shadow-md",
+                "bg-popover px-2 py-1 text-2xs leading-none text-popover-foreground shadow-md",
                 // 状态栏在底部，提示向上弹；顶栏反之。
                 side === "top" ? "-translate-y-[calc(100%+6px)]" : "translate-y-1.5",
                 align === "center" && "-translate-x-1/2",
