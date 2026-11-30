@@ -154,7 +154,7 @@ export function SystemPromptDialog({
           </Button>
         </div>
 
-        <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="selectable mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
           {loading ? (
             <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" />

@@ -99,7 +99,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   className?: string;
 }): JSX.Element {
   return (
-    <div className={cn("message-prose", className)}>
+    <div className={cn("message-prose selectable", className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         // detect: false —— 不自动猜测语言，避免高亮错误地改变配色。

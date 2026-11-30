@@ -52,7 +52,7 @@ export function ExtensionUiToasts({
             )}
           >
             <Icon className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs">
+            <span className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-xs">
               {toast.message}
             </span>
             <button

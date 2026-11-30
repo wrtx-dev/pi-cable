@@ -108,6 +108,25 @@
     --code-type: 195 55% 65%;
   }
 
+  /* 代码块与行内代码无论出现在哪里都可选中（它们永远是内容）。 */
+  pre,
+  code,
+  kbd,
+  samp {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
+  /* 输入控件例外：始终可选中、文本光标（浏览器的原生行为，这里显式声明）。 */
+  input,
+  textarea,
+  [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
   /* 基础重置：使用令牌色，禁止在中途引入硬编码颜色。 */
   * {
     @apply border-border;
@@ -122,6 +141,14 @@
   body {
     @apply bg-background text-foreground;
     font-family: var(--font-sans);
+    /*
+     * 默认「不可选中」：桌面应用里点标签、会话名、状态栏不该出现文字选区，
+     * 也不该出现文本光标（I-beam）。真正要复制的**内容**由 `.selectable`
+     * 显式打开（消息正文、代码、diff、工具输出、错误原文…），见 §7.2。
+     */
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
     /*
      * 字重 450：系统字体（SF Pro / PingFang）在 Retina 上 400 显得偏细，
      * 界面文案统一 500、正文 450、标题 600，三档把层级拉开（§7.2）。
@@ -150,6 +177,32 @@
   ::-webkit-scrollbar-thumb:hover {
     background: hsl(var(--muted-foreground) / 0.5);
     background-clip: content-box;
+  }
+}
+
+/**
+ * 可复制的「内容」（AGENTS.md §7.2）。
+ *
+ * 界面默认 `user-select: none`，只有这些区域允许选中与复制：
+ * - 消息正文（Markdown 全量）、代码块 / 行内代码；
+ * - diff、工具输出与参数、System Prompt、错误原文；
+ * - 输入框与 textarea（浏览器原生行为，这里显式兜底）。
+ *
+ * 注意：**不要**给按钮、标签、会话名、状态栏加这个类 —— 它们是操作而不是内容。
+ */
+@layer components {
+  .selectable,
+  .selectable * {
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+
+  /* 代码与 diff 里的空白也应可选（否则选中会跳过缩进）。 */
+  .selectable ::selection,
+  .message-prose ::selection,
+  pre ::selection {
+    background: hsl(var(--foreground) / 0.18);
   }
 }
 

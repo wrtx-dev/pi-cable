@@ -44,7 +44,7 @@ export function DiffView({
   const hasHunks = diff.hunks.length > 0;
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
+    <div className="selectable overflow-hidden rounded-lg border border-border">
       {/* 头部：文件名 + 增删统计。 */}
       <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
         <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
