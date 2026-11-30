@@ -330,6 +330,13 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
+        case "message_start": {
+          // 用户刚发出消息：会话文件被写入，侧边栏顺序应立刻反映这次活动。
+          // 注意**切换会话不会触发这里**，所以列表不会因为点一下而重排（§7.7）。
+          if (event.message.role === "user") void refreshSessions();
+          break;
+        }
+
         case "agent_start": {
           // 记录真实起点，供 `durationMs` 缺失时计算吞吐。
           turnStartedAtRef.current = Date.now();

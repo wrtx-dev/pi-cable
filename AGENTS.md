@@ -574,7 +574,7 @@ interface WorkspaceGroup {
   label: string;      // 展示名：末段目录名，冲突时追加父级目录名
   fullPath: string;   // 完整路径，悬停 title 展示
   sessions: SessionSummary[];  // 组内会话，时间倒序
-  latestAt: string;   // 组内最新会话的时间戳，用于组间排序
+  latestAt: string;   // 组内最近一次活动时间（会话文件 mtime），用于组间排序
   isCurrent: boolean; // 是否包含当前活动会话
 }
 ```
@@ -585,8 +585,9 @@ interface WorkspaceGroup {
 |---|---|
 | workspace 名 | 取 `cwd` 末段目录名；若为家目录显示 `~`；名字相同时追加父目录名以区分（如 `projects/api` vs `work/api`） |
 | 组内条目 | 会话名；无名称则用首条消息预览；再无则用相对时间。单行截断 |
-| 组内排序 | 会话时间倒序 |
-| 组间排序 | 当前 workspace 置顶；其余按组内最新会话时间倒序 |
+| 组内排序 | 按**最近活动时间**倒序（`updatedAt` = 会话文件 mtime，缺失时回退到创建时间） |
+| 组间排序 | 按组内最近活动时间倒序（**当前 workspace 不置顶**） |
+| 切换会话 | **不改变顺序**：切换不会写文件，列表保持不动；用户在某个会话里发出第一条消息后，该会话的活动时间才更新、才移到最前 |
 | 展开态 | 当前 workspace 自动展开；其余默认折叠 |
 | 折叠状态 | 持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键 |
 | 计数 | 组标题右侧显示会话条数 |
