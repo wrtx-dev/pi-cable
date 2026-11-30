@@ -89,7 +89,7 @@ function CodeBlock({
  * @param props.content Markdown 源码。
  * @param props.className 附加类名；默认套用 `.message-prose` 排版。
  */
-export function MarkdownContent({
+export const MarkdownContent = React.memo(function MarkdownContent({
   content,
   className,
 }: {
@@ -128,4 +128,4 @@ export function MarkdownContent({
       </Markdown>
     </div>
   );
-}
+});

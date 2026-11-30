@@ -19,8 +19,15 @@ export class JsonlDecoder {
   /** 流式解码器；`stream: true` 会保留未完成的多字节序列。 */
   private readonly decoder = new TextDecoder("utf-8", { fatal: false });
 
-  /** 已收到但尚未遇到 LF 的文本。 */
-  private buffer = "";
+  /**
+   * 尚未遇到 LF 的文本片段。
+   *
+   * **为什么用数组而不是字符串拼接**：一条 50MB 的记录会以 64KB 块的形式到达，
+   * 若每块都 `buffer += chunk`，每次查找 `\n` 都会让 V8 把 rope 展平成完整字符串，
+   * 于是整体退化成 O(n²) —— 实测 50MB 的一行要 4.5 秒才读完。
+   * 分片保存、只在真正遇到换行时 join 一次，复杂度回到 O(n)。
+   */
+  private pending: string[] = [];
 
   /**
    * 解码一个数据块，返回它补齐的所有记录。
@@ -29,26 +36,34 @@ export class JsonlDecoder {
    * @returns 按到达顺序排列的完整记录，可能为空数组。
    */
   push(chunk: Buffer | Uint8Array): string[] {
-    this.buffer += this.decoder.decode(chunk, { stream: true });
-
+    let text = this.decoder.decode(chunk, { stream: true });
     const records: string[] = [];
-    let newlineIndex = this.buffer.indexOf("\n");
 
-    // 只要缓冲区里还有以 LF 结尾的记录，就逐个消费。
-    while (newlineIndex !== -1) {
+    while (text !== "") {
+      const newlineIndex = text.indexOf("\n");
+
+      // 本块内没有换行：整块存起来，等后续块补齐（不要在这里拼接）。
+      if (newlineIndex === -1) {
+        this.pending.push(text);
+        break;
+      }
+
+      const head = text.slice(0, newlineIndex);
+      // 只在行结束时拼一次；没有残余时直接用 head，省掉一次拷贝。
+      let line = this.pending.length > 0 ? this.pending.join("") + head : head;
+      this.pending = [];
+
       // 剥离一个紧邻的 CR，以接受 CRLF 写入方（docs/rpc.md）。
-      let line = this.buffer.slice(0, newlineIndex);
       if (line.endsWith("\r")) {
         line = line.slice(0, -1);
       }
-      this.buffer = this.buffer.slice(newlineIndex + 1);
 
       // 空行不携带任何记录，直接跳过，避免 JSON.parse 报错。
       if (line.trim() !== "") {
         records.push(line);
       }
 
-      newlineIndex = this.buffer.indexOf("\n");
+      text = text.slice(newlineIndex + 1);
     }
 
     return records;
@@ -63,11 +78,11 @@ export class JsonlDecoder {
    * @returns 流未以 LF 结尾时残留的那条记录。
    */
   flush(): string[] {
-    this.buffer += this.decoder.decode();
-    const remainder = this.buffer.endsWith("\r")
-      ? this.buffer.slice(0, -1)
-      : this.buffer;
-    this.buffer = "";
+    const tail = this.decoder.decode();
+    if (tail !== "") this.pending.push(tail);
+    const joined = this.pending.join("");
+    this.pending = [];
+    const remainder = joined.endsWith("\r") ? joined.slice(0, -1) : joined;
     return remainder.trim() === "" ? [] : [remainder];
   }
 }

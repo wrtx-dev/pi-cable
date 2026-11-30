@@ -372,6 +372,7 @@ export function App(): JSX.Element {
               <ChatView
                 entries={chat.entries}
                 compacting={chat.compacting}
+                loading={controller.loadingSession}
                 getToolRun={controller.getToolRun}
                 session={session}
                 workspace={workspace}

@@ -180,9 +180,14 @@ function createWindow(): void {
  */
 function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
-    // 两个都要判：窗口还在、但渲染帧可能已被销毁（dev 整页重载/preload 重载时），
-    // 此时 webContents.send 会抛 "Render frame was disposed"（实测踩过）。
     if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
+
+    // 正在重载的页面没有可用的渲染帧：此时 send 会在 Electron 内部打印
+    // "Error sending from webFrameMain: Render frame was disposed..."（dev 热更新时刷屏）。
+    // 判据用 webContents 的 loading 状态，比「try/catch」更早一步 —— 那条日志是 Electron
+    // 自己打的，catch 拦不住。
+    if (window.webContents.isLoading()) continue;
+
     try {
       window.webContents.send(channel, payload);
     } catch {

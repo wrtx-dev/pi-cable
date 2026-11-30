@@ -46,6 +46,7 @@ import type {
 } from "../shared/types";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
+import { truncateForDisplay } from "./display-payload";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
@@ -810,7 +811,9 @@ export class PiService {
    */
   async getMessages(): Promise<AgentMessage[]> {
     const data = await this.request<{ messages?: AgentMessage[] }>("get_messages");
-    return data?.messages ?? [];
+    // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
+    // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
+    return truncateForDisplay(data?.messages ?? []);
   }
 
   // -------------------------------------------------------------------------

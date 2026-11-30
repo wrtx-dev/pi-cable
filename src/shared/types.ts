@@ -52,15 +52,36 @@ export interface TextContent {
   type: "text";
   /** 可见文本内容。 */
   text: string;
+  /**
+   * 界面侧截断标记（只在「主进程 → 渲染层」这一跳出现）。
+   *
+   * 会话文件与 Pi 的上下文里都是完整内容；这里截断的只是**展示用**载荷，
+   * 否则一个 80MB 的历史会话要先把整包 JSON 传过来才能渲染（实测 4.7s）。
+   */
+  truncated?: {
+    /** 原始字符数，用于提示「共 N 字符」。 */
+    fullChars: number;
+  };
 }
 
 /** base64 编码的图片块。会出现在历史记录中，但目前不内联渲染。 */
 export interface ImageContent {
   type: "image";
-  /** 不含 data-URL 前缀的 base64 数据。 */
+  /**
+   * 不含 data-URL 前缀的 base64 数据。
+   *
+   * **展示载荷里会被清空**（见 `omitted`）：界面不渲染历史图片，
+   * 而一张截图就有几 MB —— 实测一个会话 50MB 里 50MB 全是图片 base64，
+   * 导致切换会话要 4 秒以上。
+   */
   data: string;
   /** 媒体类型，例如 `image/png`。 */
   mimeType: string;
+  /** 主进程裁剪图片数据时写入，渲染层据此显示「图片已省略」占位。 */
+  omitted?: {
+    /** base64 原始长度（约等于字节数 × 4/3）。 */
+    base64Chars: number;
+  };
 }
 
 /** 具备思考能力的模型产出的推理块。 */

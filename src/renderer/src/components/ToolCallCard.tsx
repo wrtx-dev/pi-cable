@@ -252,6 +252,12 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
               >
                 {run.output}
               </pre>
+              {/* 载荷裁剪提示：完整内容仍在会话文件里，模型也仍能看到全文。 */}
+              {run.outputFullChars !== undefined ? (
+                <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+                  {t("chat.truncated", { n: run.outputFullChars.toLocaleString() })}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

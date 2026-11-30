@@ -77,6 +77,7 @@ export function ChatView({
   workspace,
   streaming,
   compacting,
+  loading,
 }: {
   entries: ChatEntry[];
   getToolRun: (toolCallId: string) => ToolRun | undefined;
@@ -85,6 +86,8 @@ export function ChatView({
   streaming: boolean;
   /** 是否正在压缩上下文（在消息流末尾显示一张进行中卡片）。 */
   compacting: boolean;
+  /** 是否正在载入历史会话（顶部轻提示，不遮挡内容）。 */
+  loading: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   /** 滚动容器。 */
@@ -128,6 +131,38 @@ export function ChatView({
 
   const isEmpty = entries.length === 0;
 
+  /**
+   * 初始只渲染最近多少条。
+   *
+   * 实测 1849 条历史会渲染出 2.2 万个 DOM 节点、切换耗时 1.4s；
+   * 一次只挂一屏（40 条）就够读，更早的内容按需加载（§12 性能）。
+   */
+  const PAGE_SIZE = 40;
+  const [visible, setVisible] = useState(PAGE_SIZE);
+
+  // 换会话（entries 被整体替换）时窗口重置，避免沿用上一会话的「已展开」状态。
+  const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
+  useEffect(() => {
+    setVisible(PAGE_SIZE);
+  }, [sessionKey]);
+
+  const hidden = Math.max(0, entries.length - visible);
+  const shown = hidden > 0 ? entries.slice(hidden) : entries;
+
+  /**
+   * 再往前加载一屏，并保持当前视口位置（否则内容会突然往下跳）。
+   */
+  const loadEarlier = useCallback(() => {
+    const element = scrollRef.current;
+    const before = element?.scrollHeight ?? 0;
+    const offset = element?.scrollTop ?? 0;
+    setVisible((previous) => previous + PAGE_SIZE);
+    window.requestAnimationFrame(() => {
+      if (!element) return;
+      element.scrollTop = element.scrollHeight - before + offset;
+    });
+  }, []);
+
   return (
     <div className="relative flex-1 overflow-hidden">
       <div
@@ -140,7 +175,18 @@ export function ChatView({
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
           <div className="mx-auto w-full max-w-[46rem] space-y-4 px-6 py-5">
-            {entries.map((entry) => (
+            {/* 更早的消息按需展开：默认只挂最近一屏，避免上千条一起渲染。 */}
+            {hidden > 0 ? (
+              <button
+                type="button"
+                onClick={loadEarlier}
+                className="mx-auto flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {t("chat.loadEarlier", { n: Math.min(PAGE_SIZE, hidden) })}
+              </button>
+            ) : null}
+
+            {shown.map((entry) => (
               <MessageItem key={entry.key} entry={entry} getToolRun={getToolRun} />
             ))}
 
@@ -152,6 +198,16 @@ export function ChatView({
           </div>
         )}
       </div>
+
+      {/* 载入历史会话：顶部一条轻提示，内容保持可见（不卸载对话区）。 */}
+      {loading ? (
+        <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
+          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-[0.6875rem] text-muted-foreground shadow-sm">
+            <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+            {t("chat.loadingSession")}
+          </span>
+        </div>
+      ) : null}
 
       {/* 用户向上滚动后出现「回到底部」按钮。 */}
       {!following ? (

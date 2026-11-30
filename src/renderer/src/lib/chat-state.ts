@@ -12,6 +12,7 @@ import type {
   AssistantMessage,
   AssistantStreamEvent,
   ContentBlock,
+  ImageContent,
   PiSessionEvent,
   TextContent,
   ThinkingContent,
@@ -32,6 +33,12 @@ export interface ToolRun {
   status: "running" | "done" | "error";
   /** 合并后的文本输出。 */
   output: string;
+  /**
+   * 输出被界面侧截断时的原始字符数（主进程裁剪载荷时写入）。
+   *
+   * 只影响展示：会话文件与模型上下文里都是完整内容。
+   */
+  outputFullChars?: number;
   /** 工具特有详情；`edit` 的差异信息就在其中。 */
   details?: unknown;
   /** 执行耗时（毫秒）。 */
@@ -96,11 +103,29 @@ export const initialChatState: ChatState = {
  * @param content 工具结果的 content 数组。
  * @returns 以换行连接的文本。
  */
-export function contentToText(content: (TextContent | { type: "image" })[] | undefined): string {
+export function contentTruncatedChars(
+  content: (TextContent | ImageContent)[] | undefined,
+): number | undefined {
+  if (!content) return undefined;
+  let max: number | undefined;
+  for (const block of content) {
+    if (block.type !== "text") continue;
+    const full = (block as TextContent).truncated?.fullChars;
+    if (typeof full === "number" && (max === undefined || full > max)) max = full;
+  }
+  return max;
+}
+
+export function contentToText(content: (TextContent | ImageContent)[] | undefined): string {
   if (!content) return "";
   return content
-    .filter((block): block is TextContent => block.type === "text")
-    .map((block) => block.text)
+    .map((block) => {
+      if (block.type === "text") return block.text;
+      // 图片不渲染，但要让用户知道这里有内容（载荷里的 base64 已被主进程清空）。
+      const size = block.omitted ? `，${Math.round(block.omitted.base64Chars / 1365)}KB` : "";
+      return `[图片 ${block.mimeType}${size}]`;
+    })
+    .filter((text) => text.trim() !== "")
     .join("\n");
 }
 
@@ -143,6 +168,7 @@ export function deriveToolRuns(messages: AgentMessage[]): Record<string, ToolRun
         args: existing?.args ?? {},
         status: message.isError ? "error" : "done",
         output: contentToText(message.content),
+        outputFullChars: contentTruncatedChars(message.content),
         details: message.details,
       };
     }
@@ -301,6 +327,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
             status: "running",
             // 部分结果按协议是「最新快照」，因此整体替换而非追加。
             output: contentToText(event.partialResult.content),
+            outputFullChars: contentTruncatedChars(event.partialResult.content),
             details: event.partialResult.details ?? previous?.details,
           },
         },
@@ -318,6 +345,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
             args: state.toolRuns[event.toolCallId]?.args ?? {},
             status: event.isError ? "error" : "done",
             output: contentToText(event.result.content),
+            outputFullChars: contentTruncatedChars(event.result.content),
             details: event.result.details,
             durationMs: event.durationMs,
           },
@@ -624,6 +652,7 @@ function mergeToolResult(
     args: existing?.args ?? {},
     status: message.isError ? "error" : "done",
     output: contentToText(message.content),
+    outputFullChars: contentTruncatedChars(message.content),
     details: message.details ?? existing?.details,
     durationMs: existing?.durationMs,
   };

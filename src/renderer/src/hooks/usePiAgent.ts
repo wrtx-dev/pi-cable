@@ -78,6 +78,8 @@ export interface PiAgentController {
   needsWorkspace: boolean;
   /** 正在切换 workspace（重启子进程期间禁用输入）。 */
   switching: boolean;
+  /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
+  loadingSession: boolean;
   /** stderr 诊断文本尾部。 */
   stderrTail: string;
 
@@ -174,6 +176,7 @@ export function usePiAgent(): PiAgentController {
   const [booting, setBooting] = useState(true);
   const [needsWorkspace, setNeedsWorkspace] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
 
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
@@ -538,18 +541,27 @@ export function usePiAgent(): PiAgentController {
 
   const switchSession = useCallback(
     async (path: string) => {
-      const result = await window.piApi.switchSession(path);
-      if (result.cancelled) return;
-      // 切换后整体回填：历史消息与工具状态都从服务端重新推导。
-      const messages = await window.piApi.getMessages();
-      dispatch({ type: "reset", entries: messages });
-      setThroughput(idleThroughput);
-      turnStartedAtRef.current = null;
-      await syncSessionState();
-      setThinkingLevels(await window.piApi.getThinkingLevels());
-      await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+      // 载入大历史会话需要几百毫秒到数秒：给一个轻量提示，
+      // 但**不卸载**对话区（否则会丢掉滚动位置，看起来更慢）。
+      setLoadingSession(true);
+      try {
+        const result = await window.piApi.switchSession(path);
+        if (result.cancelled) return;
+
+        // 切换后整体回填：历史消息与工具状态都从服务端重新推导。
+        const messages = await window.piApi.getMessages();
+        dispatch({ type: "reset", entries: messages });
+        setThroughput(idleThroughput);
+        turnStartedAtRef.current = null;
+        await syncSessionState();
+        setThinkingLevels(await window.piApi.getThinkingLevels());
+        // 列表 / 统计 / 补全数据源不阻塞：先让消息出来，再后台刷新。
+        void Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+      } finally {
+        setLoadingSession(false);
+      }
     },
-    [refreshSessions, refreshStats, syncSessionState],
+    [refreshPaletteSources, refreshSessions, refreshStats, syncSessionState],
   );
 
   const renameSession = useCallback(
@@ -706,6 +718,7 @@ export function usePiAgent(): PiAgentController {
       booting,
       needsWorkspace,
       switching,
+      loadingSession,
       stderrTail,
       send,
       steer,

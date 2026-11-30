@@ -86,6 +86,7 @@ function AssistantBubble({
   streaming: boolean;
   getToolRun: (toolCallId: string) => ToolRun | undefined;
 }): JSX.Element {
+  const { t } = useSettings();
   // 最后一个内容块是否仍在生成：用于决定是否显示光标式指示。
   const isLastBlockStreaming = (index: number): boolean =>
     streaming && index === message.content.length - 1;
@@ -110,6 +111,7 @@ function AssistantBubble({
         if (block.type === "text") {
           if (!block.text.trim()) return null;
           return (
+            <div key={`text-wrap-${index}`}>
             <Suspense
               key={`text-${index}`}
               fallback={
@@ -121,6 +123,13 @@ function AssistantBubble({
             >
               <MarkdownContent content={block.text} />
             </Suspense>
+            {/* 主进程裁剪过载荷时说明一下，避免用户以为内容真的只有这么点。 */}
+            {block.truncated ? (
+              <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+                {t("chat.truncated", { n: block.truncated.fullChars.toLocaleString() })}
+              </p>
+            ) : null}
+            </div>
           );
         }
 

@@ -73,6 +73,9 @@ const zhCN = {
   "chat.emptyTitle": "开始与 Pi 协作",
   "chat.emptyDesc":
     "描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。工具调用与文件差异都会实时展示在对话中。",
+  "chat.loadingSession": "正在载入会话…",
+  "chat.loadEarlier": "载入更早的 {n} 条",
+  "chat.truncated": "内容过长已截断（原文 {n} 字符），完整内容仍在会话文件里",
   "chat.backToBottom": "回到底部",
   "chat.switchingWorkspace": "正在切换项目…",
 
@@ -619,6 +622,9 @@ const enUS: Record<MessageKey, string> = {
   "chat.emptyTitle": "Start working with Pi",
   "chat.emptyDesc":
     "Describe what you want done. Pi reads files, runs commands and proposes changes — tool calls and diffs stream into the conversation.",
+  "chat.loadingSession": "Loading session…",
+  "chat.loadEarlier": "Load {n} earlier",
+  "chat.truncated": "Truncated for display ({n} chars in full); the session file keeps everything",
   "chat.backToBottom": "Back to bottom",
   "chat.switchingWorkspace": "Switching project…",
 

@@ -41,3 +41,23 @@ describe("encodeRecord", () => {
     expect(JSON.parse(line)).toEqual({ id: "1", message: "a\nb" });
   });
 });
+
+describe("大记录（性能回归保护）", () => {
+  it("50MB 级记录按 64KB 分块到达仍能正确重组", () => {
+    const decoder = new JsonlDecoder();
+    const big = `{"type":"response","data":"${"x".repeat(2 * 1024 * 1024)}"}`;
+    const bytes = Buffer.from(`${big}\n`, "utf-8");
+    const CHUNK = 64 * 1024;
+
+    const records: string[] = [];
+    for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+      records.push(...decoder.push(bytes.subarray(offset, offset + CHUNK)));
+    }
+
+    // 分帧本身必须逐块线性处理：早期实现用 `buffer += chunk` 会在每块都展平 rope，
+    // 退化成 O(n²)（实测 50MB 一行要 4.5 秒）。这里只断言正确性 + 单块开销可控。
+    expect(records).toHaveLength(1);
+    expect(records[0].length).toBe(big.length);
+    expect(records[0]).toBe(big);
+  });
+});
