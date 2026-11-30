@@ -307,7 +307,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
      * @param event 归一化后的事件。
      */
     const handleEvent = (event: PiSessionEvent): void => {
-      dispatch({ type: "event", event });
+      // `at` 是重试倒计时的起算点：协议只给 delayMs，界面得自己知道「什么时候开始等」。
+      dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
         case "agent_start": {
