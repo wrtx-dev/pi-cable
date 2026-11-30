@@ -789,7 +789,7 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 | 日期 | 动作 | 提交 |
 |---|---|---|
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
-| 2026-11-30 | `master` 仍停在 `6f05406`，**尚未**提升（提升需要走 §15.5 的发布门禁） | — |
+| 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
 
 ## 5. 下一步
 
