@@ -9,8 +9,9 @@
 import { ArrowDown, Sparkles, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
+import { RetryCard } from "@renderer/components/RetryCard";
 import { MessageItem } from "@renderer/components/MessageItem";
-import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import type { ChatEntry, RetryState, ToolRun } from "@renderer/lib/chat-state";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
@@ -78,6 +79,7 @@ export function ChatView({
   streaming,
   compacting,
   loading,
+  retry = null,
   compact = false,
 }: {
   entries: ChatEntry[];
@@ -89,6 +91,8 @@ export function ChatView({
   compacting: boolean;
   /** 是否正在载入历史会话（顶部轻提示，不遮挡内容）。 */
   loading: boolean;
+  /** 正在进行的自动重试；无重试时为 null（在消息流末尾显示一张卡片）。 */
+  retry?: RetryState | null;
   /**
    * 是否允许对话区被压到 0 高。
    *
@@ -185,7 +189,17 @@ export function ChatView({
         className="h-full overflow-y-auto overflow-x-hidden"
       >
         {isEmpty ? (
-          <EmptyState session={session} workspace={workspace} />
+          // 空会话也要能显示「正在压缩 / 正在重试」：第一轮就失败时消息流里还没有任何
+          // 条目，把卡片只放在非空分支里，用户就只剩状态栏那一行小字（实测过）。
+          <>
+            <EmptyState session={session} workspace={workspace} />
+            {compacting || retry ? (
+              <div className="mx-auto w-full max-w-[46rem] px-6 pb-5">
+                {compacting ? <CompactionRunningCard /> : null}
+                {retry ? <RetryCard retry={retry} /> : null}
+              </div>
+            ) : null}
+          </>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
           <div className="mx-auto w-full max-w-[46rem] space-y-4 px-6 py-5">
@@ -206,6 +220,8 @@ export function ChatView({
 
             {/* 压缩进行中：在消息流末尾给一张卡片，用户能看见它什么时候结束。 */}
             {compacting ? <CompactionRunningCard /> : null}
+            {/* 重试卡片跟在压缩卡片之后：两者都表示「这一轮还没真正结束」。 */}
+            {retry ? <RetryCard retry={retry} /> : null}
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}

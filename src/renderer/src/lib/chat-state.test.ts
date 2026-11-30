@@ -86,3 +86,133 @@ describe("工具结果的图片与截断元信息", () => {
     expect(contentTruncatedChars(undefined)).toBeUndefined();
   });
 });
+
+describe("retry 状态", () => {
+  it("auto_retry_start 记录尝试次数、总次数与起算时间", () => {
+    const state = chatReducer(initialChatState, {
+      type: "event",
+      at: 5_000,
+      event: {
+        type: "auto_retry_start",
+        attempt: 2,
+        maxAttempts: 5,
+        delayMs: 4000,
+        errorMessage: "529 overloaded",
+      },
+    });
+    expect(state.retry).toEqual({
+      kind: "turn",
+      attempt: 2,
+      maxAttempts: 5,
+      delayMs: 4000,
+      startedAt: 5_000,
+      errorMessage: "529 overloaded",
+    });
+  });
+
+  it("auto_retry_end 成功时清掉重试且不留错误", () => {
+    const started = chatReducer(initialChatState, {
+      type: "event",
+      at: 1,
+      event: {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 2000,
+        errorMessage: "terminated",
+      },
+    });
+    const ended = chatReducer(started, {
+      type: "event",
+      event: { type: "auto_retry_end", success: true, attempt: 2 },
+    });
+    expect(ended.retry).toBeNull();
+    expect(ended.lastError).toBeNull();
+  });
+
+  it("auto_retry_end 最终失败时保留错误文案", () => {
+    const ended = chatReducer(initialChatState, {
+      type: "event",
+      event: {
+        type: "auto_retry_end",
+        success: false,
+        attempt: 3,
+        finalError: "529 overloaded",
+      },
+    });
+    expect(ended.retry).toBeNull();
+    expect(ended.lastError).toBe("529 overloaded");
+  });
+
+  it("摘要重试：scheduled 先到，attempt_start 补来源，finished 收尾", () => {
+    let state = chatReducer(initialChatState, {
+      type: "event",
+      at: 100,
+      event: {
+        type: "summarization_retry_scheduled",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 2000,
+        errorMessage: "terminated",
+      },
+    });
+    expect(state.retry).toMatchObject({ kind: "summarization", source: undefined, startedAt: 100 });
+
+    state = chatReducer(state, {
+      type: "event",
+      event: { type: "summarization_retry_attempt_start", source: "compaction" },
+    });
+    expect(state.retry).toMatchObject({ kind: "summarization", source: "compaction" });
+
+    state = chatReducer(state, {
+      type: "event",
+      event: { type: "summarization_retry_finished" },
+    });
+    expect(state.retry).toBeNull();
+  });
+
+  it("agent_start 会清掉上一轮残留的重试", () => {
+    const withRetry = chatReducer(initialChatState, {
+      type: "event",
+      at: 1,
+      event: {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 1000,
+        errorMessage: "x",
+      },
+    });
+    const started = chatReducer(withRetry, {
+      type: "event",
+      event: { type: "agent_start" },
+    });
+    expect(started.retry).toBeNull();
+  });
+});
+
+describe("重试的收尾", () => {
+  const startRetry = (state = initialChatState) =>
+    chatReducer(state, {
+      type: "event",
+      at: 1_000,
+      event: {
+        type: "auto_retry_start",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 5000,
+        errorMessage: "529 overloaded",
+      },
+    });
+
+  it("agent_settled 清掉重试卡片", () => {
+    const state = chatReducer(startRetry(), { type: "event", event: { type: "agent_settled" } });
+    expect(state.retry).toBeNull();
+  });
+
+  it("中止（markStopped）也清掉重试卡片", () => {
+    const state = chatReducer(startRetry(), { type: "markStopped" });
+    expect(state.retry).toBeNull();
+    expect(state.streaming).toBe(false);
+  });
+});

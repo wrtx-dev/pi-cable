@@ -57,6 +57,27 @@ export interface ChatEntry {
   streaming: boolean;
 }
 
+/**
+ * 正在进行的重试。
+ *
+ * 两个来源共用一套结构（`docs/json.md` 是两条独立通道）：
+ * - `turn`：助手回合失败后的自动重试（`auto_retry_*`）；
+ * - `summarization`：压缩 / 分支摘要的重试（`summarization_retry_*`）。
+ *
+ * `startedAt` 是**客户端**收到事件的时间：协议只给 `delayMs`，
+ * 界面要显示「还有几秒」就得自己起算。
+ */
+export interface RetryState {
+  kind: "turn" | "summarization";
+  /** 仅 `summarization` 有意义：是压缩还是分支摘要。 */
+  source?: "compaction" | "branchSummary";
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  startedAt: number;
+  errorMessage: string;
+}
+
 /** 聊天区域的全部状态。 */
 export interface ChatState {
   /** 按时间顺序排列的消息。 */
@@ -69,8 +90,8 @@ export interface ChatState {
   streaming: boolean;
   /** 是否正在压缩上下文。 */
   compacting: boolean;
-  /** 自动重试信息；无重试时为 null。 */
-  retry: { attempt: number; maxAttempts: number; errorMessage: string } | null;
+  /** 自动重试信息；无重试时为 null（见 `RetryState`）。 */
+  retry: RetryState | null;
   /** 最近一次错误提示，展示后可清除。 */
   lastError: string | null;
   /** 下一个可用的 entry key 序号。 */
@@ -80,7 +101,8 @@ export interface ChatState {
 /** 聊天状态支持的 action。 */
 export type ChatAction =
   | { type: "reset"; entries: AgentMessage[] }
-  | { type: "event"; event: PiSessionEvent }
+  /** `at` 为事件到达时间（毫秒），用于「还剩几秒」的倒计时；省略时按 0 处理。 */
+  | { type: "event"; event: PiSessionEvent; at?: number }
   | { type: "clearError" }
   | { type: "markStopped" };
 
@@ -243,11 +265,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return state.lastError === null ? state : { ...state, lastError: null };
 
     case "markStopped":
-      // 中止后没有任何 agent_settled 时兜底清除流式标志。
-      return state.streaming
+      // 中止后没有任何 agent_settled 时兜底清除流式标志；重试同样要停，
+      // 否则「已中止」的界面上还挂着一张「N 秒后重试」的卡片。
+      return state.streaming || state.retry !== null
         ? {
             ...state,
             streaming: false,
+            retry: null,
             entries: state.entries.map((entry) =>
               entry.streaming ? { ...entry, streaming: false } : entry,
             ),
@@ -255,7 +279,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         : state;
 
     case "event":
-      return applyEvent(state, action.event);
+      return applyEvent(state, action.event, action.at ?? 0);
 
     default:
       return state;
@@ -267,9 +291,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
  *
  * @param state 旧状态。
  * @param event 归一化后的事件。
+ * @param at 事件到达时间（毫秒），重试倒计时用它起算。
  * @returns 新状态。
  */
-function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
+function applyEvent(state: ChatState, event: PiSessionEvent, at: number): ChatState {
   switch (event.type) {
     // ---- 运行生命周期 -------------------------------------------------
     case "agent_start":
@@ -286,6 +311,9 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
         ...state,
         streaming: false,
         compacting: false,
+        // 一轮彻底结束：重试不可能还在进行（中止 / 失败都走到这里），
+        // 不清掉会让卡片一直挂着「3s 后重试」（实测中止后残留）。
+        retry: null,
         // 收尾时确保没有任何 entry 停留在流式态。
         entries: state.entries.map((entry) =>
           entry.streaming ? { ...entry, streaming: false } : entry,
@@ -429,8 +457,11 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
       return {
         ...state,
         retry: {
+          kind: "turn",
           attempt: event.attempt,
           maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+          startedAt: at,
           errorMessage: event.errorMessage,
         },
       };
@@ -442,6 +473,30 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
         // 重试最终失败时保留错误信息，让用户知道发生了什么。
         lastError: event.success ? null : (event.finalError ?? "error.retryFailed"),
       };
+
+    case "summarization_retry_scheduled":
+      return {
+        ...state,
+        retry: {
+          kind: "summarization",
+          source: state.retry?.source,
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+          startedAt: at,
+          errorMessage: event.errorMessage,
+        },
+      };
+
+    case "summarization_retry_attempt_start":
+      return {
+        ...state,
+        // `scheduled` 先到、`attempt_start` 后到（可带来源）：来源只在这里补全。
+        retry: state.retry ? { ...state.retry, source: event.source } : state.retry,
+      };
+
+    case "summarization_retry_finished":
+      return { ...state, retry: null };
 
     // ---- 其他状态 -----------------------------------------------------
     case "session_info_changed":

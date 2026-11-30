@@ -446,6 +446,16 @@ export type PiSessionEvent =
       errorMessage: string;
     }
   | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+  // ---- 压缩 / 分支摘要的重试（docs/json.md "Retry events" 后半段）----
+  | {
+      type: "summarization_retry_scheduled";
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      errorMessage: string;
+    }
+  | { type: "summarization_retry_attempt_start"; source: "compaction" | "branchSummary" }
+  | { type: "summarization_retry_finished" }
   // ---- 其他状态 ----
   | { type: "session_info_changed"; name?: string }
   | { type: "thinking_level_changed"; level: string };

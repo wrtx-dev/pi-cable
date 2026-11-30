@@ -11,7 +11,7 @@
  *   但上下文占用、模型、连接态永不被隐藏。
  */
 
-import { Archive, Database, Monitor, Moon, Sun } from "lucide-react";
+import { Archive, RotateCcw, Database, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover, formatCompact } from "@renderer/components/UsagePopover";
 import { Tooltip } from "@renderer/components/ui/tooltip";
@@ -128,6 +128,7 @@ export function StatusBar({
   workspace,
   status,
   streaming,
+  retry,
   compacting,
   tokensPerSecond,
   entries,
@@ -139,6 +140,8 @@ export function StatusBar({
   workspace: string | undefined;
   status: TransportStatus;
   streaming: boolean;
+  /** 正在重试时的进度（`attempt/maxAttempts`）；无重试为 null。 */
+  retry: { attempt: number; maxAttempts: number } | null;
   compacting: boolean;
   tokensPerSecond: number | null;
   entries: ChatEntry[];
@@ -182,7 +185,19 @@ export function StatusBar({
       ) : null}
 
       {/* 运行状态。 */}
-      {streaming ? (
+      {/* 重试中要替换掉「生成中」：那一轮已经失败，继续写「生成中」会误导。 */}
+      {retry ? (
+        <span
+          className="flex shrink-0 items-center gap-1.5 text-amber-600 dark:text-amber-400"
+          title={t("retry.turnTitle")}
+        >
+          <RotateCcw className="size-3.5 animate-spin" />
+          {t("status.retrying", {
+            attempt: retry.attempt,
+            maxAttempts: retry.maxAttempts,
+          })}
+        </span>
+      ) : streaming ? (
         <span className="flex shrink-0 items-center gap-1.5 text-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
           {t("status.generating")}

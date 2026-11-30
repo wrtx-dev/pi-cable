@@ -457,6 +457,7 @@ export function App(): JSX.Element {
                 session={session}
                 workspace={workspace}
                 streaming={chat.streaming}
+                retry={chat.retry}
                 compact={Boolean(extUi.drawer)}
               />
 
@@ -540,6 +541,7 @@ export function App(): JSX.Element {
         workspace={workspace}
         status={status}
         streaming={chat.streaming}
+        retry={chat.retry}
         compacting={chat.compacting}
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
