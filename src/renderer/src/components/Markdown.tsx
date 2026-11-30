@@ -75,7 +75,9 @@ function CodeBlock({
 
       <pre
         ref={preRef}
-        className="overflow-x-auto px-3 py-2.5 font-mono text-sm leading-relaxed"
+        className="overflow-x-auto px-3 py-2 font-mono leading-[1.5]"
+        // 代码字号由设置下发（§7.2），不要写死：14px 的等宽在正文 15px 旁边会显得过大。
+        style={{ fontSize: "var(--font-size-code, 0.8125rem)" }}
       >
         <code className={className}>{children}</code>
       </pre>

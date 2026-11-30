@@ -61,7 +61,8 @@ function UserBubble({ message }: { message: UserMessage }): JSX.Element {
       <div
         className={cn(
           "max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md",
-          "bg-secondary px-4 py-2.5 text-[0.9375rem] leading-relaxed text-secondary-foreground",
+          // 字号跟随设置里的「消息字号」，行高与正文保持一致（1.55）。
+          "bg-secondary px-3.5 py-2 text-[length:var(--font-size-message,0.9375rem)] leading-[1.55] text-secondary-foreground",
         )}
       >
         {userText(message)}
