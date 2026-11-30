@@ -442,10 +442,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    *
    * @param error 捕获到的异常。
    */
+  /**
+   * 把错误放进 `lastError` 供横幅展示。
+   *
+   * `App` 的 `translateError` 只认「以 `error.` 开头」的稳定键，其余原样显示；
+   * 而 `String(new Error("error.xxx"))` 会带上 `Error: ` 前缀，导致本地化失效、
+   * 界面上出现 `Error: error.sentAsSteer` 这种半成品文案（实测）。这里统一剥掉前缀。
+   *
+   * @param error 错误对象或错误键。
+   */
   const reportError = useCallback((error: unknown) => {
+    const raw = String(error).replace(/^Error:\s*/u, "");
     dispatch({
       type: "event",
-      event: { type: "auto_retry_end", success: false, attempt: 0, finalError: String(error) },
+      event: { type: "auto_retry_end", success: false, attempt: 0, finalError: raw },
     });
   }, []);
 
