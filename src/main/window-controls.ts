@@ -99,5 +99,8 @@ export function attachWindowState(window: BrowserWindow): void {
   }
 
   // 首帧也推一次：渲染层晚挂监听时仍能拿到正确状态。
-  window.webContents.once("did-finish-load", () => pushState(window));
+  // 用 `on` 而不是 `once`：dev 下渲染层会被重载（HMR 全量刷新、手动 Ctrl+R），
+  // 重载后渲染层收不到初始 `window:state`，标题栏就会按「未知平台」渲染出
+  // Windows 风格的 `─ □ ✕`（实测）。每次加载完都补推一次即可。
+  window.webContents.on("did-finish-load", () => pushState(window));
 }
