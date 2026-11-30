@@ -9,7 +9,7 @@
  * 走的是哪家的额度与计费。
  */
 
-import { Check, ChevronDown, Cpu, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Cpu, Zap } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -151,7 +151,8 @@ function ThinkingSelector({
         className={TRIGGER_CLASS}
         title={t("composer.thinkingTooltip")}
       >
-        <Sparkles className="size-3 shrink-0 opacity-70" />
+        {/* 闪电表示「思考强度」：与模型图标（芯片）区分开，一眼可辨。 */}
+        <Zap className="size-3 shrink-0 opacity-70" />
         <span className="font-mono">{thinkingLabel(current ?? "off", t)}</span>
         <ChevronDown className="size-3 shrink-0 opacity-60" />
       </DropdownMenuTrigger>

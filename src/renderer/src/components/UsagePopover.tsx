@@ -5,6 +5,7 @@
  * 避免把状态栏塞成仪表盘。
  */
 
+import { Gauge } from "lucide-react";
 import * as React from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -26,6 +27,18 @@ export function formatCompact(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
   return String(Math.round(value));
+}
+
+/**
+ * 紧凑但去掉多余的 `.0`（`200.0k` → `200k`、`1.0M` → `1M`）。
+ *
+ * 状态栏里 `tokens/window` 会同时出现两个数字，保留 `.0` 既占宽又噪声。
+ *
+ * @param value 原始数值。
+ * @returns 例如 `200k`、`1M`、`5.3k`。
+ */
+export function formatCompactShort(value: number): string {
+  return formatCompact(value).replace(/\.0(?=[kM])/u, "");
 }
 
 /**
@@ -176,52 +189,51 @@ export function UsagePopover({
 }
 
 /**
- * 上下文占用的紧凑形态：短进度条 + 百分比。
+ * 上下文占用：图标 + `tokens/window`（如 `5.3k/1M`）。
  *
- * 绝对 token 数不进状态栏，放在悬停提示与 popover 里 —— 状态栏要留给
- * 「有没有问题」这个判断，而不是两组随时在变的数字（§7.9）。
+ * 为什么不用进度条（用户明确要求）：进度条只给「大概多少」，
+ * 而这里真正要判断的是「还剩多少可用」，具体数字比一根 3px 的条更有信息量；
+ * 状态栏也省下宽度给其它指标。
  *
- * 颜色阈值（§7.9）：< 70% 中性，70–89% 预警，≥ 90% 危险。
+ * 颜色阈值（§7.9）保留在数字上：< 70% 中性，70–89% 预警，≥ 90% 危险，
+ * 这样丢掉进度条也不会丢掉「快满了」的提示。
  *
  * @param props.stats 会话统计。
- * @param props.triggerSlot 由外层决定是否被浮层包裹（这里只返回视觉部分）。
  */
 export function ContextUsage({
   stats,
 }: {
   stats: SessionStats | null;
 }): JSX.Element {
-  const { t } = useSettings();
   const context = stats?.contextUsage;
   const percent = context?.percent ?? null;
 
   /**
-   * 依据占用比例选择进度条颜色。
+   * 依据占用比例选择颜色（进度条没了，颜色就承担阈值提示）。
    *
-   * @param value 百分比。
-   * @returns Tailwind 背景类名。
+   * @param value 百分比；null 表示刚压缩完、暂无有效用量。
+   * @returns Tailwind 文本颜色类名。
    */
-  const barClass = (value: number): string => {
-    if (value >= 90) return "bg-destructive";
-    if (value >= 70) return "bg-amber-500";
-    return "bg-foreground/40";
+  const toneClass = (value: number | null): string => {
+    if (value === null) return "text-muted-foreground";
+    if (value >= 90) return "text-destructive";
+    if (value >= 70) return "text-amber-500";
+    return "text-muted-foreground";
   };
 
+  const tone = toneClass(percent);
+
   return (
-    <span className="flex items-center gap-1.5">
-      <span className="font-mono text-muted-foreground">{t("status.ctx")}</span>
-      {/* 进度条宽度固定，避免数字变化时抖动。 */}
-      <span className="relative block h-[3px] w-8 overflow-hidden rounded-full bg-border">
-        <span
-          className={cn(
-            "absolute inset-y-0 left-0 rounded-full transition-[width]",
-            percent === null ? "bg-muted-foreground/40" : barClass(percent),
-          )}
-          style={{ width: percent === null ? "0%" : `${Math.min(100, Math.max(2, percent))}%` }}
-        />
+    <span className="flex items-center gap-1">
+      <Gauge className={cn("size-3.5 shrink-0", tone)} />
+      <span className={cn("font-mono tabular-nums", tone)}>
+        {context === undefined
+          ? "—"
+          : context.tokens === null
+            ? `—/${formatCompactShort(context.contextWindow)}`
+            : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
       </span>
-      {/* 只留百分比；`tokens / window` 在悬停提示与 popover 里。 */}
-      <span className="font-mono">{percent === null ? "—" : `${Math.round(percent)}%`}</span>
     </span>
   );
 }
+

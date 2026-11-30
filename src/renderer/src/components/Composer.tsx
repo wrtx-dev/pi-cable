@@ -10,7 +10,7 @@
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
 
-import { ArrowUp, CornerDownRight, Loader2, Square, Zap } from "lucide-react";
+import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
 import { Textarea } from "@renderer/components/ui/textarea";
@@ -413,7 +413,7 @@ export function Composer({
         {queuedEntries.length > 0 ? (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {queuedEntries.map((item, index) => {
-              const Icon = item.mode === "steer" ? Zap : CornerDownRight;
+              const Icon = item.mode === "steer" ? ArrowUpRight : CornerDownRight;
               return (
                 <span
                   key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
@@ -492,7 +492,7 @@ export function Composer({
                 aria-label={t("composer.streamingModeLabel")}
               >
                 {streamingMode === "steer" ? (
-                  <Zap className="size-3 opacity-70" />
+                  <ArrowUpRight className="size-3 opacity-70" />
                 ) : (
                   <CornerDownRight className="size-3 opacity-70" />
                 )}
