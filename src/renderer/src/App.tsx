@@ -7,10 +7,11 @@
  */
 
 import { AlertTriangle, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import { CompactDialog } from "@renderer/components/CompactDialog";
+import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
 import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
 import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
@@ -24,6 +25,7 @@ import { WorkspacePicker } from "@renderer/components/WorkspacePicker";
 import { TitleBar } from "@renderer/components/TitleBar";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
+import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 
@@ -85,11 +87,14 @@ function HealthError({
  * 应用根组件。
  */
 export function App(): JSX.Element {
-  const controller = usePiAgent();
-  // 扩展 UI（docs/rpc-extension-ui.md）：对话框、通知、状态、预填。
-  const extUi = useExtensionUi();
+  // 多运行时（§7.12）：这里只关心「有哪些会话在跑、当前是哪个」。
+  const runtimes = useRuntimes();
+  // 界面只显示当前运行时；其他运行时的进程继续在主进程里跑。
+  const controller = usePiAgent(runtimes.activeId ?? "");
+  const extUi = useExtensionUi(runtimes.activeId ?? "");
   const { settings, update, t } = useSettings();
-  const { chat, session, status, health, booting, needsWorkspace, switching } = controller;
+  const { chat, session, status, health, booting } = controller;
+  const { switching, needsWorkspace } = runtimes;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
   // 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时消失。
@@ -144,8 +149,9 @@ export function App(): JSX.Element {
    * 重启 Pi 并刷新模型列表（设置页「保存并重启」）。
    */
   const restartPi = useCallback(async () => {
-    await controller.restart();
-  }, [controller]);
+    // 后端类配置是全局的：全部运行时一起重启。
+    await runtimes.restartAll();
+  }, [runtimes]);
 
   /** 选择项目时的错误文本（路径非法、不可写等）。 */
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -154,6 +160,30 @@ export function App(): JSX.Element {
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+  /** 正在结束运行的会话文件（先确认再中止）。 */
+  const [closingSession, setClosingSession] = useState<string | null>(null);
+
+  /**
+   * 侧边栏的「运行中」圆点：按**文件名**匹配运行时。
+   *
+   * 为什么不用完整路径：`/tmp` 与 `/private/tmp` 这类符号链接会让同一文件
+   * 出现两种写法，比较必然失败（实测圆点不显示）。会话文件名
+   * （`<timestamp>_<uuid>.jsonl`）本身唯一，用末段最稳。
+   */
+  const runningSessions = useMemo(
+    () =>
+      new Set(
+        runtimes.runtimes.flatMap((item) =>
+          item.sessionFile ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)] : [],
+        ),
+      ),
+    [runtimes.runtimes],
+  );
+
+  // 运行时变化（新会话落盘）后刷新一次会话列表，让侧边栏及时出现条目与圆点。
+  useEffect(() => {
+    if (runtimes.runtimes.length > 0) void controller.refreshSessions();
+  }, [controller.refreshSessions, runtimes.runtimes.length]);
 
   /**
    * 处理斜杠面板里的「应用动作」。
@@ -166,10 +196,12 @@ export function App(): JSX.Element {
   const runAppAction = useCallback(
     (id: "compact" | "newSession" | "renameSession") => {
       if (id === "compact") setCompactingOpen(true);
-      else if (id === "newSession") void controller.newSession();
+      else if (id === "newSession") {
+        if (workspace) void runtimes.ensure({ workspace });
+      }
       else setRenaming(true);
     },
-    [controller],
+    [controller, runtimes, workspace],
   );
 
   /**
@@ -187,9 +219,46 @@ export function App(): JSX.Element {
         setWorkspaceError(resolved.error);
         return;
       }
-      await controller.newSessionIn(resolved.path);
+      await runtimes.ensure({ workspace: resolved.path });
     },
-    [controller],
+    [runtimes],
+  );
+
+  /**
+   * 打开（或切到）某个历史会话。
+   *
+   * 多运行时下这一步是「确保该会话有进程」：已经在跑就复用，否则按它的 cwd
+   * 新起一个 —— 因此不同 workspace 的会话可以同时运行（§7.12）。
+   *
+   * @param path 会话文件路径。
+   */
+  const openSession = useCallback(
+    async (path: string) => {
+      const target = controller.sessions.find((item) => item.path === path);
+      const targetWorkspace = target?.cwd ?? workspace ?? health?.cwd;
+      if (!targetWorkspace) return;
+      await runtimes.ensure({ workspace: targetWorkspace, sessionFile: path });
+    },
+    [controller.sessions, health?.cwd, runtimes, workspace],
+  );
+
+  /**
+   * 结束某个会话的运行（先确认）。
+   *
+   * 每个会话一个 pi 子进程（§7.12），关掉标签不会自动释放，因此给一个显式入口。
+   *
+   * @param path 会话文件路径。
+   */
+  const closeRuntime = useCallback(
+    async (path: string) => {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const target = runtimes.runtimes.find(
+        (item) => item.sessionFile && item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1) === name,
+      );
+      setClosingSession(null);
+      if (target) await runtimes.dispose(target.id);
+    },
+    [runtimes],
   );
 
   /**
@@ -310,11 +379,15 @@ export function App(): JSX.Element {
             session={session}
             workspace={workspace}
             homeDir={settings?.backend.cwd ? undefined : undefined}
-            onNew={controller.newSession}
-            onSwitch={controller.switchSession}
+            onNew={async () => {
+              if (workspace) await runtimes.ensure({ workspace });
+            }}
+            onSwitch={openSession}
             onRename={controller.renameSession}
             onPickWorkspace={pickWorkspace}
             onNewInWorkspace={chooseWorkspace}
+            running={runningSessions}
+            onCloseRuntime={(path) => setClosingSession(path)}
             busy={switching}
           />
         )}
@@ -452,6 +525,15 @@ export function App(): JSX.Element {
         open={promptOpen}
         onOpenChange={setPromptOpen}
         appendPromptPath={appendPromptPath}
+      />
+
+      <ConfirmDialog
+        open={closingSession !== null}
+        title={t("sidebar.closeRuntimeTitle")}
+        description={t("sidebar.closeRuntimeDesc")}
+        confirmLabel={t("sidebar.closeRuntimeConfirm")}
+        onOpenChange={(open) => (!open ? setClosingSession(null) : undefined)}
+        onConfirm={() => closingSession && void closeRuntime(closingSession)}
       />
 
       <CompactDialog

@@ -57,6 +57,60 @@ export const IPC = {
 } as const;
 
 /**
+ * 多运行时通道（AGENTS.md §7.12）。
+ *
+ * 会话级命令一律带 runtimeId；后台会话因此可以继续运行，不被前台切换打断。
+ */
+export const IPC_RUNTIME = {
+  /** 确保某个会话有进程在跑（复用或新建）。 */
+  ENSURE: "runtime:ensure",
+  /** 列出全部运行时。 */
+  LIST: "runtime:list",
+  /** 结束一个运行时。 */
+  DISPOSE: "runtime:dispose",
+  /** 标记当前活动运行时。 */
+  SET_ACTIVE: "runtime:set-active",
+  /** 读取某个运行时的当前传输状态（首次订阅时补齐）。 */
+  GET_STATUS: "runtime:get-status",
+  /** 按运行时发送消息。 */
+  PROMPT: "runtime:prompt",
+  STEER: "runtime:steer",
+  FOLLOW_UP: "runtime:follow-up",
+  ABORT: "runtime:abort",
+  CLEAR_QUEUE: "runtime:clear-queue",
+  GET_STATE: "runtime:get-state",
+  GET_MESSAGES: "runtime:get-messages",
+  NEW_SESSION: "runtime:new-session",
+  SWITCH_SESSION: "runtime:switch-session",
+  SET_SESSION_NAME: "runtime:set-session-name",
+  GET_MODELS: "runtime:get-models",
+  SET_MODEL: "runtime:set-model",
+  GET_THINKING_LEVELS: "runtime:get-thinking-levels",
+  SET_THINKING_LEVEL: "runtime:set-thinking-level",
+  SESSION_STATS: "runtime:session-stats",
+  COMMANDS: "runtime:commands",
+  LIST_FILES: "runtime:list-files",
+  COMPACT: "runtime:compact",
+  SYSTEM_PROMPT: "runtime:system-prompt",
+  RESPOND_EXT_UI: "runtime:respond-ext-ui",
+  PENDING_EXT_UI: "runtime:pending-ext-ui",
+} as const;
+
+/** 运行时相关的推送通道（载荷都带 runtimeId）。 */
+export const IPC_RUNTIME_EVENT = {
+  /** 会话事件。 */
+  EVENT: "runtime:event",
+  /** 传输状态。 */
+  STATUS: "runtime:status",
+  /** stderr 诊断。 */
+  STDERR: "runtime:stderr",
+  /** 扩展 UI 请求。 */
+  EXT_UI: "runtime:ext-ui",
+  /** 运行时列表变化（新建 / 更新 / 关闭）。 */
+  INFO: "runtime:info",
+} as const;
+
+/**
  * 推送型通道。主进程发出这些消息，渲染进程只订阅、不回复。
  */
 export const IPC_EVENT = {

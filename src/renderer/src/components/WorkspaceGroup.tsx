@@ -31,6 +31,8 @@ export function WorkspaceGroup({
   onSelectSession,
   onRenameCurrent,
   onCopyPath,
+  running,
+  onCloseRuntime,
 }: {
   group: WorkspaceGroupModel;
   open: boolean;
@@ -39,6 +41,10 @@ export function WorkspaceGroup({
   onSelectSession: (path: string) => void;
   onRenameCurrent: () => void;
   onCopyPath: (path: string) => void;
+  /** 正在运行的会话文件集合。 */
+  running: Set<string>;
+  /** 结束某个会话的运行。 */
+  onCloseRuntime: (path: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
   return (
@@ -84,6 +90,8 @@ export function WorkspaceGroup({
               // 只有当前会话能被 Pi 重命名（set_session_name 作用于已加载会话）。
               onRename={session.path === currentSessionFile ? onRenameCurrent : undefined}
               onCopyPath={() => onCopyPath(session.path)}
+              running={running.has(session.path.slice(session.path.lastIndexOf("/") + 1))}
+              onCloseRuntime={() => onCloseRuntime(session.path)}
             />
           ))}
         </div>

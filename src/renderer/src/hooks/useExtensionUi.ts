@@ -117,7 +117,7 @@ function isDialogRequest(request: ExtensionUiRequest): request is ExtensionUiDia
  *
  * @returns 控制器对象；组件卸载时会退订并清掉未完成的定时器。
  */
-export function useExtensionUi(): ExtensionUiController {
+export function useExtensionUi(runtimeId: string): ExtensionUiController {
   const [dialogs, setDialogs] = useState<ExtensionUiDialogRequest[]>([]);
   /**
    * 抽屉当前翻到第几题。
@@ -171,9 +171,9 @@ export function useExtensionUi(): ExtensionUiController {
       removeDialog(id);
       const payload = { type: "extension_ui_response", id, ...response } as ExtensionUiResponse;
       // 传输层可能已停止（用户在弹窗期间重启了 Pi），此时忽略即可。
-      void window.piApi.respondExtensionUi(payload).catch(() => undefined);
+      void window.runtimeApi.respondExtensionUi(runtimeId, payload).catch(() => undefined);
     },
-    [removeDialog],
+    [removeDialog, runtimeId],
   );
 
   /**
@@ -256,8 +256,12 @@ export function useExtensionUi(): ExtensionUiController {
             dialogTimersRef.current.delete(request.id);
             setDialogs((previous) => previous.filter((item) => item.id !== request.id));
             // Pi 侧此时已按默认值 resolve，这条响应会被它静默丢弃（rpc-mode 会忽略未知 id）。
-            void window.piApi
-              .respondExtensionUi({ type: "extension_ui_response", id: request.id, cancelled: true })
+            void window.runtimeApi
+              .respondExtensionUi(runtimeId, {
+                type: "extension_ui_response",
+                id: request.id,
+                cancelled: true,
+              })
               .catch(() => undefined);
           }, request.timeout + TIMEOUT_GRACE_MS);
           dialogTimersRef.current.set(request.id, timer);
@@ -325,10 +329,14 @@ export function useExtensionUi(): ExtensionUiController {
 
   // 订阅 + 补齐窗口重载期间漏掉的对话框。
   useEffect(() => {
-    const unsubscribe = window.piApi.onExtensionUi(handleRequest);
+    // 只处理本运行时的请求：多个会话并行时，别的会话的弹窗不该出现在这里。
+    const unsubscribe = window.runtimeApi.onExtensionUi((request, id) => {
+      if (id === runtimeId) handleRequest(request);
+    });
     // 子进程退出/启动失败时，等待中的对话框永远不会有人回答：直接清空，
     // 否则界面会留下一个点不动的模态（扩展已随进程消失）。
-    const unsubscribeStatus = window.piApi.onStatus((status) => {
+    const unsubscribeStatus = window.runtimeApi.onStatus((status, id) => {
+      if (id !== runtimeId) return;
       if (status.phase !== "exited" && status.phase !== "error") return;
       for (const timer of dialogTimersRef.current.values()) window.clearTimeout(timer);
       dialogTimersRef.current.clear();
@@ -336,7 +344,7 @@ export function useExtensionUi(): ExtensionUiController {
       dialogsRef.current = [];
     });
     // 订阅不会回放历史请求，这里补一次当前仍在等待的对话框（dev HMR 尤其需要）。
-    void window.piApi.getPendingExtensionUi().then((pending) => {
+    void window.runtimeApi.getPendingExtensionUi(runtimeId).then((pending) => {
       setDialogs((previous) => {
         const seen = new Set(previous.map((item) => item.id));
         return [...previous, ...pending.filter((item) => !seen.has(item.id))];
@@ -351,7 +359,7 @@ export function useExtensionUi(): ExtensionUiController {
       dialogTimersRef.current.clear();
       toastTimersRef.current.clear();
     };
-  }, [handleRequest]);
+  }, [handleRequest, runtimeId]);
 
   const statusList = Object.entries(statuses).map(([key, text]) => ({ key, text }));
   const widgetLines = Object.values(widgets);

@@ -5,7 +5,7 @@
  * 文案经 i18n 字典，避免「界面英文 + 时间中文」（§18）。
  */
 
-import { Copy, MessageSquare, MoreHorizontal, Pencil } from "lucide-react";
+import { Copy, MessageSquare, MoreHorizontal, Pencil, Square } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,12 +52,18 @@ export function SessionItem({
   onSelect,
   onRename,
   onCopyPath,
+  running = false,
+  onCloseRuntime,
 }: {
   session: SessionSummary;
   active: boolean;
   onSelect: () => void;
   onRename?: () => void;
   onCopyPath: () => void;
+  /** 该会话是否正在运行（有独立进程）。 */
+  running?: boolean;
+  /** 结束该会话的运行（先确认）。 */
+  onCloseRuntime?: () => void;
 }): JSX.Element {
   const { t, language } = useSettings();
 
@@ -76,8 +82,13 @@ export function SessionItem({
         title={`${session.cwd}\n${session.path}`}
         className="flex min-w-0 flex-1 items-start gap-2 py-1.5 pl-6 pr-2 text-left"
       >
-        {/* 当前会话用实心点标记，与悬停高亮区分开。 */}
-        {active ? (
+        {/* 运行中的会话用圆点标记（多会话并行时能一眼看到谁在跑）；当前会话实心。 */}
+        {running ? (
+          <span
+            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
+            title="运行中"
+          />
+        ) : active ? (
           <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground" />
         ) : (
           <MessageSquare className="mt-0.5 size-3 shrink-0 text-muted-foreground/60" />
@@ -118,6 +129,16 @@ export function SessionItem({
               <Copy className="size-3.5" />
               {t("sidebar.copyPath")}
             </DropdownMenuItem>
+            {/* 只为「正在跑」的会话提供：结束它才能释放一个 pi 子进程。 */}
+            {running && onCloseRuntime ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onCloseRuntime}>
+                  <Square className="size-3.5" />
+                  {t("sidebar.closeRuntime")}
+                </DropdownMenuItem>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

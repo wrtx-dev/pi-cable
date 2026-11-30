@@ -48,6 +48,8 @@
 - **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化、移除默认菜单栏）。
 - **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类（Provider 面板暂隐藏，§19.5），
   持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
+- **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
+  侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
 - **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
@@ -57,7 +59,8 @@
 
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
 - fork / clone / 会话树可视化（底层 RPC 已支持，UI 后续再做）。
-- 多标签页 / 多窗口 / 多 workspace 并行。- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
+- 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
+- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、MCP 配置 UI、扩展商店。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
@@ -917,11 +920,58 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 缺字段 / 类型不对 / 选项为空一律丢弃并写 stderr；渲染层只渲染文本，不执行任何内容。
 响应也由主进程重新拼装，只允许 `value` / `confirmed` / `cancelled` 三种形态。
 
+### 7.12 多会话并行（多运行时）
+
+**为什么必须多进程**：Pi 的一个子进程只持有一个会话 —— `switch_session` 是「换掉当前会话」，
+不是并行。因此「多个 workspace / 会话同时跑」的唯一实现方式是**每个会话一个 `pi --mode rpc` 子进程**。
+运行时的粒度是**会话文件**（同一 workspace 下的两个会话也各占一个进程）。
+
+**主进程结构**
+
+- `RuntimeManager`（`src/main/runtime-manager.ts`）持有 `Map<id, Runtime>`（id 形如 `rt-1`），
+  每个 Runtime = 一个 `PiService` + workspace + sessionFile + streaming 标记。
+- 复用规则：同一个会话（键 = 会话文件路径；新会话键 = `workspace#new`）只起一个进程。
+- 不设并发上限（用户明确要求）；需要释放时由界面的「结束运行」显式关闭。
+- 每个运行时的事件都带 `runtimeId` 广播给渲染层（`runtime:event` / `runtime:status` /
+  `runtime:stderr` / `runtime:ext-ui`），运行时列表变化走 `runtime:info`。
+
+**IPC 分工**
+
+- `piApi`：只留全局操作 —— 健康检查、会话目录扫描、应用配置、窗口、目录选择、
+  Pi 自身设置、被裁剪图片的按需取回。
+- `runtimeApi`：所有会话级命令都带 `runtimeId`（prompt / steer / abort / 消息 / 统计 /
+  压缩 / System Prompt / 扩展 UI …），因此后台会话可以继续跑而不受前台影响。
+- `runtimeApi.setActive(id)` 让主进程知道「当前 workspace」，供终端、技能、MCP 这些
+  按项目作用的能力使用。
+
+**界面**
+
+- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目（**不加标签栏**，用户选择的形态）。
+  切过去时 `usePiAgent` 会重新拉一次快照，因此后台期间生成的内容「切回即见」。
+- 侧边栏用**圆点**标出正在生成的会话（`agent_start` 点亮、`agent_settled` 熄灭），
+  会话条目的 `⋯` 菜单里有「结束运行」。
+- 结束正在运行的会话要先确认（会中止并停掉该子进程）；会话内容已落盘，之后仍可打开。
+- 运行时的会话文件用**文件名**（`<timestamp>_<uuid>.jsonl`）与侧边栏条目匹配 ——
+  `/tmp` 与 `/private/tmp` 这类符号链接会让完整路径比较失败（实测圆点不显示）。
+
+**已知边界**
+
+- 每个运行时会占一份内存与一个子进程；开太多需要用户自己关（无上限）。
+- 后端类配置（pi 路径 / 会话目录 / 附加指令）是进程级参数：设置页的「保存并重启」
+  会**重启全部运行时**，随后恢复到其中一个 workspace。
+
 ## 8. 状态管理（Renderer）
 
 两个 hook，职责互不重叠：
 
-**`usePiAgent`（会话与流式）**
+**`useRuntimes`（多运行时）**
+
+- 状态：`runtimes`（全部运行中的会话）、`activeId`、`health`、`needsWorkspace`、`switching`、`error`。
+- 命令：`ensure({ workspace, sessionFile? })` / `activate(id)` / `dispose(id)` / `restartAll()`。
+- 首屏决议：读健康状态与已有运行时；没有运行时且存在可信 workspace 时自动开一个，
+  否则进入选择项目引导页（§7.10）。
+
+**`usePiAgent(runtimeId)`（单个运行时的会话与流式）**
 
 - 状态：`messages`（含流式重建）、`toolCalls`（`Map<toolCallId, …>`）、`session`（当前会话信息）、`models` / `currentModel` / `thinkingLevel`、`isStreaming`、`pendingQueue`。
 - 统计状态（§7.9）：`stats`（`get_session_stats` 结果）、`throughput`（tok/s）、`workspace`（由 `sessions` 推导的当前 cwd）。
