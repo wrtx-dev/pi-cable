@@ -16,7 +16,6 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } fr
 import {
   IPC,
   IPC_CONFIG,
-  IPC_EVENT,
   IPC_EXT_UI,
   IPC_INSPECT,
   IPC_MCP,
@@ -24,10 +23,18 @@ import {
   IPC_PUSH,
   IPC_SKILLS,
   IPC_SYSTEM,
+  IPC_RUNTIME,
+  IPC_RUNTIME_EVENT,
   IPC_WINDOW,
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
-import type { AppSettingsPatch, ExtensionUiResponse, SettingsSection } from "../shared/types";
+import type {
+  AppSettingsPatch,
+  ExtensionUiResponse,
+  RuntimeTarget,
+  SessionState,
+  SettingsSection,
+} from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
@@ -38,6 +45,7 @@ import {
 } from "./system-prompt";
 import { expandFileMentions, listWorkspaceFiles } from "./file-mentions";
 import { imageStore } from "./image-store";
+import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import {
@@ -85,8 +93,14 @@ let configStore: ConfigStore | null = null;
 /** 会话目录扫描器，`PiService` 与会话列表 IPC 共用。 */
 let sessionIndex: SessionIndex | null = null;
 
-/** 唯一的 Pi 服务实例，对应一个活动的 Pi 子进程。 */
-let piService: PiService | null = null;
+/** 探测用的服务实例：不做会话操作，只跑 `pi --version` 与健康检查。 */
+let probeService: PiService | null = null;
+
+/** 多运行时管理器：每个并行会话一个 Pi 子进程（§7.12）。 */
+let runtimeManager: RuntimeManager | null = null;
+
+/** 当前活动运行时 id；主进程据此决定「当前 workspace」（终端 / 技能 / MCP 用）。 */
+let activeRuntimeId: string | null = null;
 
 /**
  * 创建无边框主窗口。
@@ -206,10 +220,25 @@ function broadcast(channel: string, payload: unknown): void {
  * @returns 绝对路径；配置为空时回退到进程 cwd。
  */
 function currentWorkspace(): string {
-  // 必须与界面展示、Pi 实际运行目录同一套决议（§7.8、§7.10）：
-  // 用 `config.cwd || process.cwd()` 会让「打开终端 / 文件夹」落到应用启动目录，
-  // 而界面上写着另一个项目 —— 用户点下去会打开错的地方。
-  return piService?.resolveWorkspace().path ?? process.cwd();
+  // 多运行时下「当前 workspace」= 活动运行时的目录；没有运行时才回退配置与进程 cwd。
+  // 必须与界面展示、Pi 实际运行目录同一套决议（§7.8、§7.10）。
+  const active = activeRuntimeId ? runtimeManager?.get(activeRuntimeId) : undefined;
+  if (active) return active.workspace;
+  const configured = configStore?.current().backend.lastWorkspace.trim();
+  return configured || process.cwd();
+}
+
+/**
+ * 按 id 取运行时，取不到时抛出可读错误。
+ *
+ * @param runtimeId 运行时 id。
+ * @returns 运行时条目。
+ * @throws 运行时不存在（已被关闭或进程退出）时抛出。
+ */
+function requireRuntime(runtimeId: string) {
+  const entry = runtimeManager?.get(runtimeId);
+  if (!entry) throw new Error(tm("main.runtimeGone"));
+  return entry;
 }
 
 /**
@@ -219,8 +248,8 @@ function currentWorkspace(): string {
  */
 function registerIpcHandlers(): void {
   const store = configStore;
-  const service = piService;
-  if (!store || !service) throw new Error(tm("main.serviceNotReady"));
+  const probe = probeService;
+  if (!store || !probe) throw new Error(tm("main.serviceNotReady"));
 
   // ---- 配置（§9.2）----
   ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
@@ -269,104 +298,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_WORKSPACE.RESOLVE, (_event, path: string) => prepareWorkspace(path));
 
-  // 切换 workspace：重启子进程到新目录并建会话，成功后记录为「上次使用」。
-  ipcMain.handle(IPC.START_IN_WORKSPACE, async (_event, cwd: string) => {
-    const prepared = await prepareWorkspace(cwd);
-    if (!prepared.ok) throw new Error(prepared.error);
-
-    const result = await service.startInWorkspace(prepared.path);
-    await store.setLastWorkspace(prepared.path);
-    return result;
-  });
+  // ---- 会话列表（全局扫描，与运行时无关）----
+  ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
   // ---- 快捷操作（§7.8）----
   ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () => openTerminal(currentWorkspace()));
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
 
-  // ---- 生命周期 ----
-  ipcMain.handle(IPC.START, () => service.start());
-  ipcMain.handle(IPC.STOP, () => service.stop());
-  // 重启：让后端类配置（路径/目录/附加指令）在不退出应用的前提下生效。
-  ipcMain.handle(IPC.RESTART, () => service.restart());
-
-  // ---- 消息发送 ----
-  /**
-   * 把文本里的 `@路径` 展开成文件内容（§7.1）。
-   *
-   * 放在主进程是必然的：渲染层拿不到文件系统（§10），
-   * 而且越界校验、大小上限都必须由可信方执行。
-   * 展开失败时保留原 token，只把原因写进 stderr。
-   */
-  const withMentions = async (text: string): Promise<string> => {
-    const result = await expandFileMentions(text, currentWorkspace());
-    if (result.skipped.length > 0) {
-      const detail = result.skipped.map((item) => `${item.token}(${item.reason})`).join(", ");
-      service.emitStderrMessage(`[mention] 未能展开：${detail}\n`);
-    }
-    return result.text;
-  };
-
-  ipcMain.handle(IPC.PROMPT, async (_event, message: string) =>
-    service.prompt(await withMentions(message)),
-  );
-  ipcMain.handle(IPC.STEER, async (_event, message: string) =>
-    service.steer(await withMentions(message)),
-  );
-  ipcMain.handle(IPC.FOLLOW_UP, async (_event, message: string) =>
-    service.followUp(await withMentions(message)),
-  );
-  ipcMain.handle(IPC.ABORT, () => service.abort());
-  ipcMain.handle(IPC.CLEAR_QUEUE, () => service.clearQueue());
-
-  // ---- 状态与历史 ----
-  ipcMain.handle(IPC.GET_STATE, () => service.getState());
-  ipcMain.handle(IPC.GET_MESSAGES, () => service.getMessages());
-
-  // ---- 会话 ----
-  ipcMain.handle(IPC.NEW_SESSION, () => service.newSession());
-  ipcMain.handle(IPC.SWITCH_SESSION, async (_event, sessionPath: string) => {
-    const result = await service.switchSession(sessionPath);
-    if (result.cancelled) return result;
-
-    // 切到其他项目的会话时，Pi 已把 cwd 换成该会话的目录（§6.1）。
-    // 这里同步运行态与「上次使用」，保证重启后回到同一个项目。
-    const cwd = await sessionIndex!.cwdForPath(sessionPath);
-    if (cwd) {
-      service.noteWorkspace(cwd);
-      await store.setLastWorkspace(cwd);
-    }
-    return result;
-  });
-  ipcMain.handle(IPC.SET_SESSION_NAME, (_event, name: string) => service.setSessionName(name));
-  ipcMain.handle(IPC.LIST_SESSIONS, () => service.listSessions());
-
-  // ---- 模型与思考等级 ----
-  ipcMain.handle(IPC.GET_MODELS, () => service.getModels());
-  ipcMain.handle(IPC.SET_MODEL, (_event, provider: string, modelId: string) =>
-    service.setModel(provider, modelId),
-  );
-  ipcMain.handle(IPC.GET_THINKING_LEVELS, () => service.getThinkingLevels());
-  ipcMain.handle(IPC.SET_THINKING_LEVEL, (_event, level: string) =>
-    service.setThinkingLevel(level),
-  );
-
-  // ---- 统计与 System Prompt（§7.9、§7.8）----
-  // ---- 扩展 UI 子协议（docs/rpc-extension-ui.md）----
-  ipcMain.handle(IPC_EXT_UI.RESPOND, (_event, response: ExtensionUiResponse) =>
-    service.respondExtensionUi(response),
-  );
-  ipcMain.handle(IPC_EXT_UI.PENDING, () => service.getPendingExtensionUi());
-
-  ipcMain.handle(IPC_INSPECT.SESSION_STATS, () => service.getSessionStats());
-  ipcMain.handle(IPC_INSPECT.COMMANDS, () => service.getCommands());
-  ipcMain.handle(IPC_INSPECT.COMPACT, () => service.compact());
-  // 按引用取图：只认主进程自己发出的 ref，渲染层无法借此读任意文件（§10）。
+  // ---- 图片：按引用取回被裁剪的 base64（§7.9 性能）----
   ipcMain.handle(IPC_INSPECT.IMAGE, (_event, ref: string) =>
     typeof ref === "string" ? imageStore.get(ref) : null,
   );
   // `@` 补全：只列当前 workspace 内的文件，路径由主进程解析（§10）。
-  ipcMain.handle(IPC_WORKSPACE.LIST_FILES, () => listWorkspaceFiles(currentWorkspace()));
-  ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () => service.getSystemPrompt());
+  ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () =>
+    requireRuntime(activeRuntimeId ?? "").service.getSystemPrompt(),
+  );
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_GET, () => readAppendPrompt(app.getPath("userData")));
   ipcMain.handle(IPC_INSPECT.APPEND_PROMPT_SET, async (_event, text: string) => {
     await writeAppendPrompt(app.getPath("userData"), text);
@@ -376,16 +322,20 @@ function registerIpcHandlers(): void {
     appendPromptPath(app.getPath("userData")),
   );
 
+  registerRuntimeHandlers();
+
   // ---- Pi 自身设置与 Provider（§19）----
   ipcMain.handle(IPC_PI_SETTINGS.GET, () => readAgentSettings());
   ipcMain.handle(IPC_PI_SETTINGS.UPDATE, (_event, patch: Parameters<typeof writeAgentSettings>[0]) =>
     writeAgentSettings(patch),
   );
-  ipcMain.handle(IPC_PI_SETTINGS.RUNTIME_GET, () => service.getRuntimeSettings());
+  ipcMain.handle(IPC_PI_SETTINGS.RUNTIME_GET, () =>
+    requireRuntime(activeRuntimeId ?? "").service.getRuntimeSettings(),
+  );
   ipcMain.handle(
     IPC_PI_SETTINGS.RUNTIME_UPDATE,
-    (_event, patch: Parameters<typeof service.updateRuntimeSettings>[0]) =>
-      service.updateRuntimeSettings(patch),
+    (_event, patch: Parameters<PiService["updateRuntimeSettings"]>[0]) =>
+      requireRuntime(activeRuntimeId ?? "").service.updateRuntimeSettings(patch),
   );
   ipcMain.handle(IPC_PI_SETTINGS.PROVIDERS_GET, () => readProviders());
   ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_SAVE, (_event, input: Parameters<typeof saveProvider>[0]) =>
@@ -470,26 +420,320 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_MCP.LOG_TAIL, () => readMcpLogTail());
 
   // ---- 健康检查 ----
-  ipcMain.handle(IPC.HEALTH, () => service.health());
+  ipcMain.handle(IPC.HEALTH, () => probe.health());
   // 「检测」用草稿值：直接用传入的路径探测，不读已保存配置（§7.6）。
-  ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => service.probePath(piPath));
+  ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => probe.probePath(piPath));
 }
 
 /**
- * 订阅服务层事件并广播给渲染进程。
+ * 把一个 `PiService` 的事件接到渲染进程，并带上运行时 id。
  *
- * 订阅在此处一次性建立，因此服务层不需要知道 Electron 的存在。
+ * 每个运行时创建时都会调用一次 —— 因此后台会话的事件也能到达界面，
+ * 只是渲染层按 runtimeId 归并到各自的会话状态里（§7.12）。
+ *
+ * @param runtimeId 运行时 id。
+ * @param service 该运行时的服务实例。
  */
-function wireServiceEvents(): void {
-  const service = piService;
-  const store = configStore;
-  if (!service || !store) return;
+function wireRuntimeEvents(runtimeId: string, service: PiService): void {
+  service.onEvent((event) => {
+    broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
+    // 侧边栏的「运行中」标记只依赖这些事件，不必轮询状态。
+    if (event.type === "agent_start") {
+      runtimeManager?.update(runtimeId, { streaming: true, busy: true });
+      // 新建会话在**第一次生成时**才落盘，而 `new_session` 之后运行时手里没有文件路径。
+      // 不补这一步，侧边栏永远找不到这个会话（打不上圆点），会话键也停在 `#new` 上。
+      if (!runtimeManager?.get(runtimeId)?.sessionFile) {
+        void service.getState().then((state) => {
+          if (state.sessionFile) {
+            runtimeManager?.update(runtimeId, {
+              sessionFile: state.sessionFile,
+              title: state.sessionName,
+            });
+            const info = runtimeManager?.info(runtimeId);
+            if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+          }
+        }).catch(() => undefined);
+      }
+    } else if (event.type === "agent_settled") {
+      // 生成结束，但可能仍在等扩展 UI 回答（`ask_user_question` 这类）：
+      // 那种情况也算「有任务」，不能回收进程。
+      runtimeManager?.update(runtimeId, {
+        streaming: false,
+        busy: service.getPendingExtensionUi().length > 0,
+      });
+      // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
+      // 但「跑完」不等于「空闲」：若还在等扩展提问的回答（busy），回收会连带
+      // 杀掉那条扩展命令，因此这里必须再看一次 busy。
+      if (runtimeId !== activeRuntimeId && !runtimeManager?.get(runtimeId)?.busy) {
+        void runtimeManager?.dispose(runtimeId).then(() => {
+          broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+        });
+      }
+    }
+  });
+  service.onStatus((status) => {
+    broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
+    // 生成中状态同时更新侧边栏标记。
+    if (status.phase === "exited" || status.phase === "error") {
+      // 进程没了：生成态与任务态一起清掉，否则侧边栏会留一个永远亮着的圆点；
+      // 表项也要摘掉 —— 否则侧边栏里那条会话还能点，点了只会得到「进程已结束」。
+      runtimeManager?.update(runtimeId, { streaming: false, busy: false });
+      if (runtimeManager?.get(runtimeId)) {
+        void runtimeManager.dispose(runtimeId).then((closed) => {
+          if (closed) broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+          if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+        });
+      }
+    }
+  });
+  service.onStderr((chunk) => broadcast(IPC_RUNTIME_EVENT.STDERR, { runtimeId, chunk }));
+  service.onExtensionUi((request) => {
+    broadcast(IPC_RUNTIME_EVENT.EXT_UI, { runtimeId, request });
+    // 只有**需要回答**的请求才算「有任务」（圆点亮着、切走不回收）。
+    // notify / setStatus 这类一次性通知不阻塞扩展命令，不能拿它们点圆点 ——
+    // 否则 notify 之后没有对应的回答事件，圆点会一直亮着（实测踩到过）。
+    runtimeManager?.update(runtimeId, {
+      busy: service.getPendingExtensionUi().length > 0,
+    });
+  });
+}
 
-  service.onEvent((event) => broadcast(IPC_EVENT.SESSION_EVENT, event));
-  service.onStatus((status) => broadcast(IPC_EVENT.STATUS, status));
-  service.onStderr((chunk) => broadcast(IPC_EVENT.STDERR, chunk));
-  service.onExtensionUi((request) => broadcast(IPC_EVENT.EXTENSION_UI, request));
-  store.onChange((snapshot) => broadcast(IPC_PUSH.CONFIG_CHANGED, snapshot));
+/**
+ * 运行时相关 IPC（§7.12）。
+ *
+ * 所有会话级命令都通过 runtimeId 路由：主进程用它找到对应子进程，
+ * 因此切到别的会话不会打断后台运行。
+ */
+function registerRuntimeHandlers(): void {
+  const manager = runtimeManager;
+  const store = configStore;
+  if (!manager || !store) throw new Error(tm("main.serviceNotReady"));
+
+  /**
+   * 启动参数：会话目录、附加指令、可选会话文件。
+   *
+   * `@` 引用的展开与新建会话的 cwd 决议都沿用单运行时时代的逻辑，
+   * 只是现在每个运行时各自算一遍。
+   */
+  const startRuntime = async (
+    service: PiService,
+    target: { workspace: string; sessionFile?: string },
+  ): Promise<SessionState> => {
+    const result = await service.start({ cwd: target.workspace });
+    if (target.sessionFile) {
+      const switched = await service.switchSession(target.sessionFile);
+      if (!switched.cancelled) {
+        const state = await service.getState();
+        return state;
+      }
+    }
+    return result.state;
+  };
+
+  ipcMain.handle(IPC_RUNTIME.LIST, () => manager.list());
+
+  /**
+   * 回收一个「空闲」运行时。
+   *
+   * 只有**有任务在跑**的会话才算运行态（§7.12）：其余的子进程切走后立即停掉，
+   * 下次打开该会话时再 `ensure` 重新起（会重新载入会话文件，内容不丢）。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 真的回收了返回 true。
+   */
+  const recycleIfIdle = async (runtimeId: string): Promise<boolean> => {
+    const entry = manager.get(runtimeId);
+    // 有任务（生成中或等用户回答扩展 UI）就不回收。
+    if (!entry || entry.busy || entry.streaming) return false;
+    await manager.dispose(runtimeId);
+    broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+    return true;
+  };
+
+  /**
+   * 回收除 `keepId` 之外所有**空闲**的运行时。
+   *
+   * 「运行态」只属于有任务的会话；空闲的子进程没有保留价值，切走即回收，
+   * 下次打开该会话时再 `ensure` 重新起（重新载入会话文件，内容不丢）。
+   *
+   * @param keepId 要保留的运行时（当前活动 / 刚创建的）。
+   */
+  const recycleIdleExcept = async (keepId: string | null): Promise<void> => {
+    for (const info of manager.list()) {
+      if (info.id !== keepId) await recycleIfIdle(info.id);
+    }
+  };
+
+  ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
+    // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
+    // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
+    if (runtimeId && !manager.get(runtimeId)) return;
+    activeRuntimeId = runtimeId;
+    await recycleIdleExcept(activeRuntimeId);
+  });
+
+  ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
+    const prepared = await prepareWorkspace(target.workspace);
+    if (!prepared.ok) throw new Error(prepared.error);
+
+    const { info, state } = await manager.ensure(
+      { workspace: prepared.path, sessionFile: target.sessionFile },
+      startRuntime,
+    );
+    await store.setLastWorkspace(prepared.path);
+    activeRuntimeId = info.id;
+    broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    // 新建/切到某个会话后，其它空闲会话的进程立即回收。
+    await recycleIdleExcept(info.id);
+    return { info, state };
+  });
+
+  ipcMain.handle(IPC_RUNTIME.DISPOSE, async (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    if (entry) {
+      // 先尝试有序中止：避免留下正在跑的工具进程。
+      await entry.service.abort().catch(() => undefined);
+    }
+    await manager.dispose(runtimeId);
+    if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+    broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+  });
+
+  // ---- 会话级命令：全部按 runtimeId 路由 ----
+  /** 薄封装：取运行时并调用其服务。 */
+  const withRuntime = <T>(
+    runtimeId: string,
+    run: (service: PiService) => Promise<T> | T,
+  ): Promise<T> | T => run(requireRuntime(runtimeId).service);
+
+  /**
+   * 发送前展开 `@路径`（§7.1）。
+   *
+   * @param runtimeId 运行时 id。
+   * @param text 原始文本。
+   * @returns 展开后的文本。
+   */
+  const withMentions = async (runtimeId: string, text: string): Promise<string> => {
+    const entry = requireRuntime(runtimeId);
+    const result = await expandFileMentions(text, entry.workspace);
+    if (result.skipped.length > 0) {
+      const detail = result.skipped.map((item) => `${item.token}(${item.reason})`).join(", ");
+      entry.service.emitStderrMessage(`[mention] 未能展开：${detail}\n`);
+    }
+    return result.text;
+  };
+
+  ipcMain.handle(IPC_RUNTIME.PROMPT, async (_event, runtimeId: string, message: string) =>
+    requireRuntime(runtimeId).service.prompt(await withMentions(runtimeId, message)),
+  );
+  ipcMain.handle(IPC_RUNTIME.STEER, async (_event, runtimeId: string, message: string) =>
+    requireRuntime(runtimeId).service.steer(await withMentions(runtimeId, message)),
+  );
+  ipcMain.handle(IPC_RUNTIME.FOLLOW_UP, async (_event, runtimeId: string, message: string) =>
+    requireRuntime(runtimeId).service.followUp(await withMentions(runtimeId, message)),
+  );
+  ipcMain.handle(IPC_RUNTIME.ABORT, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.abort(),
+  );
+  ipcMain.handle(IPC_RUNTIME.CLEAR_QUEUE, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.clearQueue(),
+  );
+  ipcMain.handle(IPC_RUNTIME.GET_STATUS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getStatus() : ({ phase: "idle" } as const);
+  });
+  ipcMain.handle(IPC_RUNTIME.GET_STATE, async (_event, runtimeId: string) => {
+    const state = await requireRuntime(runtimeId).service.getState();
+    // 会话文件 / 名称 / 生成态随时可能变，这里顺手同步到运行时描述（侧边栏标记用）。
+    manager.update(runtimeId, {
+      sessionFile: state.sessionFile,
+      title: state.sessionName,
+      streaming: state.isStreaming,
+    });
+    return state;
+  });
+  ipcMain.handle(IPC_RUNTIME.GET_MESSAGES, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getMessages(),
+  );
+  ipcMain.handle(IPC_RUNTIME.NEW_SESSION, async (_event, runtimeId: string) => {
+    const result = await requireRuntime(runtimeId).service.newSession();
+    // `null` 才是「清空」：传 `undefined` 在 update 里表示「不改这个字段」，
+    // 早期就是这么写的，结果新会话仍挂着上一个会话文件（侧边栏会指错）。
+    if (!result.cancelled) manager.update(runtimeId, { sessionFile: null, title: undefined });
+    return result;
+  });
+  ipcMain.handle(IPC_RUNTIME.SWITCH_SESSION, async (_event, runtimeId: string, path: string) => {
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.switchSession(path);
+    if (!result.cancelled) {
+      manager.update(runtimeId, { sessionFile: path });
+      // 会话的 cwd 决定该运行时的工作目录（§6.1）。
+      const cwd = await sessionIndex!.cwdForPath(path);
+      if (cwd) {
+        manager.moveTo(runtimeId, cwd);
+        // §7.10：切换会话也会改 workspace，`lastWorkspace` 必须同步，
+        // 否则下次启动仍回到旧项目（这条不经过重启路径，最容易漏）。
+        await store.setLastWorkspace(cwd);
+      }
+    }
+    return result;
+  });
+  ipcMain.handle(
+    IPC_RUNTIME.SET_SESSION_NAME,
+    async (_event, runtimeId: string, name: string) => {
+      await requireRuntime(runtimeId).service.setSessionName(name);
+      manager.update(runtimeId, { title: name });
+    },
+  );
+  ipcMain.handle(IPC_RUNTIME.GET_MODELS, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getModels(),
+  );
+  ipcMain.handle(
+    IPC_RUNTIME.SET_MODEL,
+    (_event, runtimeId: string, provider: string, modelId: string) =>
+      requireRuntime(runtimeId).service.setModel(provider, modelId),
+  );
+  ipcMain.handle(IPC_RUNTIME.GET_THINKING_LEVELS, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getThinkingLevels(),
+  );
+  ipcMain.handle(IPC_RUNTIME.SET_THINKING_LEVEL, (_event, runtimeId: string, level: string) =>
+    requireRuntime(runtimeId).service.setThinkingLevel(level),
+  );
+  ipcMain.handle(IPC_RUNTIME.SESSION_STATS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getSessionStats() : null;
+  });
+  ipcMain.handle(IPC_RUNTIME.COMMANDS, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getCommands() : [];
+  });
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? listWorkspaceFiles(entry.workspace) : [];
+  });
+  ipcMain.handle(IPC_RUNTIME.COMPACT, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.compact(),
+  );
+  ipcMain.handle(IPC_RUNTIME.SYSTEM_PROMPT, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getSystemPrompt(),
+  );
+  ipcMain.handle(
+    IPC_RUNTIME.RESPOND_EXT_UI,
+    (_event, runtimeId: string, response: ExtensionUiResponse) => {
+      const entry = requireRuntime(runtimeId);
+      entry.service.respondExtensionUi(response);
+      // 回答完可能还有下一个请求；按剩余数量重算 busy。
+      runtimeManager?.update(runtimeId, {
+        busy: entry.service.getPendingExtensionUi().length > 0 || entry.streaming,
+      });
+    },
+  );
+  // 只读接口在运行时已消失时返回空值：渲染层可能正好在切换/关闭的瞬间问一次，
+  // 抛错只会在终端刷一屏堆栈，对用户没有意义。
+  ipcMain.handle(IPC_RUNTIME.PENDING_EXT_UI, (_event, runtimeId: string) => {
+    const entry = manager.get(runtimeId);
+    return entry ? entry.service.getPendingExtensionUi() : [];
+  });
 }
 
 /**
@@ -509,10 +753,27 @@ async function bootstrap(): Promise<void> {
 
   const resolved = resolveBackend(configStore.current());
   sessionIndex = new SessionIndex(resolved.sessionDir || undefined);
-  piService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
+  // 探测用的实例：不做会话操作，只跑 `pi --version` 与健康检查。
+  probeService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
+
+  // 每个运行时一个 `PiService`（一个子进程）：工厂只造实例，
+  // 事件监听在 onCreate 里挂（那时才有 runtimeId）。
+  runtimeManager = new RuntimeManager(
+    () => new PiService(sessionIndex!, () => configStore!.current(), userDataDir),
+    (runtimeId) => {
+      // 任务状态变化时把最新的运行时描述推给侧边栏（圆点标记）。
+      // 注意必须用 info()：直接展开内部条目会把 `service` 也带上，
+      // 结构化克隆会失败（"Failed to serialize arguments"）。
+      const info = runtimeManager?.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    },
+    (runtimeId, service) => wireRuntimeEvents(runtimeId, service),
+  );
 
   registerIpcHandlers();
-  wireServiceEvents();
+
+  // 配置变化广播给渲染层（主题/语言等即时生效）。
+  configStore.onChange((snapshot) => broadcast(IPC_PUSH.CONFIG_CHANGED, snapshot));
 
   // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Pi Cable 菜单）。
   Menu.setApplicationMenu(null);
@@ -546,8 +807,8 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== "darwin") app.quit();
   });
 
-  // 退出前先停掉 Pi 子进程，避免留下一批孤儿进程。
+  // 退出前停掉全部 Pi 子进程，避免留下一批孤儿进程。
   app.on("before-quit", () => {
-    void piService?.stop();
+    void runtimeManager?.disposeAll();
   });
 }

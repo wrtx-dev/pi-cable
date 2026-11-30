@@ -21,14 +21,11 @@ import type { BackendSettings as BackendSettingsModel, HealthReport } from "@sha
  * 后端设置表单。
  *
  * @param props.onRestartPi 保存后重启 Pi 子进程。
- * @param props.onRefreshModels 重启后重新拉取模型列表。
  */
 export function BackendSettings({
   onRestartPi,
-  onRefreshModels,
 }: {
   onRestartPi: () => Promise<void>;
-  onRefreshModels: () => Promise<void>;
 }): JSX.Element {
   const { settings, update, isOverridden, t } = useSettings();
 
@@ -112,8 +109,9 @@ export function BackendSettings({
     setRestarting(true);
     setError(null);
     try {
+      // 重启会重建运行时（新 id），`usePiAgent` 因此重新拉一次模型与思考等级，
+      // 这里不需要再单独刷新（早前那个空回调就是「以为要做、其实没人做」的残留）。
       await onRestartPi();
-      await onRefreshModels();
       setNeedsRestart(false);
       setProbe(await window.piApi.health());
     } catch (caught) {

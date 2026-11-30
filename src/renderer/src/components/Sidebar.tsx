@@ -73,6 +73,8 @@ export function Sidebar({
   onRename,
   onPickWorkspace,
   onNewInWorkspace,
+  running,
+  onCloseRuntime,
   busy,
 }: {
   sessions: SessionSummary[];
@@ -84,6 +86,10 @@ export function Sidebar({
   onRename: (name: string) => Promise<void>;
   onPickWorkspace: () => Promise<void>;
   onNewInWorkspace: (path: string) => Promise<void>;
+  /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
+  running: Set<string>;
+  /** 结束某个会话的运行（先确认再中止）。 */
+  onCloseRuntime: (path: string) => void;
   busy: boolean;
 }): JSX.Element {
   const { t } = useSettings();
@@ -252,6 +258,8 @@ export function Sidebar({
                 onSelectSession={(path) => void onSwitch(path)}
                 onRenameCurrent={openRename}
                 onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
+                running={running}
+                onCloseRuntime={onCloseRuntime}
               />
             ))}
           </div>

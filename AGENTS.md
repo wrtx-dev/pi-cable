@@ -48,6 +48,8 @@
 - **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化、移除默认菜单栏）。
 - **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类（Provider 面板暂隐藏，§19.5），
   持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
+- **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
+  侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
 - **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
@@ -57,7 +59,8 @@
 
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
 - fork / clone / 会话树可视化（底层 RPC 已支持，UI 后续再做）。
-- 多标签页 / 多窗口 / 多 workspace 并行。- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
+- 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
+- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、MCP 配置 UI、扩展商店。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
@@ -917,11 +920,92 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 缺字段 / 类型不对 / 选项为空一律丢弃并写 stderr；渲染层只渲染文本，不执行任何内容。
 响应也由主进程重新拼装，只允许 `value` / `confirmed` / `cancelled` 三种形态。
 
+### 7.12 多会话并行（多运行时）
+
+**为什么必须多进程**：Pi 的一个子进程只持有一个会话 —— `switch_session` 是「换掉当前会话」，
+不是并行。因此「多个 workspace / 会话同时跑」的唯一实现方式是**每个会话一个 `pi --mode rpc` 子进程**。
+运行时的粒度是**会话文件**（同一 workspace 下的两个会话也各占一个进程）。
+
+**主进程结构**
+
+- `RuntimeManager`（`src/main/runtime-manager.ts`）持有 `Map<id, Runtime>`（id 形如 `rt-1`），
+  每个 Runtime = 一个 `PiService` + workspace + sessionFile + `streaming` / `busy` 标记。
+- 复用规则：同一个会话（键 = 会话文件路径；新会话键 = `workspace#new`）只起一个进程。
+- 不设并发上限（用户明确要求）；需要释放时由界面的「结束运行」显式关闭。
+- 每个运行时的事件都带 `runtimeId` 广播给渲染层（`runtime:event` / `runtime:status` /
+  `runtime:stderr` / `runtime:ext-ui`），运行时列表变化走 `runtime:info`。
+
+**IPC 分工**
+
+- `piApi`：只留全局操作 —— 健康检查、会话目录扫描、应用配置、窗口、目录选择、
+  Pi 自身设置、被裁剪图片的按需取回。
+- `runtimeApi`：所有会话级命令都带 `runtimeId`（prompt / steer / abort / 消息 / 统计 /
+  压缩 / System Prompt / 扩展 UI …），因此后台会话可以继续跑而不受前台影响。
+- `runtimeApi.setActive(id)` 让主进程知道「当前 workspace」，供终端、技能、MCP 这些
+  按项目作用的能力使用。
+
+**运行态与回收（重要）**
+
+判定「有任务」的字段是 **`busy`**，而不是「有没有子进程」，也不只是 `streaming`：
+
+```ts
+busy = streaming                                   // 正在生成
+    || service.getPendingExtensionUi().length > 0  // 正在等用户回答扩展提问（ask_user_question 这类）
+```
+
+`streaming` 只表示模型正在输出。**等待回答同样是任务**：扩展命令会阻塞在那里，
+若按 `streaming === false` 回收进程，弹窗与整条扩展命令会一起消失（实测踩到过）。
+
+| 情况 | 处理 |
+|---|---|
+| 会话有任务在跑（`agent_start` 之后、`agent_settled` 之前，或正在等扩展 UI 回答） | 保持子进程；侧边栏打圆点；`⋯` 里可出现「结束运行」 |
+| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢） |
+| 后台会话跑完（`agent_settled`）且不是当前活动 | 立即回收 |
+| 当前活动会话空闲 | 保留（用户随时可能继续发消息） |
+
+- 好处：不会攒一堆空闲的 `pi` 进程占内存；代价：切回一个空闲会话会有一次启动延迟
+  （通常几百毫秒，界面会显示「正在载入会话…」）。
+- 回收后侧边栏条目仍在（会话已落盘），只是没有圆点。
+
+**界面**
+
+- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目（**不加标签栏**，用户选择的形态）。
+  切过去时 `usePiAgent` 会重新拉一次快照，因此后台期间生成的内容「切回即见」。
+- 侧边栏用**圆点**标出**有任务**的会话（`busy` 变化时亮/灭，见上），
+  会话条目的 `⋯` 菜单里有「结束运行」。
+- **切换运行时必须清空上一个运行时的扩展 UI 状态**（抽屉 / 提示 / 状态条 / 小组件 / 编辑器文本）。
+  否则 B 的提问抽屉会跟着出现在 A 的界面里（实测踩到过）。
+- 新建但还未落盘的会话（没有 sessionFile）在侧边栏没有条目，因此**暂时没有圆点**；
+  它在**第一次生成时**落盘，主进程在 `agent_start` 时会补一次 `get_state` 把
+  `sessionFile` 同步进运行时（否则会话键会一直停在 `#new`、侧边栏也找不到它）。
+- 运行时的会话键**只有一个**：有会话文件时是文件路径，没有时是 `<workspace>#new`。
+  新建 / 切换会话时必须重建这个键 —— 只增不删会导致 `ensure` 复用到「其实是另一个会话」
+  的进程（实测能把消息发错会话）。
+- 结束正在运行的会话要先确认（会中止并停掉该子进程）；会话内容已落盘，之后仍可打开。
+- 运行时的会话文件用**文件名**（`<timestamp>_<uuid>.jsonl`）与侧边栏条目匹配 ——
+  `/tmp` 与 `/private/tmp` 这类符号链接会让完整路径比较失败（实测圆点不显示）。
+
+**已知边界**
+
+- 并发数取决于「有多少会话真的有任务在跑」，与打开过多少会话无关（空闲即回收）。
+- 没有任务却想保留子进程（例如为了更快切回）目前不支持 —— 这是有意的取舍。
+- 后端类配置（pi 路径 / 会话目录 / 附加指令）是进程级参数：设置页的「保存并重启」
+  会**先关掉全部运行时再重建一个**，重建目标是渲染层认为的活动运行时所在 workspace
+  （不是列表第一个）；若重启后 `health().cwd` 与它不同，则**不恢复原会话**，开新会话
+  （§7.8：否则会把 Pi 的工作目录退回旧值）。
+
 ## 8. 状态管理（Renderer）
 
 两个 hook，职责互不重叠：
 
-**`usePiAgent`（会话与流式）**
+**`useRuntimes`（多运行时）**
+
+- 状态：`runtimes`（全部运行中的会话）、`activeId`、`health`、`needsWorkspace`、`switching`、`error`。
+- 命令：`ensure({ workspace, sessionFile? })` / `activate(id)` / `dispose(id)` / `restartAll()`。
+- 首屏决议：读健康状态与已有运行时；没有运行时且存在可信 workspace 时自动开一个，
+  否则进入选择项目引导页（§7.10）。
+
+**`usePiAgent(runtimeId)`（单个运行时的会话与流式）**
 
 - 状态：`messages`（含流式重建）、`toolCalls`（`Map<toolCallId, …>`）、`session`（当前会话信息）、`models` / `currentModel` / `thinkingLevel`、`isStreaming`、`pendingQueue`。
 - 统计状态（§7.9）：`stats`（`get_session_stats` 结果）、`throughput`（tok/s）、`workspace`（由 `sessions` 推导的当前 cwd）。
@@ -997,7 +1081,14 @@ npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app 
 npm run make             # 在 package 基础上产出 zip（out/make）
 npm run typecheck        # tsc --noEmit 全量类型检查
 npm test                 # Vitest 单元测试（纯函数，<1s）
+npm run clean            # 删除 out/ 与 .vite/（构建产物与 dev 缓存，可随时重建）
+npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 ```
+
+- `out/` 是 Forge 的打包产物，本机常有 400MB+；`.vite/` 是 dev 构建缓存。
+  两者都在 `.gitignore` 里，但占本地磁盘，换分支或交给别人之前先 `npm run clean`。
+- 清理走 `scripts/clean.mjs` 而不是 `rm -rf`：Windows 的 cmd 没有 `rm`；
+  脚本只接受仓库内的相对路径（拒绝 `/` 这类误输入），并打印释放了多少空间。
 
 - `npm start` 的 `prestart` 会检查 `chrome-sandbox` 的 setuid 位，缺失时打印可照做的修复提示
   （不自动改权限、不自动关闭沙箱）。该检查**仅 Linux 生效**：macOS / Windows 没有这个机制。
@@ -1083,6 +1174,8 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
 
 ## 15. 提交规范（Git）
 
+分支怎么开、什么时候能合、谁能进 `master`，见 §15.5；本节先说提交本身怎么写、什么时候推。
+
 ### 15.1 语言
 
 - **提交信息一律中文**：标题与正文都用中文；仅类型前缀与代码标识符保留英文（如 `fix: 修复 dev 模式白屏`）。
@@ -1109,6 +1202,7 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
 ### 15.3 粒度与边界
 
 - **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
+- 提交只能在特性分支上产生（`master` / `develop` 上只允许合并节点，见 §15.5）。
 - 提交前必须通过 `npm run typecheck`、`npm test` 与 `npm run package`（打包校验替代已移除的 `npm run build`）。
 - 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
 - 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
@@ -1128,6 +1222,106 @@ npm test                 # Vitest 单元测试（纯函数，<1s）
   - **鉴权 / 网络失败**：把原始错误输出贴出来报告，不得只写「推送失败」了事。
   - **无远端**：明确告知用户「本仓库没有 remote，提交只存在于本地」，不要假装已推送。
 - 只推送本次相关的分支与提交；不顺手推其他分支、不改远端记录。
+- 推送的是**当前特性分支**；`develop` / `master` 的更新只通过 §15.5 的合并动作产生，不单独推送本地改动。
+
+### 15.5 分支模型（master / develop / 特性分支）
+
+三个层级，职责不重叠：**特性分支做一件事 → `develop` 汇合与测试 → `master` 只放已审查的发布**。
+
+| 分支 | 角色 | 允许进来的东西 | 保护规则 |
+|---|---|---|---|
+| `master` | 发布分支：任何提交都代表可交付状态 | 只接受 `develop` 的合并（紧急情况另见 `hotfix/*`） | **禁止直接提交**；禁止 force push |
+| `develop` | 集成分支：功能在这里汇合、测试、被审查 | 只接受特性分支的合并 | **禁止直接提交**（连文档勘误也走分支）；禁止 force push |
+| 特性分支 | 一件事的临时容器 | 从 `develop` 最新提交切出 | 合并后删除（本地 + 远端） |
+
+**命名**
+
+- 前缀与提交类型一一对应：`feat/`、`fix/`、`refactor/`、`perf/`、`docs/`、`chore/`、`test/`、`hotfix/`。
+- `<主题>` 用小写英文短横线、2–4 个词，说清「这一件事是什么」：`feat/multi-runtime`、`fix/dot-not-clearing`。
+- 分支名与实际内容不符（`feat/xxx` 里全是 fix）说明该拆分支，先拆再干活。
+
+**开分支（唯一入口）**
+
+```bash
+git switch develop
+git pull --ff-only
+git switch -c feat/<主题>
+git push -u origin feat/<主题>      # 首个提交前就建好远端分支，换机器能接着做
+```
+
+- **只能从 `develop` 最新提交切出**：不从 `master` 切（那会把未进 develop 的提交带进来），也不从别的特性分支切（两个特性会互相纠缠）。
+- 开分支前 `develop` 必须是干净的、与远端一致的。
+
+**特性分支上的日常**
+
+- 沿用 §15.1–§15.4：中文提交信息、一次一件事、提交后立即推送。
+- 与 `develop` 同步用 **rebase**：`git switch feat/x && git rebase develop`。
+  - 不要 `git merge develop` 到特性分支 —— 会产生「反向合并」，把别人的合并节点混进特性历史，之后既难 review 也难 revert。
+  - rebase 改写了已推送的历史时，只允许对**特性分支**用 `git push --force-with-lease`；这是整个仓库唯一允许 force 的场景。
+
+**合入 `develop` 的门禁**（五条全过才准合）
+
+1. `npm run typecheck` 零错误；
+2. `npm test` 全绿（新增纯逻辑必须补用例）；
+3. `npm run package` 成功；
+4. 按 §16 做双通道自测，结果已写进 `PROGRESS.md` 的验收记录；
+5. 已 `rebase develop` 且无冲突。
+
+```bash
+git switch develop && git pull --ff-only
+git merge --no-ff feat/<主题> -m "merge: <主题> 合入 develop"
+git push
+git branch -d feat/<主题>
+git push origin --delete feat/<主题>
+```
+
+- 用 `--no-ff`：每个特性在 `develop` 上留下一个合并节点，出问题可以整体 `git revert -m 1 <合并提交>`。
+- 合并提交的正文写清「做了什么 + 验证结论」，方便以后追「这个特性什么时候进的 develop」。
+
+**提升到 `master`（发布动作，必须由用户显式点头）**
+
+门禁比合入 `develop` 更严，**缺一条就不提**：
+
+1. `develop` 已完成 §16 双通道测试（本轮所有里程碑，不只是最后一个提交）；
+2. **代码审查已完成**：结论写进 `PROGRESS.md` 的「审查记录」，发现的问题要么修完、要么记为「不修的理由」；
+3. `typecheck` / `test` / `package` 三绿，且产物**实际启动过一次**；
+4. `PROGRESS.md` 的里程碑状态与 `TODO.md` 已同步（`PROGRESS` 里标「未验证」的，`TODO` 的 P0 必须有对应条目，见 §14.4）；
+5. 用户明确说「可以合 master」——不自行决定提升，也不顺手提升。
+
+```bash
+git switch master && git pull --ff-only
+git merge --no-ff develop -m "merge: 发布 <里程碑范围> 到 master"
+git push
+```
+
+- 前提：`develop` 必须包含 `master` 的全部提交（`git log master..develop` 与 `git log develop..master` 只允许后者为空）。
+  后者非空说明有人在 `master` 上直接提交过 —— 先查清原因再合并，不要用合并掩盖。
+- 提升后在 `PROGRESS.md` 记一行「`master` 已包含到 `<commit>`」，作为发布点。
+
+**缺陷修复的路径**
+
+- 一般缺陷：从 `develop` 切 `fix/<主题>` → 修复 + 补回归用例 → 合入 `develop`（同上五条门禁）→ 随下一次提升进 `master`。
+- `master` 上已发布版本存在**阻断性**缺陷、而 `develop` 暂时不可发布时，才用 `hotfix/<主题>`：
+
+```bash
+git switch master && git pull --ff-only && git switch -c hotfix/<主题>
+# 修复 + 验证 + 提交 + 推送
+git switch master  && git merge --no-ff hotfix/<主题> && git push
+git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须回灌
+```
+
+  回灌这一步不能省：否则下次 `develop` 提升到 `master` 时会把修好的版本覆盖回去。
+  提交信息里注明 `hotfix` 与对应的 `master` 提交号，`PROGRESS.md` 记一条。
+
+**禁止清单**
+
+- 禁止直接 commit / push 到 `master`、`develop`；这两个分支上新增的提交只能是合并节点。
+- 禁止对 `master`、`develop` 使用 `--force` / `--force-with-lease`。
+- 禁止从 `master` 或另一个特性分支切特性分支。
+- 禁止让特性分支跨过两个里程碑还不合并（该拆或该合）。
+- 禁止让 `master` 与 `develop` 分叉（`master` 必须是 `develop` 的祖先）。
+
+**当前分支状态**不写在这里（会过期）：以 `git branch -vv` 与 `PROGRESS.md` 的发布记录为准。
 
 ## 16. 自测要求（功能完成后强制执行）
 

@@ -655,75 +655,113 @@ export type QueuedDisposition = "queued" | "handled";
  * 由 `src/preload/index.ts` 暴露为 `window.piApi`。
  * 每个方法对应 `ipc-channels.ts` 中的一个 IPC 通道。
  */
-export interface PiApi {
-  /** 启动（或重启）子进程，并返回初始快照。 */
-  /** 启动（或重启）子进程，并返回初始快照。运行参数全部来自配置。 */
-  start(): Promise<StartResult>;
-  /** 停止子进程。已停止时调用是安全的空操作。 */
-  stop(): Promise<void>;
-  /** 重启子进程（stop → start），用于让后端类配置生效。 */
-  restart(): Promise<StartResult>;
+// ---------------------------------------------------------------------------
+// 多运行时（AGENTS.md §7.12）
+// ---------------------------------------------------------------------------
+
+/**
+ * 一个正在运行的 Pi 子进程。
+ *
+ * Pi 的一个进程只持有一个会话，因此「多个 workspace / 会话并行」= 多个子进程。
+ * 运行的粒度是**会话文件**（同一 workspace 下的两个会话也各占一个进程）。
+ */
+export interface RuntimeInfo {
+  /** 运行时 id（`rt-1`），后续所有会话级命令都用它路由。 */
+  id: string;
+  /** 工作目录绝对路径。 */
+  workspace: string;
+  /** 当前加载的会话文件；新建尚未落盘时不存在。 */
+  sessionFile?: string;
+  /** 会话显示名（侧边栏标记用）。 */
+  title?: string;
+  /** 是否正在生成。 */
+  streaming: boolean;
   /**
-   * 在指定 workspace 重启子进程并新建会话（§7.10）。
+   * 是否**有任务**：正在生成，或正在等用户回答扩展 UI（`ask_user_question` 这类）。
    *
-   * cwd 是**临时覆盖**：不写 `backend.cwd`（那是用户显式固定的设置），
-   * 只把 `backend.lastWorkspace` 更新为该路径。
-   *
-   * @param cwd 绝对路径；调用前应已通过 `workspaceApi.resolve` 校验。
-   * @throws 路径非法或子进程启动失败时抛出。
+   * 侧边栏的圆点与「空闲回收」都以它为准 —— 等待回答也是占用进程的任务，
+   * 不能因为 `isStreaming` 为 false 就把进程杀掉（否则弹窗和扩展命令一起消失）。
    */
-  startInWorkspace(cwd: string): Promise<StartResult>;
+  busy: boolean;
+}
 
-  /** 发送消息；Pi 接受、排队或自行处理后即 resolve。 */
-  prompt(message: string): Promise<PromptDisposition>;
-  /** 为当前运行排队一条引导消息。 */
-  steer(message: string): Promise<QueuedDisposition>;
-  /** 为当前运行结束后排队一条跟进消息。 */
-  followUp(message: string): Promise<QueuedDisposition>;
-  /** 中止当前运行并等待其进入空闲。 */
-  abort(): Promise<void>;
-  /** 丢弃排队消息并返回其文本，供输入框恢复用户输入。 */
-  clearQueue(): Promise<{ steering: string[]; followUp: string[] }>;
+/** 创建运行时的目标。 */
+export interface RuntimeTarget {
+  /** 目标 workspace 绝对路径。 */
+  workspace: string;
+  /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
+  sessionFile?: string;
+}
 
-  /** 读取当前会话状态。 */
-  getState(): Promise<SessionState>;
-  /** 读取当前分支上的全部消息，用于切换会话后回填。 */
-  getMessages(): Promise<AgentMessage[]>;
+/**
+ * `window.runtimeApi`：按运行时 id 路由的会话能力。
+ *
+ * 与 `piApi` 的分工：`piApi` 只留「全局 / 无会话」的操作（健康检查、会话列表扫描、
+ * 应用配置、窗口、目录选择、Pi 自身设置）；凡是作用在某个会话上的命令都在这里，
+ * 并且**必须**带 runtimeId —— 这样后台会话可以继续跑而不影响前台。
+ */
+export interface RuntimeApi {
+  /** 确保某个会话有进程在跑（已有则复用），返回运行时描述与当前状态。 */
+  ensure(target: RuntimeTarget): Promise<{ info: RuntimeInfo; state: SessionState }>;
+  /** 列出全部运行时。 */
+  list(): Promise<RuntimeInfo[]>;
+  /** 结束一个运行时（停止子进程）。 */
+  dispose(runtimeId: string): Promise<void>;
+  /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
+  setActive(runtimeId: string | null): Promise<void>;
 
-  /** 开始一个全新的空会话。 */
-  newSession(): Promise<{ cancelled: boolean }>;
-  /** 按绝对文件路径加载已持久化会话。 */
-  switchSession(sessionPath: string): Promise<{ cancelled: boolean }>;
-  /** 设置当前会话的显示名。 */
-  setSessionName(name: string): Promise<void>;
+  /** 读取传输状态（首次绑定运行时补齐，避免界面显示「未连接」）。 */
+  getStatus(runtimeId: string): Promise<TransportStatus>;
+  getState(runtimeId: string): Promise<SessionState>;
+  getMessages(runtimeId: string): Promise<AgentMessage[]>;
+  prompt(runtimeId: string, message: string): Promise<PromptDisposition>;
+  steer(runtimeId: string, message: string): Promise<QueuedDisposition>;
+  followUp(runtimeId: string, message: string): Promise<QueuedDisposition>;
+  abort(runtimeId: string): Promise<void>;
+  clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
+  newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
+  switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
+  setSessionName(runtimeId: string, name: string): Promise<void>;
+  getModels(runtimeId: string): Promise<ModelInfo[]>;
+  setModel(runtimeId: string, provider: string, modelId: string): Promise<void>;
+  getThinkingLevels(runtimeId: string): Promise<string[]>;
+  setThinkingLevel(runtimeId: string, level: string): Promise<void>;
+  getSessionStats(runtimeId: string): Promise<SessionStats>;
+  getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
+  listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
+  compact(runtimeId: string): Promise<CompactSummary | null>;
+  getSystemPrompt(runtimeId: string): Promise<SystemPromptView | null>;
+  respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
+  getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;
 
-  /** 列出子进程可用的模型。 */
-  getModels(): Promise<ModelInfo[]>;
-  /** 按 provider 与 id 选择模型。 */
-  setModel(provider: string, modelId: string): Promise<void>;
-  /** 列出当前模型支持的思考等级。 */
-  getThinkingLevels(): Promise<string[]>;
-  /** 设置当前思考等级。 */
-  setThinkingLevel(level: string): Promise<void>;
+  /** 订阅会话事件（载荷带 runtimeId）。 */
+  onEvent(listener: (event: PiSessionEvent, runtimeId: string) => void): () => void;
+  /** 订阅传输状态（载荷带 runtimeId）。 */
+  onStatus(listener: (status: TransportStatus, runtimeId: string) => void): () => void;
+  /** 订阅运行时列表变化（新建 / 更新 / 关闭）。 */
+  onRuntime(listener: (runtime: RuntimeInfo | { id: string; closed: true }) => void): () => void;
+  /** 订阅 stderr 诊断（载荷带 runtimeId）。 */
+  onStderr(listener: (chunk: string, runtimeId: string) => void): () => void;
+  /** 订阅扩展 UI 请求（载荷带 runtimeId）。 */
+  onExtensionUi(listener: (request: ExtensionUiRequest, runtimeId: string) => void): () => void;
+}
 
-  /** 扫描会话目录，列出已持久化会话。 */
-  listSessions(): Promise<SessionSummary[]>;
-  /** 检查 `pi` 是否已安装且可运行。 */
+export interface PiApi {
+  /** 检查 `pi` 是否已安装且可运行（预检；不涉及具体会话）。 */
   health(): Promise<HealthReport>;
   /**
    * 用指定可执行文件探测版本（设置页「检测」用**未保存的草稿值**）。
    * @param piPath 可执行文件路径；空字符串表示走 PATH。
    */
   probePi(piPath: string): Promise<HealthReport>;
-
-  /** 读取会话级统计：上下文占用、累计 token 与费用（§7.9）。 */
-  getSessionStats(): Promise<SessionStats>;
-  /** 列出可执行的斜杠命令（扩展 / prompt 模板 / 技能，§7.1）。 */
-  getCommands(): Promise<PiCommandInfo[]>;
-  /** 列出 workspace 内的文件与目录，供 `@` 补全（§7.1）。 */
-  listWorkspaceFiles(): Promise<WorkspaceFileEntry[]>;
-  /** 手动压缩当前会话上下文（`compact`），返回压缩前后的 token 估算。 */
-  compact(): Promise<CompactSummary | null>;
+  /** 扫描会话目录，列出已持久化会话（与具体运行时无关）。 */
+  listSessions(): Promise<SessionSummary[]>;
+  /**
+   * 读取**当前活动运行时**生效的 System Prompt。
+   *
+   * 只读展示用途，因此不单独带 runtimeId（活动运行时由主进程记录）。
+   */
+  getSystemPrompt(): Promise<SystemPromptView | null>;
   /**
    * 按引用取回展示载荷里被裁剪掉的图片。
    *
@@ -731,8 +769,6 @@ export interface PiApi {
    * @returns data URL 与尺寸；缓存已淘汰时返回 null。
    */
   getImage(ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null>;
-  /** 重放 system 消息，得到生效的 System Prompt（§7.8）。无 system 消息时返回 null。 */
-  getSystemPrompt(): Promise<SystemPromptView | null>;
   /** 读取「附加系统指令」文件内容。 */
   getAppendPrompt(): Promise<string>;
   /**
@@ -742,27 +778,6 @@ export interface PiApi {
   saveAppendPrompt(text: string): Promise<void>;
   /** 读取附加指令文件的绝对路径，供设置页只读展示。 */
   getAppendPromptPath(): Promise<string>;
-
-  // ---- 扩展 UI 子协议（docs/rpc-extension-ui.md）----
-  /**
-   * 订阅扩展 UI 请求。订阅时不会回放历史请求，
-   * 窗口或渲染层重载后需要补一次 `getPendingExtensionUi()`。
-   */
-  onExtensionUi(listener: (request: ExtensionUiRequest) => void): () => void;
-  /** 回一条 `extension_ui_response`；仅对话框方法需要调用。 */
-  respondExtensionUi(response: ExtensionUiResponse): Promise<void>;
-  /** 读取仍在等待回答的对话框请求（按到达顺序）。 */
-  getPendingExtensionUi(): Promise<ExtensionUiDialogRequest[]>;
-
-  /**
-   * 订阅已归一化的 Pi 会话事件。
-   * @returns 取消订阅函数，需在组件卸载时调用。
-   */
-  onSessionEvent(listener: (event: PiSessionEvent) => void): () => void;
-  /** 订阅子进程的状态变化。 */
-  onStatus(listener: (status: TransportStatus) => void): () => void;
-  /** 订阅子进程的 stderr 诊断输出。 */
-  onStderr(listener: (chunk: string) => void): () => void;
 }
 
 /**

@@ -15,6 +15,8 @@ import {
   IPC_CONFIG,
   IPC_EXT_UI,
   IPC_EVENT,
+  IPC_RUNTIME,
+  IPC_RUNTIME_EVENT,
   IPC_INSPECT,
   IPC_MCP,
   IPC_PI_SETTINGS,
@@ -37,6 +39,9 @@ import type {
   QueuedDisposition,
   SessionState,
   ExtensionUiDialogRequest,
+  RuntimeApi,
+  RuntimeInfo,
+  RuntimeTarget,
   ExtensionUiRequest,
   ExtensionUiResponse,
   CompactSummary,
@@ -92,81 +97,100 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
  * 参数与返回值类型全部来自 `src/shared/types.ts`，保证三端一致。
  */
 const piApi: PiApi = {
-  // ---- 生命周期 ----
-  start: (): Promise<StartResult> => ipcRenderer.invoke(IPC.START),
-  stop: (): Promise<void> => ipcRenderer.invoke(IPC.STOP),
-  restart: (): Promise<StartResult> => ipcRenderer.invoke(IPC.RESTART),
-  startInWorkspace: (cwd: string): Promise<StartResult> =>
-    ipcRenderer.invoke(IPC.START_IN_WORKSPACE, cwd),
-
-  // ---- 消息发送 ----
-  prompt: (message: string): Promise<PromptDisposition> =>
-    ipcRenderer.invoke(IPC.PROMPT, message),
-  steer: (message: string): Promise<QueuedDisposition> => ipcRenderer.invoke(IPC.STEER, message),
-  followUp: (message: string): Promise<QueuedDisposition> =>
-    ipcRenderer.invoke(IPC.FOLLOW_UP, message),
-  abort: (): Promise<void> => ipcRenderer.invoke(IPC.ABORT),
-  clearQueue: (): Promise<{ steering: string[]; followUp: string[] }> =>
-    ipcRenderer.invoke(IPC.CLEAR_QUEUE),
-
-  // ---- 状态与历史 ----
-  getState: (): Promise<SessionState> => ipcRenderer.invoke(IPC.GET_STATE),
-  getMessages: (): Promise<AgentMessage[]> => ipcRenderer.invoke(IPC.GET_MESSAGES),
-
-  // ---- 会话 ----
-  newSession: (): Promise<{ cancelled: boolean }> => ipcRenderer.invoke(IPC.NEW_SESSION),
-  switchSession: (sessionPath: string): Promise<{ cancelled: boolean }> =>
-    ipcRenderer.invoke(IPC.SWITCH_SESSION, sessionPath),
-  setSessionName: (name: string): Promise<void> =>
-    ipcRenderer.invoke(IPC.SET_SESSION_NAME, name),
-  listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
-
-  // ---- 模型与思考等级 ----
-  getModels: (): Promise<ModelInfo[]> => ipcRenderer.invoke(IPC.GET_MODELS),
-  setModel: (provider: string, modelId: string): Promise<void> =>
-    ipcRenderer.invoke(IPC.SET_MODEL, provider, modelId),
-  getThinkingLevels: (): Promise<string[]> => ipcRenderer.invoke(IPC.GET_THINKING_LEVELS),
-  setThinkingLevel: (level: string): Promise<void> =>
-    ipcRenderer.invoke(IPC.SET_THINKING_LEVEL, level),
-
-  // ---- 健康检查 ----
   health: (): Promise<HealthReport> => ipcRenderer.invoke(IPC.HEALTH),
-  probePi: (piPath: string): Promise<HealthReport> => ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
-
-  // ---- 统计与 System Prompt ----
-  getSessionStats: (): Promise<SessionStats> => ipcRenderer.invoke(IPC_INSPECT.SESSION_STATS),
-  getCommands: (): Promise<PiCommandInfo[]> => ipcRenderer.invoke(IPC_INSPECT.COMMANDS),
-  compact: (): Promise<CompactSummary | null> => ipcRenderer.invoke(IPC_INSPECT.COMPACT),
-  getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>
-    ipcRenderer.invoke(IPC_INSPECT.IMAGE, ref),
-  listWorkspaceFiles: (): Promise<WorkspaceFileEntry[]> =>
-    ipcRenderer.invoke(IPC_WORKSPACE.LIST_FILES),
+  probePi: (piPath: string): Promise<HealthReport> =>
+    ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
+  listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
     ipcRenderer.invoke(IPC_INSPECT.SYSTEM_PROMPT),
+  getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>
+    ipcRenderer.invoke(IPC_INSPECT.IMAGE, ref),
   getAppendPrompt: (): Promise<string> => ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_GET),
   saveAppendPrompt: (text: string): Promise<void> =>
     ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_SET, text),
   getAppendPromptPath: (): Promise<string> =>
     ipcRenderer.invoke(IPC_INSPECT.APPEND_PROMPT_PATH),
-
-  // ---- 扩展 UI（docs/rpc-extension-ui.md）----
-  onExtensionUi: (listener: (request: ExtensionUiRequest) => void): (() => void) =>
-    subscribe<ExtensionUiRequest>(IPC_EVENT.EXTENSION_UI, listener),
-  respondExtensionUi: (response: ExtensionUiResponse): Promise<void> =>
-    ipcRenderer.invoke(IPC_EXT_UI.RESPOND, response),
-  getPendingExtensionUi: (): Promise<ExtensionUiDialogRequest[]> =>
-    ipcRenderer.invoke(IPC_EXT_UI.PENDING),
-
-  // ---- 订阅 ----
-  onSessionEvent: (listener: (event: PiSessionEvent) => void): (() => void) =>
-    subscribe<PiSessionEvent>(IPC_EVENT.SESSION_EVENT, listener),
-  onStatus: (listener: (status: TransportStatus) => void): (() => void) =>
-    subscribe<TransportStatus>(IPC_EVENT.STATUS, listener),
-  onStderr: (listener: (chunk: string) => void): (() => void) =>
-    subscribe<string>(IPC_EVENT.STDERR, listener),
 };
 
+/**
+ * 多运行时桥：`window.runtimeApi`（AGENTS.md §7.12）。
+ *
+ * 所有会话级命令都带 runtimeId；推送通道的载荷也是 `{ runtimeId, … }`，
+ * 这里拆开再交给调用方，渲染层因此不需要知道 IPC 的包裹格式。
+ */
+const runtimeApi: RuntimeApi = {
+  ensure: (target: RuntimeTarget) =>
+    ipcRenderer.invoke(IPC_RUNTIME.ENSURE, target) as Promise<{
+      info: RuntimeInfo;
+      state: import("../shared/types").SessionState;
+    }>,
+  list: (): Promise<RuntimeInfo[]> => ipcRenderer.invoke(IPC_RUNTIME.LIST),
+  dispose: (runtimeId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC_RUNTIME.DISPOSE, runtimeId),
+  setActive: (runtimeId: string | null): Promise<void> =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
 
+  getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
+  getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),
+  getMessages: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MESSAGES, runtimeId),
+  prompt: (runtimeId: string, message: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.PROMPT, runtimeId, message),
+  steer: (runtimeId: string, message: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.STEER, runtimeId, message),
+  followUp: (runtimeId: string, message: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FOLLOW_UP, runtimeId, message),
+  abort: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT, runtimeId),
+  clearQueue: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLEAR_QUEUE, runtimeId),
+  newSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.NEW_SESSION, runtimeId),
+  switchSession: (runtimeId: string, sessionPath: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SWITCH_SESSION, runtimeId, sessionPath),
+  setSessionName: (runtimeId: string, name: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_SESSION_NAME, runtimeId, name),
+  getModels: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MODELS, runtimeId),
+  setModel: (runtimeId: string, provider: string, modelId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_MODEL, runtimeId, provider, modelId),
+  getThinkingLevels: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.GET_THINKING_LEVELS, runtimeId),
+  setThinkingLevel: (runtimeId: string, level: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_THINKING_LEVEL, runtimeId, level),
+  getSessionStats: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SESSION_STATS, runtimeId),
+  getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
+  listWorkspaceFiles: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
+  compact: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId),
+  getSystemPrompt: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.SYSTEM_PROMPT, runtimeId),
+  respondExtensionUi: (runtimeId: string, response) =>
+    ipcRenderer.invoke(IPC_RUNTIME.RESPOND_EXT_UI, runtimeId, response),
+  getPendingExtensionUi: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.PENDING_EXT_UI, runtimeId),
+
+  onEvent: (listener) =>
+    subscribe<{ runtimeId: string; event: import("../shared/types").PiSessionEvent }>(
+      IPC_RUNTIME_EVENT.EVENT,
+      (payload) => listener(payload.event, payload.runtimeId),
+    ),
+  onStatus: (listener) =>
+    subscribe<{ runtimeId: string; status: import("../shared/types").TransportStatus }>(
+      IPC_RUNTIME_EVENT.STATUS,
+      (payload) => listener(payload.status, payload.runtimeId),
+    ),
+  onRuntime: (listener) =>
+    subscribe<RuntimeInfo | { id: string; closed: true }>(
+      IPC_RUNTIME_EVENT.INFO,
+      (payload) => listener(payload),
+    ),
+  onStderr: (listener) =>
+    subscribe<{ runtimeId: string; chunk: string }>(IPC_RUNTIME_EVENT.STDERR, (payload) =>
+      listener(payload.chunk, payload.runtimeId),
+    ),
+  onExtensionUi: (listener) =>
+    subscribe<{ runtimeId: string; request: import("../shared/types").ExtensionUiRequest }>(
+      IPC_RUNTIME_EVENT.EXT_UI,
+      (payload) => listener(payload.request, payload.runtimeId),
+    ),
+};
 
 /**
  * 配置桥：`window.configApi`。
@@ -285,6 +309,7 @@ const systemApi = {
 
 // 以隔离上下文方式挂到 window 上；`exposeInMainWorld` 只在隔离上下文中可用。
 contextBridge.exposeInMainWorld("piApi", piApi);
+contextBridge.exposeInMainWorld("runtimeApi", runtimeApi);
 contextBridge.exposeInMainWorld("configApi", configApi);
 contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);

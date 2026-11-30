@@ -681,6 +681,21 @@ export class PiService {
    *
    * @returns 取消订阅函数。
    */
+  /**
+   * 当前传输状态（供运行时的首次订阅补齐，避免界面显示「未连接」）。
+   *
+   * @returns 最近一次状态。
+   */
+  getStatus(): TransportStatus {
+    return this.status;
+  }
+
+  /**
+   * 订阅传输状态变化。
+   *
+   * @param listener 状态回调。
+   * @returns 取消订阅函数。
+   */
   onStatus(listener: (status: TransportStatus) => void): () => void {
     this.statusListeners.add(listener);
     listener(this.status);
