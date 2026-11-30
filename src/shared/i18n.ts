@@ -128,7 +128,7 @@ const zhCN = {
   "status.cache": "缓存",
   "status.cacheTitle":
     "会话累计命中率：命中 {cached} / 提示 {prompt}（提示 token 含缓存写入）",
-  "status.cacheEmpty": "缓存 —",
+  "status.cacheEmpty": "—",
   "status.cacheEmptyTitle": "本轮之前没有缓存用量数据（未命中或提供方不支持缓存）",
   "status.ctxTitleWithUsage": "上下文 {used} / {window}（{percent}）· 点击查看 token 与费用明细",
   "status.compactTitle": "压缩上下文",
@@ -672,7 +672,7 @@ const enUS: Record<MessageKey, string> = {
   "status.cache": "Cache",
   "status.cacheTitle":
     "Session hit rate: {cached} cached / {prompt} prompt tokens (prompt includes cache writes)",
-  "status.cacheEmpty": "Cache —",
+  "status.cacheEmpty": "—",
   "status.cacheEmptyTitle": "No cache usage reported yet (all misses, or the provider has no prompt cache)",
   "status.ctxTitleWithUsage": "Context {used} / {window} ({percent}) · click for token and cost details",
   "status.compactTitle": "Compact context",

@@ -1,7 +1,8 @@
 /**
  * 状态栏（AGENTS.md §7.9）。
  *
- * 从左到右：连接态 · workspace 路径 · 吞吐 · 缓存命中率 · 上下文占用（紧凑）· 主题。
+ * 从左到右：连接态 · workspace 路径 · 吞吐 · 缓存命中率（图标 + %） ·
+ * 上下文占用（图标 + tokens/window）· 压缩 · 主题。
  * 模型与思考等级已移到输入框内（`ComposerSelectors`），状态栏只留运行态指标。
  *
  * 两条设计约束：
@@ -10,7 +11,7 @@
  *   但上下文占用、模型、连接态永不被隐藏。
  */
 
-import { Archive, Monitor, Moon, Sun } from "lucide-react";
+import { Archive, Database, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover, formatCompact } from "@renderer/components/UsagePopover";
 import { Tooltip } from "@renderer/components/ui/tooltip";
@@ -208,9 +209,10 @@ export function StatusBar({
         </span>
       ) : null}
 
-      {/* 缓存命中率（会话累计）：常驻，不参与宽度降级。 */}
+      {/* 缓存命中率（会话累计）：图标 + 百分比，常驻、不参与宽度降级。
+          标签文字换成图标后与 ctx 的「图标 + 数值」保持同一视觉语法。 */}
       <span
-        className="flex shrink-0 items-center gap-1 font-mono"
+        className="flex shrink-0 items-center gap-1"
         title={
           sessionHit.reported
             ? t("status.cacheTitle", {
@@ -220,8 +222,15 @@ export function StatusBar({
             : t("status.cacheEmptyTitle")
         }
       >
-        {sessionHit.reported ? <span>{t("status.cache")}</span> : null}
-        <span>{sessionHitText}</span>
+        <Database
+          className={cn(
+            "size-3.5 shrink-0",
+            sessionHit.reported ? "text-muted-foreground" : "text-muted-foreground/50",
+          )}
+        />
+        <span className={cn("font-mono tabular-nums", !sessionHit.reported && "text-muted-foreground/60")}>
+          {sessionHitText}
+        </span>
       </span>
 
       {/* 扩展状态：由 extension 自己维护的短文本，多了就让位给核心指标。 */}
