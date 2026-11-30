@@ -378,7 +378,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="space-y-2 border-t border-border/60 px-3 py-2">
+        <div className="selectable space-y-2 border-t border-border/60 px-3 py-2">
           {/* bash：命令 / 状态 / 输出（不看参数 JSON）。 */}
           {run.toolName === "bash" ? <BashBody run={run} /> : null}
 

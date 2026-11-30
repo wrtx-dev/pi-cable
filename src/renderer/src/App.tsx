@@ -59,7 +59,7 @@ function HealthError({
 
       <div className="space-y-1.5">
         <h2 className="text-sm font-medium">{t("health.title")}</h2>
-        <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
+        <p className="selectable max-w-md text-xs leading-relaxed text-muted-foreground">
           {message ?? t("health.fallback")}
         </p>
       </div>
@@ -410,7 +410,7 @@ export function App(): JSX.Element {
             <div
               className={cn(
                 "flex items-start gap-2 border-b border-destructive/30 bg-destructive/5",
-                "px-4 py-2 text-xs text-destructive",
+                "px-4 py-2 text-xs text-destructive selectable",
               )}
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

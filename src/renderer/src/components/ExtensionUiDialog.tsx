@@ -77,7 +77,7 @@ export function ExtensionUiDialog({
         </DialogDescription>
 
         {alert.message ? (
-          <p className="mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words pl-6 text-xs text-muted-foreground">
+          <p className="selectable mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words pl-6 text-xs text-muted-foreground">
             {alert.message}
           </p>
         ) : null}

@@ -258,7 +258,7 @@ export function ExtensionUiDrawer({
         {/* 题干区：可压缩且**可滚动**。
             窗口矮 + 标题很长时，如果把滚动放在选项列表上，列表会被压成 0 高 ——
             用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
+        <div className="selectable min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           <p className="whitespace-pre-wrap break-words text-xs font-medium">
             {question.title || t("extUi.untitled")}
           </p>
