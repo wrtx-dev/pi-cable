@@ -574,6 +574,9 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 | 符号链接路径 | 圆点改用**文件名**匹配：`/tmp` 与 `/private/tmp` 写法不同也能对上（此前圆点为 0） | 通过（发现并修正） |
 | 类型与单测 | `typecheck` 零错误；`npm test` 60 例通过 | 通过 |
 | 启动/关闭无报错 | 启动 + 跑一轮 + 关闭运行时后，主进程日志中 `Error occurred in handler` 与 `Failed to serialize` 均为 0 | 通过 |
+| 空闲进程回收 | 切到 B（有任务）后，空闲的 A 进程立即消失；切回 A 时重建（`rt-1` → `rt-3`）；切到 C 后 A 再次被回收而 B 保留 | 通过 |
+| 跑完即回收 | B 在后台跑完（`agent_settled`）后其运行时被回收，列表只剩 C | 通过 |
+| 圆点只标运行态 | B 有任务时圆点 1 个；A/C 空闲时圆点为 0；侧边栏条目本身仍在 | 通过 |
 
 过程中修掉的问题：
 1. 删除单运行时 IPC 时误删了全局的 `pi:list-sessions` → 侧边栏直接报「No handler registered」；

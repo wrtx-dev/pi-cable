@@ -117,12 +117,20 @@ export class RuntimeManager {
     existingId?: string,
   ): Promise<EnsureRuntimeResult> {
     const existing = existingId ? this.entries.get(existingId) : undefined;
-    if (existing) return { info: this.toInfo(existing), state: await existing.service.getState() };
+    if (existing) {
+      const state = await existing.service.getState();
+      existing.streaming = state.isStreaming;
+      return { info: this.toInfo(existing), state };
+    }
 
     const key = RuntimeManager.keyOf(options);
     const existingIdByKey = this.byKey.get(key);
     const byKey = existingIdByKey ? this.entries.get(existingIdByKey) : undefined;
-    if (byKey) return { info: this.toInfo(byKey), state: await byKey.service.getState() };
+    if (byKey) {
+      const state = await byKey.service.getState();
+      byKey.streaming = state.isStreaming;
+      return { info: this.toInfo(byKey), state };
+    }
 
     const workspace = normalize(resolve(options.workspace));
     const service = this.createService(workspace);

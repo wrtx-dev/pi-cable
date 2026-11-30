@@ -164,26 +164,37 @@ export function App(): JSX.Element {
   const [closingSession, setClosingSession] = useState<string | null>(null);
 
   /**
-   * 侧边栏的「运行中」圆点：按**文件名**匹配运行时。
+   * 侧边栏的「运行中」圆点：**只有正在跑任务的会话**才算运行态（§7.12）。
    *
-   * 为什么不用完整路径：`/tmp` 与 `/private/tmp` 这类符号链接会让同一文件
-   * 出现两种写法，比较必然失败（实测圆点不显示）。会话文件名
-   * （`<timestamp>_<uuid>.jsonl`）本身唯一，用末段最稳。
+   * 空闲会话的 pi 子进程会在切走后被主进程回收，因此这里不能只看「有没有运行时」。
+   * 匹配用文件名（`<timestamp>_<uuid>.jsonl`）而不是完整路径：`/tmp` 与
+   * `/private/tmp` 这类符号链接会让同一文件出现两种写法（实测圆点不显示）。
    */
   const runningSessions = useMemo(
     () =>
       new Set(
         runtimes.runtimes.flatMap((item) =>
-          item.sessionFile ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)] : [],
+          item.streaming && item.sessionFile
+            ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)]
+            : [],
         ),
       ),
     [runtimes.runtimes],
   );
 
-  // 运行时变化（新会话落盘）后刷新一次会话列表，让侧边栏及时出现条目与圆点。
+  /**
+   * 运行时签名：id + 会话文件 + 运行态。
+   *
+   * 只要这三者之一变化就重扫一次会话列表 —— 新会话刚落盘、或某个会话开始生成时，
+   * 侧边栏才有条目可以用来打「运行中」的圆点（只按 length 判断会漏掉这两次变化）。
+   */
+  const runtimeSignature = runtimes.runtimes
+    .map((item) => `${item.id}:${item.sessionFile ?? ""}:${item.streaming ? 1 : 0}`)
+    .join("|");
+
   useEffect(() => {
     if (runtimes.runtimes.length > 0) void controller.refreshSessions();
-  }, [controller.refreshSessions, runtimes.runtimes.length]);
+  }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
 
   /**
    * 处理斜杠面板里的「应用动作」。

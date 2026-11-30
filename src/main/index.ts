@@ -439,7 +439,15 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
     // 侧边栏的「运行中」标记只依赖这两个事件，不必轮询状态。
     if (event.type === "agent_start") runtimeManager?.update(runtimeId, { streaming: true });
-    else if (event.type === "agent_settled") runtimeManager?.update(runtimeId, { streaming: false });
+    else if (event.type === "agent_settled") {
+      runtimeManager?.update(runtimeId, { streaming: false });
+      // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
+      if (runtimeId !== activeRuntimeId) {
+        void runtimeManager?.dispose(runtimeId).then(() => {
+          broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+        });
+      }
+    }
   });
   service.onStatus((status) => {
     broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
@@ -488,8 +496,40 @@ function registerRuntimeHandlers(): void {
 
   ipcMain.handle(IPC_RUNTIME.LIST, () => manager.list());
 
-  ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, (_event, runtimeId: string | null) => {
+  /**
+   * 回收一个「空闲」运行时。
+   *
+   * 只有**有任务在跑**的会话才算运行态（§7.12）：其余的子进程切走后立即停掉，
+   * 下次打开该会话时再 `ensure` 重新起（会重新载入会话文件，内容不丢）。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 真的回收了返回 true。
+   */
+  const recycleIfIdle = async (runtimeId: string): Promise<boolean> => {
+    const entry = manager.get(runtimeId);
+    if (!entry || entry.streaming) return false;
+    await manager.dispose(runtimeId);
+    broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
+    return true;
+  };
+
+  /**
+   * 回收除 `keepId` 之外所有**空闲**的运行时。
+   *
+   * 「运行态」只属于有任务的会话；空闲的子进程没有保留价值，切走即回收，
+   * 下次打开该会话时再 `ensure` 重新起（重新载入会话文件，内容不丢）。
+   *
+   * @param keepId 要保留的运行时（当前活动 / 刚创建的）。
+   */
+  const recycleIdleExcept = async (keepId: string | null): Promise<void> => {
+    for (const info of manager.list()) {
+      if (info.id !== keepId) await recycleIfIdle(info.id);
+    }
+  };
+
+  ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
     activeRuntimeId = runtimeId;
+    await recycleIdleExcept(runtimeId);
   });
 
   ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
@@ -503,6 +543,8 @@ function registerRuntimeHandlers(): void {
     await store.setLastWorkspace(prepared.path);
     activeRuntimeId = info.id;
     broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    // 新建/切到某个会话后，其它空闲会话的进程立即回收。
+    await recycleIdleExcept(info.id);
     return { info, state };
   });
 
