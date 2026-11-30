@@ -10,7 +10,7 @@
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
 
-import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
+import { ArrowUp, CornerDownRight, Loader2, Square, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
 import { Textarea } from "@renderer/components/ui/textarea";
@@ -383,6 +383,16 @@ export function Composer({
           "text-muted-foreground/40",
     );
 
+  /**
+   * 切换生成中的追加语义。
+   *
+   * 只做一个「当前值 + 点击循环」的小胶囊：两段式切换在输入框里太抢眼，
+   * 而这条只在生成中出现，放在元信息行里当状态看待更安静。
+   */
+  const cycleStreamingMode = (): void => {
+    onStreamingModeChange(streamingMode === "steer" ? "followUp" : "steer");
+  };
+
   return (
     <div className="shrink-0 px-6 pb-3 pt-2">
       <div className="mx-auto w-full max-w-[46rem]">
@@ -403,7 +413,7 @@ export function Composer({
         {queuedEntries.length > 0 ? (
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {queuedEntries.map((item, index) => {
-              const Icon = item.mode === "steer" ? ArrowUpRight : CornerDownRight;
+              const Icon = item.mode === "steer" ? Zap : CornerDownRight;
               return (
                 <span
                   key={`${item.mode}-${index}-${item.text.slice(0, 8)}`}
@@ -436,44 +446,15 @@ export function Composer({
 
         <div
           className={cn(
-            // 控件行与输入行共用同一个边框容器：视觉上「模型/思考在输入框里」（§7.1）。
+            // 一个边框容器装两行：上面写字，下面左元信息 / 右动作（§7.1）。
             "rounded-xl border border-border bg-card shadow-sm",
             "transition-[border-color,box-shadow] duration-150",
             // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
             "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
           )}
         >
-          {/* 顶部控件行：左侧模型/思考，右侧生成中的语义切换（不挤占底部动作区）。 */}
-          <div className="flex min-w-0 items-center gap-1 pl-2 pr-2 pt-1.5">
-            {toolbar}
-            {streaming ? (
-              <div
-                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md bg-muted/60 p-0.5 text-[0.625rem]"
-                role="group"
-                aria-label={t("composer.streamingModeLabel")}
-              >
-                {(["steer", "followUp"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => onStreamingModeChange(mode)}
-                    aria-pressed={streamingMode === mode}
-                    title={mode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 transition-all duration-150",
-                      streamingMode === mode
-                        ? "bg-card text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {mode === "steer" ? t("composer.steer") : t("composer.followUp")}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex items-end gap-1.5 py-1 pl-2 pr-2">
+          {/* 输入行：占满整宽，文字不再被控件挤窄。 */}
+          <div className="px-2 pt-1.5">
             <Textarea
               ref={textareaRef}
               value={value}
@@ -491,11 +472,37 @@ export function Composer({
                   : t("composer.placeholder")
               }
               rows={1}
-              className="max-h-[200px] min-h-[30px] px-1.5 py-1"
+              className="max-h-[200px] min-h-[28px] px-1.5 py-0.5"
             />
+          </div>
 
-            {/* 生成中：追加 + 停止；空闲时只有发送。 */}
-            <div className="flex shrink-0 items-center gap-1 pb-0.5">
+          {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。 */}
+          <div className="flex min-w-0 items-center gap-1 px-2 pb-1.5 pt-0.5">
+            {toolbar}
+
+            {streaming ? (
+              <button
+                type="button"
+                onClick={cycleStreamingMode}
+                className={cn(
+                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem]",
+                  "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                )}
+                title={streamingMode === "steer" ? t("composer.steerHint") : t("composer.followUpHint")}
+                aria-label={t("composer.streamingModeLabel")}
+              >
+                {streamingMode === "steer" ? (
+                  <Zap className="size-3 opacity-70" />
+                ) : (
+                  <CornerDownRight className="size-3 opacity-70" />
+                )}
+                <span className="font-medium">
+                  {streamingMode === "steer" ? t("composer.steer") : t("composer.followUp")}
+                </span>
+              </button>
+            ) : null}
+
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               {streaming ? (
                 <>
                   <button
