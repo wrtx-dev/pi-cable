@@ -3,16 +3,14 @@
  *
  * 两个小组件：
  * - `ExtensionUiToasts`：`notify` 的瞬时提示，右上角堆叠，点关闭或到点自动消失；
- * - `ExtensionUiWidget`：`setWidget` 的文本块，渲染在输入框上 / 下。
+ * - `ExtensionUiWidget`：`setWidget` 的文本块，按 `widgetPlacement` 渲染在输入框上 / 下
+  （两块分别由 `App` 放在 `Composer` 的前后，顺序即视觉顺序）。
  *
  * 都只负责展示，状态由 `useExtensionUi` 维护。
  */
 
 import { AlertTriangle, Info, X } from "lucide-react";
-import type {
-  ExtensionUiToast,
-  ExtensionUiWidgetState,
-} from "@renderer/hooks/useExtensionUi";
+import type { ExtensionUiToast } from "@renderer/hooks/useExtensionUi";
 import { cn } from "@renderer/lib/utils";
 
 /** 通知配色：与状态栏、错误横幅保持同一套语义色。 */
@@ -105,21 +103,5 @@ export function ExtensionUiWidget({
         {lines.join("\n")}
       </pre>
     </div>
-  );
-}
-
-/** 供调用方一次性渲染上 / 下两块。 */
-export function ExtensionUiWidgets({
-  widget,
-  label,
-}: {
-  widget: ExtensionUiWidgetState;
-  label: string;
-}): JSX.Element {
-  return (
-    <>
-      <ExtensionUiWidget lines={widget.above} placement="above" label={label} />
-      <ExtensionUiWidget lines={widget.below} placement="below" label={label} />
-    </>
   );
 }
