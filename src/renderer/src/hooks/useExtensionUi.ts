@@ -329,6 +329,16 @@ export function useExtensionUi(runtimeId: string): ExtensionUiController {
     dialogsRef.current = dialogs;
   }, [dialogs]);
 
+  // 换运行时（多会话并行时切到别的会话）必须清空上一个会话的界面状态：
+  // 否则 B 的提问抽屉会跟到 A 的界面里（实测）。
+  useEffect(() => {
+    setDialogs([]);
+    setToasts([]);
+    setStatuses({});
+    setWidgets({});
+    setEditorText(null);
+  }, [runtimeId]);
+
   // 订阅 + 补齐窗口重载期间漏掉的对话框。
   useEffect(() => {
     // 没有活动运行时不订阅：此时任何请求都无处投递。

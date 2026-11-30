@@ -25,8 +25,10 @@ interface RuntimeEntry {
   sessionFile?: string;
   /** 底层服务：一对一持有子进程。 */
   service: PiService;
-  /** 是否在生成中（由状态事件维护，用于侧边栏标记）。 */
+  /** 是否在生成中（由状态事件维护）。 */
   streaming: boolean;
+  /** 是否有任务：生成中，或正在等扩展 UI 回答。 */
+  busy: boolean;
   /** 会话显示名（侧边栏用）。 */
   title?: string;
 }
@@ -64,11 +66,11 @@ export class RuntimeManager {
   /**
    * @param createService 创建 `PiService` 的工厂（注入以便测试）。
    * @param onStatus 状态变化回调，参数带上运行时 id。
-   * @param onStreaming 生成状态变化回调（用于侧边栏标记）。
+   * @param onStatus 任务状态变化回调（生成 / 等待扩展 UI 回答），用于侧边栏圆点。
    */
   constructor(
     private readonly createService: (workspace: string) => PiService,
-    private readonly onStatus: (runtimeId: string, streaming: boolean) => void,
+    private readonly onStatus: (runtimeId: string, busy: boolean) => void,
     /**
      * 运行时创建后（id 已分配、尚未启动）的回调。
      *
@@ -140,6 +142,7 @@ export class RuntimeManager {
       sessionFile: options.sessionFile,
       service,
       streaming: false,
+      busy: false,
     };
     this.entries.set(entry.id, entry);
     this.byKey.set(key, entry.id);
@@ -222,7 +225,10 @@ export class RuntimeManager {
    * @param runtimeId 运行时 id。
    * @param patch 需要更新的字段。
    */
-  update(runtimeId: string, patch: { sessionFile?: string; title?: string; streaming?: boolean }): void {
+  update(
+    runtimeId: string,
+    patch: { sessionFile?: string; title?: string; streaming?: boolean; busy?: boolean },
+  ): void {
     const entry = this.entries.get(runtimeId);
     if (!entry) return;
     if (patch.sessionFile !== undefined) {
@@ -235,10 +241,14 @@ export class RuntimeManager {
       }
     }
     if (patch.title !== undefined) entry.title = patch.title;
-    if (patch.streaming !== undefined && patch.streaming !== entry.streaming) {
-      entry.streaming = patch.streaming;
-      this.onStatus(runtimeId, patch.streaming);
-    }
+    // 只有**真的变了**才推送：圆点点亮与熄灭都要推，否则界面会残留一个亮着的圆点
+    // （早期版本只在 busy 为真时推送，熄灭事件被吞掉，实测踩到过）。
+    const changed =
+      (patch.streaming !== undefined && patch.streaming !== entry.streaming) ||
+      (patch.busy !== undefined && patch.busy !== entry.busy);
+    if (patch.streaming !== undefined) entry.streaming = patch.streaming;
+    if (patch.busy !== undefined) entry.busy = patch.busy;
+    if (changed) this.onStatus(runtimeId, entry.busy);
   }
 
   /**
@@ -254,6 +264,7 @@ export class RuntimeManager {
       sessionFile: entry.sessionFile,
       title: entry.title,
       streaming: entry.streaming,
+      busy: entry.busy,
     };
   }
 }

@@ -176,12 +176,23 @@ export function useRuntimes(): RuntimesController {
   }, []);
 
   const restartAll = useCallback(async () => {
-    const current = runtimes[0];
-    const workspace = current?.workspace ?? health?.cwd;
-    await Promise.all(runtimes.map((item) => window.runtimeApi.dispose(item.id).catch(() => undefined)));
+    // 以**当前活动**运行时为准（不是列表第一个）：重启后要回到用户正在看的那个项目。
+    const active = runtimes.find((item) => item.id === activeRef.current) ?? runtimes[0];
+    const workspace = active?.workspace ?? health?.cwd;
+    const sessionFile = active?.sessionFile;
+
+    await Promise.all(
+      runtimes.map((item) => window.runtimeApi.dispose(item.id).catch(() => undefined)),
+    );
     setRuntimes([]);
     setActiveId(null);
-    if (workspace) await ensure({ workspace });
+    if (!workspace) return;
+
+    // §7.8：只有 workspace 没变时才恢复原会话；改过 cwd 就保持全新会话，
+    // 否则切回旧会话会把 Pi 的工作目录退回旧值，抵消用户的改动。
+    const report = await window.piApi.health().catch(() => null);
+    const sameWorkspace = !report?.cwd || report.cwd === workspace;
+    await ensure({ workspace, sessionFile: sameWorkspace ? sessionFile : undefined });
   }, [ensure, health?.cwd, runtimes]);
 
   const clearError = useCallback(() => setError(null), []);

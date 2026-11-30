@@ -174,7 +174,7 @@ export function App(): JSX.Element {
     () =>
       new Set(
         runtimes.runtimes.flatMap((item) =>
-          item.streaming && item.sessionFile
+          item.busy && item.sessionFile
             ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)]
             : [],
         ),

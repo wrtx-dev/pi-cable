@@ -674,8 +674,15 @@ export interface RuntimeInfo {
   sessionFile?: string;
   /** 会话显示名（侧边栏标记用）。 */
   title?: string;
-  /** 是否正在生成（侧边栏的运行中标记）。 */
+  /** 是否正在生成。 */
   streaming: boolean;
+  /**
+   * 是否**有任务**：正在生成，或正在等用户回答扩展 UI（`ask_user_question` 这类）。
+   *
+   * 侧边栏的圆点与「空闲回收」都以它为准 —— 等待回答也是占用进程的任务，
+   * 不能因为 `isStreaming` 为 false 就把进程杀掉（否则弹窗和扩展命令一起消失）。
+   */
+  busy: boolean;
 }
 
 /** 创建运行时的目标。 */

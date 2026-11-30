@@ -437,10 +437,16 @@ function registerIpcHandlers(): void {
 function wireRuntimeEvents(runtimeId: string, service: PiService): void {
   service.onEvent((event) => {
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
-    // 侧边栏的「运行中」标记只依赖这两个事件，不必轮询状态。
-    if (event.type === "agent_start") runtimeManager?.update(runtimeId, { streaming: true });
-    else if (event.type === "agent_settled") {
-      runtimeManager?.update(runtimeId, { streaming: false });
+    // 侧边栏的「运行中」标记只依赖这些事件，不必轮询状态。
+    if (event.type === "agent_start") {
+      runtimeManager?.update(runtimeId, { streaming: true, busy: true });
+    } else if (event.type === "agent_settled") {
+      // 生成结束，但可能仍在等扩展 UI 回答（`ask_user_question` 这类）：
+      // 那种情况也算「有任务」，不能回收进程。
+      runtimeManager?.update(runtimeId, {
+        streaming: false,
+        busy: service.getPendingExtensionUi().length > 0,
+      });
       // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
       if (runtimeId !== activeRuntimeId) {
         void runtimeManager?.dispose(runtimeId).then(() => {
@@ -453,13 +459,20 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
     // 生成中状态同时更新侧边栏标记。
     if (status.phase === "exited" || status.phase === "error") {
-      runtimeManager?.update(runtimeId, { streaming: false });
+      // 进程没了：生成态与任务态一起清掉，否则侧边栏会留一个永远亮着的圆点。
+      runtimeManager?.update(runtimeId, { streaming: false, busy: false });
     }
   });
   service.onStderr((chunk) => broadcast(IPC_RUNTIME_EVENT.STDERR, { runtimeId, chunk }));
-  service.onExtensionUi((request) =>
-    broadcast(IPC_RUNTIME_EVENT.EXT_UI, { runtimeId, request }),
-  );
+  service.onExtensionUi((request) => {
+    broadcast(IPC_RUNTIME_EVENT.EXT_UI, { runtimeId, request });
+    // 只有**需要回答**的请求才算「有任务」（圆点亮着、切走不回收）。
+    // notify / setStatus 这类一次性通知不阻塞扩展命令，不能拿它们点圆点 ——
+    // 否则 notify 之后没有对应的回答事件，圆点会一直亮着（实测踩到过）。
+    runtimeManager?.update(runtimeId, {
+      busy: service.getPendingExtensionUi().length > 0,
+    });
+  });
 }
 
 /**
@@ -507,7 +520,8 @@ function registerRuntimeHandlers(): void {
    */
   const recycleIfIdle = async (runtimeId: string): Promise<boolean> => {
     const entry = manager.get(runtimeId);
-    if (!entry || entry.streaming) return false;
+    // 有任务（生成中或等用户回答扩展 UI）就不回收。
+    if (!entry || entry.busy || entry.streaming) return false;
     await manager.dispose(runtimeId);
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
     return true;
@@ -672,8 +686,14 @@ function registerRuntimeHandlers(): void {
   );
   ipcMain.handle(
     IPC_RUNTIME.RESPOND_EXT_UI,
-    (_event, runtimeId: string, response: ExtensionUiResponse) =>
-      requireRuntime(runtimeId).service.respondExtensionUi(response),
+    (_event, runtimeId: string, response: ExtensionUiResponse) => {
+      const entry = requireRuntime(runtimeId);
+      entry.service.respondExtensionUi(response);
+      // 回答完可能还有下一个请求；按剩余数量重算 busy。
+      runtimeManager?.update(runtimeId, {
+        busy: entry.service.getPendingExtensionUi().length > 0 || entry.streaming,
+      });
+    },
   );
   // 只读接口在运行时已消失时返回空值：渲染层可能正好在切换/关闭的瞬间问一次，
   // 抛错只会在终端刷一屏堆栈，对用户没有意义。
@@ -708,7 +728,7 @@ async function bootstrap(): Promise<void> {
   runtimeManager = new RuntimeManager(
     () => new PiService(sessionIndex!, () => configStore!.current(), userDataDir),
     (runtimeId) => {
-      // 生成状态变化时把最新的运行时描述推给侧边栏（运行中标记）。
+      // 任务状态变化时把最新的运行时描述推给侧边栏（圆点标记）。
       // 注意必须用 info()：直接展开内部条目会把 `service` 也带上，
       // 结构化克隆会失败（"Failed to serialize arguments"）。
       const info = runtimeManager?.info(runtimeId);
