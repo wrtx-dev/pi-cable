@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-11-30（M31：多运行时补验、任务态语义修正、虚拟列表现状核查；分支模型落地）
+最后更新：2026-11-30（M32：develop 晋升前的多运行时代码审查与修复）
 
 ---
 
@@ -43,6 +43,7 @@
 | M29 工具卡片 | bash 显示命令/状态/输出；read 显示摘要/预览/图片缩略图与大图（§7.3、§7.9） | 已完成 |
 | M30 多会话并行 | 每个会话一个 pi 子进程；侧边栏圆点、切换即见、结束运行（§7.12） | 已完成 |
 | M31 运行态语义与补验 | 「有任务」= 生成中或等扩展回答（`busy`）；圆点熄灭、扩展 UI 状态隔离；M30 遗留 4 项补验（§7.12） | 已完成 |
+| M32 晋升前代码审查 | `master..develop`（19 文件 / +1720−493）逐文件审查，17 项发现全部修复并有端到端验证（§7.12、§15.5） | 已完成 |
 
 ## 2. 验收记录
 
@@ -633,6 +634,55 @@ dev 通道用 `npx electron-forge start -- --user-data-dir=…`，产物通道�
 | 是否引入虚拟列表库 | **没有**。`package.json` 28 个依赖逐一核对，无 `react-window` / `react-virtualized` / `@tanstack/react-virtual` / `react-virtuoso`；全仓库 grep 同样无命中 |
 | 当前长列表策略 | `ChatView.tsx` 手写增量渲染：初始只渲染最后 `PAGE_SIZE = 40` 条，头部「载入更早」每次 +40；配合 M28 的显示层裁剪（图片 base64 置空、单条文本 64KB 上限） |
 | 效果 | 打开一个 1.1 万行历史会话：DOM 节点 22866 → 529，耗时 4.9s → 0.13s（M28 记录） |
+
+### M32 develop 晋升前的代码审查（多运行时）
+
+按 §15.5 的发布门禁，`master..develop`（19 文件、+1720/−493，主要是 `runtime-manager.ts`、
+`useRuntimes.ts`、`usePiAgent.ts`、`main/index.ts` 的 IPC 层）做了一轮逐文件审查。
+17 项发现全部修复，其中 5 项属于「会发错消息 / 会杀错进程」级别。
+
+| # | 严重度 | 位置 | 问题 | 修复 |
+|---|---|---|---|---|
+| 1 | 高 | `hooks/usePiAgent.ts` | 11 个回调（`send`/`steer`/`followUp`/`clearQueue`/`compact`/`stop`/`newSession`/`switchSession`/`renameSession`/`setModel`/`setThinkingLevel`）的依赖数组漏了 `runtimeId`，切换会话后闭包仍指向**旧运行时**：输入框发的消息会进上一个会话 | 依赖补上 `runtimeId`，并注释说明「单测覆盖不到」 |
+| 2 | 高 | `main/runtime-manager.ts` | 会话键只增不删：`new_session` 后 `#new` 仍指向该进程、切换会话后旧路径也仍指向它，再 `ensure` 会复用到「其实是另一个会话」的进程 | 新增 `reindex()`，一个运行时任一时刻只有一个键 |
+| 3 | 高 | `main/index.ts` | `new_session` 用 `sessionFile: undefined` 想清空，但 `undefined` 在 `update` 里表示「不改」，结果新会话仍挂着上一个文件 | `update` 支持 `sessionFile: null` 表示清空 |
+| 4 | 高 | `main/index.ts` | `agent_settled` 的后台回收没看 `busy`：正在等扩展提问回答的后台会话会被直接杀掉 | 回收前再判一次 `busy` |
+| 5 | 高 | `main/index.ts` | 新会话第一次生成才落盘，`sessionFile` 不会同步进运行时 → 侧边栏找不到该会话（无圆点）、键停在 `#new` | `agent_start` 时若没有 `sessionFile` 就补一次 `getState` 并广播 |
+| 6 | 中 | `main/index.ts` | `switch_session` 只更新条目 workspace，没同步 `backend.lastWorkspace`（§7.10 明文要求，且不经过重启路径最易漏） | 补 `store.setLastWorkspace(cwd)`，改用 `manager.moveTo()` |
+| 7 | 中 | `main/index.ts` | pi 进程退出后运行时条目留在表里，侧边栏那条会话点一下就报「进程已结束」 | 退出事件里摘除条目并广播 `closed` |
+| 8 | 中 | `main/index.ts` | `setActive(未知 id)` 被当成「没有活动运行时」，顺手把空闲运行时全回收了，界面变「未连接」 | 未知 id 直接忽略 |
+| 9 | 中 | `hooks/useRuntimes.ts` | 关掉活动运行时后 `activeId` 置空，但还有别的运行时 → 界面停在「未连接」死路 | 自动切到剩余的第一个 |
+| 10 | 低 | `hooks/usePiAgent.ts` | `runtimeId` 为空时残留上一个运行时的「生成中 / tok/s」 | 空 id 分支清空会话与状态 |
+| 11 | 低 | `hooks/useRuntimes.ts` | `dispose(id, abort?)` 声明了 `abort` 却没用 | 先用 `abort` 让 Pi 收尾 |
+| 12 | 低 | `SessionItem.tsx` | 圆点 `title="运行中"` 硬编码中文（§18.3） | 走 `t("sidebar.runningHint")` |
+| 13 | 低 | `ConfirmDialog.tsx` | 原生 `button`；焦点落在右上角关闭按钮上（回车虽不会误确认，但不符合危险操作的默认语义） | 改用 shadcn `Button`，打开后把焦点放到「取消」 |
+| 14 | 低 | `App.tsx`、`SettingsView`、`BackendSettings` | `onRefreshModels` 是个空函数（「以为要做、其实没人做」） | 整条传参链删除，重启后由 `usePiAgent` 因 runtimeId 变化自动重拉 |
+| 15 | 低 | `runtime-manager.ts` | 构造函数 JSDoc 重复 `@param onStatus` | 修正 |
+| 16 | 低 | `App.tsx` | 会话列表刷新的签名用 `streaming` 而非 `busy` | 改 `busy` |
+| 17 | 低 | `runtime-manager.ts` | `ensure` 复用运行时不刷新 `busy`；`dispose` 的 `stop()` 失败会让「关闭」报错 | 新增 `refreshFlags()`；`stop` 失败吞掉（条目已摘除） |
+
+验证（隔离环境 + CDP 驱动真实界面，点侧边栏 / 点菜单 / 点弹窗按钮）：
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 切换会话后发送到正确会话 | 点 wsB 的会话 → 在输入框输入并发送 → `grep CLICK-B` 只命中 wsB 的会话文件，wsA 文件 0 命中 | 通过 |
+| 新建会话键正确 | `new_session` 后 `sessionFile` 为 `null` → 同 workspace `ensure` 复用同 id → 首次生成后 `sessionFile` 自动补上 → 再 `ensure` 得到**新** id | 通过 |
+| 跨 workspace 切换会话 | 把活动运行时切到 wsA 的会话：条目 workspace 变 `/private/tmp/pc-r/wsA`，`config.backend.lastWorkspace` 同步为 wsA | 通过 |
+| 伪造运行时 id | `setActive('rt-999')`：不抛错、不回收、状态栏不变 | 通过 |
+| 结束运行确认框 | 弹窗默认焦点在「取消」（`activeElement.textContent === "取消"`），回车不结束；点「中止并结束」才结束且圆点归 0 | 通过 |
+| 进程崩溃不留僵尸 | `kill -9` 掉 pi 进程：`runtimeApi.list()` 归 0，侧边栏圆点归 0，状态栏不再残留「生成中」 | 通过 |
+| 关掉活动运行时 | 两个都在跑时 `dispose` 活动那个：剩下一个仍在，界面自动切过去（不显示「未连接」） | 通过 |
+| 后台会话的扩展提问 | B 里 `/ask-slow` → 抽屉出现 → 点侧边栏切到 A：抽屉消失、B 保留 → 点回 B：抽屉重现 → 选「乙」后扩展收到 `ANSWER 乙`，圆点归 0 | 通过 |
+| 空闲回收回归 | A 跑完变空闲 → 点 B：A 进程被回收（列表只剩 B）→ 点回 A：重建并回填历史 | 通过 |
+| 输入框与 `/` 面板 | 输入框回车发送正常；`/` 面板打开、应用动作「新建会话」可用 | 通过 |
+| 类型 / 单测 | `npm run typecheck` 零错误；`npm test` 60 例通过 | 通过 |
+| 双通道 | dev（`npm start`）全流程 + `npm run package` 产物启动冒烟，均无渲染层控制台异常 | 通过 |
+
+审查过程中自己踩的坑（记下来免得重复）：
+- 测试扩展的命令 handler 签名是 `(args, ctx)`；写成 `(ctx)` 会把参数当 ctx，`ctx.ui` 为
+  `undefined`，表现为「命令执行成功但没有弹窗」（`extension_error: Cannot read properties of undefined (reading 'select')`）。
+- 用 `runtimeApi.ensure()` 直接切运行时**不会**改变渲染层的 `activeId`（那是 `useRuntimes` 的职责），
+  验证「切换后界面状态」必须点侧边栏，否则测的是假路径。
 
 ### 跨里程碑（工程质量）
 
