@@ -9,7 +9,8 @@
 
 ![对话与工具调用](docs/screenshots/chat.png)
 
-*流式对话、可折叠的思考过程、工具卡片（参数 / 差异 / 输出）。*
+*流式对话、可折叠的思考过程、工具卡片（参数 / 差异 / 输出）。`edit` 卡片直接展开 Pi 给出的 unified diff；
+底部状态栏常驻上下文占用、缓存命中率与累计 token。*
 
 ---
 
@@ -80,9 +81,23 @@ Pi 升级时也不必跟着它的内部 API 改一遍。
 
 > 截图取自纯虚构的演示环境（路径在 `/tmp` 下、会话与内容均为示例数据），不含任何真实项目信息。
 
-![设置：工具与运行时开关](docs/screenshots/tools.png)
+**扩展 UI：`pi --mode rpc` 的 9 种 `ctx.ui` 调用都有对应的界面**
 
-*设置页分类：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP（截图拍摄于 Provider 页隐藏之前，故图中多一项）。*
+![扩展提问抽屉、文本块与通知](docs/screenshots/extension-ui.png)
+
+*`select` 走贴着输入框的抽屉（可翻页、`↑↓` 选择、`Enter` 确认）；`setWidget` 的文本块分列输入框上下；
+`notify` 是右上角提示；`setStatus` 落到底部状态栏；侧边栏绿点标出正在跑的那个会话。*
+
+![扩展的确认框](docs/screenshots/confirm.png)
+
+*`confirm` 是**必须明确表态**的模态：点遮罩不会关闭，回车默认落在「取消」一侧。*
+
+**设置页**
+
+![设置：工具集与运行时开关](docs/screenshots/settings.png)
+
+*七类设置：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP。工具页同时展示当前生效的工具集与 Pi 的运行时开关
+（后者由 Pi 自己写进 `settings.json`）。*
 
 ## 快速开始
 
