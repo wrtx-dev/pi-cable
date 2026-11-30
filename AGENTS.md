@@ -1036,6 +1036,12 @@ busy = streaming                                   // 正在生成
   会话条目的 `⋯` 菜单里有「结束运行」。
 - **切换运行时必须清空上一个运行时的扩展 UI 状态**（抽屉 / 提示 / 状态条 / 小组件 / 编辑器文本）。
   否则 B 的提问抽屉会跟着出现在 A 的界面里（实测踩到过）。
+- **运行态（`isStreaming` / `isCompacting`）必须取自 `get_state`**：切回一个仍在生成的会话时，
+  若把消息流重置为「空闲」，composer 会走 `prompt` 而不是 `steer`，Pi 直接拒掉
+  （`Agent is already processing`），消息发不出去。`chat-state` 的 `reset` 因此带
+  `streaming` / `compacting` 两个入参。
+- 退出流程里 `broadcast` 直接短路（`isQuitting`）：此时渲染帧已销毁，Electron 会自己打印
+  `Error sending from webFrameMain: Render frame was disposed`，`try/catch` 拦不住。
 - 新建但还未落盘的会话（没有 sessionFile）在侧边栏没有条目，因此**暂时没有圆点**；
   它在**第一次生成时**落盘，主进程在 `agent_start` 时会补一次 `get_state` 把
   `sessionFile` 同步进运行时（否则会话键会一直停在 `#new`、侧边栏也找不到它）。
