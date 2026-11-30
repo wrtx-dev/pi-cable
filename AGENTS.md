@@ -82,6 +82,11 @@
 
 ## 4. 架构
 
+**与 Pi 的唯一通信方式是 RPC 子进程**（`pi --mode rpc` + JSONL 帧）。
+本应用**不使用** Pi 的 SDK 在自身进程内嵌 agent（`createAgentSession()` / `RpcClient` 那套都不走），
+也不 fork Pi —— 这样 Pi 的配置、凭据、扩展、技能、会话目录与 CLI 完全互通，
+且 Pi 的内部 API 变动不会传导到 GUI（原因见 §4.1）。
+
 ```
 ┌──────────────────────────────────────────────────────┐
 │  Electron Main (Node.js)                             │
@@ -112,6 +117,10 @@
 ```
 
 ### 4.1 关键决策：为什么不用官方 `RpcClient`
+
+先明确边界：**RPC 子进程是唯一的集成方式**。既不 import Pi 的 SDK 在自己的进程里跑 agent
+（`createAgentSession()` 那套会把 Pi 变成应用的库，配置/扩展/会话目录的解析规则也随之分叉），
+也不 fork Pi。下面这条只解释「同样是 RPC，为什么不用官方封装」。
 
 `@earendil-works/pi-coding-agent` 的 `RpcClient` 内部 `spawn("node", [cliPath, "--mode","rpc"])`，需要自行解析 `cliPath`，且会绕过官方 `pi` 启动器的 PATH 设置（该启动器会把 pi 自带的 node 目录加入 `PATH`，供 bash 工具与 `pi update` 使用）。
 
