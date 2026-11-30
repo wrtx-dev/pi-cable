@@ -905,6 +905,7 @@ Pi 1.7.0 的扩展 UI 子协议共 **9 种方法**：4 种要回答的（`select
 |---|---|---|
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
+| 2026-11-30 | **第二次提升**：M30–M35（多运行时、扩展 UI 全模式、最小窗口布局、状态栏统计、窗口状态、清理脚本、分支模型）提升到 `master`。门禁逐条核对：M32 / M35 审查结论已入档；`typecheck` 零错误、`npm test` 60 例、`npm run package` 成功且产物启动冒烟（1180×820 与 880×600 两档布局用例全过）；`PROGRESS` 的「未验证」项与 `TODO` P0 已对齐（本次补齐「打开文件夹 / 错误边界 / 渲染层写 lastWorkspace」三条）；用户明确同意 | `develop` @ `a1a3dec` → `master` |
 
 ## 5. 下一步
 

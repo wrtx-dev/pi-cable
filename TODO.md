@@ -16,6 +16,9 @@
 | 扩展 UI 超时自动收起 | 带 `timeout` 的请求到点应自动关闭并补发取消 | 用带超时的对话框请求，观察是否在 timeout+250ms 后消失且不留错误 |
 | 扩展 UI 重载补回 | dev HMR 或窗口刷新后，仍在等待的对话框应恢复显示 | 打开对话框后触发一次 renderer 热更新，观察弹窗是否复现 |
 | 扩展 UI 非法载荷 | 缺 `id` / 未知 `method` / 空选项应被丢弃且不崩 | 用测试扩展发一个畸形 `extension_ui_request`（可直接改测试扩展的 payload） |
+| 打开文件夹 | `shell.openPath(workspace)` 目前只走了代码路径，没真正拉起过文件管理器 | 点一次标题栏「在文件管理器中打开」，确认弹出的是当前 workspace |
+| 渲染异常兜底 | 错误边界只在代码里存在，没有人为抛错的证据 | 临时让某个组件 `throw`，确认显示错误页而不是白屏 |
+| 渲染层写 `lastWorkspace` 被拒 | 主进程在 `config:set` 里剥离该字段，但没有端到端证据 | DevTools 调 `window.configApi.set({ backend: { lastWorkspace: "/tmp" } })`，应被忽略且 `config.json` 不变 |
 
 ## P1 — 缺陷修复
 
@@ -23,7 +26,6 @@
 |---|---|---|
 | 提升后的回归观察 | 本次提升包含多运行时（M30–M32），后续新功能从 `develop` 分支开发时留意运行态与回收行为是否回归 | 每个特性合并前后各跑一次「切换会话 + 后台任务 + 结束运行」用例 |
 | 自定义会话目录端到端补验（代码已修） | `SessionIndex.list()` 现在同时扫描根目录下的 `.jsonl` 与符号链接目录，针对「自定义 `--session-dir` 时 Pi 平铺写文件」的缺陷（§9.1）；尚缺一次真实对话验证 | 用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
-| 渲染层写 `lastWorkspace` 被拒绝的端到端用例 | 主进程已在 `config:set` 拒绝该字段，但只有单测级的约定，没有端到端证据 | 在 DevTools 里调 `window.piApi.setConfig({ backend: { lastWorkspace: "/tmp" } })`，应被拒且 `config.json` 不变 |
 
 ## P2 — 多语言收尾
 
