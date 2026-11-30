@@ -21,7 +21,7 @@
 
 | 项 | 说明 | 验证方式 |
 |---|---|---|
-| `develop` 提升到 `master` | `develop` 已含 M30 + M31（均通过双通道验收）；按 §15.5 的发布门禁走：审查记录、三绿、产物启动、文档同步，并需用户明确同意 | `git merge --no-ff develop`，再按 §16 双通道跑一遍产物 |
+| 提升后的回归观察 | 本次提升包含多运行时（M30–M32），后续新功能从 `develop` 分支开发时留意运行态与回收行为是否回归 | 每个特性合并前后各跑一次「切换会话 + 后台任务 + 结束运行」用例 |
 | 自定义会话目录端到端补验（代码已修） | `SessionIndex.list()` 现在同时扫描根目录下的 `.jsonl` 与符号链接目录，针对「自定义 `--session-dir` 时 Pi 平铺写文件」的缺陷（§9.1）；尚缺一次真实对话验证 | 用 `PI_GUI_SESSION_DIR=/tmp/x` 跑一轮对话，侧边栏应出现该会话、状态栏显示 `/tmp/x` |
 | 渲染层写 `lastWorkspace` 被拒绝的端到端用例 | 主进程已在 `config:set` 拒绝该字段，但只有单测级的约定，没有端到端证据 | 在 DevTools 里调 `window.piApi.setConfig({ backend: { lastWorkspace: "/tmp" } })`，应被拒且 `config.json` 不变 |
 
