@@ -102,6 +102,7 @@ npm run make             # 在打包基础上产出 zip（out/make）
 npm run typecheck        # 类型检查
 npm test                 # 单元测试（纯函数）
 npm run icons            # 改了 resources/icon.svg 之后重新生成图标
+npm run clean            # 清理 out/ 与 .vite/（构建产物与缓存，可随时重建）
 ```
 
 常见问题：

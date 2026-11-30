@@ -13,7 +13,9 @@
     "make": "electron-forge make",
     "typecheck": "tsc --noEmit",
     "icons": "electron scripts/generate-icons.cjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "clean": "node scripts/clean.mjs out .vite",
+    "clean:all": "node scripts/clean.mjs out .vite node_modules"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.1",
