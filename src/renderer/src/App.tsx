@@ -66,18 +66,18 @@ function HealthError({
 
       <div className="w-full max-w-md space-y-2 text-left">
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("health.install")}
           </div>
           <code className="font-mono text-xs">npm i -g @earendil-works/pi-coding-agent</code>
         </div>
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("health.pathHint")}
           </div>
           <code className="font-mono text-xs">{t("health.pathHintValue")}</code>
         </div>
-        <div className="flex items-center gap-1.5 px-1 text-[0.6875rem] text-muted-foreground">
+        <div className="flex items-center gap-1.5 px-1 text-2xs text-muted-foreground">
           <Terminal className="size-3" />
           {t("health.sessionDir")}<code className="font-mono">{sessionDir}</code>
         </div>
@@ -446,7 +446,7 @@ export function App(): JSX.Element {
             <div className="relative flex min-h-0 flex-1 flex-col">
               {switching ? (
                 <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
-                  <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-[0.6875rem] text-muted-foreground shadow-sm">
+                  <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
                     <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
                     {/* 这句同时覆盖「切会话」与「切项目」：两者都是 ensure + 载入，
                         原先写「正在切换项目…」在点会话时读起来不对。 */}
@@ -547,7 +547,6 @@ export function App(): JSX.Element {
         workspace={workspace}
         status={status}
         streaming={chat.streaming}
-        retry={chat.retry}
         compacting={chat.compacting}
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}

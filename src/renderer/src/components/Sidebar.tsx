@@ -202,7 +202,7 @@ export function Sidebar({
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
                 {workspaceGroups.length === 0 ? (
-                  <div className="px-2 py-1.5 text-[0.6875rem] text-muted-foreground">
+                  <div className="px-2 py-1.5 text-2xs text-muted-foreground">
                     {t("sidebar.noOtherProjects")}
                   </div>
                 ) : (
@@ -213,7 +213,7 @@ export function Sidebar({
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs">{group.label}</span>
-                        <span className="block truncate font-mono text-[0.625rem] text-muted-foreground">
+                        <span className="block truncate font-mono text-2xs text-muted-foreground">
                           {group.fullPath}
                         </span>
                       </span>
@@ -277,7 +277,7 @@ export function Sidebar({
           <Pencil className="size-3.5" />
           {t("sidebar.rename")}
         </Button>
-        <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground/60">
+        <span className="shrink-0 font-mono text-2xs text-muted-foreground/60">
           {sessionCount}
         </span>
       </div>

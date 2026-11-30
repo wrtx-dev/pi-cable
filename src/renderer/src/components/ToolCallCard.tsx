@@ -139,17 +139,17 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
     <div className="space-y-2">
       {/* 命令：这是 bash 卡片的主体信息。 */}
       <div>
-        <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+        <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
           {t("tool.command")}
         </div>
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
           <span className="select-none text-muted-foreground">$ </span>
           {command}
         </pre>
       </div>
 
       {/* 状态行：运行中 / 完成 / 失败，附耗时与退出码。 */}
-      <div className="flex items-center gap-2 text-[0.6875rem]">
+      <div className="flex items-center gap-2 text-2xs">
         {run.status === "running" ? (
           <span className="flex items-center gap-1.5 text-muted-foreground">
             <Loader2 className="size-3 animate-spin" />
@@ -179,17 +179,17 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
 
       {/* 输出：没有输出时也要说清楚（空输出 ≠ 还在跑）。 */}
       <div>
-        <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+        <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
           {t("tool.output")}
         </div>
         {run.output.trim() === "" ? (
-          <p className="rounded border border-border/60 bg-muted/30 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">
+          <p className="rounded border border-border/60 bg-muted/30 px-2 py-1.5 text-2xs text-muted-foreground">
             {run.status === "running" ? t("tool.outputPending") : t("tool.outputEmpty")}
           </p>
         ) : (
           <pre
             className={cn(
-              "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed",
+              "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
               run.status === "error" && "text-destructive",
             )}
           >
@@ -197,7 +197,7 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
           </pre>
         )}
         {run.outputFullChars !== undefined ? (
-          <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+          <p className="mt-1 text-2xs text-muted-foreground">
             {t("chat.truncated", { n: run.outputFullChars.toLocaleString() })}
           </p>
         ) : null}
@@ -240,7 +240,7 @@ function ReadBody({ run }: { run: ToolRun }): JSX.Element {
   return (
     <div className="space-y-2">
       {/* 摘要：读了哪个文件、读了哪一段、拿到多少内容。 */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
         <span className="font-mono text-foreground">{baseName(path) || path}</span>
         {offset !== undefined || limit !== undefined ? (
           <span className="font-mono">
@@ -276,20 +276,20 @@ function ReadBody({ run }: { run: ToolRun }): JSX.Element {
       {/* 文本预览：默认只给前若干行，避免一张卡片吞掉整屏。 */}
       {text.trim() !== "" ? (
         <div>
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
             {preview.join("\n")}
           </pre>
           {hiddenLines > 0 ? (
             <button
               type="button"
               onClick={() => setShowAll(true)}
-              className="mt-1 text-[0.6875rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              className="mt-1 text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
             >
               {t("tool.showAllLines", { n: hiddenLines })}
             </button>
           ) : null}
           {run.outputFullChars !== undefined ? (
-            <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+            <p className="mt-1 text-2xs text-muted-foreground">
               {t("chat.truncated", { n: run.outputFullChars.toLocaleString() })}
             </p>
           ) : null}
@@ -347,7 +347,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
 
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
 
-        <span className="shrink-0 font-mono text-xs font-medium">{run.toolName}</span>
+        <span className="shrink-0 font-mono text-xs font-semibold">{run.toolName}</span>
 
         {/* 摘要单行截断：路径或命令可能很长，折叠态不应换行。 */}
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
@@ -355,7 +355,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
         </span>
 
         {/* 状态区：运行中显示呼吸点，结束显示耗时或错误。 */}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+        <span className="t-meta ml-auto flex shrink-0 items-center gap-1.5 font-mono">
           {run.status === "running" ? (
             <>
               <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
@@ -388,13 +388,13 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {/* `write`：展示写入的文件内容，带行数角标便于判断规模。 */}
           {content !== null ? (
             <div>
-              <div className="mb-1 flex items-center gap-2 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+              <div className="mb-1 flex items-center gap-2 text-2xs uppercase tracking-wide text-muted-foreground">
                 <span>{t("tool.written")}</span>
                 <span className="font-mono lowercase">
                   {t("tool.lines", { n: content.split("\n").length })}
                 </span>
               </div>
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed">
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
                 {content}
               </pre>
             </div>
@@ -404,7 +404,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
               但 diff 才是人能读的那份。参数 JSON 顶在上面会把 diff 挤出可视区（实测）。 */}
           {showDiff ? (
             <div>
-              <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+              <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
                 {t("tool.changes")}
               </div>
               <DiffView
@@ -422,12 +422,12 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           run.toolName !== "read" &&
           Object.keys(argsForDisplay).length > 0 ? (
             <div>
-              <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+              <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
                 {t("tool.params")}
               </div>
               <pre
                 className={cn(
-                  "overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed",
+                  "overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
                   showDiff ? "max-h-24" : "max-h-48",
                 )}
               >
@@ -439,12 +439,12 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
           {/* 输出区：只有「没有专用视图」的工具才走这条通用路径。 */}
           {run.toolName !== "bash" && run.toolName !== "read" && run.output.trim() !== "" ? (
             <div>
-              <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+              <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
                 {t("tool.output")}
               </div>
               <pre
                 className={cn(
-                  "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[0.75rem] leading-relaxed",
+                  "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
                   run.status === "error" && "text-destructive",
                 )}
               >
@@ -452,7 +452,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
               </pre>
               {/* 载荷裁剪提示：完整内容仍在会话文件里，模型也仍能看到全文。 */}
               {run.outputFullChars !== undefined ? (
-                <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+                <p className="mt-1 text-2xs text-muted-foreground">
                   {t("chat.truncated", { n: run.outputFullChars.toLocaleString() })}
                 </p>
               ) : null}

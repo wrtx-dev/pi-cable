@@ -52,11 +52,11 @@ export function DiffView({
           {path ?? t("diff.title")}
         </span>
         {target.created ? (
-          <span className="rounded bg-[hsl(var(--diff-add))] px-1.5 py-0.5 text-[0.625rem] text-[hsl(var(--diff-add-foreground))]">
+          <span className="rounded bg-[hsl(var(--diff-add))] px-1.5 py-0.5 text-2xs text-[hsl(var(--diff-add-foreground))]">
             {t("diff.created")}
           </span>
         ) : null}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[0.6875rem]">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-2xs">
           <span className="text-[hsl(var(--diff-add-foreground))]">+{diff.additions}</span>
           <span className="text-[hsl(var(--diff-del-foreground))]">-{diff.deletions}</span>
         </span>
@@ -64,13 +64,13 @@ export function DiffView({
 
       {hasHunks ? (
         <div className="max-h-96 overflow-auto">
-          <table className="w-full border-collapse font-mono text-[0.75rem] leading-[1.6]">
+          <table className="w-full border-collapse font-mono text-xs leading-[1.6]">
             <tbody>
               {diff.hunks.map((hunk, hunkIndex) => (
                 <>
                   {/* 块头单独一行，用强调底色与代码行区分。 */}
                   <tr key={`hunk-${hunkIndex}`} className="bg-muted/40">
-                    <td colSpan={3} className="px-2 py-1 text-[0.6875rem] text-muted-foreground">
+                    <td colSpan={3} className="px-2 py-1 text-2xs text-muted-foreground">
                       {hunk.header}
                     </td>
                   </tr>
@@ -83,11 +83,11 @@ export function DiffView({
                       )}
                     >
                       {/* 旧行号列：删除行有值，新增行为空。 */}
-                      <td className="w-10 select-none px-1.5 text-right align-top text-[0.6875rem] text-muted-foreground/60">
+                      <td className="w-10 select-none px-1.5 text-right align-top text-2xs text-muted-foreground/60">
                         {line.oldLine ?? ""}
                       </td>
                       {/* 新行号列：新增行有值，删除行为空。 */}
-                      <td className="w-10 select-none px-1.5 text-right align-top text-[0.6875rem] text-muted-foreground/60">
+                      <td className="w-10 select-none px-1.5 text-right align-top text-2xs text-muted-foreground/60">
                         {line.newLine ?? ""}
                       </td>
                       <td
@@ -111,7 +111,7 @@ export function DiffView({
           </table>
         </div>
       ) : (
-        <pre className="max-h-96 overflow-auto px-3 py-2 font-mono text-[0.75rem] leading-relaxed">
+        <pre className="max-h-96 overflow-auto px-3 py-2 font-mono text-xs leading-relaxed">
           {text}
         </pre>
       )}

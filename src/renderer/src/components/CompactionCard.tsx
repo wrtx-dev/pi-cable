@@ -30,7 +30,7 @@ export function CompactionRunningCard(): JSX.Element {
     <div className="my-2 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
       <Archive className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-xs font-medium">{t("compact.runningTitle")}</span>
-      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
         <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
         {t("status.compacting")}
       </span>
@@ -70,20 +70,20 @@ export function CompactionSummaryCard({
         />
         <Archive className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 text-xs font-medium">{t("compact.cardTitle")}</span>
-        <span className="min-w-0 flex-1 truncate text-[0.6875rem] text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
           {t("compact.cardHint", { before: formatCompact(message.tokensBefore) })}
         </span>
       </button>
 
       {open ? (
         <div className="border-t border-border/60 px-3 py-2">
-          <div className="mb-1 text-[0.6875rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("compact.summary")}
           </div>
           <div className="max-h-80 overflow-y-auto text-sm">
             <Suspense
               fallback={
-                <pre className="whitespace-pre-wrap break-words font-mono text-[0.75rem] leading-relaxed">
+                <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
                   {message.summary}
                 </pre>
               }

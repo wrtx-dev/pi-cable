@@ -401,6 +401,17 @@ pi --mode rpc
   - 两处入口**写入同一份配置**（`config.theme`），不存在两套真源；状态栏按钮只是 `useSettings` 的一个消费者。
   - 配置变更通过 `config:changed` 广播，两处 UI 同步更新，不会出现一处深色一处浅色。
 - 字号由设置项控制（§7.6）：通过 CSS 变量 `--font-size-message` / `--font-size-code` 下发，组件不得写死字号。
+- **排版要分层次**（这轮优化的核心）：不允许「到处 12px + 同一字重」。
+  | 角色 | 类名 | 规格 |
+  |---|---|---|
+  | 产品名 / 空态大标题 | `.t-display` | 600，字距 `-0.015em` |
+  | 分组标题（设置分类、抽屉头） | `.t-section` | 600，11px，字距 `0.08em`，前带 2px 短竖条 |
+  | 标签（会话名、设置名、按钮） | `.t-label` | 500 |
+  | 元信息（时间、计数、耗时、路径） | `.t-meta` | 11px，`tabular-nums`，`muted-foreground` |
+  - 正文 `body` 用 **500**，消息正文 `.message-prose` 用 450 + 行高 1.7。
+  - 字号刻度固定为 **11 / 12.5 / 14 / 15.5**（Tailwind 里 `2xs / xs / sm / base`），不要写 `text-[0.6875rem]` 这类任意值。
+  - **不要用 `antialiased`**：它在 macOS 上把字压得更细，正是「字偏细」的来源。
+  - 层级优先靠「字号 + 字重 + 字距 + 结构」（细线、短竖条、徽标），不靠颜色：主色仍是黑/白。
 
 ### 7.3 消息渲染
 
@@ -779,7 +790,7 @@ interface SystemPromptView {
 
 | 通道 | 事件（`docs/json.md` "Retry events"） | 展示 |
 |---|---|---|
-| 助手回合 | `auto_retry_start` / `auto_retry_end` | 消息流末尾一张告警色卡片 + 状态栏把「生成中」换成「重试 2/3」 |
+| 助手回合 | `auto_retry_start` / `auto_retry_end` | 消息流末尾一张卡片（**只放消息流**：状态栏太靠边，用户反馈看不到） |
 | 压缩 / 分支摘要 | `summarization_retry_scheduled` / `_attempt_start` / `_finished` | 同一张卡片，标题按来源区分（「压缩失败，正在重试」/「分支摘要失败，正在重试」） |
 
 - 卡片内容：标题、`N 秒后重试 · 第 i/m 次`、失败原因（提供方原文）、「可以按 Esc 中止」。

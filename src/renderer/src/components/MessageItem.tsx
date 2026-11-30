@@ -125,7 +125,7 @@ function AssistantBubble({
             </Suspense>
             {/* 主进程裁剪过载荷时说明一下，避免用户以为内容真的只有这么点。 */}
             {block.truncated ? (
-              <p className="mt-1 text-[0.6875rem] text-muted-foreground">
+              <p className="mt-1 text-2xs text-muted-foreground">
                 {t("chat.truncated", { n: block.truncated.fullChars.toLocaleString() })}
               </p>
             ) : null}
@@ -172,12 +172,12 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
   return (
     <div className="my-2 overflow-hidden rounded-lg border border-border">
       <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <span className="font-mono text-[0.6875rem] text-muted-foreground">$</span>
+        <span className="font-mono text-2xs text-muted-foreground">$</span>
         <span className="truncate font-mono text-xs">{message.command}</span>
         {/* 退出码非 0 时用危险色提示，便于快速定位失败命令。 */}
         <span
           className={cn(
-            "ml-auto shrink-0 font-mono text-[0.6875rem]",
+            "ml-auto shrink-0 font-mono text-2xs",
             message.exitCode === 0 ? "text-muted-foreground" : "text-destructive",
           )}
         >
@@ -185,12 +185,12 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
         </span>
       </div>
       {message.output.trim() !== "" ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[0.75rem] leading-relaxed">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs leading-relaxed">
           {message.output}
         </pre>
       ) : null}
       {message.truncated ? (
-        <div className="border-t border-border px-3 py-1 text-[0.6875rem] text-muted-foreground">
+        <div className="border-t border-border px-3 py-1 text-2xs text-muted-foreground">
           {t("tool.truncated")}
           {message.fullOutputPath ? ` ${message.fullOutputPath}` : ""}
         </div>

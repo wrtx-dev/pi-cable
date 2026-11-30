@@ -73,7 +73,7 @@ export function ConfirmDialog({
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
           {title}
         </DialogTitle>
-        <DialogDescription className="mt-1 pl-6 text-[0.6875rem] leading-relaxed">
+        <DialogDescription className="mt-1 pl-6 text-2xs leading-relaxed">
           {description}
         </DialogDescription>
 

@@ -184,10 +184,10 @@ export function SystemPromptDialog({
                           ? t(SECTION_LABEL_KEYS[section.name]!)
                           : section.label}
                       </span>
-                      <span className="font-mono text-[0.625rem] text-muted-foreground">
+                      <span className="font-mono text-2xs text-muted-foreground">
                         {section.name}
                       </span>
-                      <span className="ml-auto font-mono text-[0.6875rem] text-muted-foreground">
+                      <span className="ml-auto font-mono text-2xs text-muted-foreground">
                         {t("thinking.chars", { n: section.text.length })}
                       </span>
                     </CollapsibleTrigger>
@@ -196,7 +196,7 @@ export function SystemPromptDialog({
                       <div className="border-t border-border/60">
                         {/* 附加指令段额外标注来源，避免与本应用无关的误会。 */}
                         {section.name === "addendum" && appendPromptPath ? (
-                          <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-1 text-[0.625rem] text-muted-foreground">
+                          <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-1 text-2xs text-muted-foreground">
                             {t("prompt.addendumSource")}
                             <code className="truncate font-mono">{appendPromptPath}</code>
                           </div>
@@ -220,7 +220,7 @@ export function SystemPromptDialog({
                 <div className="rounded-lg border border-border px-3 py-2">
                   <div className="mb-1.5 text-xs font-medium">
                     {t("prompt.tools")}
-                    <span className="ml-1.5 font-mono text-[0.625rem] text-muted-foreground">
+                    <span className="ml-1.5 font-mono text-2xs text-muted-foreground">
                       {view.tools.length}
                     </span>
                   </div>
@@ -228,7 +228,7 @@ export function SystemPromptDialog({
                     {view.tools.map((tool) => (
                       <span
                         key={tool}
-                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
+                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
                       >
                         {tool}
                       </span>
@@ -242,7 +242,7 @@ export function SystemPromptDialog({
 
         {/* 底部：规模摘要。 */}
         {view ? (
-          <div className="mt-3 shrink-0 border-t border-border pt-2 text-[0.6875rem] text-muted-foreground">
+          <div className="mt-3 shrink-0 border-t border-border pt-2 text-2xs text-muted-foreground">
             {t("prompt.summary", {
               sections: view.sections.length,
               // 用当前界面语言格式化，避免出现「英文界面 + 中文数字分隔符」。

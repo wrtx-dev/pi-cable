@@ -48,7 +48,14 @@ export function WorkspaceGroup({
 }): JSX.Element {
   const { t } = useSettings();
   return (
-    <div className={cn("rounded-md", group.isCurrent && "bg-accent/30")}>
+    <div
+      className={cn(
+        "rounded-md",
+        // 组之间一条极细分隔线：列表再长也能一眼看出「换项目了」。
+        "border-t border-border/60 first:border-t-0 pt-1 first:pt-0",
+        group.isCurrent && "bg-accent/30",
+      )}
+    >
       <button
         type="button"
         onClick={onToggle}
@@ -67,14 +74,14 @@ export function WorkspaceGroup({
         {/* 当前 workspace 用更实的字重强调，但不改色，保持克制。 */}
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-xs",
-            group.isCurrent ? "font-medium text-foreground" : "text-muted-foreground",
+            "t-label min-w-0 flex-1 truncate text-xs tracking-wide",
+            group.isCurrent ? "text-foreground" : "text-muted-foreground",
           )}
         >
           {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
         </span>
 
-        <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground/70">
+        <span className="shrink-0 rounded border border-border/70 px-1 font-mono text-2xs text-muted-foreground">
           {group.sessions.length}
         </span>
       </button>

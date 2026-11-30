@@ -157,10 +157,10 @@ export function ComposerPalette({
         aria-label={mode === "slash" ? t("palette.commandLabel") : t("palette.fileLabel")}
       >
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">
+          <span className="text-2xs font-medium text-muted-foreground">
             {mode === "slash" ? t("palette.commands") : t("palette.files")}
           </span>
-          <span className="ml-auto shrink-0 text-[0.625rem] text-muted-foreground">
+          <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
             {t("palette.hint")}
           </span>
         </div>
@@ -188,7 +188,7 @@ export function ComposerPalette({
                 <Icon className="size-3 shrink-0 opacity-60" />
                 <span className="min-w-0 shrink-0 truncate font-mono text-xs">{item.label}</span>
                 {item.hint ? (
-                  <span className="min-w-0 flex-1 truncate text-[0.6875rem] text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
                     {item.hint}
                   </span>
                 ) : null}

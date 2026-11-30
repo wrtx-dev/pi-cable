@@ -32,15 +32,15 @@ export function SettingRow({
     <div className="border-b border-border py-3 last:border-b-0">
       <div className="flex items-start justify-between gap-6">
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium">{label}</div>
+          <div className="t-label text-xs">{label}</div>
           {description ? (
-            <p className="mt-1 text-[0.6875rem] leading-relaxed text-muted-foreground">
+            <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
               {description}
             </p>
           ) : null}
           {/* 被环境变量覆盖时如实说明原因，不静默忽略用户输入。 */}
           {overridden ? (
-            <p className="mt-1 text-[0.625rem] text-amber-600 dark:text-amber-500">
+            <p className="mt-1 text-2xs text-amber-600 dark:text-amber-500">
               已被环境变量 {overridden} 覆盖，此处的设置不生效
             </p>
           ) : null}
@@ -65,10 +65,17 @@ export function SettingsGroup({
   description?: string;
 }): JSX.Element {
   return (
-    <div className="mb-2 mt-6 first:mt-0">
-      <h3 className="text-xs font-semibold tracking-tight">{title}</h3>
+    <div className="mb-3 mt-7 first:mt-0">
+      <h3 className="t-section flex items-center gap-2 text-muted-foreground">
+        {/* 一条短竖条：黑白界面里用结构而不是颜色区分层级。 */}
+        <span className="h-3 w-[2px] rounded-full bg-foreground/60" aria-hidden />
+        {title}
+      </h3>
       {description ? (
-        <p className="mt-1 text-[0.6875rem] leading-relaxed text-muted-foreground">{description}</p>
+        // 组说明比行标签更轻：它是「这一组讲什么」，不该和设置名抢同一层。
+        <p className="mt-1.5 text-xs font-normal leading-relaxed text-muted-foreground">
+          {description}
+        </p>
       ) : null}
     </div>
   );
@@ -109,7 +116,7 @@ export function SegmentedControl<T extends string>({
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "rounded px-2 py-1 text-[0.6875rem] transition-colors",
+            "rounded px-2 py-1 text-2xs transition-colors",
             value === option.value
               ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:bg-accent",
@@ -189,17 +196,17 @@ export function NumberStepper({
         type="button"
         onClick={() => onChange(Math.max(min, value - 1))}
         disabled={value <= min}
-        className="rounded px-2 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
+        className="rounded px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
         aria-label={t("common.decrease")}
       >
         −
       </button>
-      <span className="w-8 text-center font-mono text-[0.6875rem]">{value}</span>
+      <span className="w-8 text-center font-mono text-2xs">{value}</span>
       <button
         type="button"
         onClick={() => onChange(Math.min(max, value + 1))}
         disabled={value >= max}
-        className="rounded px-2 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
+        className="rounded px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent disabled:opacity-40"
         aria-label={t("common.increase")}
       >
         +

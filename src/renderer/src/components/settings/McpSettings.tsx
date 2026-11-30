@@ -258,7 +258,7 @@ export function McpSettings(): JSX.Element {
   return (
     <div>
       {view.corrupt ? (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[0.6875rem] text-destructive">
+        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-all">
             {t("settings.tools.corrupt", { path: view.corrupt.path, error: view.corrupt.error })}
@@ -273,7 +273,7 @@ export function McpSettings(): JSX.Element {
 
       {/* server 列表 */}
       {view.servers.length === 0 ? (
-        <p className="border-b border-border py-3 text-[0.6875rem] text-muted-foreground">
+        <p className="border-b border-border py-3 text-2xs text-muted-foreground">
           {t("settings.mcp.empty")}
         </p>
       ) : (
@@ -289,7 +289,7 @@ export function McpSettings(): JSX.Element {
                       <span className="font-mono text-xs">{server.name}</span>
                       <span
                         className={cn(
-                          "rounded px-1 py-0.5 text-[0.625rem]",
+                          "rounded px-1 py-0.5 text-2xs",
                           server.scope === "project"
                             ? "bg-accent text-accent-foreground"
                             : "bg-muted text-muted-foreground",
@@ -299,7 +299,7 @@ export function McpSettings(): JSX.Element {
                           ? t("settings.skills.scope.project")
                           : t("settings.skills.scope.user")}
                       </span>
-                      <span className="rounded bg-muted px-1 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                      <span className="rounded bg-muted px-1 py-0.5 font-mono text-2xs text-muted-foreground">
                         {server.transport}
                       </span>
                       {/* 有未回显的密钥时只给一个标记，绝不展开值 */}
@@ -308,7 +308,7 @@ export function McpSettings(): JSX.Element {
                           title={t("settings.mcp.secretKeys", {
                             keys: [...server.envKeys, ...server.headerKeys].join(", "),
                           })}
-                          className="rounded bg-muted px-1 py-0.5 text-[0.625rem] text-muted-foreground"
+                          className="rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground"
                         >
                           {t("settings.providers.hasSecretShort")}
                         </span>
@@ -317,7 +317,7 @@ export function McpSettings(): JSX.Element {
                       {status ? (
                         <span
                           className={cn(
-                            "rounded px-1 py-0.5 font-mono text-[0.625rem]",
+                            "rounded px-1 py-0.5 font-mono text-2xs",
                             status.state === "connected"
                               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                               : "bg-destructive/10 text-destructive",
@@ -329,27 +329,27 @@ export function McpSettings(): JSX.Element {
                       ) : null}
                     </div>
 
-                    <p className="mt-0.5 truncate font-mono text-[0.625rem] text-muted-foreground">
+                    <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
                       {server.transport === "stdio"
                         ? [server.command, ...server.args].filter(Boolean).join(" ")
                         : server.url}
                     </p>
 
                     {server.timeout !== undefined ? (
-                      <p className="mt-0.5 font-mono text-[0.625rem] text-muted-foreground/70">
+                      <p className="mt-0.5 font-mono text-2xs text-muted-foreground/70">
                         timeout {server.timeout}s
                         {server.toolExposure ? ` · toolExposure ${server.toolExposure}` : ""}
                       </p>
                     ) : null}
 
                     {server.description ? (
-                      <p className="mt-0.5 text-[0.6875rem] leading-relaxed text-muted-foreground">
+                      <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
                         {server.description}
                       </p>
                     ) : null}
 
                     {status?.error ? (
-                      <p className="mt-1 break-all text-[0.625rem] leading-relaxed text-destructive">
+                      <p className="mt-1 break-all text-2xs leading-relaxed text-destructive">
                         {status.error}
                       </p>
                     ) : null}
@@ -380,7 +380,7 @@ export function McpSettings(): JSX.Element {
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5">
                     {loggingIn === server.name ? (
                       <>
-                        <span className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+                        <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                           <Loader2 className="size-3 animate-spin" />
                           {t("settings.mcp.loggingIn")}
                         </span>
@@ -429,24 +429,24 @@ export function McpSettings(): JSX.Element {
           {probing ? t("settings.mcp.probing") : t("settings.mcp.probe")}
         </Button>
         {needsRestart ? (
-          <span className="text-[0.625rem] text-amber-600 dark:text-amber-500">
+          <span className="text-2xs text-amber-600 dark:text-amber-500">
             {t("settings.mcp.needsRestart")}
           </span>
         ) : null}
       </div>
 
-      <p className="mt-1.5 text-[0.625rem] leading-relaxed text-muted-foreground">
+      <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">
         {t("settings.mcp.probeHint")}
       </p>
 
       {probe?.error ? (
-        <p className="mt-2 break-all text-[0.6875rem] leading-relaxed text-destructive">
+        <p className="mt-2 break-all text-2xs leading-relaxed text-destructive">
           {probe.error}
         </p>
       ) : null}
 
       {loginOutput ? (
-        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-[0.625rem] leading-relaxed">
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-2xs leading-relaxed">
           {loginOutput}
         </pre>
       ) : null}
@@ -454,7 +454,7 @@ export function McpSettings(): JSX.Element {
       {/* 新增 / 编辑表单 */}
       {draft ? (
         <div className="mt-3 space-y-2 rounded-lg border border-border p-3">
-          <div className="text-[0.6875rem] font-medium">
+          <div className="text-2xs font-medium">
             {draft.existing ? t("settings.mcp.editTitle", { name: draft.name }) : t("settings.mcp.addTitle")}
           </div>
 
@@ -512,7 +512,7 @@ export function McpSettings(): JSX.Element {
                   rows={3}
                   spellCheck={false}
                   placeholder={"API_KEY=${MY_KEY}"}
-                  className="w-72 resize-y rounded-md border border-border bg-transparent px-2 py-1 font-mono text-[0.6875rem] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="w-72 resize-y rounded-md border border-border bg-transparent px-2 py-1 font-mono text-2xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 />
               </SettingRow>
             </>
@@ -537,7 +537,7 @@ export function McpSettings(): JSX.Element {
                   rows={3}
                   spellCheck={false}
                   placeholder={"Authorization=Bearer ${DOCS_TOKEN}"}
-                  className="w-72 resize-y rounded-md border border-border bg-transparent px-2 py-1 font-mono text-[0.6875rem] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="w-72 resize-y rounded-md border border-border bg-transparent px-2 py-1 font-mono text-2xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 />
               </SettingRow>
             </>
@@ -608,7 +608,7 @@ export function McpSettings(): JSX.Element {
           </SettingRow>
 
           <div className="flex items-center justify-between border-b border-border pb-2">
-            <span className="text-[0.6875rem]">{t("settings.mcp.enabled")}</span>
+            <span className="text-2xs">{t("settings.mcp.enabled")}</span>
             <Toggle
               checked={draft.enabled}
               onChange={(next) => setDraft({ ...draft, enabled: next })}
@@ -628,16 +628,16 @@ export function McpSettings(): JSX.Element {
       ) : null}
 
       <div className="mt-3 space-y-0.5">
-        <p className="break-all font-mono text-[0.625rem] text-muted-foreground">{view.userPath}</p>
+        <p className="break-all font-mono text-2xs text-muted-foreground">{view.userPath}</p>
         {view.projectPath ? (
-          <p className="break-all font-mono text-[0.625rem] text-muted-foreground">
+          <p className="break-all font-mono text-2xs text-muted-foreground">
             {view.projectPath}
           </p>
         ) : null}
       </div>
 
       {error ? (
-        <p className="mt-2 break-all text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+        <p className="mt-2 break-all text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
     </div>
   );

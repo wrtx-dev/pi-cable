@@ -108,7 +108,7 @@ export function ModelSettings({
         description={t("settings.model.current", { value: session?.model?.name ?? t("common.unknown") })}
       >
         <DropdownMenu>
-          <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-[0.6875rem] transition-colors hover:bg-accent">
+          <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-2xs transition-colors hover:bg-accent">
             <span className="max-w-[12rem] truncate font-mono">
               {defaultModel
                 ? (models.find((m) => m.provider === defaultModel.provider && m.id === defaultModel.id)
@@ -138,7 +138,7 @@ export function ModelSettings({
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs">{model.name}</span>
-                    <span className="block truncate text-[0.625rem] text-muted-foreground">
+                    <span className="block truncate text-2xs text-muted-foreground">
                       {model.provider}
                     </span>
                   </span>
@@ -157,7 +157,7 @@ export function ModelSettings({
         })}
       >
         <DropdownMenu>
-          <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-[0.6875rem] transition-colors hover:bg-accent">
+          <DropdownMenuTrigger className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-2xs transition-colors hover:bg-accent">
             <span className="font-mono">{defaultThinkingLevel ?? t("common.none")}</span>
           </DropdownMenuTrigger>
 
@@ -211,7 +211,7 @@ export function ModelSettings({
             {t("settings.model.savePrompt")}
           </Button>
 
-          <span className="font-mono text-[0.625rem] text-muted-foreground">
+          <span className="font-mono text-2xs text-muted-foreground">
             {t("settings.model.chars", { n: appendDraft.length })}
             {appendDraft.length > APPEND_SOFT_LIMIT
               ? t("settings.model.softLimit", { limit: APPEND_SOFT_LIMIT })
@@ -220,26 +220,26 @@ export function ModelSettings({
 
           {/* 超出软上限只告警：用户明确知道代价就行，不静默截断。 */}
           {appendDraft.length > APPEND_SOFT_LIMIT ? (
-            <span className="text-[0.625rem] text-amber-600 dark:text-amber-500">
+            <span className="text-2xs text-amber-600 dark:text-amber-500">
               {t("settings.model.tooLong")}
             </span>
           ) : null}
         </div>
 
         {savedHint ? (
-          <p className="mt-2 text-[0.6875rem] leading-relaxed text-amber-600 dark:text-amber-500">
+          <p className="mt-2 text-2xs leading-relaxed text-amber-600 dark:text-amber-500">
             {t("settings.model.savedHint")}
           </p>
         ) : null}
 
         {appendPath ? (
-          <p className="mt-2 break-all font-mono text-[0.625rem] leading-relaxed text-muted-foreground">
+          <p className="mt-2 break-all font-mono text-2xs leading-relaxed text-muted-foreground">
             {appendPath}
           </p>
         ) : null}
 
         {appendError ? (
-          <p className="mt-2 text-[0.6875rem] text-destructive">{appendError}</p>
+          <p className="mt-2 text-2xs text-destructive">{appendError}</p>
         ) : null}
       </div>
     </div>

@@ -134,7 +134,7 @@ export function SkillsSettings(): JSX.Element {
   return (
     <div>
       {view.corrupt ? (
-        <p className="mb-4 break-all rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[0.6875rem] text-destructive">
+        <p className="mb-4 break-all rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           {t("settings.tools.corrupt", { path: view.corrupt.path, error: view.corrupt.error })}
         </p>
       ) : null}
@@ -153,7 +153,7 @@ export function SkillsSettings(): JSX.Element {
 
       {/* 技能列表：左侧信息，右侧开关 */}
       {view.skills.length === 0 ? (
-        <p className="border-b border-border py-3 text-[0.6875rem] text-muted-foreground">
+        <p className="border-b border-border py-3 text-2xs text-muted-foreground">
           {t("settings.skills.empty")}
         </p>
       ) : (
@@ -165,7 +165,7 @@ export function SkillsSettings(): JSX.Element {
                   <span className="font-mono text-xs">{skill.name}</span>
                   <span
                     className={cn(
-                      "rounded px-1 py-0.5 text-[0.625rem]",
+                      "rounded px-1 py-0.5 text-2xs",
                       skill.scope === "project"
                         ? "bg-accent text-accent-foreground"
                         : "bg-muted text-muted-foreground",
@@ -177,18 +177,18 @@ export function SkillsSettings(): JSX.Element {
                   </span>
                   {/* 技能自己声明只能靠命令触发时，标注出来避免误解 */}
                   {skill.commandOnly ? (
-                    <span className="rounded bg-muted px-1 py-0.5 text-[0.625rem] text-muted-foreground">
+                    <span className="rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground">
                       {t("settings.skills.commandOnly")}
                     </span>
                   ) : null}
                 </div>
                 {skill.description ? (
-                  <p className="mt-0.5 text-[0.6875rem] leading-relaxed text-muted-foreground">
+                  <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
                     {skill.description}
                   </p>
                 ) : null}
                 <p
-                  className="mt-0.5 truncate font-mono text-[0.625rem] text-muted-foreground/70"
+                  className="mt-0.5 truncate font-mono text-2xs text-muted-foreground/70"
                   title={skill.path}
                 >
                   {skill.path}
@@ -245,28 +245,28 @@ export function SkillsSettings(): JSX.Element {
       </div>
 
       {needsRestart ? (
-        <p className="mt-2 text-[0.6875rem] text-amber-600 dark:text-amber-500">
+        <p className="mt-2 text-2xs text-amber-600 dark:text-amber-500">
           {t("settings.skills.needsRestart")}
         </p>
       ) : null}
 
       {output ? (
         <div className="mt-2">
-          <div className="mb-1 text-[0.625rem] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("settings.skills.output")}
           </div>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-[0.625rem] leading-relaxed">
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-2xs leading-relaxed">
             {output}
           </pre>
         </div>
       ) : null}
 
-      <p className="mt-3 break-all font-mono text-[0.625rem] leading-relaxed text-muted-foreground">
+      <p className="mt-3 break-all font-mono text-2xs leading-relaxed text-muted-foreground">
         {view.settingsPath}
       </p>
 
       {error ? (
-        <p className="mt-2 break-all text-[0.6875rem] leading-relaxed text-destructive">{error}</p>
+        <p className="mt-2 break-all text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
     </div>
   );

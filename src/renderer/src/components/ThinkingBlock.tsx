@@ -49,7 +49,7 @@ export function ThinkingBlock({
         <Brain className={cn("size-3.5", streaming && "animate-pulse-dot")} />
         <span>{streaming ? t("thinking.streaming") : t("thinking.title")}</span>
         {/* 折叠时显示字数，给出内容规模的暗示。 */}
-        <span className={cn("ml-auto font-mono text-[0.6875rem] opacity-60", open && "hidden")}>
+        <span className={cn("ml-auto font-mono text-2xs opacity-60", open && "hidden")}>
           {t("thinking.chars", { n: text.length })}
         </span>
       </CollapsibleTrigger>

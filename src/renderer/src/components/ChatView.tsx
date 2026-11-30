@@ -38,9 +38,9 @@ function EmptyState({
         <Sparkles className="size-5 text-muted-foreground" />
       </div>
 
-      <div className="space-y-1.5">
-        <h2 className="text-sm font-medium">{t("chat.emptyTitle")}</h2>
-        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+      <div className="space-y-2">
+        <h2 className="t-display text-base">{t("chat.emptyTitle")}</h2>
+        <p className="mx-auto max-w-sm text-xs leading-relaxed text-muted-foreground">
           {t("chat.emptyDesc")}
         </p>
       </div>
@@ -49,12 +49,12 @@ function EmptyState({
       {workspace ? (
         <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1">
           <Terminal className="size-3 shrink-0 text-muted-foreground" />
-          <code className="max-w-sm truncate font-mono text-[0.6875rem] text-muted-foreground">
+          <code className="max-w-sm truncate font-mono text-2xs text-muted-foreground">
             {tilde(workspace, undefined)}
           </code>
         </div>
       ) : session?.sessionId ? (
-        <div className="font-mono text-[0.6875rem] text-muted-foreground">
+        <div className="font-mono text-2xs text-muted-foreground">
           {session.sessionId.slice(0, 8)}
         </div>
       ) : null}
@@ -191,15 +191,19 @@ export function ChatView({
         {isEmpty ? (
           // 空会话也要能显示「正在压缩 / 正在重试」：第一轮就失败时消息流里还没有任何
           // 条目，把卡片只放在非空分支里，用户就只剩状态栏那一行小字（实测过）。
-          <>
-            <EmptyState session={session} workspace={workspace} />
+          // 注意 EmptyState 自带 `h-full`：必须让它待在 `flex-1` 容器里，否则它会占满
+          // 整个滚动区，把卡片挤到可视区之外（实测：卡片在 DOM 里但看不见）。
+          <div className="flex h-full flex-col">
+            <div className="flex min-h-0 flex-1">
+              <EmptyState session={session} workspace={workspace} />
+            </div>
             {compacting || retry ? (
-              <div className="mx-auto w-full max-w-[46rem] px-6 pb-5">
+              <div className="mx-auto w-full max-w-[46rem] shrink-0 px-6 pb-4">
                 {compacting ? <CompactionRunningCard /> : null}
                 {retry ? <RetryCard retry={retry} /> : null}
               </div>
             ) : null}
-          </>
+          </div>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
           <div className="mx-auto w-full max-w-[46rem] space-y-4 px-6 py-5">
@@ -208,7 +212,7 @@ export function ChatView({
               <button
                 type="button"
                 onClick={loadEarlier}
-                className="mx-auto flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="mx-auto flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 {t("chat.loadEarlier", { n: Math.min(PAGE_SIZE, hidden) })}
               </button>
@@ -232,7 +236,7 @@ export function ChatView({
       {/* 载入历史会话：顶部一条轻提示，内容保持可见（不卸载对话区）。 */}
       {loading ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
-          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-[0.6875rem] text-muted-foreground shadow-sm">
+          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
             <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
             {t("chat.loadingSession")}
           </span>
