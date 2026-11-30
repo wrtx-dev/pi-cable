@@ -146,6 +146,8 @@ export const IPC_INSPECT = {
   COMMANDS: "inspect:commands",
   /** 手动压缩上下文。 */
   COMPACT: "inspect:compact",
+  /** 按引用取回被裁剪掉的图片（data URL）。 */
+  IMAGE: "inspect:image",
   /** 读取重放后的 System Prompt。 */
   SYSTEM_PROMPT: "inspect:system-prompt",
   /** 读取「附加系统指令」文件内容。 */

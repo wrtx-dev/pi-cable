@@ -39,6 +39,8 @@ export interface ToolRun {
    * 只影响展示：会话文件与模型上下文里都是完整内容。
    */
   outputFullChars?: number;
+  /** 结果里的图片（载荷已裁剪，渲染层凭 ref 按需取回）。 */
+  images?: Array<{ ref: string; mimeType: string; chars: number }>;
   /** 工具特有详情；`edit` 的差异信息就在其中。 */
   details?: unknown;
   /** 执行耗时（毫秒）。 */
@@ -103,6 +105,25 @@ export const initialChatState: ChatState = {
  * @param content 工具结果的 content 数组。
  * @returns 以换行连接的文本。
  */
+/**
+ * 收集内容块里的图片引用。
+ *
+ * @param content 工具结果内容。
+ * @returns 图片描述数组；没有图片时返回 undefined（避免无谓分配）。
+ */
+export function contentImages(
+  content: (TextContent | ImageContent)[] | undefined,
+): ToolRun["images"] {
+  if (!content) return undefined;
+  const images = content.flatMap((block) => {
+    if (block.type !== "image") return [];
+    const ref = block.omitted?.ref;
+    // 没有 ref（缓存淘汰或旧版本载荷）就不给缩略图，界面只显示占位。
+    return ref ? [{ ref, mimeType: block.mimeType, chars: block.omitted?.base64Chars ?? 0 }] : [];
+  });
+  return images.length > 0 ? images : undefined;
+}
+
 export function contentTruncatedChars(
   content: (TextContent | ImageContent)[] | undefined,
 ): number | undefined {
@@ -169,6 +190,7 @@ export function deriveToolRuns(messages: AgentMessage[]): Record<string, ToolRun
         status: message.isError ? "error" : "done",
         output: contentToText(message.content),
         outputFullChars: contentTruncatedChars(message.content),
+        images: contentImages(message.content),
         details: message.details,
       };
     }
@@ -328,6 +350,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
             // 部分结果按协议是「最新快照」，因此整体替换而非追加。
             output: contentToText(event.partialResult.content),
             outputFullChars: contentTruncatedChars(event.partialResult.content),
+            images: contentImages(event.partialResult.content),
             details: event.partialResult.details ?? previous?.details,
           },
         },
@@ -346,6 +369,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent): ChatState {
             status: event.isError ? "error" : "done",
             output: contentToText(event.result.content),
             outputFullChars: contentTruncatedChars(event.result.content),
+            images: contentImages(event.result.content),
             details: event.result.details,
             durationMs: event.durationMs,
           },
@@ -653,6 +677,7 @@ function mergeToolResult(
     status: message.isError ? "error" : "done",
     output: contentToText(message.content),
     outputFullChars: contentTruncatedChars(message.content),
+    images: contentImages(message.content),
     details: message.details ?? existing?.details,
     durationMs: existing?.durationMs,
   };

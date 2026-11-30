@@ -77,10 +77,15 @@ export interface ImageContent {
   data: string;
   /** 媒体类型，例如 `image/png`。 */
   mimeType: string;
-  /** 主进程裁剪图片数据时写入，渲染层据此显示「图片已省略」占位。 */
+  /** 主进程裁剪图片数据时写入，渲染层据此显示占位或按需取图。 */
   omitted?: {
     /** base64 原始长度（约等于字节数 × 4/3）。 */
     base64Chars: number;
+    /**
+     * 主进程图片缓存里的引用；用 `piApi.getImage(ref)` 取回 data URL。
+     * 缓存淘汰后取不到，界面应显示「图片已省略」。
+     */
+    ref?: string;
   };
 }
 
@@ -719,6 +724,13 @@ export interface PiApi {
   listWorkspaceFiles(): Promise<WorkspaceFileEntry[]>;
   /** 手动压缩当前会话上下文（`compact`），返回压缩前后的 token 估算。 */
   compact(): Promise<CompactSummary | null>;
+  /**
+   * 按引用取回展示载荷里被裁剪掉的图片。
+   *
+   * @param ref `ImageContent.omitted.ref`。
+   * @returns data URL 与尺寸；缓存已淘汰时返回 null。
+   */
+  getImage(ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null>;
   /** 重放 system 消息，得到生效的 System Prompt（§7.8）。无 system 消息时返回 null。 */
   getSystemPrompt(): Promise<SystemPromptView | null>;
   /** 读取「附加系统指令」文件内容。 */

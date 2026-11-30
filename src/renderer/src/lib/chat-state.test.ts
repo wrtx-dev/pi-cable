@@ -62,3 +62,27 @@ describe("chatReducer", () => {
     expect(state.toolRuns).toEqual({});
   });
 });
+
+describe("工具结果的图片与截断元信息", () => {
+  it("contentImages 只收集带 ref 的图片", async () => {
+    const { contentImages, contentTruncatedChars } = await import("./chat-state");
+    const images = contentImages([
+      { type: "text", text: "Read image file [image/png]" },
+      { type: "image", data: "", mimeType: "image/png", omitted: { base64Chars: 1000, ref: "img-1" } },
+      { type: "image", data: "", mimeType: "image/png", omitted: { base64Chars: 2000 } },
+    ]);
+    expect(images).toEqual([{ ref: "img-1", mimeType: "image/png", chars: 1000 }]);
+    expect(contentImages([{ type: "text", text: "no image" }])).toBeUndefined();
+  });
+
+  it("contentTruncatedChars 取最大原始长度", async () => {
+    const { contentTruncatedChars } = await import("./chat-state");
+    expect(
+      contentTruncatedChars([
+        { type: "text", text: "a", truncated: { fullChars: 100 } },
+        { type: "text", text: "b", truncated: { fullChars: 900 } },
+      ]),
+    ).toBe(900);
+    expect(contentTruncatedChars(undefined)).toBeUndefined();
+  });
+});

@@ -12,6 +12,7 @@
  */
 
 import type { AgentMessage } from "../shared/types";
+import { imageStore } from "./image-store";
 
 /** 单个文本块允许通过 IPC 的最大字符数。 */
 export const MAX_TEXT_BLOCK_CHARS = 64 * 1024;
@@ -46,7 +47,9 @@ function truncateMessage(message: AgentMessage): AgentMessage {
     // 图片：清空 base64，只留媒体类型与原始大小（界面不渲染历史图片）。
     if (OMIT_IMAGE_DATA && item.type === "image" && typeof item.data === "string" && item.data !== "") {
       changed = true;
-      return { ...item, data: "", omitted: { base64Chars: item.data.length } };
+      // 数据留在主进程内存里，渲染层凭 ref 按需取（点开看大图时才需要）。
+      const ref = imageStore.put(item.data, typeof item.mimeType === "string" ? item.mimeType : "image/png");
+      return { ...item, data: "", omitted: { base64Chars: item.data.length, ref } };
     }
 
     if (item.type !== "text" || typeof item.text !== "string") return block;
@@ -61,6 +64,52 @@ function truncateMessage(message: AgentMessage): AgentMessage {
   });
 
   return changed ? ({ ...record, content } as unknown as AgentMessage) : message;
+}
+
+/**
+ * 裁剪事件载荷里携带的消息 / 内容块。
+ *
+ * 为什么不能只裁 `getMessages`：实时工具执行（`tool_execution_*`）与
+ * `message_start/end` 会直接把内容推给渲染层，图片与超长文本同样会撑大帧。
+ * 这里统一走同一套裁剪规则，界面的缩略图也能拿到 `omitted.ref`。
+ *
+ * @param event 归一化后的会话事件。
+ * @returns 裁剪后的事件；不需要裁剪时返回原对象。
+ */
+export function trimEventPayload<T extends { type: string }>(event: T): T {
+  const record = event as unknown as Record<string, unknown>;
+
+  /** 就地替换消息（返回新对象，不修改入参）。 */
+  const trimMessage = (value: unknown): unknown =>
+    value && typeof value === "object" ? truncateForDisplay([value as AgentMessage])[0] : value;
+
+  const trimResult = (value: unknown): unknown => {
+    if (!value || typeof value !== "object") return value;
+    const result = value as { content?: unknown };
+    if (!Array.isArray(result.content)) return value;
+    const trimmed = truncateForDisplay([{ content: result.content } as unknown as AgentMessage])[0] as unknown as {
+      content?: unknown;
+    };
+    return trimmed.content === result.content ? value : { ...result, content: trimmed.content };
+  };
+
+  switch (event.type) {
+    case "message_start":
+    case "message_end": {
+      const next = trimMessage(record.message);
+      return next === record.message ? event : ({ ...record, message: next } as unknown as T);
+    }
+    case "tool_execution_update": {
+      const next = trimResult(record.partialResult);
+      return next === record.partialResult ? event : ({ ...record, partialResult: next } as unknown as T);
+    }
+    case "tool_execution_end": {
+      const next = trimResult(record.result);
+      return next === record.result ? event : ({ ...record, result: next } as unknown as T);
+    }
+    default:
+      return event;
+  }
 }
 
 /**

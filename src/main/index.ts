@@ -37,6 +37,7 @@ import {
   writeAppendPrompt,
 } from "./system-prompt";
 import { expandFileMentions, listWorkspaceFiles } from "./file-mentions";
+import { imageStore } from "./image-store";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import {
@@ -359,6 +360,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_INSPECT.SESSION_STATS, () => service.getSessionStats());
   ipcMain.handle(IPC_INSPECT.COMMANDS, () => service.getCommands());
   ipcMain.handle(IPC_INSPECT.COMPACT, () => service.compact());
+  // 按引用取图：只认主进程自己发出的 ref，渲染层无法借此读任意文件（§10）。
+  ipcMain.handle(IPC_INSPECT.IMAGE, (_event, ref: string) =>
+    typeof ref === "string" ? imageStore.get(ref) : null,
+  );
   // `@` 补全：只列当前 workspace 内的文件，路径由主进程解析（§10）。
   ipcMain.handle(IPC_WORKSPACE.LIST_FILES, () => listWorkspaceFiles(currentWorkspace()));
   ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () => service.getSystemPrompt());

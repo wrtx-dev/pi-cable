@@ -46,7 +46,7 @@ import type {
 } from "../shared/types";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { truncateForDisplay } from "./display-payload";
+import { trimEventPayload, truncateForDisplay } from "./display-payload";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
@@ -467,8 +467,12 @@ export class PiService {
 
     // 其余都是事件。`bash_execution_update` 也带 id，
     // 但 GUI 从不主动发 RPC `bash` 命令，因此 id 无需处理。
-    const event = normalizeEvent(record);
-    if (!event) return;
+    const normalized = normalizeEvent(record);
+    if (!normalized) return;
+
+    // 事件里同样可能带几十 MB 的图片 / 超长输出：与 getMessages 共用一套裁剪规则，
+    // 否则实时工具结果会把帧撑爆，界面的缩略图也拿不到 ref（§7.9 性能）。
+    const event = trimEventPayload(normalized);
 
     for (const listener of this.eventListeners) listener(event);
   }

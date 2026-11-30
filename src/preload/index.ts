@@ -137,6 +137,8 @@ const piApi: PiApi = {
   getSessionStats: (): Promise<SessionStats> => ipcRenderer.invoke(IPC_INSPECT.SESSION_STATS),
   getCommands: (): Promise<PiCommandInfo[]> => ipcRenderer.invoke(IPC_INSPECT.COMMANDS),
   compact: (): Promise<CompactSummary | null> => ipcRenderer.invoke(IPC_INSPECT.COMPACT),
+  getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>
+    ipcRenderer.invoke(IPC_INSPECT.IMAGE, ref),
   listWorkspaceFiles: (): Promise<WorkspaceFileEntry[]> =>
     ipcRenderer.invoke(IPC_WORKSPACE.LIST_FILES),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
