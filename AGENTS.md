@@ -698,6 +698,7 @@ interface SystemPromptView {
 | 上下文窗口占用 | `get_session_stats.contextUsage = { tokens, contextWindow, percent }` | `agent_settled` 后、切换会话后 |
 | 缓存命中率 | 会话累计：`get_session_stats.tokens` 按 `cacheRead / (input + cacheRead + cacheWrite)` 计算；本轮：当前会话最后一条带用量的助手消息的 `usage`，同口径 | 会话累计同上；本轮随 `message_update` 实时更新 |
 | 累计 token / 费用 | `get_session_stats.tokens` 与 `cost` | 同上 |
+| 自动重试进度 | `auto_retry_start` / `auto_retry_end`（助手回合）、`summarization_retry_*`（压缩 / 分支摘要） | 事件到达时 |
 
 **展示规则**
 
@@ -770,6 +771,26 @@ interface SystemPromptView {
 
 **注意**：裁剪只影响「主进程 → 渲染层」这一份。会话文件与 Pi 的上下文都是完整内容，
 模型看到的东西不变；界面上的「已截断 / 图片已省略」提示就是为此而设。
+
+### 7.9.1 自动重试的状态指引
+
+重试期间 Pi **什么都不发**，界面看起来像卡住 —— 因此必须有明确指引：
+
+| 通道 | 事件（`docs/json.md` "Retry events"） | 展示 |
+|---|---|---|
+| 助手回合 | `auto_retry_start` / `auto_retry_end` | 消息流末尾一张告警色卡片 + 状态栏把「生成中」换成「重试 2/3」 |
+| 压缩 / 分支摘要 | `summarization_retry_scheduled` / `_attempt_start` / `_finished` | 同一张卡片，标题按来源区分（「压缩失败，正在重试」/「分支摘要失败，正在重试」） |
+
+- 卡片内容：标题、`N 秒后重试 · 第 i/m 次`、失败原因（提供方原文）、「可以按 Esc 中止」。
+- **倒计时由客户端算**：协议只给 `delayMs`，`chat-state` 在事件到达时记 `startedAt`，
+  `lib/retry.ts` 负责换算（向上取整到秒，到点夹到 0）。不要用一次性 `setTimeout` 做状态，
+  它会和真实的下一轮错位。
+- 空会话也要显示：第一轮就失败时消息流里没有任何条目，卡片不能只放在「非空分支」里
+  （实测会只剩状态栏一行小字）。
+- 收尾：`agent_settled` 与中止（`markStopped`）都要清掉重试状态，否则中止后仍挂着
+  「N 秒后重试」。
+- `get_state` **不回报**自动重试开关（只有 `autoCompactionEnabled`），所以「重试是否启用」
+  只能由运行时开关镜像维护（§19.2 第一层），不要试图从 `get_state` 读。
 
 ### 7.10 新建会话与工作区（Workspace）
 
