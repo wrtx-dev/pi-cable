@@ -78,6 +78,7 @@ export function ChatView({
   streaming,
   compacting,
   loading,
+  compact = false,
 }: {
   entries: ChatEntry[];
   getToolRun: (toolCallId: string) => ToolRun | undefined;
@@ -88,6 +89,12 @@ export function ChatView({
   compacting: boolean;
   /** 是否正在载入历史会话（顶部轻提示，不遮挡内容）。 */
   loading: boolean;
+  /**
+   * 是否允许对话区被压到 0 高。
+   *
+   * 有扩展提问抽屉时置 true：那是「必须回答」的控件，窗口矮时优先给它空间。
+   */
+  compact?: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   /** 滚动容器。 */
@@ -164,7 +171,14 @@ export function ChatView({
   }, []);
 
   return (
-    <div className="relative flex-1 overflow-hidden">
+    // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
+    // 有扩展提问抽屉时改为可压到 0 —— 那是「必须回答」的东西，让它先拿到空间。
+    <div
+      className={cn(
+        "relative flex-1 overflow-hidden",
+        compact ? "min-h-0" : "min-h-[96px]",
+      )}
+    >
       <div
         ref={scrollRef}
         onScroll={handleScroll}

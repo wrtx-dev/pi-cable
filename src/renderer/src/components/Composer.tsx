@@ -72,6 +72,7 @@ export function Composer({
   commands,
   files,
   onAppAction,
+  dense = false,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -89,6 +90,13 @@ export function Composer({
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
   onAppAction: (id: "compact" | "newSession" | "renameSession") => void;
+  /**
+   * 是否允许被压缩（扩展抽屉打开时置 true）。
+   *
+   * 窗口最矮 880×600 且抽屉内容较多时，输入框必须让位：它会收缩并内部滚动，
+   * 而不会把抽屉或自己顶出窗口。
+   */
+  dense?: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
@@ -394,7 +402,9 @@ export function Composer({
   };
 
   return (
-    <div className="shrink-0 px-6 pb-3 pt-2">
+    // 默认 `shrink-0`：输入框不该被压缩。但扩展抽屉开着且窗口很矮时，
+    // 由 `dense` 放开收缩，让输入框内部滚动而不是把抽屉挤出去（§7.11）。
+    <div className={cn("px-6 pb-3 pt-2", dense ? "min-h-0" : "shrink-0")}>
       <div className="mx-auto w-full max-w-[46rem]">
         {/* 补全面板：`/` 命令与 `@` 文件引用，贴在输入框上方。 */}
         {paletteOpen ? (
