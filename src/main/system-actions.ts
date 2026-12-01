@@ -14,58 +14,34 @@ import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { shell } from "electron";
 import { tm } from "./i18n";
-
-/** 某个终端模拟器的启动方式。 */
-interface TerminalSpec {
-  /** 可执行文件名（用于探测是否存在）。 */
-  bin: string;
-  /**
-   * 构造参数。
-   *
-   * @param dir 目标工作目录。
-   * @returns 传给 `spawn` 的参数数组。
-   */
-  args: (dir: string) => string[];
-}
+import {
+  defaultTerminalLaunch,
+  knownTerminalArgs,
+  resolveConfiguredTerminal,
+  splitCommand,
+  type TerminalLaunch,
+} from "./terminal";
 
 /**
- * Linux 下已知终端模拟器的「指定工作目录」方式。
+ * Linux 下自动探测的候选顺序（与 `$TERMINAL` 一起构成探测链）。
  *
- * 各家参数互不兼容，必须逐个映射；顺序即优先级，
- * 与 `$TERMINAL` 一起构成探测链。
+ * 参数映射在 `terminal.ts` 的已知终端表里，这里只关心「先试谁」。
  */
-const LINUX_TERMINALS: TerminalSpec[] = [
-  // ghostty 的 cwd 参数与 alacritty 同为 --working-directory。
-  { bin: "ghostty", args: (dir) => [`--working-directory=${dir}`] },
-  // x-terminal-emulator 是 Debian 的软链封装；参数是否成立取决于被指向的终端，
-  // 因此这里用最通用的 -e 形式，由 shell 自己 cd。
-  {
-    bin: "x-terminal-emulator",
-    args: (dir) => ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`],
-  },
-  { bin: "gnome-terminal", args: (dir) => [`--working-directory=${dir}`] },
-  { bin: "konsole", args: (dir) => ["--workdir", dir] },
-  { bin: "xfce4-terminal", args: (dir) => [`--working-directory=${dir}`] },
-  { bin: "kitty", args: (dir) => ["--directory", dir] },
-  { bin: "alacritty", args: (dir) => ["--working-directory", dir] },
-  { bin: "wezterm", args: (dir) => ["start", "--cwd", dir] },
-  { bin: "foot", args: (dir) => ["--working-directory", dir] },
-  // 兜底：xterm 没有工作目录参数，只能让 shell 自己 cd。
-  { bin: "xterm", args: (dir) => ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`] },
+const AUTO_TERMINALS = [
+  "ghostty",
+  "x-terminal-emulator",
+  "gnome-terminal",
+  "konsole",
+  "xfce4-terminal",
+  "kitty",
+  "alacritty",
+  "wezterm",
+  "foot",
+  "footclient",
+  "tilix",
+  "terminator",
+  "xterm",
 ];
-
-/**
- * 为 shell 字符串加单引号并转义内部单引号。
- *
- * 仅在 `xterm` 兜底路径里用到（它的参数只能是一个 shell 命令字符串）。
- * 其余终端都是直接把目录作为独立参数传入，无需转义。
- *
- * @param value 原始字符串。
- * @returns 可安全嵌入 shell 命令的单引号包裹字符串。
- */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 /**
  * 判断可执行文件是否存在于 PATH 中。
@@ -103,13 +79,15 @@ async function isExecutable(bin: string): Promise<boolean> {
  * @param args 参数数组。
  * @returns 启动成功返回 null，失败返回可读错误信息。
  */
-function launchDetached(bin: string, args: string[]): Promise<string | null> {
+function launchDetached(bin: string, args: string[], cwd?: string): Promise<string | null> {
   return new Promise((resolve) => {
     try {
       const child = spawn(bin, args, {
         // 不继承 stdio：终端自己接管界面，我们不需要也不应该读它的输出。
         stdio: "ignore",
         detached: true,
+        // 未知终端靠继承 cwd 打开到目标目录；已知终端会用各自的参数，cwd 兜底也无害。
+        cwd,
         // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置。
         env: process.env,
       });
@@ -124,17 +102,6 @@ function launchDetached(bin: string, args: string[]): Promise<string | null> {
       resolve(tm("main.termLaunchFailed", { bin, detail: error instanceof Error ? error.message : String(error) }));
     }
   });
-}
-
-/**
- * 按可执行文件名查找既知的启动方式。
- *
- * @param bin 可执行文件名或路径。
- * @returns 匹配的规格；未知终端返回 undefined。
- */
-function specForBin(bin: string): TerminalSpec | undefined {
-  const name = bin.split("/").pop() ?? bin;
-  return LINUX_TERMINALS.find((item) => item.bin === name);
 }
 
 /**
@@ -156,8 +123,7 @@ async function resolveRealPath(bin: string): Promise<string | null> {
 
   for (const candidate of candidates) {
     try {
-      const resolved = await realpath(candidate);
-      return resolved;
+      return await realpath(candidate);
     } catch {
       // 继续下一个候选。
     }
@@ -166,57 +132,77 @@ async function resolveRealPath(bin: string): Promise<string | null> {
 }
 
 /**
+ * 执行一次启动：探测 → 组装参数 → detached 运行。
+ *
+ * @param launch 解析好的命令。
+ * @returns 成功返回 null；失败返回可读原因。
+ */
+async function runLaunch(launch: TerminalLaunch): Promise<string | null> {
+  // 只对「按名字找」的路径做可执行探测：绝对路径交给 spawn 自己报错，
+  // 这样 `open -a`、`.app` 之类不适用 PATH 探测的入口不会被误判。
+  if (!launch.file.includes("/") && launch.file !== "open" && launch.file !== "cmd") {
+    if (!(await isExecutable(launch.file))) return tm("main.termNotFound");
+  }
+  return launchDetached(launch.file, launch.args, launch.cwd);
+}
+
+/**
  * 在指定目录打开系统终端。
  *
- * 探测顺序：`$TERMINAL` → 已知终端列表 → `xterm`。
+ * 解析顺序（§7.8）：
+ * 1. 设置页 `backend.terminal`（用户显式指定，原样尊重，包含参数）；
+ * 2. `$TERMINAL`；
+ * 3. 已知终端列表；
+ * 4. 平台默认（macOS `Terminal.app` / Windows `cmd`）；Linux 找不到就报错。
  *
  * @param dir 目标工作目录（由主进程解析，不来自渲染层）。
+ * @param configured 设置页指定的终端命令；空表示自动。
  * @returns 成功返回 null；失败返回可读原因，供 UI 提示。
  */
-export async function openTerminal(dir: string): Promise<string | null> {
+export async function openTerminal(dir: string, configured = ""): Promise<string | null> {
   const exists = await stat(dir).then(
     (info) => info.isDirectory(),
     () => false,
   );
   if (!exists) return tm("main.termDirMissing", { path: dir });
 
-  if (process.platform === "darwin") {
-    // macOS 的 Terminal.app 支持用目录作为参数打开新窗口。
-    return launchDetached("open", ["-a", "Terminal", dir]);
-  }
+  // 1) 设置页显式指定：即使不在已知表里也照用（未知的靠继承 cwd）。
+  const explicit = resolveConfiguredTerminal(process.platform, configured, dir);
+  if (explicit) return runLaunch(explicit);
 
-  if (process.platform === "win32") {
-    // cmd /K 保持窗口打开；路径作为独立参数传入，不拼接字符串。
-    return launchDetached("cmd", ["/c", "start", "cmd", "/K", "cd", "/d", dir]);
-  }
-
-  // 用户显式指定的终端优先。未知终端也照用，只是参数按通用形式兜底，
-  // 否则像 ghostty 这种不在表里的终端会被静默忽略。
-  const preferred = process.env.TERMINAL?.trim();
-  if (preferred) {
-    const name = preferred.split("/").pop() ?? preferred;
-    if (await isExecutable(name)) {
-      const spec = specForBin(name);
-      return launchDetached(
-        name,
-        spec ? spec.args(dir) : ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`],
-      );
+  // 2) `$TERMINAL`：保留完整路径与参数（此前只取 basename，绝对路径会被丢掉）。
+  const envTerminal = splitCommand(process.env.TERMINAL ?? "");
+  if (envTerminal) {
+    const known = knownTerminalArgs(envTerminal.file);
+    if (known) {
+      return runLaunch({ file: envTerminal.file, args: [...envTerminal.args, ...known(dir)] });
+    }
+    if (await isExecutable(envTerminal.file)) {
+      return launchDetached(envTerminal.file, envTerminal.args, dir);
     }
   }
 
-  // 已知终端列表：先按名字找，命中且可执行就用它的专用参数。
-  for (const spec of LINUX_TERMINALS) {
-    if (!(await isExecutable(spec.bin))) continue;
+  // 3) 已知终端列表（Linux / 其他 POSIX）。
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    for (const bin of AUTO_TERMINALS) {
+      if (!(await isExecutable(bin))) continue;
 
-    // 软链封装（如 x-terminal-emulator）优先解析真实终端，用它的专用参数能
-    // 更好地保留工作目录语义；解析不出已知终端时才用封装自身的通用参数。
-    const real = await resolveRealPath(spec.bin);
-    const realSpec = real ? specForBin(real) : undefined;
-    if (realSpec && realSpec.bin !== spec.bin) {
-      return launchDetached(realSpec.bin, realSpec.args(dir));
+      // 软链封装（如 x-terminal-emulator）优先解析真实终端，用它的专用参数
+      // 能更好地保留工作目录语义；解析不出已知终端时才用封装自身的通用参数。
+      const real = await resolveRealPath(bin);
+      const realArgs = real ? knownTerminalArgs(real) : undefined;
+      const args = realArgs ?? knownTerminalArgs(bin);
+      if (real && realArgs && !real.endsWith(`/${bin}`)) {
+        return launchDetached(real, realArgs(dir));
+      }
+      if (args) return launchDetached(bin, args(dir));
+      return launchDetached(bin, [], dir);
     }
-    return launchDetached(spec.bin, spec.args(dir));
   }
+
+  // 4) 平台默认。
+  const fallback = defaultTerminalLaunch(process.platform, dir);
+  if (fallback) return runLaunch(fallback);
 
   return tm("main.termNotFound");
 }

@@ -67,6 +67,7 @@ export function defaultSettings(): AppSettings {
       piPath: "",
       sessionDir: "",
       cwd: "",
+      terminal: "",
       // 程序维护：首次启动时为空，成功切换 workspace 后由主进程写入（§7.10）。
       lastWorkspace: "",
     },
@@ -192,6 +193,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       piPath: asString(backend.piPath, defaults.backend.piPath).trim(),
       sessionDir: asString(backend.sessionDir, defaults.backend.sessionDir).trim(),
       cwd: asString(backend.cwd, defaults.backend.cwd).trim(),
+      terminal: asString(backend.terminal, defaults.backend.terminal).trim(),
       lastWorkspace: asString(backend.lastWorkspace, defaults.backend.lastWorkspace).trim(),
     },
     model: {
