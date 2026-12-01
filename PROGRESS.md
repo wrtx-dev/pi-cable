@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-01（M45：晋升前审查 + 发布 M36–M44）
+最后更新：2026-12-01（M46：全量代码评审，19 项发现入档；未改代码）
 
 ---
 
@@ -57,6 +57,7 @@
 | M43 布局审计 | 系统排查输入区被顶出窗口的组合：补全面板 + 20 行草稿 + 抽屉 + 两层 widget 时溢出 62px；给输入区加视口上限并让补全面板先收缩（§7.1、§7.11） | 已完成 |
 | M44 可选文字边界 | 全应用文字都能选中（连按钮、状态栏也是）：改为默认不可选，内容区用 `.selectable` 显式打开并配 `cursor: text`（§7.2） | 已完成 |
 | M45 晋升前审查 | 对 M36–M44 的改动做审查，发现 2 处问题（兜底文案泄漏键名、注释自相矛盾）并修复（§7.12） | 已完成 |
+| M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 
 ## 2. 验收记录
 
@@ -1141,6 +1142,79 @@ Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 | 文档同步 | `PROGRESS` 的「未验证」项与 `TODO` P0 已对齐（目录选择器、WM 图标、扩展 UI 队列/超时/重载/非法载荷、打开文件夹、错误边界、渲染层写 lastWorkspace） | 通过 |
 | 用户同意 | 用户明确要求「发布并合并」 | 通过 |
 
+### M46 全量代码评审（2026-12-01，`develop` @ `427ca62`）
+
+**本轮只评审与落盘，不改代码**：代码侧待办已写入 `TODO.md`（P1「M46 评审发现」），
+本节的「建议」是给实施者的依据，不是已完成项。
+
+范围：全仓（`src/main` 17 个模块、`src/preload`、`src/renderer` 约 70 个文件，共 24k 行），
+逐条对照 `AGENTS.md` §5–§20 的可观察行为。方法：按 §4 分层静态阅读 + 机器检查。
+
+机器检查基线：
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 类型 | `npm run typecheck` | 零错误 |
+| 单测 | `npm test` | 12 文件 / 80 例全通过 |
+| 打包 | `npm run package` | 成功（`EXIT=0`） |
+| 渲染层 Node 全局（§13） | `rg 'process\.|__dirname|require\(' src/renderer/src` | 无命中 |
+| `any`（§13） | `rg ': any\b' src` | 仅注释一处 |
+| 调试残留 | `rg 'console\.log' src` | 无命中 |
+
+#### 需要修（中）
+
+| # | 位置 | 问题 | 后果 | 建议 |
+|---|---|---|---|---|
+| 1 | `renderer/src/App.tsx:388` | `homeDir={settings?.backend.cwd ? undefined : undefined}` —— 三元的两支都是 `undefined` | `Sidebar` 永远拿不到家目录，§7.7 的「家目录显示 `~`」「同名目录追加父级名消歧」两条规则实际不生效（同文件 436 / 555 行是正确写法 `health?.homeDir`） | 改传 `health?.homeDir`，并补一条分组用例（`groupByWorkspace(..., homeDir)` 已有单测，可直接扩） |
+| 2 | `main/pi-settings.ts:163-168` + `settings/ToolsSettings.tsx:397-402` | `compaction.reserveTokens/keepRecentTokens` 只做 `Math.max(0, Math.round(x))`；界面侧 `Number("abc")` 会产出 `NaN` 并原样提交 | `JSON.stringify(NaN)` → 把 `null` 写进 Pi 的 `settings.json`，违反 §19.3 第 1 条「只改自己负责的键、值必须合法」；`settings.json.bak` 是唯一退路 | 主进程按「不信任渲染层」加 `Number.isFinite` 校验，非法即抛错；界面数字框限制为数字输入 |
+| 3 | `ComposerSelectors.tsx:103,163`、`RenameSessionDialog.tsx:58`、`useSettings.tsx:136`、`App.tsx:501,516,585` | 5 处会 reject 的 IPC 调用被 `void` 掉且没有 catch（切模型 / 切思考等级 / 重命名会话 / 写配置） | 失败时界面毫无反馈（下拉点一下没反应、开关自己弹回），只在 DevTools 留一条 unhandledrejection；与 `send/steer/stop/compact` 已有的 catch + 横幅风格不一致 | 统一走 `reportError`（`usePiAgent`）或 `actionError` 横幅；`useSettings.update` 内部 catch 后抛给调用方展示 |
+| 4 | `MessageItem.tsx:152`、`lib/chat-state.ts:178`、`ToolCallCard.tsx:230` | `正在生成…` 与 `[图片 <mime> <size>]` 是硬编码中文；后者还被工具卡片用中文正则 `/^\[图片 .+\]$/` 过滤 | 英文界面出现中文（违反 §18.3）；一旦把占位文案本地化，正则静默失效、缩略图上方会多出一行占位 | 占位改由渲染层按块类型生成（`t("chat.generating")` / 图片块单独渲染），过滤改为判块类型而不是匹配文案 |
+| 5 | `MessageItem.tsx:120` | Suspense 占位写了 `text-[0.9375rem]`（=15px 固定值） | 绕过 `--font-size-message`：用户把消息字号调成 18 时，Markdown 分块加载的那一帧仍按 15px 排版，随后跳变（§7.2 明确禁止任意字号、要求组件只消费变量） | 改成 `text-[length:var(--font-size-message,0.9375rem)]`（同文件 65 行已有正确写法） |
+
+#### 建议修（低）
+
+| # | 位置 | 问题 | 建议 |
+|---|---|---|---|
+| 6 | `image-store.ts:78`、`pi-service.ts:346/355/370/877`、`lib/throughput.ts:84`、`hooks/usePiAgent.ts:748`、`shared/ipc-channels.ts:139`、`preload/index.ts:204`、`PiAgentController.newSession/switchSession`、`IPC_RUNTIME.SYSTEM_PROMPT` | 死代码 8 类：`imageStore.clear()`（注释说「停止子进程时调用」，实际无调用方）、`PiService.noteWorkspace/restart/startInWorkspace/listSessions`、`finalThroughput`（`usePiAgent` 内联重算了同样的逻辑，两套实现会各自漂移）、`parentDirectory`、`IPC_EXT_UI`（两处 import 但不用）、`configApi.reset`（**没有任何调用方**，对应 §7.6 的「重置本页」按钮根本不存在）、`Controller.newSession/switchSession`（App 已改走 `runtimes.ensure`）、单运行时的 `SYSTEM_PROMPT` 通道 | 开 `noUnusedLocals` 一次性清掉（`tsconfig.json` 现在是 `false`，正是这些能长期存在的原因）；`finalThroughput` 要么被 `usePiAgent` 复用，要么删 |
+| 7 | `pi-transport.ts:40,165` | 注释仍写「追加在 `--mode rpc --no-session` 之后」「启动 `pi --mode rpc --no-session`」 | 与 §6.1「**刻意不带** `--no-session`」及实现矛盾，改为实际行为 |
+| 8 | `pi-service.ts:677-694`、`hooks/usePiAgent.ts:441` | 出现重复 / 悬挂的 JSDoc：同一段「订阅传输状态变化」写了两遍，另一处描述的是已删掉的 `lastError` 字段 | 删掉多余的那个块，描述对齐现状（§13 要求注释与实现一致） |
+| 9 | `main/index.ts:320` | 注释 `// \`@\` 补全：只列当前 workspace 内的文件` 贴在了 IMAGE handler 上方，实际讲的是下面的 `SYSTEM_PROMPT` | 移到正确位置 |
+| 10 | `main/index.ts:299` | `dialog.showOpenDialog(window!, …)`：`window` 可能为 null 却用了非空断言 | 改成 `window ?? undefined` 的双参调用或先判空；断言掩盖了「窗口已销毁」这条分支 |
+| 11 | `main/system-actions.ts:195-200` | `$TERMINAL` 被截成 basename 再按 PATH 查找 | 绝对路径（`/opt/ghostty/bin/ghostty`）不在 PATH 上、以及带参数的写法（`kitty -1`）都会被静默忽略，与 §7.8「即使不在已知表里也照用」不符。应按原值执行、参数按空白切分 |
+| 12 | `main/session-index.ts:65` | 解析缓存 `Map` 只增不删，文件被删/改名后条目永远留着 | 加一次「本次扫描未见到的路径」清理（或按大小/时间上限淘汰） |
+| 13 | `main/index.ts:690` | `SET_SESSION_NAME` 不校验长度与字符 | 会话名会原样写进会话文件并被侧边栏渲染，建议上限 200 字符、去掉换行与控制字符 |
+| 14 | `main/system-prompt.ts`、`main/config-store.ts`、`main/display-payload.ts`、`lib/throughput.ts`、`main/pi-settings.ts` | 5 个模块的纯逻辑没有单测 | 优先给 §7.8 的段重放（按名覆盖 / `null` 删除 / `toolsAdded`+`toolsRemoved` 顺序）、`normalizeSettings`/`mergePatch`（钳制与非法值回退）、`truncateForDisplay`（文本上限 + 图片 ref）补用例 —— 这三处都是「写错了也不报错、只表现为界面不对」的类型 |
+| 15 | 仓库根 | 无 eslint / prettier 配置，`noUnusedLocals: false` | 第 6/7/8 类问题（死代码、注释残留、缩进与空行错位）都是缺门禁的后果；建议加 `prettier --check` 与 `noUnusedLocals`，或至少在 CI 里跑 |
+
+#### 文档与实现不符（已按实现校正，见本次提交）
+
+| # | 位置 | 原描述 | 实际实现 |
+|---|---|---|---|
+| 16 | `AGENTS.md` §10 | 「只暴露两个命名空间 `piApi` / `windowApi`」 | preload 实际暴露 9 个：`piApi` / `runtimeApi` / `configApi` / `windowApi` / `systemApi` / `workspaceApi` / `piSettingsApi` / `skillsApi` / `mcpApi` |
+| 17 | `AGENTS.md` §7.6 | 「底部固定一条操作栏：`重置本页` / `保存`」 | 每个设置页内部各自「检测 / 保存 / 保存并重启」，没有全局操作栏；`重置本页` 完全没有 UI（`configApi.reset` 无调用方） |
+| 18 | `AGENTS.md` §5 | 目录结构树里没有 `docs/` | 仓库有 `docs/screenshots/`，README 直接引用这几张图 |
+| 19 | `AGENTS.md` §7.6 | 设置项表只列外观 / 后端 / 模型 / 交互四类 | 导航实际 7 类（多出工具 / 技能 / MCP），设置项散在 §19、§20 |
+
+第 17 条的「补 UI」还是「删掉重置信道」需要用户定夺，已记为 `TODO.md` P1，未在本轮擅自改代码。
+
+#### 记录为「不修」
+
+| 项 | 理由 |
+|---|---|
+| IPC 错误前缀裸露（`Error invoking remote method 'pi:start': …`） | `TODO.md` P2 已在档，属于体验优化；`usePiAgent.reportError` 已单独剥过 `Error: ` 前缀，重复处理会两处脱节 |
+| Provider 探测的 URL 由渲染层给出（`probeProviderEndpoint`） | 只放行 `http(s)`、只由用户点击触发、渲染层是自家代码；真要收紧应放到主进程白名单域，属产品决策 |
+| `ConfigStore.reset(section)` 未做运行时校验 | 未知分类只会写入一个 `undefined` 键，`JSON.stringify` 直接丢弃，无实际影响；等第 17 条定了再一起加固 |
+| Provider 面板隐藏（`SHOW_PROVIDER_SETTINGS = false`） | §19.5 已记录为产品决策，等作用域定稿 |
+
+#### 复核
+
+| 门禁 | 结果 |
+|---|---|
+| 三绿（`typecheck` / `npm test` / `npm run package`） | 通过（本轮基线，见上表） |
+| 抄需求逐条对照（§5 目录、§6 RPC 纪律、§7.1–§7.12 UI、§8 状态、§9 持久化、§10 安全、§18 i18n、§19–§20 Pi 配置） | 完成；不一致处即第 16–19 条 |
+| 双通道 GUI 自测 | **未执行**：本轮不改代码，无行为变更可测；感知类问题（第 1、4、5 条）修复后须按 §16 在 dev + 打包产物各看一遍 |
+| 安全边界抽查（§10） | 通过：技能路径（绝对路径 + 控制字符）、Provider（名称/URL/api 枚举/模型非空）、扩展 UI 响应（三态互斥 + 只认登记过的 id）、图片（只能按 ref 取，不能传路径）、Pi 配置写入（`writePreserving`：原子写 + 0600 + 损坏即拒写）均符合 |
+
 ### 跨里程碑（工程质量）
 
 | 需求 | 验证方式 | 结果 |
@@ -1186,6 +1260,19 @@ Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 | 项 | 现状 | 备注 |
 |---|---|---|
 | Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
+
+### 代码审查发现（2026-12-01，M46，**未修复**）
+
+本轮只评审不改代码，证据与修法建议见「M46」，执行项见 `TODO.md` P1。
+
+| # | 严重度 | 位置 | 问题 |
+|---|---|---|---|
+| 1 | 中 | `renderer/src/App.tsx:388` | `homeDir` 三元两支都是 `undefined`，侧边栏拿不到家目录（`~` 缩写与同名目录消歧不生效） |
+| 2 | 中 | `main/pi-settings.ts:163-168` | 压缩相关的两个数字字段未校验 `Number.isFinite`，`NaN` 会以 `null` 写进 Pi 的 `settings.json` |
+| 3 | 中 | `ComposerSelectors.tsx:103,163`、`RenameSessionDialog.tsx:58`、`useSettings.tsx:136` | 5 处 IPC 调用被 `void` 掉且无 catch，失败时界面无任何反馈 |
+| 4 | 中 | `MessageItem.tsx:152`、`lib/chat-state.ts:178`、`ToolCallCard.tsx:230` | 硬编码中文文案（“正在生成…”“[图片 …]”），且图片占位与中文正则耦合（§18.3） |
+| 5 | 中 | `MessageItem.tsx:120` | Suspense 占位写死 `text-[0.9375rem]`，绕过 `--font-size-message`（§7.2） |
+| 6–15 | 低 | 见 M46 | 死代码 8 类、`--no-session` 注释残留、重复 JSDoc、注释错位、`window!` 断言、`$TERMINAL` 绝对路径被丢弃、会话缓存只增不删、会话名无长度上限、5 个模块缺单测、无 lint/format 门禁 |
 
 ### 代码审查发现（2026-11-30，已全部修复）
 
@@ -1235,6 +1322,7 @@ Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
 | 2026-12-01 | **流程记录（违规）**：`d99ed0c`（输入区视口上限）被**直接提交到 `develop`** 并推送，违反了 §15.5「禁止直接提交到 develop」。该提交内容已通过全部验证（见 M43），`master` 未受影响（仍停在 `19fa1dc`）。按 §15.5 不对 `develop` 做 force push 改写历史，因此保留该提交并在此记录；后续提交仍必须走「特性分支 → `--no-ff` 合并」。 | `develop` @ `d99ed0c` |
@@ -1244,6 +1332,8 @@ Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 
 跨里程碑的待办统一维护在 `TODO.md`（按 P0–P4 排列），此处只记当前里程碑的收尾动作：
 
-1. 人工验证「目录选择对话框」在 Wayland 与 X11 下的表现（自动化无法驱动原生对话框）。
-2. 补测「渲染层写 `lastWorkspace` 被拒绝」的端到端用例。
-3. 走 §15.5 的发布门禁，把 `develop` 提升到 `master`（需用户点头）。
+1. 修复 M46 的 5 项中等待办（“需修”表 1–5）：`homeDir` 三元、`NaN` 写配置、IPC 拒绝无反馈、两处中文硬编码 + 字号变量、图片占位与中文正则耦合。
+2. 定夺 §7.6 的「重置本页」：补回设置页底部操作栏，或删掉从未接上的重置信道（`configApi.reset`）。
+3. 人工验证「目录选择对话框」在 Wayland 与 X11 下的表现（自动化无法驱动原生对话框）。
+4. 补测「渲染层写 `lastWorkspace` 被拒绝」的端到端用例。
+5. 以上修完后按 §16 双通道自测，再走 §15.5 发布门禁把 `develop` 提升到 `master`（需用户点头）。
