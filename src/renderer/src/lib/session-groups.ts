@@ -191,21 +191,3 @@ function disambiguateLabels(groups: WorkspaceGroup[], homeDir?: string): void {
     group.label = tail || group.label;
   }
 }
-
-/**
- * 把排序后的分组展开为「可见行」所需的数据。
- *
- * 折叠态由组件持有（持久化在 localStorage）；这里只提供便捷查询。
- *
- * @param groups 分组列表。
- * @returns 分组总数与总会话数。
- */
-export function summarizeGroups(groups: WorkspaceGroup[]): {
-  workspaceCount: number;
-  sessionCount: number;
-} {
-  return {
-    workspaceCount: groups.length,
-    sessionCount: groups.reduce((sum, group) => sum + group.sessions.length, 0),
-  };
-}

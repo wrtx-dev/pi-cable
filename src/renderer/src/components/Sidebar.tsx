@@ -5,7 +5,7 @@
  * 其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
  */
 
-import { ChevronDown, FolderPlus, FolderTree, History, Pencil, Plus } from "lucide-react";
+import { ChevronDown, FolderPlus, FolderTree, History, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
 import { Button } from "@renderer/components/ui/button";
@@ -28,7 +28,7 @@ import {
 } from "@renderer/components/ui/dialog";
 import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
-import { groupByWorkspace, summarizeGroups } from "@renderer/lib/session-groups";
+import { groupByWorkspace } from "@renderer/lib/session-groups";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /** 折叠状态在 localStorage 中的键名（纯 UI 偏好，不属于业务配置）。 */
@@ -108,8 +108,6 @@ export function Sidebar({
     () => groupByWorkspace(sessions, currentSessionFile, homeDir, workspace),
     [sessions, currentSessionFile, homeDir, workspace],
   );
-
-  const { sessionCount } = summarizeGroups(groups);
 
   /** 「在其他项目新建」的候选：排除当前 workspace，避免选到自己。 */
   const workspaceGroups = useMemo(
@@ -265,22 +263,6 @@ export function Sidebar({
             ))}
           </div>
         )}
-      </div>
-
-      <div className="flex items-center gap-2 border-t border-border px-2 py-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="flex-1 justify-start text-xs text-muted-foreground"
-          onClick={openRename}
-          disabled={!session}
-        >
-          <Pencil className="size-3.5" />
-          {t("sidebar.rename")}
-        </Button>
-        <span className="shrink-0 font-mono text-2xs text-muted-foreground/60">
-          {sessionCount}
-        </span>
       </div>
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
