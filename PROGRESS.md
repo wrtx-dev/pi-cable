@@ -1556,14 +1556,14 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 对外描述可结构化克隆 | 单测断言 `list()` / `info()` 的字段集合不含 `service` | 通过 |
 | 合帧器泄漏 | 代码：`onDispose` 是 `dispose` / `disposeAll` 的唯一收尾点（`grep -n onDispose src/main/runtime-manager.ts` 可见 4 处调用/声明） | 通过（静态核对，未做内存采样） |
 | 真实 pi 子进程下两个会话并行 | `runtime-manager.smoke.test.ts`（本机 `pi 1.7.0`）：两个 workspace 各起一个进程，会话文件不同、互不影响，关掉 A 后 B 仍能 `get_state`；按会话文件复用不再起第二个进程 | 通过（627ms，1 例；未装 `pi` 时整组跳过） |
-| 版本探测缓存 | `pi-service.health.test.ts`：用假 `pi` 脚本计数，连续两次 `health()` 只 spawn 一次；换可执行路径或失败结果同样只探一次 | 通过 |
+| 版本探测缓存 | `pi-service.health.test.ts`：用假 `pi` 脚本计数，连续两次 `health()` 只 spawn 一次；换可执行路径或失败结果同样只探一次；设置页「检测」成功后缓存立刻更新（不会继续显示安装引导页） | 通过 |
 | 补全列表缓存 | `file-mentions.test.ts`：TTL 内复用、作废后重扫、TTL=0 立即重扫、并发请求共享同一个 Promise | 通过 |
-| 全量回归 | `npm run typecheck` 零错误；`npm test` 23 文件 / 145 例全绿 | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 23 文件 / 146 例全绿 | 通过 |
 | dev 通道可启动、界面正常渲染 | `npx electron-forge start -- --user-data-dir=<临时> --remote-debugging-port=9222`（`PI_GUI_SESSION_DIR` 指向临时目录），CDP 读回：`title="Pi Cable"`、`url=http://localhost:5173/`、6 个桥全部存在、界面文字完整（标题栏 / 侧边栏 / 空态 / 输入区 / 状态栏） | 通过 |
 | 连点同一个会话不报错、只起一个进程 | 同一 workspace 并发两次 `runtimeApi.ensure` → 两个调用都 fulfilled 且返回同一个 `rt-2`，`list()` 只有 1 个运行时（改前：第二次会撞上「Pi 未运行」） | 通过 |
 | 没有运行中的会话时输入框禁用 | CDP 读 DOM：`textarea.disabled=false` → 关掉全部运行时后 `disabled=true`，占位符为「没有运行中的会话，先在侧边栏点开一个会话…」；截图核对禁用态与空态一致 | 通过 |
 | 空闲回收与保护窗口（真实界面） | 连续 ensure 两个 workspace 后 `list()` 只剩刚 ensure 的那个：说明「切走的空闲会话立即回收」生效，且不会回收正在 ensure 的项（否则会看到死 id 报错） | 通过 |
-| 收尾回归 | 最终提交后再跑一次：`npm run typecheck`、`npm test`（23 文件 / 145 例）、`npm run package` 全过；dev 通道 CDP 复测：标题 `Pi Cable`、界面文字 249 字符、自动起 1 个运行时（`rt-1@proj-a`）、输入框可用。控制台有两条 Electron 自身的 `sandboxed_renderer.bundle.js` 噪声，不影响桥接与 IPC（六个桥均在、界面与命令都正常） | 通过 |
+| 收尾回归 | 最终提交后再跑一次：`npm run typecheck`、`npm test`（23 文件 / 146 例）、`npm run package` 全过；dev 通道 CDP 复测：标题 `Pi Cable`、界面文字 249 字符、自动起 1 个运行时（`rt-1@proj-a`）、输入框可用。控制台有两条 Electron 自身的 `sandboxed_renderer.bundle.js` 噪声，不影响桥接与 IPC（六个桥均在、界面与命令都正常） | 通过 |
 | 生产构建 | `npm run package` 成功（`out/Pi Cable-darwin-arm64/Pi Cable.app`，281MB） | 通过 |
 | 生产构建**启动** | 直接运行产物 | 未验证（环境限制）：本机 AMFI 拦截未签名的 Electron 框架，`log show` 显示 `AMFI: Unrecoverable CT signature issue, bailing out`，进程 255ms 后退出（rc=0）。需要签名或放开 Gatekeeper 才能验证，非代码缺陷 |
 

@@ -825,7 +825,7 @@ interface SystemPromptView {
 | 工具快照节流 | `stream-throttle.ts` 在解析前按 100ms 窗口丢弃中间 `tool_execution_update` | 100 次累计快照（10MB）：IPC 事件 106→10、字节 6.4MB→321KB、耗时 851→655ms |
 | 流式合帧 | `event-coalescer.ts` 把 33ms 内的增量合成一条再广播 | 2000 条文本增量：IPC 事件 2006→7，渲染层 dispatch 同量级下降，文本完整（20889 字符） |
 | 后台运行时不上 IPC | 见 §7.12：只有活动运行时的事件过 IPC，其余在主进程就丢弃（连合帧器都不进） | 多会话并行时 IPC 量与「一个会话」相当，而不是乘以会话数 |
-| 版本探测缓存 | `PiService.health()` 的 `pi --version` 结果按「可执行路径 + 会话目录」缓存 30s；`running` / `cwd` / `workspace` 每次现算 | 切一次会话少 spawn 两次进程（每次数百毫秒）；实测连调两次只 spawn 一次 |
+| 版本探测缓存 | `PiService.health()` 的 `pi --version` 结果按「可执行路径 + 会话目录」缓存 30s；`running` / `cwd` / `workspace` 每次现算；设置页「检测」（`probePath`）成功时顺手刷新缓存 | 切一次会话少 spawn 两次进程（每次数百毫秒）；实测连调两次只 spawn 一次；「检测」通过后不会继续显示安装引导页 |
 | 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次 |
 | 会话列表扫描合并 | 渲染层 `refreshSessions` 同时只跑一轮，期间的请求记「脏」标记、结束后补扫一次 | `agent_settled` / 圆点变化 / 切换运行时会同时触发刷新，不再并发扫同一目录 |
 | 载入提示 | `loadingSession` → 对话区顶部一条「正在载入会话…」，**不卸载**对话区 | 切换期间不丢滚动位置 |

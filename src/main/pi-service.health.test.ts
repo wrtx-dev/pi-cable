@@ -70,6 +70,26 @@ describe("PiService.health", () => {
     expect(callCount()).toBe(1);
   });
 
+  it("设置页「检测」通过后，health() 不再拿旧的失败结果", async () => {
+    rmSync(callLog, { force: true });
+    const sessionDir = join(workDir, "sessions-c");
+    const service = createService(fakePi, sessionDir);
+
+    // 让第一次 health() 记住一次失败：临时去掉可执行位（等价于「pi 还跑不起来」）。
+    chmodSync(fakePi, 0o644);
+    try {
+      expect((await service.health()).ok).toBe(false);
+    } finally {
+      chmodSync(fakePi, 0o755);
+    }
+
+    // 用户修好之后点「检测」：成功结果要顺手写进缓存，
+    // 否则 `health()` 可能还拿着 30 秒内的旧失败，界面继续显示安装引导页。
+    const report = await service.probePath(fakePi);
+    if (!report.ok) throw new Error(`probePath 失败: ${JSON.stringify(report)}`);
+    expect((await service.health()).ok).toBe(true);
+  });
+
   it("可执行路径变化时重新探测", async () => {
     rmSync(callLog, { force: true });
     const first = createService(fakePi, join(workDir, "sessions-b"));

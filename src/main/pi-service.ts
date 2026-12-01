@@ -1081,7 +1081,16 @@ export class PiService {
     const settings = this.readSettings();
     const sessionDir = this.sessionIndex.getRootDir();
     const cwd = settings.backend.cwd.trim() || process.cwd();
-    const report = await runPiVersion(sessionDir, cwd, piPath.trim() || undefined);
+    const override = piPath.trim() || undefined;
+    const report = await runPiVersion(sessionDir, cwd, override);
+    // 顺手刷新缓存：用户在设置页「检测」成功后就装好了 `pi`（或填对了路径），
+    // 若这一条不写进缓存，`health()` 可能还拿着 30 秒内的旧失败结果，
+    // 界面上就会在「检测通过」之后继续显示安装引导页（自相矛盾）。
+    this.versionProbe = {
+      key: `${override ?? ""}\u0000${sessionDir}`,
+      at: Date.now(),
+      report,
+    };
     return { ...report, workspace: resolveInitialWorkspace(settings) };
   }
 
