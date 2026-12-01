@@ -90,20 +90,30 @@ function CodeBlock({
  *
  * @param props.content Markdown 源码。
  * @param props.className 附加类名；默认套用 `.message-prose` 排版。
+ * @param props.streaming 是否仍在流式输出：流式中**跳过语法高亮**。
  */
 export const MarkdownContent = React.memo(function MarkdownContent({
   content,
   className,
+  streaming = false,
 }: {
   content: string;
   className?: string;
+  streaming?: boolean;
 }): JSX.Element {
   return (
     <div className={cn("message-prose selectable", className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
-        // detect: false —— 不自动猜测语言，避免高亮错误地改变配色。
-        rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        /*
+         * 流式期间不做语法高亮：每个 delta 都会重跑一遍 mdast → hast → highlight，
+         * 一个 12KB、60 个代码块的回答实测会出现 ~90ms 的长任务（掉帧）。
+         * 文本结束时再补上高亮即可，用户几乎察觉不到。
+         * detect: false —— 不自动猜测语言，避免高亮错误地改变配色。
+         */
+        rehypePlugins={
+          streaming ? [] : [[rehypeHighlight, { detect: false, ignoreMissing: true }]]
+        }
         components={{
           // 链接在应用内不跳转：由主进程的 setWindowOpenHandler 交给系统浏览器。
           a: ({ children, href }) => (

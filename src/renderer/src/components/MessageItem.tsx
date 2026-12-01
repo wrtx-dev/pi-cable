@@ -123,7 +123,7 @@ function AssistantBubble({
                 </div>
               }
             >
-              <MarkdownContent content={block.text} />
+              <MarkdownContent content={block.text} streaming={isLastBlockStreaming(index)} />
             </Suspense>
             {/* 主进程裁剪过载荷时说明一下，避免用户以为内容真的只有这么点。 */}
             {block.truncated ? (
