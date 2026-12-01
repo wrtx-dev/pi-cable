@@ -1612,7 +1612,8 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
-| 2026-12-01 | **流程记录（违规）**：`d99ed0c`（输入区视口上限）被**直接提交到 `develop`** 并推送，违反了 §15.5「禁止直接提交到 develop」。该提交内容已通过全部验证（见 M43），`master` 未受影响（仍停在 `19fa1dc`）。按 §15.5 不对 `develop` 做 force push 改写历史，因此保留该提交并在此记录；后续提交仍必须走「特性分支 → `--no-ff` 合并」。 | `develop` @ `d99ed0c` |
+| 2026-12-01 | **流程记录（违规，第 1 次）**：`d99ed0c`（输入区视口上限）被**直接提交到 `develop`** 并推送，违反了 §15.5「禁止直接提交到 develop」。该提交内容已通过全部验证（见 M43），`master` 未受影响。按 §15.5 不对 `develop` 做 force push 改写历史，因此保留该提交并在此记录；后续提交仍必须走「特性分支 → `--no-ff` 合并」。 | `develop` @ `d99ed0c` |
+| 2026-12-01 | **流程记录（违规，第 2 次）**：`8f33eb7`（流式增量合帧）同样被直接提交并推送到 `develop`，原因同上（创建分支的命令没有执行成功就提交了）。内容已通过 M55 的全部验证；同样不 force push 改写历史，只在此记录。两次都发生在「长时间连续改动 → 直接 commit」的节奏里，后续改为**先建分支并确认 `git branch --show-current` 再提交**。 | `develop` @ `8f33eb7` |
 | 2026-11-30 | **第二次提升**：M30–M35（多运行时、扩展 UI 全模式、最小窗口布局、状态栏统计、窗口状态、清理脚本、分支模型）提升到 `master`。门禁逐条核对：M32 / M35 审查结论已入档；`typecheck` 零错误、`npm test` 60 例、`npm run package` 成功且产物启动冒烟（1180×820 与 880×600 两档布局用例全过）；`PROGRESS` 的「未验证」项与 `TODO` P0 已对齐（本次补齐「打开文件夹 / 错误边界 / 渲染层写 lastWorkspace」三条）；用户明确同意 | `develop` @ `a1a3dec` → `master` |
 
 ## 5. 下一步
