@@ -36,6 +36,7 @@ import type {
   SettingsSection,
 } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
+import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
@@ -191,6 +192,9 @@ function createWindow(): void {
 
 /** 是否已进入退出流程（退出时不再推送，见 `broadcast`）。 */
 let isQuitting = false;
+
+/** 每个运行时的流式合帧器（运行时关闭时要 dispose，避免定时器残留）。 */
+const eventCoalescers = new Map<string, EventCoalescer>();
 
 /**
  * 向所有存活窗口广播一条推送消息。
@@ -451,8 +455,20 @@ function registerIpcHandlers(): void {
  * @param service 该运行时的服务实例。
  */
 function wireRuntimeEvents(runtimeId: string, service: PiService): void {
-  service.onEvent((event) => {
+  // 流式增量按帧合并后再广播（§6.2、§7.9）：一条长回答会推上千条 text_delta，
+  // 逐条 IPC + 渲染层 dispatch 成本虽小，但量级上完全是浪费。
+  const coalescer = createEventCoalescer((event) => {
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
+  });
+  eventCoalescers.set(runtimeId, coalescer);
+
+  service.onEvent((event) => {
+    // 增量交给合帧器；其它事件（含 message_start/end、工具、生命周期）直接送，
+    // 合帧器会先把缓冲的增量冲刷出去，因此顺序不变。
+    coalescer.push(
+      event,
+      event.type === "message_update" ? event.usage : undefined,
+    );
     // 侧边栏的「运行中」标记只依赖这些事件，不必轮询状态。
     if (event.type === "agent_start") {
       runtimeManager?.update(runtimeId, { streaming: true, busy: true });
@@ -488,6 +504,10 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     }
   });
   service.onStatus((status) => {
+    // 退出前把还在缓冲的增量发掉，避免最后一段文字丢失。
+    if (status.phase === "exited" || status.phase === "error") {
+      eventCoalescers.get(runtimeId)?.flush();
+    }
     broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
     // 生成中状态同时更新侧边栏标记。
     if (status.phase === "exited" || status.phase === "error") {
@@ -561,6 +581,8 @@ function registerRuntimeHandlers(): void {
     const entry = manager.get(runtimeId);
     // 有任务（生成中或等用户回答扩展 UI）就不回收。
     if (!entry || entry.busy || entry.streaming) return false;
+    eventCoalescers.get(runtimeId)?.dispose();
+    eventCoalescers.delete(runtimeId);
     await manager.dispose(runtimeId);
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
     return true;
@@ -605,6 +627,10 @@ function registerRuntimeHandlers(): void {
   });
 
   ipcMain.handle(IPC_RUNTIME.DISPOSE, async (_event, runtimeId: string) => {
+    // 先把缓冲的增量发出去（用户还能看到已经生成的内容），再停进程。
+    eventCoalescers.get(runtimeId)?.flush();
+    eventCoalescers.get(runtimeId)?.dispose();
+    eventCoalescers.delete(runtimeId);
     const entry = manager.get(runtimeId);
     if (entry) {
       // 先尝试有序中止：避免留下正在跑的工具进程。
