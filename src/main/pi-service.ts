@@ -50,6 +50,7 @@ import { trimEventPayload, truncateForDisplay } from "./display-payload";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
+import { createToolUpdateThrottle } from "./stream-throttle";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
 import { resolveInitialWorkspace } from "./workspace";
@@ -165,6 +166,14 @@ export class PiService {
   private readonly pendingExtensionUi = new Map<string, ExtensionUiDialogRequest>();
 
   /**
+   * 工具输出中间快照的节流器（每 100ms 最多转发一条）。
+   *
+   * 实现在 `stream-throttle.ts`，这里只创建一次并在每次 `start()` 时注入 transport。
+   * 每个 `PiService` 实例对应一个子进程，因此状态天然按运行时隔离。
+   */
+  private readonly acceptLine = createToolUpdateThrottle();
+
+  /**
    * @param sessionIndex 用于列出已持久化会话的扫描器。
    * @param readSettings 读取当前配置（启动参数与默认模型都来自它）。
    * @param userDataDir 用于定位附加系统指令文件（§7.8）。
@@ -248,6 +257,8 @@ export class PiService {
       await transport.start(target, {
         piPath: settings.backend.piPath.trim() || undefined,
         extraArgs,
+        // 解析前丢弃工具输出的中间累计快照（§6.2、§7.9）。
+        acceptLine: (line) => this.acceptLine(line),
       });
     } catch (error) {
       this.detachTransport();

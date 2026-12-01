@@ -267,6 +267,10 @@ pi --mode rpc
   整体退化成 O(n²)（实测 50MB 一行要 4.5 秒，修复后 0.13 秒）。
 - **stderr 仅作诊断**，不解析为协议数据，单独收集。
 - 请求用自增 `id` 关联响应；事件（除 `bash_execution_update`）不带 `id`。
+- **工具增量快照在解析前节流**：`tool_execution_update` 携带的是累计快照，一条长命令可能推上百次；
+  逐条 `JSON.parse` 会让 10MB 输出累计解析约 500MB JSON（实测 ~850ms），而中间态只是进度展示。
+  `stream-throttle.ts` 在 `JSON.parse` **之前**按 100ms 窗口丢弃多余快照，最终内容由
+  `tool_execution_end` 保证；只匹配「行首就是该类型」的行，键序变了最多失去优化，不会丢事件。
 
 ### 6.3 使用的命令
 
@@ -815,6 +819,7 @@ interface SystemPromptView {
 | 消息列表窗口化 | `ChatView` 默认只挂最近 40 条，更早的按需「载入更早」 | 1849 条：2.2 万 DOM 节点 → 约 500 |
 | Markdown 记忆化 | `MarkdownContent` 用 `React.memo`，流式增量时只重解析变化的那条 | 流式期间不再整列重解析 |
 | 后台刷新 | 切换会话只阻塞到「消息渲染完」，会话列表/统计/补全数据源 `void` 并发刷新 | 首屏不等三次往返 |
+| 工具快照节流 | `stream-throttle.ts` 在解析前按 100ms 窗口丢弃中间 `tool_execution_update` | 100 次累计快照（10MB）：IPC 事件 106→10、字节 6.4MB→321KB、耗时 851→655ms |
 | 载入提示 | `loadingSession` → 对话区顶部一条「正在载入会话…」，**不卸载**对话区 | 切换期间不丢滚动位置 |
 
 **注意**：裁剪只影响「主进程 → 渲染层」这一份。会话文件与 Pi 的上下文都是完整内容，

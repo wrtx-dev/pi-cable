@@ -39,6 +39,14 @@ export interface TransportStartOptions {
   piPath?: string;
   /** 追加在 `--mode rpc` 之后的参数（如 `--session-dir`、`--append-system-prompt`）。 */
   extraArgs?: string[];
+  /**
+   * 解析前的行过滤器：返回 false 时**不解析**这一行（直接丢弃）。
+   *
+   * 用于丢弃工具输出的中间累计快照（§6.2、§7.9）：10MB 输出分 100 次推送时，
+   * 逐条 `JSON.parse` 要解析约 500MB 的 JSON，而最终结果由 `tool_execution_end` 给出。
+   * 默认不设，即逐条解析。
+   */
+  acceptLine?: (line: string) => boolean;
 }
 
 /**
@@ -210,6 +218,8 @@ export class LocalProcessTransport implements PiTransport {
     child.stdout.on("data", (chunk: Buffer) => {
       // 即使没有任何监听者也要持续排空，确保 OS 管道永不写满。
       for (const line of this.decoder.push(chunk)) {
+        // 解析前先过一遍过滤器：被丢弃的行同样已经从管道读走，不会造成背压。
+        if (options.acceptLine && !options.acceptLine(line)) continue;
         let record: PiRecord;
         try {
           record = JSON.parse(line) as PiRecord;
