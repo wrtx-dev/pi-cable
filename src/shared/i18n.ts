@@ -82,6 +82,8 @@ const zhCN = {
   "chat.loadEarlier": "载入更早的 {n} 条",
   "chat.truncated": "内容过长已截断（原文 {n} 字符），完整内容仍在会话文件里",
   "chat.backToBottom": "回到底部",
+  "chat.generating": "正在生成…",
+  "chat.imageMarker": "[图片 {mime}，约 {kb}KB]",
 
   // ---- 输入区 ----
   "composer.placeholder": "向 Pi 描述你的任务…",
@@ -155,6 +157,8 @@ const zhCN = {
   "retry.reason": "原因：{message}",
   "retry.hint": "可以按 Esc 中止，不必等它重试完。",
   "error.sentAsSteer": "这一轮还在生成，消息已作为引导插入（而不是新的一轮）。",
+  "main.invalidTokenCount": "「{field}」必须是大于等于 0 的数字。",
+  "main.sessionNameEmpty": "会话名不能为空。",
   "compact.cardTitle": "上下文已压缩",
   "compact.cardHint": "压缩前 {before} tokens · 点击查看摘要",
   "compact.summary": "压缩摘要",
@@ -658,6 +662,8 @@ const enUS: Record<MessageKey, string> = {
   "chat.loadEarlier": "Load {n} earlier",
   "chat.truncated": "Truncated for display ({n} chars in full); the session file keeps everything",
   "chat.backToBottom": "Back to bottom",
+  "chat.generating": "Generating…",
+  "chat.imageMarker": "[Image {mime}, about {kb}KB]",
 
   "composer.placeholder": "Tell Pi what to do…",
   "composer.placeholderStreaming": "Generating: type an instruction to queue…",
@@ -728,6 +734,8 @@ const enUS: Record<MessageKey, string> = {
   "retry.reason": "Reason: {message}",
   "retry.hint": "Press Esc to abort instead of waiting.",
   "error.sentAsSteer": "This turn is still running — your message was inserted as steering.",
+  "main.invalidTokenCount": "\"{field}\" must be a number greater than or equal to 0.",
+  "main.sessionNameEmpty": "Session name cannot be empty.",
   "compact.cardTitle": "Context compacted",
   "compact.cardHint": "Before: {before} tokens · click to view summary",
   "compact.summary": "Summary",

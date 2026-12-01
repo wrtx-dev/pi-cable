@@ -83,7 +83,7 @@ export function Sidebar({
   homeDir: string | undefined;
   onNew: () => Promise<void>;
   onSwitch: (path: string) => Promise<void>;
-  onRename: (name: string) => Promise<void>;
+  onRename: (name: string) => Promise<boolean>;
   onPickWorkspace: () => Promise<void>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
@@ -156,8 +156,9 @@ export function Sidebar({
    * 提交重命名。
    */
   const submitRename = async (): Promise<void> => {
-    await onRename(draftName);
-    setRenaming(false);
+    // 失败时保持对话框打开，用户可直接改一版再试。
+    const ok = await onRename(draftName);
+    if (ok) setRenaming(false);
   };
 
   return (

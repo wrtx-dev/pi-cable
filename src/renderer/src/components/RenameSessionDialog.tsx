@@ -33,7 +33,7 @@ export function RenameSessionDialog({
   open: boolean;
   initial: string;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (name: string) => Promise<void>;
+  onSubmit: (name: string) => Promise<boolean>;
 }): JSX.Element {
   const { t } = useSettings();
   const [draft, setDraft] = useState(initial);
@@ -55,7 +55,10 @@ export function RenameSessionDialog({
             event.preventDefault();
             const name = draft.trim();
             if (name === "") return;
-            void onSubmit(name).then(() => onOpenChange(false));
+            // 只有成功才关闭：失败时保留输入，配合错误横幅让用户重试。
+            void onSubmit(name).then((ok) => {
+              if (ok) onOpenChange(false);
+            });
           }}
         >
           <Input

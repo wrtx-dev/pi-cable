@@ -136,6 +136,13 @@ export class SessionIndex {
       await Promise.all(files.map((filePath) => this.readSummary(filePath)))
     ).filter((item): item is SessionSummary => item !== null);
 
+    // 缓存只增不删会让「已删除 / 已改名」的会话永远占着内存（每个条目还带解析结果）。
+    // 扫描结束后把本轮没见到的路径清掉即可 —— 列表本来就是全量扫描。
+    const seen = new Set(files);
+    for (const cachedPath of this.cache.keys()) {
+      if (!seen.has(cachedPath)) this.cache.delete(cachedPath);
+    }
+
     // 新的会话排在最前面；同一时间戳时用文件较大的排在前面，
     // 因为同秒内更长的文件通常是更晚写入的那个。
     summaries.sort((a, b) => {

@@ -160,12 +160,22 @@ export async function writeAgentSettings(patch: AgentSettingsPatch): Promise<PiA
     if (patch.compaction) {
       const compaction = { ...((draft.compaction ?? {}) as Record<string, unknown>) };
       if (patch.compaction.enabled !== undefined) compaction.enabled = patch.compaction.enabled;
-      if (patch.compaction.reserveTokens !== undefined) {
-        compaction.reserveTokens = Math.max(0, Math.round(patch.compaction.reserveTokens));
-      }
-      if (patch.compaction.keepRecentTokens !== undefined) {
-        compaction.keepRecentTokens = Math.max(0, Math.round(patch.compaction.keepRecentTokens));
-      }
+
+      // 数字字段必须显式校验：渲染层可能传来 `NaN`（输入框里写了非数字），
+      // `JSON.stringify(NaN)` 会写出 `null`，等于把 Pi 的配置改成非法值（§19.3）。
+      // 这里不信任渲染层：非法值直接抛可读错误，而不是悄悄写坏文件。
+      const requireTokenCount = (value: number | undefined, label: string): number | undefined => {
+        if (value === undefined) return undefined;
+        if (!Number.isFinite(value) || value < 0) {
+          throw new Error(tm("main.invalidTokenCount", { field: label }));
+        }
+        return Math.round(value);
+      };
+
+      const reserve = requireTokenCount(patch.compaction.reserveTokens, "reserveTokens");
+      if (reserve !== undefined) compaction.reserveTokens = reserve;
+      const keepRecent = requireTokenCount(patch.compaction.keepRecentTokens, "keepRecentTokens");
+      if (keepRecent !== undefined) compaction.keepRecentTokens = keepRecent;
       draft.compaction = compaction;
     }
 

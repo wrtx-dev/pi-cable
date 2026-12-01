@@ -7,6 +7,7 @@
  * 的「Reconstruct streaming messages」。
  */
 
+import { buildImageMarker } from "@renderer/lib/image-marker";
 import type {
   AgentMessage,
   AssistantMessage,
@@ -173,9 +174,8 @@ export function contentToText(content: (TextContent | ImageContent)[] | undefine
   return content
     .map((block) => {
       if (block.type === "text") return block.text;
-      // 图片不渲染，但要让用户知道这里有内容（载荷里的 base64 已被主进程清空）。
-      const size = block.omitted ? `，${Math.round(block.omitted.base64Chars / 1365)}KB` : "";
-      return `[图片 ${block.mimeType}${size}]`;
+      // 图片本体不渲染，只留一行**语言无关**的标记；文案由渲染层按当前语言生成。
+      return buildImageMarker(block.mimeType, block.omitted?.base64Chars ?? 0);
     })
     .filter((text) => text.trim() !== "")
     .join("\n");

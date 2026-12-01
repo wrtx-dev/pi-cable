@@ -323,7 +323,11 @@ export function ToolsSettings({
             <Input
               value={contextDraft.reserveTokens}
               onChange={(event) =>
-                setContextDraft({ ...contextDraft, reserveTokens: event.target.value })
+                // 只收数字：主进程会拒绝 NaN，但让用户打字时就过滤掉更直接。
+                setContextDraft({
+                  ...contextDraft,
+                  reserveTokens: event.target.value.replace(/[^0-9]/gu, ""),
+                })
               }
               placeholder="16384"
               inputMode="numeric"
@@ -338,7 +342,10 @@ export function ToolsSettings({
             <Input
               value={contextDraft.keepRecentTokens}
               onChange={(event) =>
-                setContextDraft({ ...contextDraft, keepRecentTokens: event.target.value })
+                setContextDraft({
+                  ...contextDraft,
+                  keepRecentTokens: event.target.value.replace(/[^0-9]/gu, ""),
+                })
               }
               placeholder="20000"
               inputMode="numeric"
