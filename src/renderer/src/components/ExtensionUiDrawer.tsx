@@ -12,11 +12,17 @@
  * - `Esc` 等价于「取消」，扩展收到 `undefined`。
  */
 
-import { ChevronLeft, ChevronRight, MessageSquare } from "lucide-react";
+import { CheckSquare, ChevronLeft, ChevronRight, Circle, CircleDot, MessageSquare, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Textarea } from "@renderer/components/ui/textarea";
 import type { ExtensionUiController } from "@renderer/hooks/useExtensionUi";
 import { useSettings } from "@renderer/hooks/useSettings";
+import {
+  composeChoiceAnswer,
+  isMultiSelectHint,
+  parseNumberedOptions,
+  type ChoiceOption,
+} from "@renderer/lib/option-list";
 import { cn } from "@renderer/lib/utils";
 
 /** 主按钮样式（提交）。 */
@@ -81,6 +87,76 @@ function OptionList({
 }
 
 /**
+ * 编号选项列表（`input` 题干里自带 `1) …` 列表时使用）。
+ *
+ * 扩展想做多选却只能调 `ctx.ui.input`，于是把选项塞进题干、让用户手敲 `1,3`。
+ * 这里把它渲染成勾选项：多选用方框、单选用圆点，提交时仍回 `1,3` 这种文本。
+ *
+ * @param props.options 选项。
+ * @param props.selected 已选编号。
+ * @param props.highlight 当前高亮下标。
+ * @param props.multi 是否多选。
+ * @param props.onToggle 勾选 / 取消一个编号。
+ * @param props.listRef 容器引用（用于把高亮项滚进可视区）。
+ */
+function ChoiceList({
+  options,
+  selected,
+  highlight,
+  multi,
+  onToggle,
+  listRef,
+}: {
+  options: ChoiceOption[];
+  selected: string[];
+  highlight: number;
+  multi: boolean;
+  onToggle: (key: string) => void;
+  listRef: React.RefObject<HTMLDivElement>;
+}): JSX.Element {
+  return (
+    <div ref={listRef} className="mt-2 space-y-1">
+      {options.map((option, index) => {
+        const checked = selected.includes(option.key);
+        const Marker = multi
+          ? checked
+            ? CheckSquare
+            : Square
+          : checked
+            ? CircleDot
+            : Circle;
+        return (
+          <button
+            key={`${option.key}-${option.label.slice(0, 12)}`}
+            type="button"
+            data-option-index={index}
+            aria-pressed={multi ? checked : undefined}
+            onClick={() => onToggle(option.key)}
+            className={cn(
+              "flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+              index === highlight
+                ? "border-ring bg-accent text-accent-foreground"
+                : "border-border hover:border-ring hover:bg-accent/60",
+            )}
+          >
+            <Marker
+              className={cn(
+                "size-3.5 shrink-0",
+                checked ? "text-foreground" : "text-muted-foreground/70",
+              )}
+            />
+            <span className="shrink-0 rounded bg-muted px-1 font-mono text-2xs text-muted-foreground">
+              {option.key}
+            </span>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * 问题抽屉。
  *
  * @param props.controller `useExtensionUi()` 的返回值。
@@ -95,8 +171,12 @@ export function ExtensionUiDrawer({
 
   /** 输入类题目的草稿；切题时重置。 */
   const [draft, setDraft] = useState("");
-  /** select 的高亮下标。 */
+  /** 选项列表的高亮下标（select 与编号多选共用）。 */
   const [highlight, setHighlight] = useState(0);
+  /** 编号多选：已选编号（按点击顺序之外的原始顺序提交）。 */
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  /** 编号多选：是否退回手动输入。 */
+  const [manual, setManual] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** 选项容器：键盘移动高亮时用它把目标项滚进可视区。 */
   const listRef = useRef<HTMLDivElement>(null);
@@ -108,6 +188,8 @@ export function ExtensionUiDrawer({
   useEffect(() => {
     if (!question) return;
     setHighlight(0);
+    setSelectedKeys([]);
+    setManual(false);
     setDraft(question.method === "editor" ? (question.prefill ?? "") : "");
     if (question.method === "input" || question.method === "editor") {
       const element = textareaRef.current;
@@ -124,7 +206,10 @@ export function ExtensionUiDrawer({
   // 键盘移动高亮后把它滚进可视区：题干区是整体滚动的，
   // 选项多、抽屉矮时高亮项会跑到可视区外，用户看不到「回车会选哪个」（实测）。
   useEffect(() => {
-    if (question?.method !== "select") return;
+    const scrollable =
+      question?.method === "select" ||
+      (question?.method === "input" && !manual && parseNumberedOptions(question.title) !== null);
+    if (!scrollable) return;
     const node = listRef.current?.querySelector<HTMLElement>(
       `[data-option-index="${highlight}"]`,
     );
@@ -135,6 +220,36 @@ export function ExtensionUiDrawer({
 
   const isSelect = question.method === "select";
   const isEditor = question.method === "editor";
+  /**
+   * `input` 题干里自带编号列表时，改渲染成勾选项。
+   * 扩展想做多选只能调 `ctx.ui.input`，把选项写进题干让用户手敲 `1,3`（用户反馈）。
+   */
+  const choiceSet = question.method === "input" ? parseNumberedOptions(question.title) : null;
+  const multi = choiceSet
+    ? isMultiSelectHint(
+        question.title,
+        question.method === "input" ? question.placeholder : undefined,
+      )
+    : false;
+  const choiceMode = choiceSet !== null && !manual;
+  /** 按选项原始顺序拼接已选编号，保证扩展拿到的顺序稳定。 */
+  const orderedSelection = choiceSet
+    ? choiceSet.options.map((item) => item.key).filter((key) => selectedKeys.includes(key))
+    : [];
+  const toggleChoice = (key: string): void => {
+    if (!multi) {
+      setSelectedKeys([key]);
+      return;
+    }
+    setSelectedKeys((previous) =>
+      previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key],
+    );
+  };
+  const submitChoice = (): void => {
+    const keys = multi ? orderedSelection : selectedKeys.slice(0, 1);
+    if (keys.length === 0) return;
+    respondDrawer(multi ? composeChoiceAnswer(keys) : keys[0]);
+  };
 
   /**
    * 处理抽屉内的键盘操作。
@@ -149,6 +264,33 @@ export function ExtensionUiDrawer({
       cancelDrawer();
       return;
     }
+    // ---- 编号选项（input 题干自带列表）：↑↓ 移动、空格勾选、Enter 提交 ----
+    if (choiceMode && choiceSet) {
+      const count = choiceSet.options.length;
+      if (event.key === "ArrowDown" || event.key === "j") {
+        event.preventDefault();
+        setHighlight((previous) => (count === 0 ? 0 : (previous + 1) % count));
+        return;
+      }
+      if (event.key === "ArrowUp" || event.key === "k") {
+        event.preventDefault();
+        setHighlight((previous) => (count === 0 ? 0 : (previous - 1 + count) % count));
+        return;
+      }
+      if (event.key === " " || event.key === "Spacebar") {
+        event.preventDefault();
+        const option = choiceSet.options[highlight];
+        if (option) toggleChoice(option.key);
+        return;
+      }
+      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        submitChoice();
+        return;
+      }
+      return;
+    }
+
     if (!isSelect) return;
 
     const count = question.options.length;
@@ -251,7 +393,15 @@ export function ExtensionUiDrawer({
             </>
           ) : null}
           <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
-            {isSelect ? t("extUi.selectHint") : isEditor ? t("extUi.editorHint") : t("extUi.inputHint")}
+            {isSelect
+              ? t("extUi.selectHint")
+              : choiceMode
+                ? multi
+                  ? t("extUi.choiceMultiHint")
+                  : t("extUi.choiceSingleHint")
+                : isEditor
+                  ? t("extUi.editorHint")
+                  : t("extUi.inputHint")}
           </span>
         </div>
 
@@ -260,7 +410,9 @@ export function ExtensionUiDrawer({
             用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
         <div className="selectable min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           <p className="whitespace-pre-wrap break-words text-xs font-medium">
-            {question.title || t("extUi.untitled")}
+            {(choiceSet && !manual ? choiceSet.intro : "") ||
+              question.title ||
+              t("extUi.untitled")}
           </p>
 
           {isSelect ? (
@@ -270,16 +422,53 @@ export function ExtensionUiDrawer({
               onPick={respondDrawer}
               listRef={listRef}
             />
+          ) : choiceMode && choiceSet ? (
+            <>
+              <ChoiceList
+                options={choiceSet.options}
+                selected={selectedKeys}
+                highlight={highlight}
+                multi={multi}
+                onToggle={toggleChoice}
+                listRef={listRef}
+              />
+              <div className="mt-2 flex items-center gap-2 text-2xs text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate font-mono">
+                  {orderedSelection.length > 0
+                    ? t("extUi.choiceSelected", { values: orderedSelection.join(multi ? "," : "") })
+                    : t("extUi.choiceNone")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setManual(true)}
+                  className="shrink-0 underline underline-offset-2 transition-colors hover:text-foreground"
+                >
+                  {t("extUi.choiceManual")}
+                </button>
+              </div>
+            </>
           ) : (
-            <Textarea
-              ref={textareaRef}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={handleInputKeyDown}
-              placeholder={question.method === "input" ? question.placeholder : undefined}
-              rows={isEditor ? 6 : 1}
-              className={cn("mt-2 resize-none", isEditor ? "min-h-[88px]" : "min-h-[32px]")}
-            />
+            <>
+              <Textarea
+                ref={textareaRef}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={handleInputKeyDown}
+                placeholder={question.method === "input" ? question.placeholder : undefined}
+                rows={isEditor ? 6 : 1}
+                className={cn("mt-2 resize-none", isEditor ? "min-h-[88px]" : "min-h-[32px]")}
+              />
+              {/* 从勾选界面退回手动输入时，给一条回得去的路（扩展也可能要补文字）。 */}
+              {choiceSet && manual ? (
+                <button
+                  type="button"
+                  onClick={() => setManual(false)}
+                  className="mt-1.5 text-2xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
+                >
+                  {t("extUi.choiceBackToOptions")}
+                </button>
+              ) : null}
+            </>
           )}
         </div>
 
@@ -296,6 +485,15 @@ export function ExtensionUiDrawer({
                 if (question.method === "select") respondDrawer(question.options[highlight]);
               }}
               className={PRIMARY_BUTTON}
+            >
+              {t("extUi.submit")}
+            </button>
+          ) : choiceMode ? (
+            <button
+              type="button"
+              onClick={submitChoice}
+              disabled={(multi ? orderedSelection : selectedKeys).length === 0}
+              className={cn(PRIMARY_BUTTON, "disabled:cursor-default disabled:opacity-40")}
             >
               {t("extUi.submit")}
             </button>
