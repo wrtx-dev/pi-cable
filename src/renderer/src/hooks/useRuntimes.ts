@@ -206,15 +206,25 @@ export function useRuntimes(): RuntimesController {
    *
    * @param runtimeId 运行时 id。
    */
-  const dispose = useCallback(async (runtimeId: string) => {
-    try {
-      await window.runtimeApi.dispose(runtimeId);
-    } catch {
-      // 子进程可能已经退出：从列表里移除即可。
-    }
-    setRuntimes((previous) => previous.filter((item) => item.id !== runtimeId));
-    if (activeRef.current === runtimeId) setActiveId(null);
-  }, []);
+  const dispose = useCallback(
+    async (runtimeId: string) => {
+      try {
+        await window.runtimeApi.dispose(runtimeId);
+      } catch {
+        // 子进程可能已经退出：从列表里移除即可。
+      }
+      // 先算再改：setState 的 updater 里不能带副作用（StrictMode 会跑两次）。
+      const remaining = runtimesRef.current.filter((item) => item.id !== runtimeId);
+      setRuntimes(remaining);
+      if (activeRef.current !== runtimeId) return;
+      // 关掉的正是当前显示的会话：还有别的运行时就切过去，别把界面停在「没有会话」上
+      // （后台可能还有正在生成的会话，用户显然是在等它）。与进程崩溃被摘除时同一套处理。
+      const next = remaining[0];
+      if (next) activate(next.id);
+      else setActiveId(null);
+    },
+    [activate],
+  );
 
   const restartAll = useCallback(async () => {
     // 以**当前活动**运行时为准（不是列表第一个）：重启后要回到用户正在看的那个项目。
