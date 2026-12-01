@@ -5,7 +5,7 @@
  * 避免把状态栏塞成仪表盘。
  */
 
-import { Gauge } from "lucide-react";
+
 import * as React from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -14,6 +14,12 @@ import {
   formatCacheHit,
   usageCacheHit,
 } from "@renderer/lib/cache-stats";
+import {
+  CONTEXT_RING_RADIUS,
+  contextRingDash,
+  contextRingTone,
+  ringCircumference,
+} from "@renderer/lib/context-ring";
 import { cn } from "@renderer/lib/utils";
 import type { SessionStats } from "@shared/types";
 
@@ -189,14 +195,73 @@ export function UsagePopover({
 }
 
 /**
- * 上下文占用：图标 + `tokens/window`（如 `5.3k/1M`）。
+ * 上下文占用的圆形进度环。
  *
- * 为什么不用进度条（用户明确要求）：进度条只给「大概多少」，
- * 而这里真正要判断的是「还剩多少可用」，具体数字比一根 3px 的条更有信息量；
- * 状态栏也省下宽度给其它指标。
+ * 相比仪表盘图标，圆环本身就能读出「用了多少」：弧长 = 百分比。
+ * 颜色沿用阈值（<70 中性 / ≥70 预警 / ≥90 危险），`percent` 为 null（刚压缩完）
+ * 时只画底色轨道，与状态栏的 `—` 对应。
  *
- * 颜色阈值（§7.9）保留在数字上：< 70% 中性，70–89% 预警，≥ 90% 危险，
- * 这样丢掉进度条也不会丢掉「快满了」的提示。
+ * @param props.percent 占用百分比（0–100）；null 表示暂无有效用量。
+ */
+function ContextRing({ percent }: { percent: number | null }): JSX.Element {
+  const radius = CONTEXT_RING_RADIUS;
+  const circumference = ringCircumference(radius);
+  const dash = contextRingDash(percent, circumference);
+
+  const tone =
+    contextRingTone(percent) === "danger"
+      ? "text-destructive"
+      : contextRingTone(percent) === "warning"
+        ? "text-amber-500"
+        : contextRingTone(percent) === "empty"
+          ? "text-foreground/30"
+          : "text-foreground/70";
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="size-4 shrink-0"
+      aria-hidden
+      data-context-ring={
+        percent === null || !Number.isFinite(percent)
+          ? "empty"
+          : Math.round(Math.min(100, Math.max(0, percent)))
+      }
+    >
+      {/* 底色轨道：未占用部分始终可见，空会话时只剩这一圈。 */}
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        className="text-border"
+      />
+      {/* 已占用弧：从 12 点方向顺时针。 */}
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray={`${dash} ${circumference}`}
+        transform="rotate(-90 8 8)"
+        className={cn("transition-[stroke-dasharray] duration-300", tone)}
+      />
+    </svg>
+  );
+}
+
+/**
+ * 上下文占用：**圆形进度环** + `tokens/window`（如 `5.3k/1M`）。
+ *
+ * 用环而不是横向进度条（用户明确要求）：环只占 14px，却同时表达了「占比」与
+ * 「还剩多少」，比一根 3px 的条更省宽度；数字仍然保留，用来读具体值。
+ *
+ * 颜色阈值（§7.9）：< 70% 中性，70–89% 预警，≥ 90% 危险 —— 环与数字共用同一套。
  *
  * @param props.stats 会话统计。
  */
@@ -209,7 +274,7 @@ export function ContextUsage({
   const percent = context?.percent ?? null;
 
   /**
-   * 依据占用比例选择颜色（进度条没了，颜色就承担阈值提示）。
+   * 数字的颜色跟随同一套阈值（环用弧长表达「多少」，数字用颜色提示「危不危险」）。
    *
    * @param value 百分比；null 表示刚压缩完、暂无有效用量。
    * @returns Tailwind 文本颜色类名。
@@ -224,8 +289,8 @@ export function ContextUsage({
   const tone = toneClass(percent);
 
   return (
-    <span className="flex items-center gap-1">
-      <Gauge className={cn("size-3.5 shrink-0", tone)} />
+    <span className="flex items-center gap-1.5">
+      <ContextRing percent={percent} />
       <span className={cn("font-mono tabular-nums", tone)}>
         {context === undefined
           ? "—"
