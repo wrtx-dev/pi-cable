@@ -12,7 +12,7 @@
  */
 
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, Menu, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
   IPC,
   IPC_CONFIG,
@@ -36,6 +36,7 @@ import type {
   SettingsSection,
 } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
+import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
 import { sanitizeSessionName } from "./session-name";
@@ -793,8 +794,9 @@ async function bootstrap(): Promise<void> {
   // 配置变化广播给渲染层（主题/语言等即时生效）。
   configStore.onChange((snapshot) => broadcast(IPC_PUSH.CONFIG_CHANGED, snapshot));
 
-  // 无边框窗口必须移除默认菜单（否则 macOS 顶部会残留一个 Pi Cable 菜单）。
-  Menu.setApplicationMenu(null);
+  // 菜单：macOS 装最小应用菜单（关于 / 隐藏 / 退出 + 编辑 + 窗口），
+  // Windows / Linux 仍然清空菜单栏（无边框窗口不显示菜单）——见 menu.ts。
+  installApplicationMenu();
 
   createWindow();
 }

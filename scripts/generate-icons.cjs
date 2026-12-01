@@ -9,6 +9,7 @@
  * - icon-{16,24,32,48,64,128,256,512}.png —— 通用位图
  * - icon.png —— 512 主图，Linux 窗口图标与 electron-builder 默认值
  * - icon.ico —— Windows 多尺寸图标（ICO 容器直接内嵌 PNG，Vista 起支持）
+ * - icon.icns —— macOS 图标（仅在 darwin 上生成，用系统 iconutil）
  *
  * 用法：npm run icons
  */
@@ -108,6 +109,55 @@ function buildIco(entries) {
   return Buffer.concat([header, dir, ...entries.map((entry) => entry.png)]);
 }
 
+/**
+ * 生成 macOS 的 `.icns`。
+ *
+ * 做法是最标准的一条路：按 Apple 要求的命名写一个 `.iconset` 目录，
+ * 再交给系统的 `iconutil` 打包 —— 不引入任何图像处理依赖。
+ *
+ * @param master 800×800 的主图（nativeImage）。
+ * @returns 生成的文件名；失败时返回 null（不阻塞其它产物）。
+ */
+function buildIcns(master) {
+  const { execFileSync } = require("node:child_process");
+  const iconset = path.join(outDir, "icon.iconset");
+
+  // 每个条目：文件名 → 像素尺寸（@2x 表示同一逻辑尺寸的高分屏版本）。
+  const entries = [
+    ["icon_16x16.png", 16],
+    ["icon_16x16@2x.png", 32],
+    ["icon_32x32.png", 32],
+    ["icon_32x32@2x.png", 64],
+    ["icon_128x128.png", 128],
+    ["icon_128x128@2x.png", 256],
+    ["icon_256x256.png", 256],
+    ["icon_256x256@2x.png", 512],
+    ["icon_512x512.png", 512],
+    ["icon_512x512@2x.png", 1024],
+  ];
+
+  try {
+    fs.rmSync(iconset, { recursive: true, force: true });
+    fs.mkdirSync(iconset, { recursive: true });
+    for (const [name, size] of entries) {
+      // 1024 由 800 放大得到：只有 Retina 的 Dock 会用到，轻微放大看不出来。
+      fs.writeFileSync(
+        path.join(iconset, name),
+        master.resize({ width: size, height: size, quality: "best" }).toPNG(),
+      );
+    }
+    execFileSync("iconutil", ["-c", "icns", "-o", path.join(outDir, "icon.icns"), iconset], {
+      stdio: "pipe",
+    });
+    return "icon.icns";
+  } catch (error) {
+    console.warn(`  ⚠ 生成 icon.icns 失败（${error.message}），Dock 图标将退回默认`);
+    return null;
+  } finally {
+    fs.rmSync(iconset, { recursive: true, force: true });
+  }
+}
+
 app.disableHardwareAcceleration();
 
 app.whenReady().then(async () => {
@@ -134,6 +184,12 @@ app.whenReady().then(async () => {
 
   fs.writeFileSync(path.join(outDir, "icon.ico"), buildIco(icoEntries));
   written.push(`icon.ico（${ICO_SIZES.length} 个尺寸）`);
+
+  // macOS 的 .app 只认 .icns：没有它，Dock 与「关于」面板都会显示 Electron 的默认图标。
+  if (process.platform === "darwin") {
+    const icns = buildIcns(master);
+    if (icns) written.push("icon.icns");
+  }
 
   console.log(`图标已生成于 ${path.relative(root, outDir)}/`);
   for (const name of written) console.log(`  ${name}`);

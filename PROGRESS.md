@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-01（M52：上下文占用改用圆形进度环）
+最后更新：2026-12-01（M53：macOS 应用菜单补「关于」）
 
 ---
 
@@ -1405,6 +1405,49 @@ Windows 的 `wt -d` 同样只有单测覆盖。
 
 **未做**：环内嵌百分比文字（16px 放不下两位数，会把环挤成「甜甜圈」）；
 百分比仍在悬停提示与点击后的明细浮层里。
+
+### M53 macOS 应用菜单补上「关于」
+
+**反馈**：补一下 macOS 菜单里的「关于」。
+
+**问题**：`Menu.setApplicationMenu(null)` 是三平台一刀切 —— 无边框窗口确实不该有菜单栏，
+但在 macOS 上它同时把系统约定的应用菜单也删了：没有「关于」、没有「隐藏」、
+Cmd+Q 与 Cmd+C 这类快捷键的菜单项也一起消失（只有输入框里的 Chromium 默认行为）。
+
+**改动**（新增 `src/main/menu.ts`）：
+
+| 平台 | 菜单 |
+|---|---|
+| macOS | 应用名菜单（关于 Pi Cable / 服务 / 隐藏 Pi Cable / 隐藏其他 / 显示全部 / 退出 Pi Cable）+ 编辑菜单 + 窗口菜单 |
+| Windows / Linux | 仍然 `setApplicationMenu(null)`（无边框窗口不显示菜单栏） |
+
+- 文案全部用 Electron 的 `role`，跟随系统语言，不自己翻译（§18 只负责应用内文案）；
+- 「关于」面板内容由 `app.setAboutPanelOptions` 提供：名称 `Pi Cable`、版本 `0.1.0`、
+  一句说明「Pi coding agent 的桌面客户端」；
+- `applicationVersion` 与 `version` 都设为 package 版本：不设后者时 dev 下会显示
+  Electron 的版本（43.3.0），看起来像应用版本。
+
+验证：
+
+| 用例 | 方式 | 结果 |
+|---|---|---|
+| 菜单项存在 | 运行 dev，聚焦窗口后截图菜单栏：`Electron | Edit | Window` | 通过 |
+| 应用菜单内容 | 打开应用菜单截图：`About Pi Cable / Services / Hide Pi Cable / Hide Others / Show All / Quit Pi Cable` | 通过 |
+| 关于面板 | 点「About Pi Cable」后截图：`Pi Cable`、`版本 0.1.0 (0.1.0)`、`Pi coding agent 的桌面客户端` | 通过 |
+| 模板单测 | `menu.test.ts` 3 例：darwin 含 about/quit/hide + editMenu/windowMenu；win32/linux 返回 null | 通过 |
+| 三绿 | `typecheck` 零错误、`npm test` 118 例、`npm run package` 成功 | 通过 |
+
+**顺带修掉的**：打包产物里「关于」面板与 Dock 图标一直是 Electron 默认图标 —— 因为
+`packagerConfig` 没有 `icon`，而且 `npm run icons` 也没产出 `.icns`。现在：
+
+- 图标脚本新增 `buildIcns()`：按 Apple 的命名写临时 `.iconset`，再交给系统 `iconutil` 打包；
+  只在 darwin 上执行，失败不阻塞其它产物；
+- `packagerConfig.icon = resources/icons/icon`（darwin → `icon.icns`，win32 → `icon.ico`，
+  linux → `icon.png`）；
+- 重新打包后「关于」面板显示 Pi Cable 的插头图标（已截图确认）。
+
+**已知**：dev 下菜单标题是进程名 `Electron`（打包产物里是 `Pi Cable`）；dev 的关于面板图标
+仍是 Electron 默认图标（dev 不经过打包，没有 bundle 图标）。
 
 ### 跨里程碑（工程质量）
 

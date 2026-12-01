@@ -45,7 +45,7 @@
 - **模型与思考等级选择在输入框内**（不占状态栏），模型名旁固定带提供商徽标。
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
-- **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化、移除默认菜单栏）。
+- **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单）。
 - **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类（Provider 面板暂隐藏，§19.5），
   持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
@@ -468,7 +468,12 @@ pi --mode rpc
 
 **窗口创建（main）**
 
-- 移除默认菜单栏：`Menu.setApplicationMenu(null)`（三平台都要调，否则 macOS 会残留默认菜单）。
+- **菜单栏**（`src/main/menu.ts`）：
+  - **macOS 保留一个最小应用菜单**：应用名菜单（关于 Pi Cable / 服务 / 隐藏 / 退出）+ 编辑菜单（撤销 / 复制 / 粘贴 / 全选）+ 窗口菜单（最小化 / 缩放 / 前置全部窗口）。
+    没有它会丢掉 Cmd+Q、Cmd+C 这类系统约定，菜单栏里也只有一个陌生应用名。文案用 Electron 的 `role`，跟随系统语言。
+  - **Windows / Linux 仍然 `Menu.setApplicationMenu(null)`**：无边框窗口不显示菜单栏。
+  - 「关于」面板的内容由 `app.setAboutPanelOptions` 提供（名称 / 版本 / 一句说明）；dev 下图标是 Electron 的，打包产物用应用图标。
+  - macOS 的菜单标题取进程名（dev 下显示 `Electron`），打包产物里是 `Pi Cable`。
 - macOS：`titleBarStyle: "hiddenInset"` + `trafficLightPosition: { x: 14, y: 13 }`，保留原生红绿灯，不自绘。
 - Windows / Linux：`frame: false`，由渲染层自绘 `─ □ ✕`。
 - 窗口尺寸：默认 **1180×820**，最小 **880×600**（推导见下表）；`backgroundColor` 取深色底避免启动白闪，`show: false` + `ready-to-show` 后再显示。
@@ -1579,7 +1584,8 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 ### 17.4 尺寸规则
 
 - **矢量源只有一份**：`resources/icon.svg`，所有位图由它生成，不允许手工修图。
-- **必须导出的尺寸**：16 / 24 / 32 / 48 / 64 / 128 / 256 / 512 PNG，外加多尺寸 `.ico`（16–256）。
+- **必须导出的尺寸**：16 / 24 / 32 / 48 / 64 / 128 / 256 / 512 PNG，外加多尺寸 `.ico`（16–256）
+  与 macOS 的 `.icns`（由 `iconutil` 打包；仅在 darwin 上生成）。
 - **32px 是验收线**：缩到 32px 时，「暖白插头方块 + 深色 π 与套环 + 几字折线」三者都要能分辨。
   - 若新增细节导致 32px 变糊，优先**删细节**而不是加粗线条。
 - **16px 允许退化**：只剩「暖白方块 + 几字折线」即可，不要求辨识 π。
@@ -1593,6 +1599,8 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 - 渲染窗口受物理屏幕高度限制（本机 864），因此以 800×800 渲染再用 `nativeImage.resize` 缩小，
   始终保持「由大缩小」，不会糊。
 - `.ico` 由脚本手写容器（头 + 条目 + 内嵌 PNG），不引入图像处理依赖。
+- `.icns` 走系统 `iconutil`：脚本按 Apple 的命名写一个临时 `.iconset` 再打包；
+  **没有它**，打包产物的 Dock 图标与「关于」面板图标都会退回 Electron 默认图标（实测）。
 
 ### 17.6 修改流程（强制）
 
@@ -1607,7 +1615,7 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 | 位置 | 资源 |
 |---|---|
 | Linux 窗口图标 | `resources/icons/icon-256.png`（`BrowserWindow.icon`） |
-| 打包（未来） | `productName: "Pi Cable"` + `resources/icons/icon.png` / `icon.ico` |
+| 打包 | `productName: "Pi Cable"` + `packagerConfig.icon = resources/icons/icon`（darwin 用 `icon.icns`、win32 用 `icon.ico`、linux 用 `icon.png`） |
 | 桌面入口（未来） | `.desktop` 的 `Icon=` 与 `StartupWMClass=` 需与 `productName` 对齐 |
 
 ## 18. 多语言（i18n）

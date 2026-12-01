@@ -22,6 +22,9 @@ const config: ForgeConfig = {
   packagerConfig: {
     // 打包后的目录名与应用名。`productName` 也写在这里，避免两者漂移（§17.1）。
     name: "Pi Cable",
+    // 应用图标：darwin 取 icon.icns、win32 取 icon.ico、linux 取 icon.png（由 npm run icons 生成）。
+    // 不配它的话，Dock 与「关于」面板都会显示 Electron 的默认图标。
+    icon: resolve("resources/icons/icon"),
     // 运行时需要的静态资源（Linux 窗口图标走 BrowserWindow.icon，见 §7.5）。
     extraResource: [resolve("resources/icons")],
   },
