@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-01（M50：扩展提问的编号多选改用勾选项）
+最后更新：2026-12-01（M51：新增「打开终端时使用」设置）
 
 ---
 
@@ -1346,6 +1346,36 @@ Pi 还在写摘要，界面先报 `compact 在 120000ms 后超时` —— 用户
 | `Enter` 提交 | 扩展收到 `"1,3"`（以 notify 回显断言） |
 | 单选：占位「如 2」 | 圆点样式、提示「空格选中」、点击即提交 |
 | `typecheck` / `npm test` / `npm run package` | 零错误 / 97 例（新增 8）/ 成功 |
+
+### M51 新增「打开终端时使用」设置
+
+**需求**：设置项里加一项，指定打开终端时用哪个终端。
+
+**改动**：
+
+| 层 | 内容 |
+|---|---|
+| 配置 | `backend.terminal`（string，默认空 = 自动），`ConfigStore` 归一化时 trim |
+| 解析 | 新增 `main/terminal.ts`：`splitCommand`（支持引号包裹的含空格路径）、`knownTerminalArgs`（ghostty/kitty/alacritty/wezterm/konsole/… 以及 `wt -d`）、`resolveConfiguredTerminal`、`defaultTerminalLaunch` |
+| 启动 | `openTerminal(dir, configured)` 顺序：设置 → `$TERMINAL` → 已知列表 → 平台默认；未知终端照用户设置启动，工作目录靠 `spawn` 的 `cwd` 继承 |
+| 界面 | 设置 › 后端新增一行「打开终端时使用」+ 占位示例，随「保存」写入配置；**立即生效**（每次点击重新读配置，不需要重启 Pi） |
+| 文档 | `AGENTS.md` §7.6 设置项表、§7.8 解析顺序与已知终端映射 |
+
+顺带修掉 M46 的一条低优先级：`$TERMINAL` 之前被截成 basename，
+`/opt/ghostty/bin/ghostty` 这种绝对路径会被静默忽略；现在保留完整路径与参数。
+
+验证：
+
+| 用例 | 方式 | 结果 |
+|---|---|---|
+| 配置了「命令 + 参数」 | 设成 `/tmp/pc-term/fake-term --flag value`，点标题栏终端图标：脚本记录 `args=--flag value`、`cwd=/private/tmp/pc-term/demo/a` | 通过 |
+| 想定目录继承 | 上例的 cwd 即当前 workspace（未知终端靠 `spawn` 的 cwd） | 通过 |
+| 设置页读写 | 后端页出现「打开终端时使用」、输入框回填当前值；改成新值保存后 `config.json` 同步 | 通过 |
+| 解析规则单测 | `main/terminal.test.ts` 12 例：拆分/引号/已知终端参数/未知终端 cwd/`.app` 走 `open -a`/`wt -d` | 通过 |
+| 三绿 | `typecheck` 零错误、`npm test` 109 例、`npm run package` 成功 | 通过 |
+
+**未验证**（诚实标注）：macOS 用 `.app` 路径时实际弹出 GUI 终端（自动化会真的拉起应用，故只做了单测级的参数断言）；
+Windows 的 `wt -d` 同样只有单测覆盖。
 
 ### 跨里程碑（工程质量）
 

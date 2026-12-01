@@ -1011,6 +1011,13 @@ export interface BackendSettings {
   /** agent 工作目录；空字符串表示应用启动时的 cwd。设置页可编辑。 */
   cwd: string;
   /**
+   * 打开终端时使用的终端程序；空字符串表示自动探测。
+   *
+   * 支持「命令 + 参数」写法（如 `kitty -1`）与绝对路径；macOS 可填 `.app` 路径。
+   * 解析规则见 `main/terminal.ts`（§7.8）。
+   */
+  terminal: string;
+  /**
    * 上次成功使用的 workspace，由主进程自动维护（§7.10）。
    * 设置页不暴露该字段；`config:set` 也会拒绝渲染层直接写入。
    */

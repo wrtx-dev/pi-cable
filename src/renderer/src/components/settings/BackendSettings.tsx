@@ -171,6 +171,19 @@ export function BackendSettings({
         />
       </SettingRow>
 
+      <SettingRow
+        label={t("settings.backend.terminal")}
+        description={t("settings.backend.terminalDesc")}
+      >
+        <Input
+          value={draft.terminal}
+          onChange={(event) => patchDraft("terminal", event.target.value)}
+          placeholder={t("settings.backend.terminalPlaceholder")}
+          className="w-64 font-mono text-xs"
+          spellCheck={false}
+        />
+      </SettingRow>
+
       {/* 操作区：保存 / 检测 / 重启 */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => void save()} disabled={!dirty || saving}>

@@ -314,7 +314,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
   // ---- 快捷操作（§7.8）----
-  ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () => openTerminal(currentWorkspace()));
+  ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () =>
+    // 设置页的「打开终端时使用」原样传给 system-actions（不接受渲染层传参）。
+    openTerminal(currentWorkspace(), store.current().backend.terminal),
+  );
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
 
   // ---- 图片：按引用取回被裁剪的 base64（§7.9 性能）----
