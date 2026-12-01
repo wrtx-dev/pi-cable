@@ -122,6 +122,82 @@ export async function listWorkspaceFiles(
   return result;
 }
 
+/**
+ * `@` 补全数据源的缓存时长。
+ *
+ * 目录遍历在大型仓库里是一次真实的磁盘 IO（上限 4000 条，最深可达几千个目录项），
+ * 而它在每次「载入会话 / 新建会话 / 切会话」时都会被拉一次。多会话并行下
+ * 用户在两个会话之间来回点，就等于反复走同一棵树 —— 其实什么都没变。
+ * 5 秒足够把「来回切」合并掉，又不至于让用户看不到刚创建的文件。
+ */
+export const WORKSPACE_FILES_TTL_MS = 5_000;
+
+/** 缓存条目：时间戳 + 结果（结果只读，不得被调用方就地修改）。 */
+interface FileListCacheEntry {
+  /** 写入缓存的时间戳。 */
+  at: number;
+  /** 那一轮扫描得到的列表。 */
+  files: WorkspaceFileEntry[];
+}
+
+/** workspace 路径 → 缓存。上限见 `MAX_CACHED_WORKSPACES`。 */
+const fileListCache = new Map<string, FileListCacheEntry>();
+
+/** workspace 路径 → 正在进行的扫描（同一目录不并行走两遍）。 */
+const fileListInflight = new Map<string, Promise<WorkspaceFileEntry[]>>();
+
+/** 最多缓存几个 workspace：用户很少同时活跃在更多项目里，下限留一点余量。 */
+const MAX_CACHED_WORKSPACES = 8;
+
+/**
+ * 带缓存与并发合并的 `listWorkspaceFiles`。
+ *
+ * - 命中缓存（TTL 内）直接返回上一轮结果；
+ * - 同一 workspace 已有扫描在进行时复用同一个 Promise，不重复走目录；
+ * - 扫描失败（root 不存在）按空数组缓存同样时长，避免坏路径把每次都拖慢。
+ *
+ * @param root workspace 绝对路径。
+ * @param ttlMs 缓存时长，默认 `WORKSPACE_FILES_TTL_MS`。
+ * @returns 相对路径列表。
+ */
+export async function listWorkspaceFilesCached(
+  root: string,
+  ttlMs: number = WORKSPACE_FILES_TTL_MS,
+): Promise<WorkspaceFileEntry[]> {
+  const cached = fileListCache.get(root);
+  if (cached && Date.now() - cached.at < ttlMs) return cached.files;
+
+  const inflight = fileListInflight.get(root);
+  if (inflight) return inflight;
+
+  const task = listWorkspaceFiles(root)
+    .then((files) => {
+      // 简单 FIFO 淘汰：超过上限时丢掉最早插入的那一个（Map 保持插入顺序）。
+      if (fileListCache.size >= MAX_CACHED_WORKSPACES) {
+        const oldest = fileListCache.keys().next().value;
+        if (oldest !== undefined) fileListCache.delete(oldest);
+      }
+      fileListCache.set(root, { at: Date.now(), files });
+      return files;
+    })
+    .finally(() => {
+      fileListInflight.delete(root);
+    });
+
+  fileListInflight.set(root, task);
+  return task;
+}
+
+/**
+ * 作废某个（或全部）workspace 的补全缓存。
+ *
+ * @param root workspace 绝对路径；省略时清空全部。
+ */
+export function invalidateWorkspaceFiles(root?: string): void {
+  if (root === undefined) fileListCache.clear();
+  else fileListCache.delete(root);
+}
+
 /** 展开结果。 */
 export interface ExpandResult {
   /** 展开后的文本（未命中的 token 原样保留）。 */

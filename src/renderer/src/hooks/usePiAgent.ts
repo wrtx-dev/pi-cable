@@ -186,16 +186,46 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const turnStartedAtRef = useRef<number | null>(null);
 
   /**
+   * 会话扫描的并发控制。
+   *
+   * 多运行时下，一个事件会同时触发几处刷新（`agent_settled` 自己刷一次、
+   * 侧边栏看到 `busy` 熄灭又刷一次、切换运行时再刷一次）。
+   * 并发对同一个会话目录扫描没有任何好处：主进程侧虽然按 mtime 跳过重解析，
+   * 但每个文件的 `stat` 仍要跑，结果也要整份跨 IPC 克隆一遍。
+   * 这里只允许一轮在跑，期间到来的请求记一个「脏」标记，结束后补扫一次。
+   */
+  const sessionsScanRef = useRef<Promise<void> | null>(null);
+  /** 扫描期间又有新的请求（结束后需要补一轮）。 */
+  const sessionsDirtyRef = useRef(false);
+
+  /**
    * 重新扫描历史会话列表。
    *
    * 失败时保留旧列表：会话目录临时不可读不应清空侧边栏。
    */
-  const refreshSessions = useCallback(async () => {
-    try {
-      setSessions(await window.piApi.listSessions());
-    } catch {
-      // 保持旧列表。
+  const refreshSessions = useCallback(async (): Promise<void> => {
+    if (sessionsScanRef.current) {
+      sessionsDirtyRef.current = true;
+      return sessionsScanRef.current;
     }
+
+    const scan = (async (): Promise<void> => {
+      try {
+        do {
+          sessionsDirtyRef.current = false;
+          try {
+            setSessions(await window.piApi.listSessions());
+          } catch {
+            // 保持旧列表。
+          }
+        } while (sessionsDirtyRef.current);
+      } finally {
+        sessionsScanRef.current = null;
+      }
+    })();
+
+    sessionsScanRef.current = scan;
+    return scan;
   }, []);
 
   /**

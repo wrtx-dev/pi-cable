@@ -13,7 +13,21 @@
 
 import { normalize, resolve } from "node:path";
 import type { RuntimeInfo, SessionState } from "../shared/types";
+import { tm } from "./i18n";
 import type { PiService } from "./pi-service";
+
+/**
+ * 新建 / 复用后的保护窗口。
+ *
+ * `ensure` 返回与渲染层调用 `setActive` 之间隔着一次 IPC，这期间若发生空闲回收
+ * （后台会话刚 `agent_settled`、或另一次 `setActive` 触发的回收），
+ * 刚创建/刚点开的进程会被当场杀掉，界面拿到的就是一个已经死掉的 runtimeId。
+ *
+ * 因此新建与复用时给一个短保护窗口，**渲染层一 `setActive` 就解除**：
+ * 解除之后由「活动运行时」这个身份本身保护它（回收永远跳过活动运行时），
+ * 这样既能挡住启动 / 切换途中的误回收，又不会让空闲进程挂到保护期结束才被清理。
+ */
+const PIN_MS = 5_000;
 
 /** 一个运行中的 Pi 子进程及其上下文。 */
 interface RuntimeEntry {
@@ -31,6 +45,10 @@ interface RuntimeEntry {
   busy: boolean;
   /** 会话显示名（侧边栏用）。 */
   title?: string;
+  /** 是否正在进行 `start()`：启动期间不允许回收，否则会杀掉半个进程。 */
+  starting: boolean;
+  /** 保护窗口的截止时间戳（见 `PIN_MS`）：在此之前不允许空闲回收。 */
+  pinnedUntil: number;
 }
 
 /** 创建运行时所需的参数。 */
@@ -40,6 +58,17 @@ export interface EnsureRuntimeOptions {
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
 }
+
+/**
+ * 启动函数：真正 spawn 子进程并返回初始快照。
+ *
+ * 由调用方注入（主进程负责拼会话目录、附加指令等启动参数），
+ * 这样管理器不必知道任何 CLI 细节，测试里也能换成假实现。
+ */
+export type EnsureRuntimeOperation = (
+  service: PiService,
+  options: EnsureRuntimeOptions,
+) => Promise<SessionState>;
 
 /** `ensure` 的结果。 */
 export interface EnsureRuntimeResult {
@@ -61,6 +90,16 @@ export class RuntimeManager {
   /** 会话键 → 运行时 id（`ensure` 的复用依据）。 */
   private readonly byKey = new Map<string, string>();
 
+  /**
+   * 会话键 → 正在进行的启动。
+   *
+   * 同一会话被连点两次（双击、快速在会话间来回切）会并发调用 `ensure`：
+   * 第二次若直接走「复用已有运行时」，会在进程还没启动完时调 `getState()`，
+   * 拿到的是一条 `Pi 未运行` 的报错 —— 界面上表现为点不开会话。
+   * 这里让它们共享同一次启动。
+   */
+  private readonly inflight = new Map<string, Promise<EnsureRuntimeResult>>();
+
   private nextId = 1;
 
   /**
@@ -77,6 +116,15 @@ export class RuntimeManager {
      * 用来挂事件监听：事件里必须带 runtimeId，所以得等 id 分配后再接。
      */
     private readonly onCreate?: (runtimeId: string, service: PiService) => void,
+    /**
+     * 运行时被摘除（无论显式关闭、空闲回收还是进程退出）后的回调。
+     *
+     * 用来清理**运行时之外的**附属资源（事件合帧器等）。集中在这里，
+     * 而不是让每个调用点自己记得清 —— 早先只在两条路径上清了，
+     * 另外两条（`agent_settled` 自动回收、进程退出）漏掉，合帧器与它的定时器
+     * 就永久留在主进程里，多开会话时会一直累积。
+     */
+    private readonly onDispose?: (runtimeId: string) => void,
   ) {}
 
   /**
@@ -133,25 +181,67 @@ export class RuntimeManager {
    */
   async ensure(
     options: EnsureRuntimeOptions,
-    start: (service: PiService, options: EnsureRuntimeOptions) => Promise<SessionState>,
-    existingId?: string,
+    start: EnsureRuntimeOperation,
   ): Promise<EnsureRuntimeResult> {
+    const key = RuntimeManager.keyOf(options);
+
+    // ① 同一次会话已经有启动在进行：复用它，绝不再起第二个进程。
+    const inflight = this.inflight.get(key);
+    if (inflight) return inflight;
+
+    // ② 复用已存在的运行时；它已经死了（进程刚退出）就摘掉重建。
+    const existingId = this.byKey.get(key);
     const existing = existingId ? this.entries.get(existingId) : undefined;
     if (existing) {
-      const state = await existing.service.getState();
-      this.refreshFlags(existing, state.isStreaming);
-      return { info: this.toInfo(existing), state };
+      const reused = await this.reuse(existing);
+      if (reused) return reused;
     }
 
-    const key = RuntimeManager.keyOf(options);
-    const existingIdByKey = this.byKey.get(key);
-    const byKey = existingIdByKey ? this.entries.get(existingIdByKey) : undefined;
-    if (byKey) {
-      const state = await byKey.service.getState();
-      this.refreshFlags(byKey, state.isStreaming);
-      return { info: this.toInfo(byKey), state };
+    // ③ 新起一个进程。
+    const created = this.create(key, options, start);
+    this.inflight.set(key, created);
+    try {
+      return await created;
+    } finally {
+      this.inflight.delete(key);
     }
+  }
 
+  /**
+   * 复用已有运行时：拉一次状态，顺便把「刚被认领」的保护窗口续上。
+   *
+   * 状态拉取失败说明这个进程其实已经不可用了（正在退出、启动未完成等）：
+   * 把它从表里摘掉并返回 null，让调用方重建一个新的 —— 用户点开会话不该
+   * 看到一条「Pi 未运行」然后什么也没有。
+   *
+   * @param entry 候选运行时。
+   * @returns 运行时描述与状态；不可复用时为 null（已摘除）。
+   */
+  private async reuse(entry: RuntimeEntry): Promise<EnsureRuntimeResult | null> {
+    this.pin(entry);
+    try {
+      const state = await entry.service.getState();
+      this.refreshFlags(entry, state.isStreaming);
+      return { info: this.toInfo(entry), state };
+    } catch {
+      await this.dispose(entry.id);
+      return null;
+    }
+  }
+
+  /**
+   * 真正创建并启动一个运行时。
+   *
+   * @param key 会话键（用于登记复用索引）。
+   * @param options 目标。
+   * @param start 启动函数。
+   * @returns 运行时描述与状态。
+   */
+  private async create(
+    key: string,
+    options: EnsureRuntimeOptions,
+    start: EnsureRuntimeOperation,
+  ): Promise<EnsureRuntimeResult> {
     const workspace = normalize(resolve(options.workspace));
     const service = this.createService(workspace);
     const entry: RuntimeEntry = {
@@ -161,25 +251,71 @@ export class RuntimeManager {
       service,
       streaming: false,
       busy: false,
+      starting: true,
+      pinnedUntil: Date.now() + PIN_MS,
     };
     this.entries.set(entry.id, entry);
     this.byKey.set(key, entry.id);
     this.onCreate?.(entry.id, service);
-    // 会话文件也可能被按路径查到，这里同时登记（键用 id，查找走 find）。
 
     try {
       const state = await start(service, options);
+      // 启动期间整个运行时可能已被一并关闭（「保存并重启」/ 退出 / 显式的结束运行）：
+      // 这时**不能**把它登记回索引，否则会把一个已经不存在的 runtimeId 交给渲染层，
+      // 之后每条命令都只能报「运行时已结束」。
+      if (!this.entries.has(entry.id)) throw new Error(tm("main.runtimeGone"));
       entry.sessionFile = state.sessionFile ?? entry.sessionFile;
+      entry.starting = false;
       this.reindex(entry);
       this.refreshFlags(entry, state.isStreaming);
       entry.title = state.sessionName;
       return { info: this.toInfo(entry), state };
     } catch (error) {
       // 启动失败就别把半死的运行时留在表里。
-      this.entries.delete(entry.id);
-      this.byKey.delete(key);
+      entry.starting = false;
+      const disposed = await this.dispose(entry.id);
+      // 条目可能已经被别人摘掉（那边也会 stop）；这里再兜一次，保证不留孤儿进程。
+      if (!disposed) await service.stop().catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * 给运行时续上保护窗口（被 `ensure` / `setActive` 认领时调用）。
+   *
+   * @param entry 运行时条目。
+   */
+  private pin(entry: RuntimeEntry): void {
+    entry.pinnedUntil = Date.now() + PIN_MS;
+  }
+
+  /**
+   * 渲染层已经认领了这个运行时（`setActive` 到达）：解除保护窗口。
+   *
+   * 从这一刻起它就是「活动运行时」，回收逻辑本身会跳过它；
+   * 继续留着保护窗口只会让用户切走的空闲进程多活几秒。
+   *
+   * @param runtimeId 运行时 id。
+   */
+  acknowledge(runtimeId: string): void {
+    const entry = this.entries.get(runtimeId);
+    if (entry) entry.pinnedUntil = 0;
+  }
+
+  /**
+   * 现在可以把这个运行时按「空闲」回收吗？
+   *
+   * 三个条件缺一不可（§7.12）：没有任务、不在启动中、不在被认领后的保护窗口里。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 可以回收返回 true；不存在时返回 false。
+   */
+  canRecycle(runtimeId: string): boolean {
+    const entry = this.entries.get(runtimeId);
+    if (!entry) return false;
+    if (entry.starting) return false;
+    if (entry.streaming || entry.busy) return false;
+    return Date.now() >= entry.pinnedUntil;
   }
 
   /**
@@ -251,6 +387,8 @@ export class RuntimeManager {
     if (!entry) return false;
     this.entries.delete(entry.id);
     for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
+    // 附属资源（合帧器及其定时器）必须在这里一次清干净：所有摘除路径都经过本方法。
+    this.onDispose?.(entry.id);
     // 停止失败（进程已退出）不该让「关闭」在界面上变成红色报错：条目已经摘除，
     // 调用方的目的（释放这个运行时）已经达成。
     await entry.service.stop().catch(() => undefined);
@@ -259,12 +397,21 @@ export class RuntimeManager {
 
   /**
    * 关闭全部运行时（应用退出、配置重启时用）。
+   *
+   * 并行停止而不是逐个 await：每个进程的优雅退出最多等 2s（`STOP_GRACE_MS`），
+   * 开过五六个会话时串行会让「保存并重启」卡上十多秒。
    */
   async disposeAll(): Promise<void> {
     const entries = [...this.entries.values()];
     this.entries.clear();
     this.byKey.clear();
-    await Promise.all(entries.map((entry) => entry.service.stop().catch(() => undefined)));
+    this.inflight.clear();
+    await Promise.all(
+      entries.map((entry) => {
+        this.onDispose?.(entry.id);
+        return entry.service.stop().catch(() => undefined);
+      }),
+    );
   }
 
   /**

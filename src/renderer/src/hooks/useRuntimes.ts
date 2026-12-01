@@ -30,12 +30,11 @@ export interface RuntimesController {
   /** 切到已有运行时。 */
   activate: (runtimeId: string) => void;
   /**
-   * 结束一个运行时。
+   * 结束一个运行时（内部会先中止正在进行的生成）。
    *
    * @param runtimeId 运行时 id。
-   * @param abort 是否先中止正在进行的生成（默认 true）。
    */
-  dispose: (runtimeId: string, abort?: boolean) => Promise<void>;
+  dispose: (runtimeId: string) => Promise<void>;
   /** 重启全部运行时（后端类配置变更后使用）。 */
   restartAll: () => Promise<void>;
   /** 清空错误提示。 */
@@ -53,6 +52,13 @@ export function useRuntimes(): RuntimesController {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [needsWorkspace, setNeedsWorkspace] = useState(false);
   const [switching, setSwitching] = useState(false);
+  /**
+   * 正在进行的「切换 / 创建」次数。
+   *
+   * 并发 ensure（连点两个会话、或新建会话时又点了另一个）下不能用单个布尔：
+   * 先完成的那次会把开关置假，界面上的输入框于是在另一次还没准备好时就被放开了。
+   */
+  const switchingRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   /** 当前活动 id 的镜像，避免回调里读到旧值。 */
@@ -90,6 +96,23 @@ export function useRuntimes(): RuntimesController {
     void window.runtimeApi.setActive(runtimeId);
   }, []);
 
+  /**
+   * 开始一次「切换 / 创建」：引用计数 +1 并置 `switching`。
+   *
+   * @returns 结束函数（引用计数 -1，归零时复位 `switching`）。
+   */
+  const beginSwitching = useCallback((): (() => void) => {
+    switchingRef.current += 1;
+    setSwitching(true);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      switchingRef.current = Math.max(0, switchingRef.current - 1);
+      if (switchingRef.current === 0) setSwitching(false);
+    };
+  }, []);
+
   // 首屏：读健康状态与已有运行时；没有就按 workspace 决议开一个。
   useEffect(() => {
     let cancelled = false;
@@ -116,7 +139,7 @@ export function useRuntimes(): RuntimesController {
         return;
       }
 
-      setSwitching(true);
+      const end = beginSwitching();
       try {
         const created = await window.runtimeApi.ensure({ workspace: report.workspace.path });
         if (cancelled) return;
@@ -125,7 +148,7 @@ export function useRuntimes(): RuntimesController {
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
-        if (!cancelled) setSwitching(false);
+        end();
       }
     };
 
@@ -133,7 +156,7 @@ export function useRuntimes(): RuntimesController {
     return () => {
       cancelled = true;
     };
-  }, [activate, upsert]);
+  }, [activate, beginSwitching, upsert]);
 
   // 运行时列表变化（新建 / 更名 / 生成状态 / 关闭）。
   useEffect(
@@ -157,7 +180,7 @@ export function useRuntimes(): RuntimesController {
 
   const ensure = useCallback(
     async (target: RuntimeTarget): Promise<string | null> => {
-      setSwitching(true);
+      const end = beginSwitching();
       setError(null);
       try {
         const created = await window.runtimeApi.ensure(target);
@@ -168,18 +191,23 @@ export function useRuntimes(): RuntimesController {
         setError(cause instanceof Error ? cause.message : String(cause));
         return null;
       } finally {
-        setSwitching(false);
+        end();
         void window.piApi.health().then(setHealth).catch(() => undefined);
       }
     },
-    [activate, upsert],
+    [activate, beginSwitching, upsert],
   );
 
-  const dispose = useCallback(async (runtimeId: string, abort = true) => {
+  /**
+   * 结束一个运行时。
+   *
+   * 中止（abort）由主进程的 `runtime:dispose` 内部完成 —— 这里不再单独发一次：
+   * 两次 abort 会让 Pi 收到两条重复命令，第二次必然报错，白白多一次往返。
+   *
+   * @param runtimeId 运行时 id。
+   */
+  const dispose = useCallback(async (runtimeId: string) => {
     try {
-      // `abort` 先礼后兵：让 Pi 把这一轮收尾（工具进程、会话落盘），
-      // 再停子进程；主进程在 `dispose` 里也会兜一次，这里显式说明意图。
-      if (abort) await window.runtimeApi.abort(runtimeId).catch(() => undefined);
       await window.runtimeApi.dispose(runtimeId);
     } catch {
       // 子进程可能已经退出：从列表里移除即可。
@@ -194,19 +222,28 @@ export function useRuntimes(): RuntimesController {
     const workspace = active?.workspace ?? health?.cwd;
     const sessionFile = active?.sessionFile;
 
-    await Promise.all(
-      runtimes.map((item) => window.runtimeApi.dispose(item.id).catch(() => undefined)),
-    );
-    setRuntimes([]);
-    setActiveId(null);
-    if (!workspace) return;
+    // 重启期间必须给反馈：停进程 + 重建可能要几秒，不发 switching 的话
+    // 输入框仍可输入，消息会发给一个已经不存在的运行时。
+    const end = beginSwitching();
+    setError(null);
+    try {
+      await Promise.all(
+        runtimes.map((item) => window.runtimeApi.dispose(item.id).catch(() => undefined)),
+      );
+      setRuntimes([]);
+      setActiveId(null);
+      if (!workspace) return;
 
-    // §7.8：只有 workspace 没变时才恢复原会话；改过 cwd 就保持全新会话，
-    // 否则切回旧会话会把 Pi 的工作目录退回旧值，抵消用户的改动。
-    const report = await window.piApi.health().catch(() => null);
-    const sameWorkspace = !report?.cwd || report.cwd === workspace;
-    await ensure({ workspace, sessionFile: sameWorkspace ? sessionFile : undefined });
-  }, [ensure, health?.cwd, runtimes]);
+      // §7.8：只有 workspace 没变时才恢复原会话；改过 cwd 就保持全新会话，
+      // 否则切回旧会话会把 Pi 的工作目录退回旧值，抵消用户的改动。
+      const report = await window.piApi.health().catch(() => null);
+      setHealth(report);
+      const sameWorkspace = !report?.cwd || report.cwd === workspace;
+      await ensure({ workspace, sessionFile: sameWorkspace ? sessionFile : undefined });
+    } finally {
+      end();
+    }
+  }, [beginSwitching, ensure, health?.cwd, runtimes]);
 
   const clearError = useCallback(() => setError(null), []);
 

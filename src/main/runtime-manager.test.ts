@@ -1,0 +1,271 @@
+/**
+ * 多运行时管理器的单元测试（AGENTS.md §7.12）。
+ *
+ * 覆盖的都是**只有多会话并行时才会暴露**的路径：
+ * - 同一会话被连点两次时不能起两个进程，也不能在进程起来之前去 `getState()`；
+ * - 启动中 / 刚被点开的运行时不能被「空闲回收」杀掉；
+ * - 复用失败（进程刚好退出）要自动摘掉重建，而不是把报错推给用户；
+ * - 任何摘除路径都要回调 `onDispose`（合帧器等附属资源靠它释放）；
+ * - 会话键随会话一起搬（新建 / 切换会话后不能复用错进程）。
+ */
+
+import { describe, expect, it, vi } from "vitest";
+import type { SessionState } from "../shared/types";
+import type { PiService } from "./pi-service";
+import { RuntimeManager } from "./runtime-manager";
+
+/** 构造一个最小的会话状态。 */
+function state(patch: Partial<SessionState> = {}): SessionState {
+  return {
+    sessionFile: undefined,
+    sessionName: undefined,
+    model: { provider: "test", id: "test" },
+    thinkingLevel: "off",
+    isStreaming: false,
+    isCompacting: false,
+    ...patch,
+  } as SessionState;
+}
+
+/** 假的 `PiService`：只实现管理器会碰到的成员。 */
+interface FakeService {
+  /** 记录 stop 是否被调用。 */
+  stopped: boolean;
+  /** 是否已经「启动」（仅用于断言不应该在启动前拉状态）。 */
+  started: boolean;
+  getState(): Promise<SessionState>;
+  stop(): Promise<void>;
+  getPendingExtensionUi(): unknown[];
+}
+
+/**
+ * 造一个运行时管理器与它的假服务集合。
+ *
+ * @param options.sessionFile 启动后返回的会话文件。显式传 `undefined` 表示
+ *   「新建未落盘」：此时运行时的会话键停在 `<workspace>#new`（「复用同一进程」的场景）；
+ *   省略该字段则默认返回 `/s/new.jsonl`（会话键变成文件路径）。
+ * @returns 管理器、创建过的服务列表、`onDispose` 的调用记录。
+ */
+function setup(options: { sessionFile?: string } = {}): {
+  manager: RuntimeManager;
+  created: FakeService[];
+  disposed: string[];
+  start: (service: PiService, options: { workspace: string; sessionFile?: string }) => Promise<SessionState>;
+} {
+  // 注意不能用「默认参数」表达「未落盘」：显式传 undefined 会触发默认值。
+  const sessionFile = "sessionFile" in options ? options.sessionFile : "/s/new.jsonl";
+  const created: FakeService[] = [];
+  const disposed: string[] = [];
+
+  const manager: RuntimeManager = new RuntimeManager(
+    () => {
+      const service: FakeService = {
+        stopped: false,
+        started: false,
+        getState: async () => {
+          // 真实实现里 transport 还没起来时 `getState()` 会抛「Pi 未运行」，
+          // 这里用同一语义模拟：调用方（ensure）必须在启动完成之后才拉状态。
+          if (!service.started) throw new Error("Pi 未运行");
+          return state({ sessionFile });
+        },
+        stop: async () => {
+          service.stopped = true;
+        },
+        getPendingExtensionUi: () => [],
+      };
+      created.push(service);
+      return service as unknown as PiService;
+    },
+    () => undefined,
+    () => undefined,
+    (runtimeId) => disposed.push(runtimeId),
+  );
+
+  const start = async (service: PiService): Promise<SessionState> => {
+    const fake = service as unknown as FakeService;
+    // 模拟 spawn + 握手耗时：这段时间里运行时是「启动中」，不可回收。
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    fake.started = true;
+    return state({ sessionFile });
+  };
+
+  return { manager, created, disposed, start };
+}
+
+describe("RuntimeManager.ensure", () => {
+  it("同一会话并发 ensure 只起一个进程", async () => {
+    const { manager, created, start } = setup();
+
+    const [a, b] = await Promise.all([
+      manager.ensure({ workspace: "/w" }, start),
+      manager.ensure({ workspace: "/w" }, start),
+    ]);
+
+    expect(created).toHaveLength(1);
+    expect(a.info.id).toBe(b.info.id);
+    expect(manager.list()).toHaveLength(1);
+  });
+
+  it("启动中的运行时不可回收（否则会杀掉半个进程）", async () => {
+    const { manager, start } = setup();
+
+    const booting = manager.ensure({ workspace: "/w" }, start);
+    await Promise.resolve();
+    const id = manager.list()[0]?.id;
+
+    expect(id).toBeDefined();
+    expect(manager.canRecycle(id as string)).toBe(false);
+
+    await booting;
+    // 启动完成但仍在「刚被认领」的保护窗口内：切走时也不该被当场回收。
+    expect(manager.canRecycle(id as string)).toBe(false);
+  });
+
+  it("渲染层 setActive 之后立即解除保护（否则空闲进程会多挂 5 秒）", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    expect(manager.canRecycle(info.id)).toBe(false);
+
+    manager.acknowledge(info.id);
+    expect(manager.canRecycle(info.id)).toBe(true);
+  });
+
+  it("保护窗口到期后空闲运行时可以回收，有任务时不行", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+
+    // 有任务：生成中 / 等扩展回答，都不回收。
+    manager.update(info.id, { busy: true });
+    expect(manager.canRecycle(info.id)).toBe(false);
+    manager.update(info.id, { busy: false, streaming: true });
+    expect(manager.canRecycle(info.id)).toBe(false);
+    manager.update(info.id, { streaming: false });
+
+    // 空闲但还在保护窗口内。
+    expect(manager.canRecycle(info.id)).toBe(false);
+
+    // 把保护窗口推到过去，模拟「已经用过一段时间」。
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 60_000);
+      expect(manager.canRecycle(info.id)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("复用失败（进程刚好退出）时摘掉重建，而不是把报错抛给界面", async () => {
+    // 用「新建未落盘」的会话：会话键停在 `<workspace>#new`，第二次 ensure 会走复用分支。
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    const first = await manager.ensure({ workspace: "/w" }, start);
+    // 进程后来死掉：`getState()` 开始抛错。
+    created[0].started = false;
+
+    const second = await manager.ensure({ workspace: "/w" }, start);
+
+    expect(created).toHaveLength(2);
+    expect(second.info.id).not.toBe(first.info.id);
+    expect(manager.list()).toHaveLength(1);
+  });
+
+  it("同一会话复用已有进程，不重复启动", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    const first = await manager.ensure({ workspace: "/w" }, start);
+    const second = await manager.ensure({ workspace: "/w" }, start);
+
+    expect(created).toHaveLength(1);
+    expect(second.info.id).toBe(first.info.id);
+  });
+});
+
+describe("RuntimeManager 会话键", () => {
+  it("新建会话后旧键不再指向该进程", async () => {
+    const { manager, created, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    // `new_session` 之后：会话文件清空，键回到 `#new`。
+    manager.update(info.id, { sessionFile: null });
+
+    const again = await manager.ensure({ workspace: "/w" }, start);
+    expect(created).toHaveLength(1);
+    expect(again.info.id).toBe(info.id);
+    expect(again.info.sessionFile).toBeUndefined();
+  });
+
+  it("切到另一个会话文件时按路径复用同一个进程", async () => {
+    const { manager, created, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    manager.update(info.id, { sessionFile: "/s/other.jsonl" });
+
+    const byPath = await manager.ensure(
+      { workspace: "/w", sessionFile: "/s/other.jsonl" },
+      start,
+    );
+    expect(created).toHaveLength(1);
+    expect(byPath.info.id).toBe(info.id);
+
+    // 旧路径不应该再被复用（否则会把消息发错会话）。
+    const old = await manager.ensure({ workspace: "/w", sessionFile: "/s/new.jsonl" }, start);
+    expect(old.info.id).not.toBe(info.id);
+    expect(created).toHaveLength(2);
+  });
+});
+
+describe("RuntimeManager 摘除路径", () => {
+  it("dispose / disposeAll 都回调 onDispose 并停掉进程", async () => {
+    const { manager, created, disposed, start } = setup();
+    const a = await manager.ensure({ workspace: "/w1" }, start);
+    const b = await manager.ensure({ workspace: "/w2" }, start);
+
+    await manager.dispose(a.info.id);
+    expect(disposed).toEqual([a.info.id]);
+    expect(created[0].stopped).toBe(true);
+
+    await manager.disposeAll();
+    expect(disposed).toEqual([a.info.id, b.info.id]);
+    expect(created[1].stopped).toBe(true);
+    expect(manager.list()).toHaveLength(0);
+  });
+
+  it("重复 dispose 不会重复回调", async () => {
+    const { manager, disposed, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+
+    expect(await manager.dispose(info.id)).toBe(true);
+    expect(await manager.dispose(info.id)).toBe(false);
+    expect(disposed).toEqual([info.id]);
+  });
+});
+
+describe("RuntimeManager 对外描述", () => {
+  it("list / info 不含 service 等不可克隆字段（IPC 结构化克隆会直接失败）", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+
+    for (const item of [...manager.list(), manager.info(info.id)]) {
+      expect(item).not.toBeNull();
+      expect(Object.keys(item as object).sort()).toEqual(
+        ["busy", "id", "sessionFile", "streaming", "title", "workspace"].sort(),
+      );
+    }
+  });
+
+  it("busy 变化只在真的变化时通知一次（圆点点亮与熄灭都要推）", async () => {
+    const statuses: Array<{ id: string; busy: boolean }> = [];
+    const manager = new RuntimeManager(
+      () =>
+        ({
+          getState: async () => state(),
+          stop: async () => undefined,
+          getPendingExtensionUi: () => [],
+        }) as unknown as PiService,
+      (runtimeId, busy) => statuses.push({ id: runtimeId, busy }),
+    );
+    const { info } = await manager.ensure({ workspace: "/w" }, async () => state());
+
+    manager.update(info.id, { busy: true });
+    manager.update(info.id, { busy: true });
+    manager.update(info.id, { busy: false });
+
+    expect(statuses.map((item) => item.busy)).toEqual([true, false]);
+  });
+});

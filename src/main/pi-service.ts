@@ -69,6 +69,14 @@ interface PendingRequest {
   timer: NodeJS.Timeout;
 }
 
+/**
+ * `pi --version` 探测结果的缓存时长。
+ *
+ * 版本号只在用户重装 / 升级 `pi` 时变化，30 秒足够覆盖「切会话期间连问两次 +
+ * 来回切几次」的场景，又不会让刚装好的用户等太久（设置页「检测」另有实时通道）。
+ */
+const HEALTH_PROBE_TTL_MS = 30_000;
+
 /** 单条命令等待响应的最长时间，超时后失败。 */
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -143,6 +151,13 @@ export class PiService {
 
   /** 当前传输层各个监听器的解绑函数。 */
   private detachers: Array<() => void> = [];
+
+  /**
+   * `pi --version` 探测结果缓存（见 `health()`）。
+   *
+   * 键是「可执行路径 + 会话目录」：只有这两者变化才需要重新跑一次探测。
+   */
+  private versionProbe?: { key: string; at: number; report: HealthReport };
 
   /** 会话事件监听者。 */
   private readonly eventListeners = new Set<(event: PiSessionEvent) => void>();
@@ -941,6 +956,12 @@ export class PiService {
    * 在界面依赖活动传输层之前先跑一次，
    * 这样「未安装」会给出可操作提示，而不是让界面停在「启动中」。
    *
+   * **`pi --version` 的结果带缓存**：它是真实 spawn 一个进程（几百毫秒），
+   * 而渲染层在每次切会话时会问两次（`ensure` 收尾 + 运行时载入）。多会话并行
+   * 本来就是「频繁切换」的用法，不缓存等于每次点击都多付一次进程启动的延迟。
+   * 缓存只覆盖「版本探测」这一段：`running` / `cwd` / `workspace` 每次都现算，
+   * 因为工作目录会随会话切换而变化。设置页的「检测」走 `probePath`，不经过缓存。
+   *
    * @returns 健康报告；`ok: false` 时携带可读原因。
    */
   async health(): Promise<HealthReport> {
@@ -964,13 +985,42 @@ export class PiService {
       };
     }
 
-    // 用与传输层完全相同的启动器进行探测。
-    const report = await runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
+    // 用与传输层完全相同的启动器进行探测（带缓存，见上方说明）。
+    const piPath = settings.backend.piPath.trim() || undefined;
+    const probeKey = `${piPath ?? ""}\u0000${sessionDir}`;
+    const cached = this.versionProbe;
+    const report =
+      cached && cached.key === probeKey && Date.now() - cached.at < HEALTH_PROBE_TTL_MS
+        ? cached.report
+        : await this.probeVersion(probeKey, sessionDir, cwd, piPath);
     // `runPiVersion` 的 `cwd` 只决定「在哪儿执行 `pi --version`」，
     // 不一定是界面该展示的 workspace（例如 lastWorkspace 与进程 cwd 不同）。
     // 这里以决议结果为准，否则渲染层拿 health.cwd 做兜底时会显示错的目录，
     // 连带把「终端 / 文件夹 / 复制路径」指向错的项目（§7.9、§7.10）。
     return { ...report, running, cwd: workspace.path ?? cwd, workspace };
+  }
+
+  /**
+   * 真正跑一次 `pi --version` 并写入缓存。
+   *
+   * 失败结果同样缓存：`pi` 不存在时每次切会话都要再等一次 ENOENT，
+   * 而「装好了没」这件事在缓存窗口内不会变（设置页的「检测」不走缓存）。
+   *
+   * @param key 缓存键（可执行路径 + 会话目录）。
+   * @param sessionDir 会话目录（仅用于组装报告）。
+   * @param cwd 执行探测时的目录（仅用于组装报告）。
+   * @param piPath 可执行路径覆盖值。
+   * @returns 探测报告。
+   */
+  private async probeVersion(
+    key: string,
+    sessionDir: string,
+    cwd: string,
+    piPath: string | undefined,
+  ): Promise<HealthReport> {
+    const report = await runPiVersion(sessionDir, cwd, piPath);
+    this.versionProbe = { key, at: Date.now(), report };
+    return report;
   }
 
   // -------------------------------------------------------------------------
