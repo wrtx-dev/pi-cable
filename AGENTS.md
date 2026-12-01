@@ -105,7 +105,7 @@
 │   ├─ ConfigStore      config.json 读写 + 字段校验     │
 │   ├─ WindowControls   无边框窗口：最小化/最大化/关闭   │
 │   └─ ipcMain.handler  expose 白名单命令               │
-│        │  (contextBridge, 仅暴露 piApi / windowApi)   │
+│        │  (contextBridge, 9 个命名空间见 §10)          │
 │  Preload ────────────────────────────────────────────│
 │        │  类型安全桥接（不暴露裸 ipc）                 │
 │  Renderer (React)                                    │
@@ -166,6 +166,8 @@ pi-agent-gui/
 │  ├─ icon.svg           # 图标设计源文件（唯一可编辑入口）
 │  └─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
 ├─ .vite/                 # Forge 的 Vite 插件产物（已 gitignore）
+├─ docs/
+│  └─ screenshots/       # README 用的界面截图（chat / extension-ui / confirm / settings）
 ├─ scripts/
 │  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题（仅 Linux 生效）
 │  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
@@ -550,7 +552,10 @@ Windows / Linux:
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
 - 布局：左侧分类导航（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP），右侧表单；
   内容区最大宽度 ~640px，左侧导航宽度 ~180px。Provider 面板暂时隐藏（§19.5）。
-- 设置项即刻生效（外观 / 交互）或需显式保存（后端 / 模型）。底部固定一条操作栏：`重置本页` / `保存`。
+- 设置项生效方式分两类：外观 / 交互**即刻写配置并立即生效**；后端 / 模型 / 工具 / 技能 / MCP 采用**页内草稿 + 显式保存**（保存后提示「重启 Pi 后生效」并提供「保存并重启」）。
+  - 每类设置页自带「检测 / 保存 / 保存并重启」动作，**没有全局底部操作栏**。
+  - 曾规划的「重置本页」按钮尚未实现：`configApi.reset` / `ConfigStore.reset` 能力已在主进程，但没有任何界面入口（待定是补 UI 还是删掉这条通道，见 `TODO.md` P1）。
+  - 各分类的设置项：外观 / 后端 / 模型 / 交互见下表；工具与运行时开关见 §19.2、§19.4；技能见 §20.1；MCP 见 §20.2。
 
 | 分类 | 设置项 | 默认值 | 生效方式 |
 |---|---|---|---|
@@ -1161,7 +1166,19 @@ busy = streaming                                   // 正在生成
 ## 10. 安全
 
 - `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`。
-- preload 仅通过 `contextBridge` 暴露两个命名空间：`window.piApi`（Pi 能力）与 `window.windowApi`（窗口控制）；不暴露任意 `ipcRenderer` / `shell` / `fs`。
+- preload 仅通过 `contextBridge` 暴露以下**白名单命名空间**，每个方法对应 `ipc-channels.ts` 里的一条通道；不暴露任意 `ipcRenderer` / `shell` / `fs`：
+
+  | 命名空间 | 职责 |
+  |---|---|
+  | `window.piApi` | 全局能力：健康检查、`pi --version` 探测、会话列表扫描、System Prompt（按活动运行时）、被裁剪图片按需取回、附加指令读写 |
+  | `window.runtimeApi` | 会话级命令（全部带 `runtimeId`）：prompt / steer / abort / 消息 / 统计 / 压缩 / 扩展 UI 应答，以及 `onEvent` / `onStatus` / `onStderr` / `onRuntime` / `onExtensionUi` 订阅 |
+  | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
+  | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅（§7.5） |
+  | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8） |
+  | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
+  | `window.piSettingsApi` | Pi 自身设置 / Provider / 运行时开关（§19） |
+  | `window.skillsApi` | 技能列表、开关、安装/卸载（§20.1） |
+  | `window.mcpApi` | MCP 增删改、探测、登录/登出（§20.2） |
 - 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
