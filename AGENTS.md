@@ -110,7 +110,7 @@
 │        │  类型安全桥接（不暴露裸 ipc）                 │
 │  Renderer (React)                                    │
 │   ├─ TitleBar（拖拽区 / 会话名 / 折叠 / 设置 / 按钮）  │
-│   ├─ Sidebar（会话列表 / 新建 / 重命名 / 切换）         │
+│   ├─ Sidebar（会话列表 / 新建 / 切换；重命名在会话 ⋯ 菜单）│
 │   ├─ Chat（消息流 / 流式渲染 / 工具卡片 / 思考块）      │
 │   ├─ SettingsView（整页覆盖：外观/后端/模型/交互）      │
 │   ├─ DiffPanel（edit 差异 / write 写入内容）           │
@@ -207,7 +207,7 @@ pi-agent-gui/
 │     │  │  │  ├─ BackendSettings.tsx
 │     │  │  │  ├─ ModelSettings.tsx
 │     │  │  │  └─ InteractionSettings.tsx
-│     │  │  ├─ Sidebar.tsx     # 外壳：新建 + 分组列表 + 重命名
+│     │  │  ├─ Sidebar.tsx     # 外壳：新建 + 分组列表（重命名走会话 ⋯ 菜单）
 │     │  │  ├─ WorkspaceGroup.tsx # 单个 workspace 折叠组（§7.7）
 │     │  │  ├─ SessionItem.tsx    # 组内会话条目
 │     │  │  ├─ WorkspaceActions.tsx # workspace chip + 终端/文件夹/复制三个图标动作（§7.8）
@@ -633,6 +633,8 @@ interface WorkspaceGroup {
 - 点击会话：`switch_session`；若目标会话属于其他 workspace，切换后**标题栏与空态展示的 workspace 随之更新**（Pi 会加载该会话的 cwd）。
 - 组标题悬停显示完整路径。
 - 组内条目提供 `⋯` 菜单：重命名（仅当前会话可重命名）—— 其余操作留待后续。
+- **侧边栏底部不再放「重命名」按钮**：它是全局按钮但只对当前会话生效，既占空间又和 `⋯` 菜单重复；
+  重命名只保留 `⋯` 菜单这一个入口（以及 `/` 面板的应用动作）。
 - 空态：无任何会话时显示「还没有历史会话」，不展示空的分组标题。
 
 **性能**：分组在渲染层纯函数完成，不增加 IPC；`listSessions` 已有 mtime 缓存（§9.1），刷新开销可控。
