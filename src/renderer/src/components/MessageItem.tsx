@@ -15,6 +15,7 @@ import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
 import { CompactionSummaryCard } from "@renderer/components/CompactionCard";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { imageMarkerText } from "@renderer/lib/image-marker";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
@@ -117,8 +118,8 @@ function AssistantBubble({
               key={`text-${index}`}
               fallback={
                 // 首帧先给纯文本占位：Markdown 分块加载完成后自动替换，避免闪空。
-                <div className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed">
-                  {block.text}
+                <div className="whitespace-pre-wrap break-words text-[length:var(--font-size-message,0.9375rem)] leading-relaxed">
+                  {imageMarkerText(block.text, t)}
                 </div>
               }
             >
@@ -149,7 +150,7 @@ function AssistantBubble({
       {streaming && message.content.length === 0 ? (
         <div className="flex items-center gap-1.5 py-2 text-xs text-muted-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-          正在生成…
+          {t("chat.generating")}
         </div>
       ) : null}
 

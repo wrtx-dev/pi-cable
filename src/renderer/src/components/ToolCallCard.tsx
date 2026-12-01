@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { DiffView } from "@renderer/components/DiffView";
+import { dropImageMarkerLines, imageMarkerText } from "@renderer/lib/image-marker";
 import { ToolImage, formatBytes } from "@renderer/components/ToolImage";
 import {
   Collapsible,
@@ -193,7 +194,7 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
               run.status === "error" && "text-destructive",
             )}
           >
-            {run.output}
+            {imageMarkerText(run.output, t)}
           </pre>
         )}
         {run.outputFullChars !== undefined ? (
@@ -221,18 +222,13 @@ function ReadBody({ run }: { run: ToolRun }): JSX.Element {
   const offset = typeof run.args.offset === "number" ? run.args.offset : undefined;
   const limit = typeof run.args.limit === "number" ? run.args.limit : undefined;
 
-  // 有缩略图时不再重复 `[图片 …]` 占位行（那是给没有缩略图的场景兜底的）。
-  const text = useMemo(
-    () =>
-      run.images && run.images.length > 0
-        ? run.output
-            .split("\n")
-            .filter((line) => !/^\[图片 .+\]$/u.test(line.trim()))
-            .join("\n")
-            .trim()
-        : run.output,
-    [run.images, run.output],
-  );
+  // 有缩略图时不再重复图片占位行（那是给没有缩略图的场景兜底的）。
+  // 判断依据是**标记结构**（`[[image …]]`），不是占位文案 —— 文案会随语言变。
+  const text = useMemo(() => {
+    const base =
+      run.images && run.images.length > 0 ? dropImageMarkerLines(run.output) : run.output;
+    return imageMarkerText(base, t).trim();
+  }, [run.images, run.output, t]);
   const lines = useMemo(() => text.split("\n"), [text]);
   const preview = showAll ? lines : lines.slice(0, PREVIEW_LINES);
   const hiddenLines = lines.length - preview.length;

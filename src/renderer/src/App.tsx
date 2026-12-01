@@ -95,9 +95,14 @@ export function App(): JSX.Element {
   // 界面只显示当前运行时；其他运行时的进程继续在主进程里跑。
   const controller = usePiAgent(runtimes.activeId ?? "");
   const extUi = useExtensionUi(runtimes.activeId ?? "");
-  const { settings, update, t } = useSettings();
+  const { settings, update, error: settingsError, clearError: clearSettingsError, t } = useSettings();
   const { chat, session, status, health, booting } = controller;
-  const { switching, needsWorkspace } = runtimes;
+  const {
+    switching,
+    needsWorkspace,
+    error: runtimesError,
+    clearError: clearRuntimesError,
+  } = runtimes;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
   // 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时消失。
@@ -354,11 +359,15 @@ export function App(): JSX.Element {
       ? status.message
       : chat.lastError
         ? translateError(chat.lastError)
-        : actionError
-          ? actionError
-          : status.phase === "exited"
-            ? t("error.exitedBanner")
-            : null;
+        : settingsError
+          ? settingsError
+          : runtimesError
+            ? runtimesError
+            : actionError
+            ? actionError
+            : status.phase === "exited"
+              ? t("error.exitedBanner")
+              : null;
 
   const titleName = session?.sessionName;
 
@@ -385,7 +394,7 @@ export function App(): JSX.Element {
             sessions={controller.sessions}
             session={session}
             workspace={workspace}
-            homeDir={settings?.backend.cwd ? undefined : undefined}
+            homeDir={health?.homeDir}
             onNew={async () => {
               if (workspace) await runtimes.ensure({ workspace });
             }}
@@ -418,8 +427,10 @@ export function App(): JSX.Element {
               <button
                 type="button"
                 onClick={() => {
-                  // 横幅可能来自聊天错误、传输状态或快捷动作，三者一起清掉。
+                  // 横幅可能来自聊天错误、传输状态、写配置或快捷动作，统一清掉。
                   setActionError(null);
+                  clearSettingsError();
+                  clearRuntimesError();
                   controller.clearError();
                 }}
                 className="shrink-0 rounded p-0.5 transition-colors hover:bg-destructive/10"

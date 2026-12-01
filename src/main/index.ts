@@ -38,6 +38,7 @@ import type {
 import { ConfigStore, resolveBackend } from "./config-store";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
+import { sanitizeSessionName } from "./session-name";
 import {
   appendPromptPath,
   readAppendPrompt,
@@ -293,14 +294,17 @@ function registerIpcHandlers(): void {
 
   // ---- 工作区选择与校验（§7.10）----
   ipcMain.handle(IPC_WORKSPACE.PICK, async (event) => {
-    const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const window = BrowserWindow.fromWebContents(event.sender);
     // createDirectory 让用户能在对话框里直接新建项目文件夹；
     // 部分桌面环境（尤其 Wayland）不提供，因此界面另有手输路径的逃生口。
-    const result = await dialog.showOpenDialog(window!, {
+    // 窗口可能已销毁（请求到达与执行之间）—— 用双参重载显式允许 undefined，
+    // 不要用 `window!` 把这条分支掩盖掉。
+    const options: Electron.OpenDialogOptions = {
       title: tm("main.dialogPickFolder"),
       properties: ["openDirectory", "createDirectory"],
       buttonLabel: tm("main.dialogPickButton"),
-    });
+    };
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
 
@@ -317,7 +321,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_INSPECT.IMAGE, (_event, ref: string) =>
     typeof ref === "string" ? imageStore.get(ref) : null,
   );
-  // `@` 补全：只列当前 workspace 内的文件，路径由主进程解析（§10）。
+  // System Prompt：重放 system entry，得到「现在真正生效的 prompt」（§7.8）。
   ipcMain.handle(IPC_INSPECT.SYSTEM_PROMPT, () =>
     requireRuntime(activeRuntimeId ?? "").service.getSystemPrompt(),
   );
@@ -689,8 +693,11 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(
     IPC_RUNTIME.SET_SESSION_NAME,
     async (_event, runtimeId: string, name: string) => {
-      await requireRuntime(runtimeId).service.setSessionName(name);
-      manager.update(runtimeId, { title: name });
+      // 名字会原样写进会话文件、再被侧边栏单行渲染：清洗与限长都在主进程做（§10）。
+      const clean = sanitizeSessionName(name);
+      if (clean === null) throw new Error(tm("main.sessionNameEmpty"));
+      await requireRuntime(runtimeId).service.setSessionName(clean);
+      manager.update(runtimeId, { title: clean });
     },
   );
   ipcMain.handle(IPC_RUNTIME.GET_MODELS, (_event, runtimeId: string) =>

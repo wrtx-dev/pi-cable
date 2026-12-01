@@ -99,7 +99,8 @@ export interface PiAgentController {
   /** 切换到指定会话文件。 */
   switchSession: (path: string) => Promise<void>;
   /** 重命名当前会话。 */
-  renameSession: (name: string) => Promise<void>;
+  /** 重命名当前会话；失败时返回 false（并写错误横幅）。 */
+  renameSession: (name: string) => Promise<boolean>;
   /** 切换模型。 */
   setModel: (provider: string, modelId: string) => Promise<void>;
   /** 切换思考等级。 */
@@ -438,11 +439,6 @@ export function usePiAgent(runtimeId: string): PiAgentController {
 
   // ---- 操作 ----
   /**
-   * 把一个失败转成界面可见的错误提示。
-   *
-   * @param error 捕获到的异常。
-   */
-  /**
    * 把错误放进 `lastError` 供横幅展示。
    *
    * `App` 的 `translateError` 只认「以 `error.` 开头」的稳定键，其余原样显示；
@@ -619,33 +615,55 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   );
 
   const renameSession = useCallback(
-    async (name: string) => {
+    async (name: string): Promise<boolean> => {
       const trimmed = name.trim();
-      if (!trimmed || runtimeId === "") return;
-      await window.runtimeApi.setSessionName(runtimeId, trimmed);
-      setSession((previous) => (previous ? { ...previous, sessionName: trimmed } : previous));
-      await refreshSessions();
+      if (!trimmed || runtimeId === "") return false;
+      try {
+        await window.runtimeApi.setSessionName(runtimeId, trimmed);
+        setSession((previous) => (previous ? { ...previous, sessionName: trimmed } : previous));
+        await refreshSessions();
+        return true;
+      } catch (error) {
+        // 重命名失败（会话已换掉 / 进程退出）不该静默：走同一套错误横幅。
+        reportError(error);
+        return false;
+      }
     },
-    [refreshSessions, runtimeId],
+    [refreshSessions, reportError, runtimeId],
   );
 
-  const setModel = useCallback(async (provider: string, modelId: string) => {
-    if (runtimeId === "") return;
-    await window.runtimeApi.setModel(runtimeId, provider, modelId);
-    // 换模型会改变可用的思考等级与上下文窗口，因此状态与统计一起刷新。
-    const [nextState, levels] = await Promise.all([
-      window.runtimeApi.getState(runtimeId),
-      window.runtimeApi.getThinkingLevels(runtimeId),
-    ]);
-    setSession(nextState);
-    setThinkingLevels(levels);
-  }, [runtimeId]);
+  const setModel = useCallback(
+    async (provider: string, modelId: string) => {
+      if (runtimeId === "") return;
+      try {
+        await window.runtimeApi.setModel(runtimeId, provider, modelId);
+        // 换模型会改变可用的思考等级与上下文窗口，因此状态与统计一起刷新。
+        const [nextState, levels] = await Promise.all([
+          window.runtimeApi.getState(runtimeId),
+          window.runtimeApi.getThinkingLevels(runtimeId),
+        ]);
+        setSession(nextState);
+        setThinkingLevels(levels);
+      } catch (error) {
+        // 切模型失败时下拉框会自己弹回旧值；不给提示用户只会以为「点不动」。
+        reportError(error);
+      }
+    },
+    [reportError, runtimeId],
+  );
 
-  const setThinkingLevel = useCallback(async (level: string) => {
-    if (runtimeId === "") return;
-    await window.runtimeApi.setThinkingLevel(runtimeId, level);
-    setSession((previous) => (previous ? { ...previous, thinkingLevel: level } : previous));
-  }, [runtimeId]);
+  const setThinkingLevel = useCallback(
+    async (level: string) => {
+      if (runtimeId === "") return;
+      try {
+        await window.runtimeApi.setThinkingLevel(runtimeId, level);
+        setSession((previous) => (previous ? { ...previous, thinkingLevel: level } : previous));
+      } catch (error) {
+        reportError(error);
+      }
+    },
+    [reportError, runtimeId],
+  );
 
     const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
 

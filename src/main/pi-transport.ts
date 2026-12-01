@@ -37,7 +37,7 @@ export interface ExitInfo {
 export interface TransportStartOptions {
   /** `pi` 可执行文件；空或未传时走 `PI_GUI_PI_PATH` / PATH。 */
   piPath?: string;
-  /** 追加在 `--mode rpc --no-session` 之后的参数（如 `--append-system-prompt`）。 */
+  /** 追加在 `--mode rpc` 之后的参数（如 `--session-dir`、`--append-system-prompt`）。 */
   extraArgs?: string[];
 }
 
@@ -162,7 +162,10 @@ export class LocalProcessTransport implements PiTransport {
   private draining = false;
 
   /**
-   * 以子进程方式启动 `pi --mode rpc --no-session`。
+   * 以子进程方式启动 `pi --mode rpc`。
+   *
+   * 刻意**不带** `--no-session`：那是「内存会话、不落盘」，会让 GUI 里新建的会话
+   * 在子进程退出后消失（§6.1）。
    *
    * @param target 必须是 `local` 目标；SSH 变体为预留。
    * @param options 可执行文件位置与附加 CLI 参数。

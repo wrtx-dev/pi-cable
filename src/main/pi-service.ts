@@ -81,6 +81,15 @@ const REQUEST_TIMEOUT_MS = 120_000;
  */
 const PROMPT_TIMEOUT_MS = 30 * 60_000;
 
+/**
+ * `compact` 的专用超时。
+ *
+ * 压缩要调一次模型把历史写成摘要，长会话（几十万 token）实测能跑到 2 分钟以上，
+ * 按默认 120s 判失败会把「正在压缩」直接变成 `compact 在 120000ms 后超时` 的报错，
+ * 而 Pi 那边其实还在跑。与 `prompt` 同档：给上限只为避免真挂死时占着 pending 表。
+ */
+const COMPACT_TIMEOUT_MS = 30 * 60_000;
+
 /** 子进程在请求在途时消失所抛出的错误。 */
 class TransportGoneError extends Error {
   constructor(message: string) {
@@ -674,14 +683,6 @@ export class PiService {
   }
 
   /**
-   * 订阅传输状态变化。
-   *
-   * 当前状态会立即回放，使晚订阅者（例如在 `start()` 之后才挂载的渲染进程）
-   * 也能看到真实状态。
-   *
-   * @returns 取消订阅函数。
-   */
-  /**
    * 当前传输状态（供运行时的首次订阅补齐，避免界面显示「未连接」）。
    *
    * @returns 最近一次状态。
@@ -1084,7 +1085,7 @@ export class PiService {
    * @returns 压缩前后的 token 估算；上游未给出时返回 null。
    */
   async compact(): Promise<CompactSummary | null> {
-    const data = await this.request<Record<string, unknown>>("compact");
+    const data = await this.request<Record<string, unknown>>("compact", {}, COMPACT_TIMEOUT_MS);
     if (!data) return null;
 
     const num = (value: unknown): number | undefined =>

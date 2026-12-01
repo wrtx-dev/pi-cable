@@ -37,10 +37,14 @@ interface SettingsContextValue {
   ready: boolean;
   /** 判断某字段是否被环境变量覆盖。 */
   isOverridden: (field: string) => boolean;
-  /** 局部更新配置并持久化。 */
+  /** 局部更新配置并持久化；失败时写入 `error`。 */
   update: (patch: AppSettingsPatch) => Promise<void>;
   /** 把某一分类重置为默认值。 */
   reset: (section: SettingsSection) => Promise<void>;
+  /** 最近一次写配置失败的原因（成功一次即清空），供错误横幅展示。 */
+  error: string | null;
+  /** 清空错误。 */
+  clearError: () => void;
   /** 已解析的生效语言（主进程已把 `system` 解析为具体语言，§18）。 */
   language: Language;
   /** 翻译一条文案；参数用 `{name}` 插值。 */
@@ -55,6 +59,8 @@ const SettingsContext = createContext<SettingsContextValue>({
   isOverridden: () => false,
   update: async () => undefined,
   reset: async () => undefined,
+  error: null,
+  clearError: () => undefined,
   language: "en-US",
   t: (key) => key,
 });
@@ -94,6 +100,8 @@ function applyAppearance(settings: AppSettings, resolvedLanguage: string): void 
  */
 export function SettingsProvider({ children }: { children: React.ReactNode }): JSX.Element {
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
+  /** 最近一次写配置失败的原因；成功一次即清空。 */
+  const [error, setError] = useState<string | null>(null);
 
   // 首次加载 + 订阅变更（可能来自其它窗口或外部改文件）。
   useEffect(() => {
@@ -133,8 +141,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
    * @param patch 部分更新。
    */
   const update = useCallback(async (patch: AppSettingsPatch) => {
-    const next = await window.configApi.set(patch);
-    setSnapshot(next);
+    try {
+      const next = await window.configApi.set(patch);
+      setSnapshot(next);
+      setError(null);
+    } catch (caught) {
+      // 主题 / 字号这类「立即生效」的开关如果写文件失败，界面会自己弹回，
+      // 不提示的话用户只会以为开关坏了。存进上下文，由 App 的横幅统一展示。
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
   }, []);
 
   /**
@@ -142,8 +157,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
    * @param section 分类名。
    */
   const reset = useCallback(async (section: SettingsSection) => {
-    const next = await window.configApi.reset(section);
-    setSnapshot(next);
+    try {
+      const next = await window.configApi.reset(section);
+      setSnapshot(next);
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
   }, []);
 
   /**
@@ -174,6 +194,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
       isOverridden,
       update,
       reset,
+      error,
+      clearError: () => setError(null),
       language,
       t,
     }),

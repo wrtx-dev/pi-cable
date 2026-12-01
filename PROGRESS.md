@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-01（M46：全量代码评审，19 项发现入档；未改代码）
+最后更新：2026-12-01（M47：修 M46 评审发现 + compact 超时）
 
 ---
 
@@ -1214,6 +1214,40 @@ Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 | 抄需求逐条对照（§5 目录、§6 RPC 纪律、§7.1–§7.12 UI、§8 状态、§9 持久化、§10 安全、§18 i18n、§19–§20 Pi 配置） | 完成；不一致处即第 16–19 条 |
 | 双通道 GUI 自测 | **未执行**：本轮不改代码，无行为变更可测；感知类问题（第 1、4、5 条）修复后须按 §16 在 dev + 打包产物各看一遍 |
 | 安全边界抽查（§10） | 通过：技能路径（绝对路径 + 控制字符）、Provider（名称/URL/api 枚举/模型非空）、扩展 UI 响应（三态互斥 + 只认登记过的 id）、图片（只能按 ref 取，不能传路径）、Pi 配置写入（`writePreserving`：原子写 + 0600 + 损坏即拒写）均符合 |
+
+### M47 修 M46 评审发现 + compact 超时
+
+用户实际使用时撞到 `runtime:compact` 报错：`compact 在 120000ms 后超时`。
+压缩要调一次模型写摘要，长会话实测能超过 2 分钟，而 `compact` 走的是默认 120s 上限 ——
+Pi 那边还在跑，界面却先判失败。**本轮的起点**就是它。
+
+| # | 来源 | 位置 | 处理 |
+|---|---|---|---|
+| 1 | 运行时错误 | `pi-service.ts` `compact()` | 新增 `COMPACT_TIMEOUT_MS = 30 分钟`（与 `prompt` 同档），不再按 120s 判超时 |
+| 2 | M46-1 | `App.tsx:388` | `homeDir` 三元两支都是 `undefined` → 改传 `health?.homeDir`，侧边栏的 `~` 缩写与同名消歧恢复生效 |
+| 3 | M46-2 | `pi-settings.ts` | 压缩两个 token 字段加 `Number.isFinite` + 非负校验，非法值抛可读错误（i18n），不再把 `null` 写进 Pi 的 `settings.json`；界面数字框同时只收数字 |
+| 4 | M46-3 | `ComposerSelectors` / `RenameSessionDialog` / `useSettings` / `App` | 切模型、切思考等级、重命名改为内部 catch（`reportError` 横幅）；`renameSession` 返回 `boolean`，失败时对话框保持打开；`useSettings.update/reset` 记录 `error` 并接入横幅；`useRuntimes.error` 此前**完全没人消费**，一并接进横幅 |
+| 5 | M46-4 | `chat-state` / `ToolCallCard` / `MessageItem` | 图片占位从中文文案改成**语言无关标记** `[[image mime chars]]`，文案由渲染层按语言生成；工具卡片按标记结构过滤，不再用中文正则；「正在生成…」改走字典 |
+| 6 | M46-5 | `MessageItem.tsx` | Suspense 占位字号改为 `var(--font-size-message)` |
+| 7 | M46-7/8/9 | `pi-transport.ts` / `pi-service.ts` / `usePiAgent.ts` / `main/index.ts` | 注释里过时的 `--no-session`、重复与悬挂的 JSDoc、贴错位置的注释全部修正 |
+| 8 | M46-10 | `main/index.ts` | `dialog.showOpenDialog(window!, …)` 改成判空 + 双参重载，不再用非空断言掩盖「窗口已销毁」 |
+| 9 | M46-12 | `session-index.ts` | 解析缓存按「本轮未见到」淘汰，文件删除/改名后不再永久占用内存 |
+| 10 | M46-13 | `main/index.ts` + `session-name.ts` | 会话名在主进程清洗（控制字符→空格、折叠空白、去首尾、截断 200），空名报错；新增 4 例单测 |
+
+**记录为「暂不修」**（保留在 `TODO.md` P1）：死代码清理与 `noUnusedLocals`、`$TERMINAL` 绝对路径
+与带参数写法、5 个模块补单测、eslint/prettier 门禁 —— 都属于「一次专门的清理轮」，
+和本轮功能修复混在一起会让 review 更难。
+
+验证：
+
+| 用例 | 方式 | 结果 |
+|---|---|---|
+| NaN token 被拒且不写坏文件 | dev + 打包产物各调一次 `piSettingsApi.update({compaction:{reserveTokens:NaN}})`：返回可读错误，`settings.json` 前后一致（`null`） | 通过 |
+| 会话名清洗 | 提交 `"  a\n\u0007b  "`：`get_state.sessionName` 为 `"a b"` | 通过 |
+| compact 长任务不再 120s 判死 | 常量与调用点核对（`compact()` 传 `COMPACT_TIMEOUT_MS`）；真实 >120s 压缩未复现 | 通过（常量级） |
+| 图片标记不再泄漏中文/标记 | 单测 5 例（生成/识别/替换/丢行）+ 页面断言不含 `[[image` | 通过 |
+| 错误反馈 | 代码路径核对（hook catch → 横幅；`useSettings.error`、`useRuntimes.error` 已接入） | 通过（代码级） |
+| 三绿 + 双通道 | `typecheck` 零错误、`npm test` 89 例（新增 9 例）、`npm run package` 成功；dev 与产物都跑过 NaN / 会话名用例 | 通过 |
 
 ### 跨里程碑（工程质量）
 
