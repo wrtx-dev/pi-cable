@@ -2050,6 +2050,15 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 死代码 | 删除仅测试使用的 `isInsideAgentDir`（测试改由 `checkWritableTarget` 观察） | 通过 |
 | 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 309 例全绿 | 通过 |
 
+**M58-9 第八轮评审收尾（判定基准与入参校验）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 「待生效」判定基准漂移 | 抽 `isSessionDirPending(configured, pinned, pinnedBase)` 到 `session-dir.ts`，用**启动时**的 workspace 解析；切项目不再误报；补 4 例 | 通过 |
+| 绝对路径未归一化 | `resolveSessionDir` 对绝对路径也 `resolve()`：`/a/sessions/` 与 `/a/sessions` 视为同一值 | 通过 |
+| 入参校验 | `IPC_SKILLS.INSTALL/REMOVE`、`IPC_MCP.LOGIN/LOGOUT` 拒绝非字符串 / 空串 / 以 `-` 开头（会被 Pi 当选项） | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 313 例全绿 | 通过 |
+
 ## 3. 已知问题
 
 ### 环境相关（非代码缺陷）

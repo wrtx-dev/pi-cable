@@ -50,7 +50,7 @@ import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
-import { resolveSessionDir } from "./session-dir";
+import { isSessionDirPending, resolveSessionDir } from "./session-dir";
 import { resolveInitialWorkspace } from "./workspace";
 import { sanitizeSessionName } from "./session-name";
 import {
@@ -191,6 +191,14 @@ const eventCoalescers = new Map<string, EventCoalescer>();
  * 用于判断「配置已改、但还没重启应用」，见 `HEALTH` 的 `sessionDirPending`。
  */
 let pinnedSessionDir: string | null = null;
+
+/**
+ * 启动时用于解析相对会话目录的 workspace。
+ *
+ * `resolveInitialWorkspace` 会跟随 `lastWorkspace` 变化；判定「待生效」必须用
+ * 启动时的基准，否则切换项目就会误报。
+ */
+let pinnedSessionBase: string | undefined;
 
 /**
  * 释放某个运行时的合帧器，并把缓存的最后一段增量发出去。
@@ -391,12 +399,19 @@ function registerIpcHandlers(): void {
   const workspaceOf = (): string | undefined => currentWorkspace();
 
   ipcMain.handle(IPC_SKILLS.GET, () => readSkills(workspaceOf()));
-  ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
-    installSkill(source, workspaceOf(), resolveBackend(store.current()).piPath),
-  );
-  ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: string) =>
-    removeSkill(source, workspaceOf(), resolveBackend(store.current()).piPath),
-  );
+  ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: unknown) => {
+    // 渲染层不可信：非字符串 / 空串 / 以 `-` 开头（会被 Pi 当成选项）一律拒绝。
+    if (typeof source !== "string" || source.trim() === "" || source.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    return installSkill(source, workspaceOf(), resolveBackend(store.current()).piPath);
+  });
+  ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: unknown) => {
+    if (typeof source !== "string" || source.trim() === "" || source.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    return removeSkill(source, workspaceOf(), resolveBackend(store.current()).piPath);
+  });
 
   // ---- MCP（§20.2）----
   /**
@@ -427,7 +442,11 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: string) => {
+  ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: unknown) => {
+    // server 名会作为 CLI 参数传给 Pi：非字符串 / 以 `-` 开头一律拒绝（不信任渲染层）。
+    if (typeof name !== "string" || name.trim() === "" || name.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
     if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     loginAbort = new AbortController();
     try {
@@ -446,7 +465,10 @@ function registerIpcHandlers(): void {
     loginAbort?.abort();
   });
 
-  ipcMain.handle(IPC_MCP.LOGOUT, async (_event, name: string) => {
+  ipcMain.handle(IPC_MCP.LOGOUT, async (_event, name: unknown) => {
+    if (typeof name !== "string" || name.trim() === "" || name.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
     // 登出与登录/探测互斥：并发会让凭据状态与界面都说不清。
     if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     mcpBusy = true;
@@ -460,13 +482,15 @@ function registerIpcHandlers(): void {
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, async () => {
     const report = await probe.health();
-    // 配置值按「当前 workspace」解析后与钉住值比较：不同说明用户改了会话目录，
-    // 但本轮仍用旧目录（保存并重启 Pi 也不会改变这一点）。
-    const configured = resolveSessionDir(
+    // 用**启动时的**基准解析配置值再与钉住值比较：不同说明用户改了会话目录，
+    // 但本轮仍用旧目录（保存并重启 Pi 也不会改变这一点）。基准必须固定，
+    // 否则切换项目（`lastWorkspace` 变化）会让相对路径误报。
+    const pending = isSessionDirPending(
       resolveBackend(configStore!.current()).sessionDir,
-      resolveInitialWorkspace(configStore!.current()).path ?? undefined,
+      pinnedSessionDir,
+      pinnedSessionBase,
     );
-    return { ...report, sessionDirPending: configured !== pinnedSessionDir };
+    return { ...report, sessionDirPending: pending };
   });
   // 「检测」用草稿值：直接用传入的路径探测，不读已保存配置（§7.6）。
   ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => probe.probePath(piPath));
@@ -1016,10 +1040,8 @@ async function bootstrap(): Promise<void> {
   const resolved = resolveBackend(configStore.current());
   // 会话目录可能是相对路径：Pi 按 workspace 解析，列表扫描必须用**同一个绝对路径**，
   // 否则侧边栏扫的目录与 Pi 实际写的目录不是一处（表现为「列表一直为空」）。
-  const absoluteSessionDir = resolveSessionDir(
-    resolved.sessionDir,
-    resolveInitialWorkspace(configStore.current()).path ?? undefined,
-  );
+  pinnedSessionBase = resolveInitialWorkspace(configStore.current()).path ?? undefined;
+  const absoluteSessionDir = resolveSessionDir(resolved.sessionDir, pinnedSessionBase);
   // 会话目录在启动时钉住一次：列表扫描器与 `--session-dir` 必须同源，
   // 后续改动只能重启应用生效（§7.6）。这里提升到模块级供 health 判定差异。
   pinnedSessionDir = absoluteSessionDir;
