@@ -21,6 +21,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
+import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
@@ -195,6 +196,8 @@ export function App(): JSX.Element {
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+  /** 会话信息弹窗（斜杠面板的「会话信息」动作，对齐 TUI `/session`）。 */
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   /** 正在结束运行的会话文件（先确认再中止）。 */
   const [closingSession, setClosingSession] = useState<string | null>(null);
 
@@ -274,6 +277,9 @@ export function App(): JSX.Element {
           return;
         case "copy":
           void copyLastReply();
+          return;
+        case "sessionInfo":
+          setSessionInfoOpen(true);
           return;
         case "newSession":
           if (workspace) void runtimes.ensure({ workspace });
@@ -676,6 +682,17 @@ export function App(): JSX.Element {
         compacting={chat.compacting}
         onOpenChange={setCompactingOpen}
         onConfirm={() => void controller.compact()}
+      />
+
+      <SessionInfoDialog
+        open={sessionInfoOpen}
+        onOpenChange={setSessionInfoOpen}
+        session={session}
+        stats={controller.stats}
+        workspace={workspace}
+        homeDir={health?.homeDir}
+        onRefresh={controller.refreshStats}
+        onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
 
       <RenameSessionDialog

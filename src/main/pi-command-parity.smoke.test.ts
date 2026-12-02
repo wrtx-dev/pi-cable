@@ -6,7 +6,8 @@
  *
  * 刻意不发 `prompt`：那会真的调模型、耗 token 且依赖凭据。
  * 本文件随 §7.13 的命令逐条累积，**已覆盖**：
- * - `get_last_assistant_text`（`/copy`）。
+ * - `get_last_assistant_text`（`/copy`）；
+ * - `get_state` + `get_session_stats`（`/session`）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -95,6 +96,53 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         expect(data?.text === undefined || data?.text === null || typeof data?.text === "string").toBe(
           true,
         );
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/session：get_state 与 get_session_stats 的字段形状",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        const state = await service.getState();
+        const stats = await service.getSessionStats();
+
+        // 身份：`/session` 弹窗直接展示这几项，字段改名会在这里失败。
+        expect(typeof state.sessionId).toBe("string");
+        expect(state.sessionFile).toBeTruthy();
+        // 新会话没有名字：字段缺席或空串。
+        expect(state.sessionName === undefined || state.sessionName === "").toBe(true);
+
+        const stateFrame = recorder.responseFor("get_state");
+        expect(stateFrame?.success).toBe(true);
+        const stateData = stateFrame?.data as Record<string, unknown>;
+        expect(typeof stateData.thinkingLevel).toBe("string");
+        expect(typeof stateData.isStreaming).toBe("boolean");
+        expect(typeof stateData.messageCount).toBe("number");
+
+        // 用量：消息计数与 token 分项都存在；`contextUsage` 允许缺席
+        // （没有模型或上下文窗口未知时 Pi 不返回它）。
+        expect(stats.totalMessages).toBeGreaterThanOrEqual(0);
+        expect(typeof stats.tokens.total).toBe("number");
+        expect(typeof stats.cost).toBe("number");
+        if (stats.contextUsage) {
+          // 刚压缩完时 tokens / percent 为 null —— 界面必须显示占位符。
+          expect(
+            stats.contextUsage.tokens === null || typeof stats.contextUsage.tokens === "number",
+          ).toBe(true);
+          expect(typeof stats.contextUsage.contextWindow).toBe("number");
+        }
+
+        const statsFrame = recorder.responseFor("get_session_stats");
+        expect(statsFrame?.success).toBe(true);
+        const statsData = statsFrame?.data as Record<string, unknown>;
+        for (const key of ["sessionId", "totalMessages", "tokens", "cost"]) {
+          expect(statsData, `get_session_stats 缺少 ${key}`).toHaveProperty(key);
+        }
       } finally {
         await service.stop();
       }

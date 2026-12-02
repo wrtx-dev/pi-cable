@@ -45,6 +45,7 @@ describe("buildSlashItems", () => {
     expect(items.map((item) => item.action)).toEqual([
       "compact",
       "copy",
+      "sessionInfo",
       "newSession",
       "renameSession",
     ]);
@@ -52,6 +53,7 @@ describe("buildSlashItems", () => {
     expect(APP_ACTIONS.map((action) => action.id)).toEqual([
       "compact",
       "copy",
+      "sessionInfo",
       "newSession",
       "renameSession",
     ]);

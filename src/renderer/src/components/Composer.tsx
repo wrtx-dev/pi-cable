@@ -62,7 +62,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 新建会话 / 重命名）时的回调。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 会话信息 / 新建会话 / 重命名）时的回调。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  */
 export function Composer({

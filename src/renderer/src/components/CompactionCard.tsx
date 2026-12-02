@@ -14,7 +14,7 @@ import { Suspense, lazy, useState } from "react";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { CompactionSummaryMessage } from "@shared/types";
-import { formatCompact } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 
 /** 摘要用 Markdown 渲染，与助手消息保持一致（懒加载避免拖慢首屏）。 */
 const MarkdownContent = lazy(() =>

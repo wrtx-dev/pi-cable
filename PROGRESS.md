@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session` 已完成） |
 
 ## 2. 验收记录
 
@@ -1634,6 +1634,40 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 9 | 低 | 同一条提示重复触发不重置倒计时 | `notice` 改为 `{ text, seq }`，按 `seq` 重启计时 |
 | 10 | 低 | 两份冒烟测试的 `hasPi()`／临时目录样板重复 | 不修：仅两处、语义不同（一个验证进程管理、一个验证命令形状），抽公共层反而增加间接 |
 | 11 | 低 | `AGENTS.md` §6.3 缺新命令、`readLastReply` 缺 `@returns`、`FakeTransport` 注释理由写错 | 已修 |
+
+**M57-2 `/session`（会话信息）**
+
+实现：`buildSessionInfoSections()`（`lib/session-info.ts`，纯函数）+ `SessionInfoDialog`；
+数据全部来自已有 RPC（`get_state` + `get_session_stats`），**不新增任何后端命令**，
+打开时刷新一次统计。`/` 面板新增应用动作「会话信息」。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 信息拼装（缺值 / 口径 / 格式） | `session-info.test.ts`（12 例）：分区顺序、身份六项、未命名与未落盘、`messageCount` 与 `totalMessages` 两个口径、三态运行状态、stats 为 null 全占位、刚压缩完 `tokens/percent` 为 null、上下文百分比、英文文案 | 通过 |
+| `/` 面板出现该动作 | dev 通道（CDP）：动作列表末尾为 压缩上下文 / 复制最后回复 / 会话信息 / 新建会话 / 重命名会话 | 通过 |
+| 打开后的实际内容 | dev 通道（CDP）：点「会话信息」→ 弹窗显示 名称（未命名）/ 会话 ID / 会话文件 / 工作目录（`~/project/pi-cable`）/ 模型（`opencode-go / deepseek-v4.1-flash`）/ 思考等级（`high`）/ 消息 3（当前分支 3，用户 1 / 助手 1）/ 工具 0 / 0 / 运行状态空闲 / 输入 45.0k、输出 3、合计 45.0k、费用 $0.0067 / 上下文 45.0k ÷ 1.0M（4%）；Esc 可关闭（截图 `/tmp/pc-ui/session-info.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 27 文件 / 177 例全绿 | 通过 |
+
+**M57-2 评审记录（子代理 review：无高危，15 项已修 / 1 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 未知费用显示成 `$0.00`（与「未知不写 0」的约定矛盾） | `formatCost` 接受 `null/undefined/NaN` 并返回 `—`；用量行只有 stats 存在时才格式化 |
+| 2 | 中 | 测试把该 bug 固化成了期望 | 断言改为 `—`，并补 `formatCost(null/undefined/NaN)` 三例 |
+| 3 | 中 | `session === null` 时仍断言「未命名 / 尚未落盘 / 空闲」 | 改为 `—`，并补 `{session: null, stats: null}` 用例 |
+| 4 | 中 | 「复制全文」丢掉 hint 与完整路径 | `toPlainText` 带上 `hint` 与 `title`，搬到 `lib/session-info.ts` 并补 2 例 |
+| 5 | 中 | 未补 `/session` 的真进程冒烟 | 冒烟补一例：`get_state` / `get_session_stats` 的原始帧字段形状 |
+| 6 | 低 | 复制失败被静默吞掉 | 新增 `onCopyError`，复用 `error.clipboardFailed` 错误横幅 |
+| 7 | 低 | 关闭弹窗后 `loading` 停在 true；刷新提示无 `role` 且会被滚出视野 | cleanup 里 `setLoading(false)`；提示移到标题下方并加 `role="status"` |
+| 8 | 低 | 每次渲染重建 sections | 改 `useMemo`（依赖 session/stats/workspace/homeDir/t） |
+| 9 | 低 | 三个格式化函数重复实现且已分叉（`tilde` 缺 `home === "/"` 守卫、不认反斜杠） | 新增 `lib/format.ts` 收拢 `formatCompact/formatCompactShort/formatCost`，`tilde` 直接用 `lib/utils`；五个组件改为共享导入 |
+| 10 | 低 | 测试缺口：`toPlainText` 无用例、英文只断言标题、`row()` 跨分区重名会静默通过 | 补三组用例（toPlainText、英文行标签、行 id 唯一性） |
+| 11 | 低 | 文档漂移（§6.3 触发 UI、组件树、TODO/PROGRESS 状态、Composer JSDoc） | 已全部同步 |
+| 12 | 低 | 用户文案里出现 RPC 命令名 | 描述改为「身份、消息计数与用量。」 |
+| 13 | 低 | tooltip 只显示 value，看不到 hint | tooltip 拼接 `title` 与 `hint` |
+| 14 | 低 | 标签未用 §7.2 的 `.t-meta` | 已改用 `.t-meta` |
+| 15 | 低 | 切换运行时瞬间 identity 与 stats 不同源 | 已修：`load()` 开头 `setStats(null)` |
+| 16 | 低 | 抽公共冒烟样板（`hasPi()` / 临时目录） | 不修：仅两处、职责不同（进程管理 vs 命令形状），抽层反而增加间接 |
 
 ## 3. 已知问题
 

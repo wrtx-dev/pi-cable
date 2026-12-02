@@ -303,6 +303,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
      * 期间后台可能已经生成了一大段内容，重新拉取就能「切回即见」。
      */
     const load = async (): Promise<void> => {
+      // 先清掉上一个运行时的统计：否则切换运行时的那一刻，界面会把
+      // 「新会话的身份」与「旧会话的数字」摆在一起，看起来像数据错位（§7.12）。
+      setStats(null);
       try {
         const report = await window.piApi.health();
         if (cancelled) return;

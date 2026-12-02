@@ -20,44 +20,9 @@ import {
   contextRingTone,
   ringCircumference,
 } from "@renderer/lib/context-ring";
+import { formatCompact, formatCompactShort, formatCost } from "@renderer/lib/format";
 import { cn } from "@renderer/lib/utils";
 import type { SessionStats } from "@shared/types";
-
-/**
- * 把数字压缩成便于阅读的形式。
- *
- * @param value 原始数值。
- * @returns 例如 `62.4k`、`1.2M`。
- */
-export function formatCompact(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(Math.round(value));
-}
-
-/**
- * 紧凑但去掉多余的 `.0`（`200.0k` → `200k`、`1.0M` → `1M`）。
- *
- * 状态栏里 `tokens/window` 会同时出现两个数字，保留 `.0` 既占宽又噪声。
- *
- * @param value 原始数值。
- * @returns 例如 `200k`、`1M`、`5.3k`。
- */
-export function formatCompactShort(value: number): string {
-  return formatCompact(value).replace(/\.0(?=[kM])/u, "");
-}
-
-/**
- * 格式化为美元金额。
- *
- * @param value 美元数。
- * @returns 例如 `$0.0237`；极小时显示 `< $0.0001`。
- */
-function formatCost(value: number): string {
-  if (value <= 0) return "$0.00";
-  if (value < 0.0001) return "< $0.0001";
-  return `$${value.toFixed(4)}`;
-}
 
 /**
  * 一行统计项。

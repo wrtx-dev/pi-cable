@@ -16,7 +16,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@renderer/components/ui/dialog";
-import { formatCompact } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 import { useSettings } from "@renderer/hooks/useSettings";
 import type { SessionStats } from "@shared/types";
 

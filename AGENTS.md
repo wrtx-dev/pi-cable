@@ -226,6 +226,7 @@ pi-agent-gui/
 │     │  │  ├─ ComposerPalette.tsx   # `/` 命令与 `@` 文件补全面板（§7.1）
 │     │  │  ├─ CompactionCard.tsx    # 压缩进行中 / 摘要卡片（§7.9）
 │     │  │  ├─ CompactDialog.tsx     # 压缩确认框（§7.9）
+│     │  │  ├─ SessionInfoDialog.tsx # 会话信息（§7.13，对齐 TUI /session）
 │     │  │  ├─ RenameSessionDialog.tsx # 重命名会话（侧边栏与斜杠面板共用）
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
@@ -284,14 +285,14 @@ pi --mode rpc
 | `prompt` | 发送用户消息；流式时需 `streamingBehavior` | Composer 发送 |
 | `steer` / `follow_up` | 流式中追加指令 | Composer「发送中追加」 |
 | `abort` | 停止当前运行 | Composer「停止」 |
-| `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态栏 |
+| `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态栏 + 会话信息弹窗（§7.13） |
 | `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
 | `new_session` | 新建会话 | Sidebar 新建 |
 | `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
 | `get_available_models` / `set_model` | 模型列表与切换 | StatusBar |
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | StatusBar |
-| `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9） |
+| `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9）+ 会话信息弹窗（§7.13） |
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
@@ -1204,7 +1205,7 @@ busy = streaming                                   // 正在生成
 | `/compact [instructions]` | `compact`（含 `customInstructions`） | 状态栏「压缩」+ `/` 面板「压缩上下文」 | 仅无指令形式 |
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 标题栏 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
-| `/session` | `get_session_stats` + `get_state` | — | 待实现 |
+| `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
 | `/export` | `export_html` | — | 待实现 |
 | `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |

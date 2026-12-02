@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
-import { formatCompact } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { MessageKey } from "@shared/i18n";

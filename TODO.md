@@ -12,8 +12,6 @@
 
 | 项 | 状态 |
 |---|---|
-| `/copy`：复制最后回复 | 已完成（`PROGRESS.md` M57-1） |
-| `/session`：会话信息 | 待做 |
 | `/compact [instructions]` | 待做 |
 | 取消自动重试（`abort_retry`） | 待做 |
 | 模型 / 思考等级循环（`cycle_model` / `cycle_thinking_level`） | 待做 |
