@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone`、`/tree` 已完成） |
 
 ## 2. 验收记录
 
@@ -1825,6 +1825,43 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 14 | 低 | `{ entryId, text }` 在四处重复声明 | 收敛为 `shared/types.ts` 的 `ForkTarget` |
 | 15 | 低 | 扩展取消（`cancelled`）零反馈 | fork / clone 改为判别式结果（`ok` / `cancelled` / `failed`），取消时给 `notice.branchCancelled` |
 | 16 | 低 | 会话键同步与 fork 帧形状无自动化保护；未确认新会话落盘 | 冒烟补 `fork` 帧断言，并**实测出新事实**：fork 出的会话在第一条消息前没有文件（`stat` ENOENT），已写入 §7.13；管理器同步属 Electron 主进程代码，无 node 级单测（记录不修） |
+
+**M57-8 `/tree`（会话树，只读）**
+
+实现：`PiService.getTree()`（归一化 + 预览截断）+ `lib/session-tree.ts`（先序扁平化、
+活动分支上溯、可分叉判定）+ `TreeDialog`；`/` 面板新增「会话树」，每行用户消息可「分叉」。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 归一化 | `pi-service.tree.test.ts`（5 例）：嵌套结构、丢弃缺 entry/id 的节点、预览截断到 200、无文本时用块类型占位、上层结构异常返回空树 | 通过 |
+| 扁平化语义 | `session-tree.test.ts`（9 例）：先序 + 深度、活动分支高亮（旁支不高亮）、多根、只有用户消息可分叉、非消息 entry、空会话、叶子缺失、父链成环不死循环 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：真 pi 的 `get_tree` 返回嵌套结构与 `leafId`，预览与角色正确 | 通过（**实测差异**：手工写入的会话里 `tree[].entry.id` 保留原 id 而 `leafId` 是归一化 id，两者可能不等；真实会话一致） |
+| 界面 | 隔离 dev 实例 + 假 pi（CDP）：会话树三行、缩进 0/14/28px、活动分支高亮、叶子带「当前」、只有 user 行有「分叉」、底部写明「分支导航暂不支持」；点最后一行的「分叉」→ 提示「已分叉…」+ 原文回到输入框（截图 `/tmp/pc-ui/tree.png`） | 通过 |
+| 键盘路径 | 隔离 dev 实例（CDP）：打开后焦点在 `role="tree"`（`aria-activedescendant=tree-row-0`），两次 ArrowDown → `tree-row-2`，Enter 完成分叉 | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 36 文件 / 263 例全绿 | 通过 |
+
+**M57-8 评审记录（子代理 review：3 高 / 7 中 / 7 低，15 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 缩进不封顶：线性会话第 39 条起预览被挤成 0 宽 | 缩进封顶 6 层（`Math.min(depth, 6) * 14px`） |
+| 2 | **高** | 树里的「分叉」绕过「生成中禁止 fork」护栏 | `TreeDialog` 新增 `forkDisabled`，App 传 `chat.streaming`；按钮 disabled 且 tooltip 说明原因；控制器里也挡（`forkFrom` 复用 `branchRef`） |
+| 3 | 中 | `label` / `timestamp` / `parentId` 归一化了却从不上屏 | `TreeRow` 带 `label`，行内显示为 chip；`parentId` 明确以 `children` 为准并写进注释 |
+| 4 | 中 | 压缩 / 分支摘要 entry 的预览永远是空 | `previewEntryText` 改为收整个 entry，依次回退 `summary` / `text` / `name`；补用例 |
+| 5 | 中 | `leafId` 与 entry id 不同源时整棵树不高亮 | `resolveBranch` 在 leafId 不在树里时回退到最后一个叶子；补两例 |
+| 6 | 中 | 键盘不可达、无 a11y 语义 | `role="tree"/treeitem"` + `aria-level` + `aria-activedescendant` + roving 光标 + Enter 分叉 + 打开后聚焦列表；分叉按钮带 `aria-label`（含消息预览） |
+| 7 | 中 | 每次渲染重新扁平化 + 全量重建行 | `useMemo(flattenTree)` |
+| 8 | 中 | 读取失败被渲染成「空会话」 | 新增 `error` 状态与 `tree.loadFailed` 文案 |
+| 9 | 中 | `canFork` 只判角色不判有无文本 | 要求 `preview.trim() !== ""`；补空消息用例 |
+| 10 | 低 | 深链递归可能爆栈 | `flattenTree` / `resolveBranch` 全部改为显式栈；补 5000 层用例 |
+| 11 | 低 | 重复 id 会让子树静默消失 | 行为保留（防环必需），补用例并在注释写明 |
+| 12 | 低 | 类型注释被截胡（SystemPromptView 丢了注释、树类型落在别的分节下） | 已分开成独立分节并补回 SystemPromptView 注释 |
+| 13 | 低 | 重开首帧闪上一份树 | 状态清理改到「关闭」这一拍 |
+| 14 | 低 | 预览没加 `.selectable`（选不中） | 已加 |
+| 15 | 低 | `role` 列不截断、`void fork` 可能 unhandled rejection、busy 看不到 | 列加 `truncate`；`fork` 内 catch；busy 与 `forkDisabled` 同时置灰 |
+| 16 | 低 | 文档/测试口径（§8 缺 `getTree`、§5 缺组件、TODO 仍写待做、注释说按 parentId 上溯、emoji 截断无用例） | 均已修；补 emoji 截断用例（断言 200 字符且无孤立代理项） |
+| 17 | 低 | 窗口化（虚拟列表） | 记「不修」：先修了缩进封顶与 memo，实测 3 行树无需虚拟化；上千行会话的体验待有真实数据再评估 |
+| 18 | 低 | `TreeDialog` 组件级测试 | 记「不修」：仓库无 `.test.tsx` 基础设施，键盘/渲染由 CDP e2e 覆盖（已记录） |
 
 ## 3. 已知问题
 

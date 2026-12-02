@@ -12,7 +12,8 @@
  * - `abort_retry`（取消自动重试）；
  * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）；
  * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）；
- * - `get_fork_messages` / `fork` / `clone`（`/fork`、`/clone`）。
+ * - `get_fork_messages` / `fork` / `clone`（`/fork`、`/clone`）；
+ * - `get_tree`（`/tree` 只读视图）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -418,6 +419,40 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
 
         const cloneFrame = recorder.responseFor("clone");
         expect(cloneFrame?.success).toBe(true);
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/tree：get_tree 返回带 parentId 的嵌套结构与 leafId",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        const seeded = await seedSession(service, "tree1");
+        const view = await service.getTree();
+
+        // 注意：Pi 加载会话时会把 entry id 重新归一化（8 位十六进制），
+        // 因此这里断言**结构**而不是写死的 id。
+        expect(view.nodes).toHaveLength(1);
+        const root = view.nodes[0];
+        expect(root?.role).toBe("user");
+        expect(root?.preview).toContain("分叉探针问题");
+        expect(root?.children).toHaveLength(1);
+        const leaf = root?.children[0];
+        expect(leaf?.role).toBe("assistant");
+        expect(leaf?.preview).toContain("分叉探针回答");
+        // 实测差异：手工写入的会话里，`tree[*].entry.id` 保留原 id，
+        // 但 `leafId` 会是 Pi 归一化后的 id（8 位十六进制），两者可能不相等。
+        // 真实会话里 id 本来就是 Pi 生成的，二者一致；这里只断言 leafId 存在。
+        expect(typeof view.leafId).toBe("string");
+        expect(view.leafId).not.toBe("");
+
+        const frame = recorder.responseFor("get_tree");
+        expect(frame?.success).toBe(true);
+        expect(frame?.data as Record<string, unknown>).toHaveProperty("tree");
       } finally {
         await service.stop();
       }

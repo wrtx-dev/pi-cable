@@ -809,6 +809,9 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getForkMessages(),
   );
+  ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getTree(),
+  );
   ipcMain.handle(IPC_RUNTIME.FORK, async (_event, runtimeId: string, entryId: unknown) => {
     // 渲染层不可信（§10）：entryId 必须是字符串，否则当作非法请求。
     if (typeof entryId !== "string" || entryId === "") {

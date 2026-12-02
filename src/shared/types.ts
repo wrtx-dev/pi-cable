@@ -755,6 +755,8 @@ export interface RuntimeApi {
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
   /** 列出可用来分叉的用户消息（`get_fork_messages`）。 */
   getForkMessages(runtimeId: string): Promise<ForkTarget[]>;
+  /** 读取会话树（`get_tree`，只读：协议没有移动 leaf 的能力）。 */
+  getTree(runtimeId: string): Promise<SessionTreeView>;
   /**
    * 从某条用户消息分叉出新会话（`fork`）。
    *
@@ -989,6 +991,38 @@ export interface SessionStats {
 }
 
 // ---------------------------------------------------------------------------
+// 会话树（`get_tree`，AGENTS.md §7.13）
+// ---------------------------------------------------------------------------
+
+/** 会话树的一个节点（`get_tree`）。 */
+export interface SessionTreeNode {
+  /** entry id（作为 `fork` 的入参）。 */
+  entryId: string;
+  /** 父节点 id；根为 null。 */
+  parentId: string | null;
+  /** entry 类型（`message` / `compaction` / …）。 */
+  type: string;
+  /** 消息角色（仅 `message` 有）。 */
+  role?: string;
+  /** 文本预览（主进程截断，避免整棵树撑爆 IPC）。 */
+  preview: string;
+  /** entry 时间戳（ISO 字符串）。 */
+  timestamp?: string;
+  /** 用户给该节点打的标签（Pi 的分支标签）。 */
+  label?: string;
+  /** 子节点（按会话顺序）。 */
+  children: SessionTreeNode[];
+}
+
+/** 会话树视图（`get_tree`）。 */
+export interface SessionTreeView {
+  /** 全部根节点（会话树可能有多个根）。 */
+  nodes: SessionTreeNode[];
+  /** 当前叶子节点 id；空会话为 null。 */
+  leafId: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // System Prompt 视图（AGENTS.md §7.8）
 // ---------------------------------------------------------------------------
 
@@ -1002,12 +1036,6 @@ export interface SystemPromptSection {
   text: string;
 }
 
-/**
- * 重放全部 system 消息后得到的生效 System Prompt。
- *
- * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
- * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
- */
 /** 一条可分叉的历史用户消息（`get_fork_messages` 的一项）。 */
 export interface ForkTarget {
   /** Pi 的 entry id（`fork` 的入参）。 */
@@ -1022,6 +1050,18 @@ export type ExportResult =
   | { ok: false; cancelled: true }
   | { ok: false; cancelled?: false; error: string };
 
+/**
+ * 重放全部 system 消息后得到的生效 System Prompt。
+ *
+ * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
+ * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
+ */
+/**
+ * 重放后的 System Prompt 视图（AGENTS.md §7.8）。
+ *
+ * system 消息在会话里以「分段覆盖」的方式追加，因此必须按顺序重放才能得到
+ * 当前真实内容；这里给的是重放后的结果。
+ */
 export interface SystemPromptView {
   /** 生效段落，按首次出现顺序排列。 */
   sections: SystemPromptSection[];

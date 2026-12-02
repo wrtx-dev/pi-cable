@@ -150,6 +150,7 @@ const runtimeApi: RuntimeApi = {
     ipcRenderer.invoke(IPC_RUNTIME.SWITCH_SESSION, runtimeId, sessionPath),
   getForkMessages: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.FORK_MESSAGES, runtimeId),
+  getTree: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.TREE, runtimeId),
   fork: (runtimeId: string, entryId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.FORK, runtimeId, entryId),
   clone: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLONE, runtimeId),

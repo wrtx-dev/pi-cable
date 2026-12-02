@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import { ForkDialog } from "@renderer/components/ForkDialog";
+import { TreeDialog } from "@renderer/components/TreeDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
@@ -198,6 +199,8 @@ export function App(): JSX.Element {
   const exportingRef = useRef(false);
   /** 分叉选择框。 */
   const [forkOpen, setForkOpen] = useState(false);
+  /** 会话树（只读）。 */
+  const [treeOpen, setTreeOpen] = useState(false);
 
   /**
    * 输入框预填（分叉后的原文回填）。
@@ -416,6 +419,9 @@ export function App(): JSX.Element {
             return;
           }
           setForkOpen(true);
+          return;
+        case "tree":
+          setTreeOpen(true);
           return;
         case "clone": {
           // 生成中不做这类操作：它会换掉会话文件并整体回填，把在途的流丢掉。
@@ -844,6 +850,23 @@ export function App(): JSX.Element {
         compacting={chat.compacting}
         onOpenChange={setCompactingOpen}
         onConfirm={(customInstructions) => void controller.compact(customInstructions)}
+      />
+
+      <TreeDialog
+        open={treeOpen}
+        onOpenChange={setTreeOpen}
+        forkDisabled={chat.streaming}
+        load={controller.getTree}
+        onFork={async (entryId) => {
+          const outcome = await controller.forkFrom(entryId);
+          if (outcome.status === "cancelled") {
+            showNotice(t("notice.branchCancelled"));
+            return;
+          }
+          if (outcome.status !== "ok") return;
+          if (outcome.text !== "") prefillComposer(outcome.text);
+          showNotice(t("notice.forked"));
+        }}
       />
 
       <ForkDialog

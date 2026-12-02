@@ -88,6 +88,8 @@ export const IPC_RUNTIME = {
   SWITCH_SESSION: "runtime:switch-session",
   /** 列出可分叉的用户消息（TUI `/fork` 的选择列表）。 */
   FORK_MESSAGES: "runtime:fork-messages",
+  /** 读取会话树（只读，TUI `/tree`）。 */
+  TREE: "runtime:tree",
   /** 从某条用户消息分叉（新会话 + 返回原文）。 */
   FORK: "runtime:fork",
   /** 复制当前分支为新会话（TUI `/clone`）。 */

@@ -43,6 +43,8 @@ import type {
   PiRuntimeSettings,
   Usage,
   WorkspaceResolution,
+  SessionTreeNode,
+  SessionTreeView,
 } from "../shared/types";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -945,6 +947,30 @@ export class PiService {
   }
 
   /**
+   * 读取会话树（docs/rpc-commands.md#get_tree）。
+   *
+   * **只读**：协议没有「移动 leaf / 切分支」的命令，因此界面只能展示结构 +
+   * 从某条用户消息 fork，不能就地切换分支（§7.13）。
+   *
+   * 节点里的文本会被截断成预览：整棵树可能包含几十万字的工具输出，
+   * 原样过 IPC 会让打开树变成一次大传输。
+   *
+   * @returns 归一化后的树与当前叶子 id。
+   */
+  async getTree(): Promise<SessionTreeView> {
+    const data = await this.request<{ tree?: unknown[]; leafId?: unknown }>("get_tree");
+    const nodes = Array.isArray(data?.tree)
+      ? data.tree
+          .map(normalizeTreeNode)
+          .filter((item): item is SessionTreeNode => item !== null)
+      : [];
+    return {
+      nodes,
+      leafId: typeof data?.leafId === "string" ? data.leafId : null,
+    };
+  }
+
+  /**
    * 从某个历史用户消息分叉出新会话（docs/rpc-commands.md#fork）。
    *
    * 实测（pi 1.7.0）：分叉会**新建一个空会话文件**，并把被分叉的消息文本返回给
@@ -1359,6 +1385,96 @@ export class PiService {
  * @param data 响应中的原始 `data` 对象。
  * @returns 归一化后的状态。
  */
+/**
+ * 把一个 `get_tree` 节点归一化成界面用的结构。
+ *
+ * 只保留展示所需字段：整棵树可能很大，unknown 字段一律不透传。
+ *
+ * @param raw 原始节点（`{ entry, children, label? }`）。
+ * @returns 归一化节点；结构不合法时返回 null。
+ */
+function normalizeTreeNode(raw: unknown): SessionTreeNode | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const entry = record.entry as Record<string, unknown> | undefined;
+  if (!entry || typeof entry !== "object") return null;
+
+  const entryId = typeof entry.id === "string" ? entry.id : "";
+  if (entryId === "") return null;
+
+  const message = entry.message as Record<string, unknown> | undefined;
+  const role = typeof message?.role === "string" ? message.role : undefined;
+
+  return {
+    entryId,
+    parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+    type: typeof entry.type === "string" ? entry.type : "unknown",
+    role,
+    preview: previewEntryText(entry),
+    timestamp: typeof entry.timestamp === "string" ? entry.timestamp : undefined,
+    label: typeof record.label === "string" ? record.label : undefined,
+    children: Array.isArray(record.children)
+      ? record.children
+          .map(normalizeTreeNode)
+          .filter((item): item is SessionTreeNode => item !== null)
+      : [],
+  };
+}
+
+/** 预览的最大字符数：足够看清「这条是什么」，又不至于把树撑大。 */
+const TREE_PREVIEW_LIMIT = 200;
+
+/**
+ * 按字符截断（不是按 UTF-16 码元）：中文与 emoji 都不能被劈开。
+ *
+ * @param text 原文。
+ * @returns 截断后的预览。
+ */
+function truncatePreview(text: string): string {
+  return Array.from(text).slice(0, TREE_PREVIEW_LIMIT).join("");
+}
+
+/**
+ * 取节点的一句话预览。
+ *
+ * 会话里有多种 entry：消息看 `message.content`，压缩 / 分支摘要看 `summary`，
+ * 再回退到 `text` / `name`。都没有时用内容块类型占位（例如 `[image, toolCall]`），
+ * 这样「看图 / 只调工具」的节点也能看出是什么。
+ *
+ * @param entry 原始 entry 对象。
+ * @returns 预览文本。
+ */
+function previewEntryText(entry: Record<string, unknown>): string {
+  const message = entry.message as Record<string, unknown> | undefined;
+  const content = message?.content;
+
+  if (typeof content === "string") return truncatePreview(content);
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      const item = block as Record<string, unknown>;
+      if (item.type === "text" && typeof item.text === "string") {
+        return truncatePreview(item.text);
+      }
+    }
+    const kinds = content
+      .map((block) =>
+        block && typeof block === "object"
+          ? String((block as Record<string, unknown>).type ?? "")
+          : "",
+      )
+      .filter((kind) => kind !== "");
+    if (kinds.length > 0) return `[${kinds.join(", ")}]`;
+  }
+
+  // 压缩 / 分支摘要等非消息 entry：摘要就是它的「正文」。
+  for (const key of ["summary", "text", "name"] as const) {
+    const value = entry[key];
+    if (typeof value === "string" && value.trim() !== "") return truncatePreview(value);
+  }
+  return "";
+}
+
 function normalizeState(data: Record<string, unknown> | undefined): SessionState {
   const raw = data ?? {};
   const rawModel = raw.model as Record<string, unknown> | undefined;

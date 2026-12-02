@@ -17,6 +17,7 @@ import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
   ExportResult,
   ForkTarget,
+  SessionTreeView,
   HealthReport,
   ModelInfo,
   CompactSummary,
@@ -154,6 +155,12 @@ export interface PiAgentController {
    * 不需要区分「没有」与「读失败」（错误已进横幅）。
    */
   getForkMessages: () => Promise<ForkTarget[]>;
+  /**
+   * 读取会话树（`get_tree`）。
+   *
+   * 只读：协议没有「移动 leaf」的命令。失败时返回空树（错误已进横幅）。
+   */
+  getTree: () => Promise<SessionTreeView>;
   /**
    * 从某条用户消息分叉（`fork`）。
    *
@@ -809,6 +816,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
 
+  const getTree = useCallback(async (): Promise<SessionTreeView> => {
+    if (runtimeId === "") return { nodes: [], leafId: null };
+    try {
+      return await window.runtimeApi.getTree(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return { nodes: [], leafId: null };
+    }
+  }, [reportError, runtimeId]);
+
   const forkFrom = useCallback(
     async (entryId: string): Promise<ForkOutcome> => {
       if (runtimeId === "" || branchRef.current) return { status: "failed" };
@@ -1080,6 +1097,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       newSession,
       switchSession,
       getForkMessages,
+      getTree,
       forkFrom,
       cloneSession,
       renameSession,
@@ -1121,6 +1139,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       newSession,
       switchSession,
       getForkMessages,
+      getTree,
       forkFrom,
       cloneSession,
       renameSession,

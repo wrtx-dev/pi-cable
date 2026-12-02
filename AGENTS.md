@@ -227,6 +227,8 @@ pi-agent-gui/
 │     │  │  ├─ CompactionCard.tsx    # 压缩进行中 / 摘要卡片（§7.9）
 │     │  │  ├─ CompactDialog.tsx     # 压缩确认框（§7.9）
 │     │  │  ├─ SessionInfoDialog.tsx # 会话信息（§7.13，对齐 TUI /session）
+│     │  │  ├─ ForkDialog.tsx        # 分叉选择（§7.13，对齐 TUI /fork）
+│     │  │  ├─ TreeDialog.tsx        # 会话树只读视图（§7.13，对齐 TUI /tree）
 │     │  │  ├─ RenameSessionDialog.tsx # 重命名会话（侧边栏与斜杠面板共用）
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
@@ -299,6 +301,7 @@ pi --mode rpc
 | `export_html` | 导出会话为单文件 HTML | `/` 面板「导出会话」（§7.13） |
 | `get_fork_messages` / `fork` | 列出可分叉的用户消息 / 从某条分叉 | `/` 面板「从历史消息分叉」（§7.13） |
 | `clone` | 复制当前分支为新会话 | `/` 面板「复制为新会话」（§7.13） |
+| `get_tree` | 读取会话树（只读） | `/` 面板「会话树」（§7.13） |
 | `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
 | `abort_retry` | 取消正在进行的**助手回合**重试（不含压缩 / 摘要重试） | 重试卡片「取消重试」（§7.9.1、§7.13） |
 | `cycle_model` / `cycle_thinking_level` | 循环切换模型 / 思考等级 | 快捷键（§7.13） |
@@ -1231,7 +1234,7 @@ busy = streaming                                   // 正在生成
 `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
-| `/tree` | `get_tree`（只读） | — | 待实现 |
+| `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
 | 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level`（反向无 RPC：取列表前一项 + `set_model` / `set_thinking_level`） | 快捷键 `Ctrl/Cmd+P`、`Shift+Ctrl/Cmd+P`、`Shift+Tab`、`Shift+Ctrl/Cmd+Tab` | 已实现 |
@@ -1289,7 +1292,7 @@ busy = streaming                                   // 正在生成
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
-  `switchSession` / `getForkMessages` / `forkFrom` / `cloneSession` / `renameSession` /
+  `switchSession` / `getForkMessages` / `getTree` / `forkFrom` / `cloneSession` / `renameSession` /
   `setModel` / `setThinkingLevel` / `cycleModel` / `cycleThinkingLevel` / `restart` /
   `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
@@ -1401,7 +1404,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 - SSH 远程控制远程机器的 `pi`：`PiTransport` 接口已预留（§4.2），后续实现 `SshTransport` + 远程目标管理 UI。
 - 文件树 / 项目目录选择器 / 多 workspace。
-- 会话树的可交互视图与分支导航（`/tree` 目前只读）。
+- 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
 - MCP / 扩展 / 技能管理 UI。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
