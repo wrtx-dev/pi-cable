@@ -14,6 +14,7 @@ import { SettingsGroup } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn } from "@renderer/lib/utils";
 import type { PiSkillsView } from "@shared/types";
 
@@ -46,7 +47,7 @@ export function SkillsSettings(): JSX.Element {
     try {
       setView(await window.skillsApi.get());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       loadingRef.current = false;
     }
@@ -71,7 +72,7 @@ export function SkillsSettings(): JSX.Element {
       setOutput(result.output || t("main.cliNoOutput"));
       setNeedsRestart(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setInstalling(false);
     }
@@ -92,7 +93,7 @@ export function SkillsSettings(): JSX.Element {
       setOutput(result.output || t("main.cliNoOutput"));
       setNeedsRestart(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setInstalling(false);
     }

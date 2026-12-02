@@ -452,7 +452,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         if (cancelled) return;
         setStatus({
           phase: "error",
-          message: error instanceof Error ? error.message : String(error),
+          message: readableIpcError(error),
         });
       } finally {
         if (!cancelled) {
@@ -602,7 +602,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    * @param error 错误对象或错误键。
    */
   const reportError = useCallback((error: unknown) => {
-    const raw = String(error).replace(/^Error:\s*/u, "");
+    // 剥掉 Electron 的 `Error invoking remote method '…':` 包装，只留真正的原因。
+    const raw = readableIpcError(error).replace(/^Error:\s*/u, "");
     dispatch({
       type: "event",
       event: { type: "auto_retry_end", success: false, attempt: 0, finalError: raw },

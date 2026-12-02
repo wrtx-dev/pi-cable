@@ -18,6 +18,7 @@ import {
 } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import type { PiRuntimeSettings } from "@shared/types";
 
 /**
@@ -41,7 +42,7 @@ export function ToolsSettings(): JSX.Element {
     try {
       setRuntime(await window.piSettingsApi.getRuntime());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       loadingRef.current = false;
     }
@@ -61,7 +62,7 @@ export function ToolsSettings(): JSX.Element {
     try {
       setRuntime(await window.piSettingsApi.updateRuntime(patch));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     }
   };
 

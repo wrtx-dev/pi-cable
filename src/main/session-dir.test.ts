@@ -5,6 +5,7 @@
  * 与 Pi 子进程的解析方式一致；否则守卫判安全、Pi 却写进配置目录。
  */
 
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveSessionDir } from "./session-dir";
 
@@ -25,6 +26,6 @@ describe("resolveSessionDir", () => {
   });
 
   it("没有 workspace 时退回进程 cwd（与 Pi 的 cwd 一致）", () => {
-    expect(resolveSessionDir("sessions", undefined)).toBe(`${process.cwd()}/sessions`);
+    expect(resolveSessionDir("sessions", undefined)).toBe(resolve(process.cwd(), "sessions"));
   });
 });

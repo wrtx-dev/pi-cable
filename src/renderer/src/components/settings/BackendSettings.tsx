@@ -14,6 +14,7 @@ import {
 import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn } from "@renderer/lib/utils";
 import type { BackendSettings as BackendSettingsModel, HealthReport } from "@shared/types";
 
@@ -82,7 +83,7 @@ export function BackendSettings({
       setDirty(false);
       setNeedsRestart(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setSaving(false);
     }
@@ -115,7 +116,7 @@ export function BackendSettings({
       setNeedsRestart(false);
       setProbe(await window.piApi.health());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setRestarting(false);
     }

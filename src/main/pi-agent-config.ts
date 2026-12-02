@@ -8,7 +8,7 @@
  * **不要在这里加任何写入函数**：需要改变 Pi 的行为时走命令行参数或 RPC（§0.2）。
  */
 
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { tm } from "./i18n";
@@ -117,15 +117,20 @@ export function checkWritableTarget(
   options: { allowDefaultSessions?: boolean } = {},
 ): string | null {
   const target = resolve(path);
-  if (!isInsideAgentDir(target)) return null;
 
-  if (options.allowDefaultSessions === true) {
-    const defaultSessions = resolve(agentDir(), "sessions");
-    if (target === defaultSessions) return null;
-    if (target.startsWith(`${defaultSessions}${sep}`)) return null;
+  // 逐个根判断（`PI_GUI_AGENT_DIR` 与 Pi 真实目录可能不同）：
+  // 落进任一根都算违规；豁免也只对**该根**自己的 `sessions` 生效。
+  for (const root of agentDirs()) {
+    const inside = target === root || target.startsWith(`${root}${sep}`);
+    if (!inside) continue;
+
+    if (options.allowDefaultSessions === true) {
+      const sessions = join(root, "sessions");
+      if (target === sessions || target.startsWith(`${sessions}${sep}`)) continue;
+    }
+    return tm("main.writeTargetInsideAgentDir", { path: target });
   }
-
-  return tm("main.writeTargetInsideAgentDir", { path: target });
+  return null;
 }
 
 /**
@@ -147,6 +152,11 @@ export async function checkWritableTargetReal(
   const real = await realpath(path).catch(async () => {
     // 文件可能还不存在：解析父目录的真实路径，再拼回末段。
     const parent = await realpath(dirname(path)).catch(() => null);
+    // 末段本身可能是**悬空**符号链接（目标不存在）：readlink 拿到它指向的位置，
+    // 否则写盘会跟着链接落进配置目录而我们判成安全。
+    const target = await readlink(path).catch(() => null);
+    const resolvedTarget = target === null ? null : resolve(dirname(path), target);
+    if (resolvedTarget !== null) return resolvedTarget;
     return parent ? join(parent, basename(path)) : path;
   });
   const directReal = checkWritableTarget(real, options);

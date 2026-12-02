@@ -1,4 +1,5 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { resolveInitialWorkspace } from "./workspace";
@@ -58,10 +59,7 @@ describe("resolveInitialWorkspace", () => {
   });
 
   it("进程 cwd 落在 /tmp 时返回 none（引导页）", () => {
-    const tmpLike = join(workdir, "sub");
-    mkdirSync(tmpLike, { recursive: true });
-    // 用真实 tmpdir 验证「不像工作目录」的判定。
-    const { tmpdir } = require("node:os") as typeof import("node:os");
+    // 用真实 tmpdir 验证「不像工作目录」的判定（ESM 下不能用 require）。
     expect(resolveInitialWorkspace(settingsWith({}), tmpdir()).source).toBe("none");
   });
 });

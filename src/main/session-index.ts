@@ -35,6 +35,10 @@ const CHUNK_BYTES = 64 * 1024;
 export function defaultSessionRoot(): string {
   const override = process.env.PI_GUI_SESSION_DIR?.trim();
   if (override) return override;
+  // Pi 自己会读 `PI_CODING_AGENT_DIR` 换配置目录：只读定位跟随它，
+  // 否则用户在自定义目录下的会话永远列不出来（应用不写，只读）。
+  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  if (agentDir) return join(agentDir, "sessions");
   return join(homedir(), ".pi", "agent", "sessions");
 }
 

@@ -1,3 +1,4 @@
+import { readableIpcError } from "@renderer/lib/pi-errors";
 /**
  * 多运行时管理（AGENTS.md §7.12）。
  *
@@ -285,7 +286,7 @@ export function useRuntimes(): RuntimesController {
         // （否则界面看起来正常，但每条命令都报「运行时已结束」）。
         setRuntimes((previous) => previous.filter((item) => item.id !== runtimeId));
         if (activeRef.current === runtimeId) setActiveId(null);
-        setError(error instanceof Error ? error.message : String(error));
+        setError(readableIpcError(error));
         return false;
       } finally {
         end();

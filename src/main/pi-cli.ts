@@ -61,6 +61,11 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise<PiCliResult>((resolve) => {
+    // 已经取消（例如用户在对话框里点了取消后才走到这里）：直接返回，不 spawn。
+    if (options.signal?.aborted === true) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: false, cancelled: true });
+      return;
+    }
     const child = spawn(exe, fullArgs, {
       cwd: options.cwd,
       // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
@@ -126,6 +131,8 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       finish(null);
     });
 
-    child.on("exit", (code) => finish(code));
+    // 用 `close` 而不是 `exit`：`exit` 可能早于 stdio 排空触发，
+    // 那样「把输出尾部展示给用户排障」会丢掉最后一段。
+    child.on("close", (code) => finish(code));
   });
 }

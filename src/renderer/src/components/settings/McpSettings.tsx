@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsGroup } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn } from "@renderer/lib/utils";
 import type { PiMcpProbeResult, PiMcpView } from "@shared/types";
 
@@ -53,7 +54,7 @@ export function McpSettings(): JSX.Element {
     try {
       setView(await window.mcpApi.get());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       loadingRef.current = false;
     }
@@ -87,7 +88,7 @@ export function McpSettings(): JSX.Element {
     try {
       setProbe(await window.mcpApi.probe());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setProbing(false);
     }
@@ -108,7 +109,7 @@ export function McpSettings(): JSX.Element {
       // 登录成功后通常需要重连，顺手探测一次（用户本来就在等这个结果）。
       if (result.ok) setProbe(await window.mcpApi.probe());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setOauth(null);
     }
@@ -130,7 +131,7 @@ export function McpSettings(): JSX.Element {
       setLoginOutput(result.output);
       if (result.ok) setProbe(await window.mcpApi.probe());
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     } finally {
       setOauth(null);
     }

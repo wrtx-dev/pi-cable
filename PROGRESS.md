@@ -2013,6 +2013,19 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 
 
+**M58-6 第三、四轮评审修复（守卫基准、双根、取消语义、错误文案）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `sessions` 豁免方向错误（上轮引入） | `checkWritableTarget(Real)` 改为「逐根判断 + exempt 参与取反」；`pi-agent-config.test.ts` 9 例（realpath 版正反） | 通过 |
+| 配置目录双根 | `agentDirs()` 同时比对 `PI_GUI_AGENT_DIR` 与 Pi 真实目录（`PI_CODING_AGENT_DIR` / `~/.pi/agent`）；`SessionIndex` 的默认根也跟随 `PI_CODING_AGENT_DIR`（只读定位） | 通过 |
+| 相对 sessionDir 的基准分叉 | bootstrap 时解析一次并注入所有 `PiService` 的配置视图（`settingsView`），列表扫描与子进程拿同一个绝对路径 | 通过（`session-dir.test.ts` 4 例 + 代码路径） |
+| 悬空符号链接 | `checkWritableTargetReal` 在 realpath 失败时 `readlink` 末段再判 | 通过（代码路径，未造悬空链接用例） |
+| CLI 取消语义 | `PiCliResult.cancelled`；`pi mcp login` 取消显示「已取消」；`spawn` 前预检 aborted；改用 `close` 事件避免丢输出尾部 | 通过（typecheck；真实取消未实测） |
+| MCP 忙态 | 探测 / 登出 / 登录三者互斥，`PROBE` 用 try/finally 防止忙态泄漏 | 通过（代码路径） |
+| IPC 错误前缀 | 设置页之外再覆盖 `usePiAgent`（载入失败、`reportError`）、`useRuntimes`、`useSettings`、`BackendSettings`、`ModelSettings`；`readableIpcError` 补 3 例 | 通过 |
+| 测试脆弱点 | `workspace.test.ts` 去掉 `require`；`pi-agent-config.test.ts` 改 `mkdtemp` 且清理不跨用例；`session-dir.test.ts` 用 `resolve()` | 通过（41 文件 / 308 例全绿） |
+
 ## 3. 已知问题
 
 ### 环境相关（非代码缺陷）

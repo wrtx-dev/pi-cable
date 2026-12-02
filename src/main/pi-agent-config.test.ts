@@ -10,11 +10,20 @@
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { checkWritableTarget, checkWritableTargetReal, isInsideAgentDir } from "./pi-agent-config";
 
-/** 固定的 agent 目录（通过环境变量注入，避免依赖真实 HOME）。 */
-const AGENT = "/tmp/pi-cable-test-agent";
+/**
+ * 本次测试的 agent 目录。
+ *
+ * 用 `mkdtemp` 而不是硬编码 `/tmp/...`：并行跑测试或残留目录会互踩。
+ * 在 `beforeAll` 里创建，路径本身不需要事先存在（守卫只看字符串）。
+ */
+let AGENT = "";
+
+beforeAll(async () => {
+  AGENT = await mkdtemp(join(tmpdir(), "pi-cable-agent-test-"));
+});
 
 afterEach(() => {
   delete process.env.PI_GUI_AGENT_DIR;
@@ -33,7 +42,6 @@ describe("checkWritableTargetReal", () => {
       await expect(checkWritableTargetReal(join(link, "settings.json"))).resolves.toBeTruthy();
     } finally {
       await rm(dir, { recursive: true, force: true });
-      await rm(AGENT, { recursive: true, force: true });
     }
   });
 
@@ -45,7 +53,6 @@ describe("checkWritableTargetReal", () => {
       await expect(checkWritableTargetReal(join(dir, "out.html"))).resolves.toBeNull();
     } finally {
       await rm(dir, { recursive: true, force: true });
-      await rm(AGENT, { recursive: true, force: true });
     }
   });
 
@@ -64,7 +71,7 @@ describe("checkWritableTargetReal", () => {
       // 不带选项时，sessions 目录同样被拒（workspace / 导出目标）。
       await expect(checkWritableTargetReal(join(AGENT, "sessions"))).resolves.toBeTruthy();
     } finally {
-      await rm(AGENT, { recursive: true, force: true });
+      await rm(join(AGENT, "sessions"), { recursive: true, force: true });
     }
   });
 });

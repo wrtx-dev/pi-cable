@@ -408,10 +408,16 @@ function registerIpcHandlers(): void {
     // 探测会真的起进程 / 发请求：登录进行中或并发探测都拒绝，避免拉起多份 npx。
     if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     mcpBusy = true;
-    const piPath = store.current().backend.piPath.trim();
-    return probeMcp(workspaceOf(), piPath, 30_000).finally(() => {
+    try {
+      const piPath = store.current().backend.piPath.trim();
+      // 同步求值也放在 try 内：任一处抛出都不会把忙态永久占住。
+      return probeMcp(workspaceOf(), piPath, 30_000).finally(() => {
+        mcpBusy = false;
+      });
+    } catch (error) {
       mcpBusy = false;
-    });
+      throw error;
+    }
   });
 
   ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: string) => {
@@ -999,13 +1005,30 @@ async function bootstrap(): Promise<void> {
     resolveInitialWorkspace(configStore.current()).path ?? undefined,
   );
   sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
+
+  /**
+   * 交给 `PiService` 的配置视图。
+   *
+   * 会话目录**只在这里解析一次**（bootstrap 时按当时的 workspace 绝对化），
+   * 之后所有运行时都拿到同一个绝对路径 —— 否则相对路径会被每个子进程按
+   * 它自己的 workspace 重新解析，侧边栏扫的目录与 Pi 实际写的目录会分叉。
+   */
+  const settingsView = () => {
+    const current = configStore!.current();
+    if (absoluteSessionDir === null) return current;
+    return {
+      ...current,
+      backend: { ...current.backend, sessionDir: absoluteSessionDir },
+    };
+  };
+
   // 探测用的实例：不做会话操作，只跑 `pi --version` 与健康检查。
-  probeService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
+  probeService = new PiService(sessionIndex, settingsView, userDataDir);
 
   // 每个运行时一个 `PiService`（一个子进程）：工厂只造实例，
   // 事件监听在 onCreate 里挂（那时才有 runtimeId）。
   runtimeManager = new RuntimeManager(
-    () => new PiService(sessionIndex!, () => configStore!.current(), userDataDir),
+    () => new PiService(sessionIndex!, settingsView, userDataDir),
     (runtimeId) => {
       // 任务状态变化时把最新的运行时描述推给侧边栏（圆点标记）。
       // 注意必须用 info()：直接展开内部条目会把 `service` 也带上，
