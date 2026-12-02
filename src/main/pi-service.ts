@@ -15,6 +15,7 @@
 
 import type {
   AgentMessage,
+  BashResult,
   AssistantMessage,
   AssistantStreamEvent,
   AppSettings,
@@ -89,6 +90,14 @@ const REQUEST_TIMEOUT_MS = 120_000;
  * 但这又是纯本地操作，不需要 `compact` 那样的 30 分钟档。
  */
 const EXPORT_TIMEOUT_MS = 300_000;
+
+/**
+ * 直接执行 shell 命令的超时。
+ *
+ * `!npm install` / `!cargo build` 这类命令超过两分钟很常见；沿用普通命令的
+ * 120s 会让界面显示「失败」而命令其实还在跑。与 `prompt` 同档（30 分钟）。
+ */
+const BASH_TIMEOUT_MS = 30 * 60_000;
 
 /**
  * `prompt` 的专用超时。
@@ -835,6 +844,43 @@ export class PiService {
    */
   async abort(): Promise<void> {
     await this.request("abort");
+  }
+
+  /**
+   * 直接执行一条 shell 命令（docs/rpc-commands.md#bash）。
+   *
+   * 对应 TUI 输入框里的 `!command`：输出会**进入会话上下文**（下一条 prompt 时
+   * 变成一条 user 消息），与模型自己调用 bash 工具的区别是——这里是用户直接执行。
+   *
+   * 界面目前**不消费** `bash_execution_update`：卡片在命令结束时一次性出现，
+   * 运行中显示「等待输出…」（无流式刷新，见 TODO）。
+   *
+   * @param command 要执行的命令（去掉前缀 `!` 之后的内容）。
+   * @returns 输出、退出码与中止 / 截断标记。
+   */
+  async runBash(command: string): Promise<BashResult> {
+    const data = await this.request<{
+      output?: unknown;
+      exitCode?: unknown;
+      cancelled?: unknown;
+      truncated?: unknown;
+    }>("bash", { command }, BASH_TIMEOUT_MS);
+
+    return {
+      output: typeof data?.output === "string" ? data.output : "",
+      exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
+      cancelled: data?.cancelled === true,
+      truncated: data?.truncated === true,
+    };
+  }
+
+  /**
+   * 中止正在运行的 bash（docs/rpc-commands.md#abort_bash）。
+   *
+   * 没有命令在跑时调用是安全的（Pi 返回成功）。
+   */
+  async abortBash(): Promise<void> {
+    await this.request("abort_bash");
   }
 
   /**

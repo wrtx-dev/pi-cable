@@ -12,6 +12,8 @@ import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import { ForkDialog } from "@renderer/components/ForkDialog";
 import { TreeDialog } from "@renderer/components/TreeDialog";
+import type { BashExecution } from "@renderer/components/BashCard";
+import { parseComposerInput } from "@renderer/lib/bash-input";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
@@ -197,6 +199,14 @@ export function App(): JSX.Element {
 
   /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
   const exportingRef = useRef(false);
+  /** 直接执行的 shell 命令（`!command`）。 */
+  const [bash, setBash] = useState<BashExecution | null>(null);
+  // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
+  // 而且切回来时会与持久化的 bashExecution 气泡重复显示。
+  useEffect(() => {
+    setBash(null);
+  }, [runtimes.activeId]);
+
   /** 分叉选择框。 */
   const [forkOpen, setForkOpen] = useState(false);
   /** 会话树（只读）。 */
@@ -345,6 +355,75 @@ export function App(): JSX.Element {
   }, [runtimes.activeId, showNotice, t, view]);
 
   /**
+   * 发送消息或执行 `!command`。
+   *
+   * 解析放在纯函数里（`lib/bash-input.ts`）：`!` 前缀是 bash 模式，
+   * 其余照常发给模型。`!` 后面为空时不发送、也不清空输入框（由 Composer 回填）。
+   */
+  /**
+   * 生成中收到 `!command`：明确拒绝，而不是把命令当普通文本发给模型。
+   *
+   * 抛错是为了让 Composer 把文本回填到输入框（否则用户的命令会凭空消失）。
+   */
+  const rejectBashWhileStreaming = useCallback(() => {
+    setActionError(t("bash.blockedWhileStreaming"));
+    throw new Error(t("bash.blockedWhileStreaming"));
+  }, [t]);
+
+  const sendMessage = useCallback(
+    async (text: string) => {
+      const parsed = parseComposerInput(text);
+      if (parsed.kind === "prompt") {
+        await controller.send(parsed.text);
+        return;
+      }
+      if (parsed.kind === "empty-bash") {
+        // 抛错让 Composer 回填文本：`!` 后面为空时不该静默清空输入框。
+        setActionError(t("bash.emptyCommand"));
+        throw new Error(t("bash.emptyCommand"));
+      }
+
+      const command = parsed.command;
+      setBash({ command, running: true });
+      // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
+      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
+      void controller.runBash(command).then((result) => {
+        setBash({ command, running: false, result });
+        // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
+        void controller.refreshSessions();
+      });
+    },
+    [controller, t],
+  );
+
+  /**
+   * 生成中发送引导 / 跟进。
+   *
+   * 与 `sendMessage` 一样先解析 `!`：否则命令会被当成普通文本发给模型。
+   */
+  const sendSteer = useCallback(
+    async (text: string) => {
+      if (parseComposerInput(text).kind !== "prompt") {
+        rejectBashWhileStreaming();
+        return;
+      }
+      await controller.steer(text);
+    },
+    [controller, rejectBashWhileStreaming],
+  );
+
+  const sendFollowUp = useCallback(
+    async (text: string) => {
+      if (parseComposerInput(text).kind !== "prompt") {
+        rejectBashWhileStreaming();
+        return;
+      }
+      await controller.followUp(text);
+    },
+    [controller, rejectBashWhileStreaming],
+  );
+
+  /**
    * 复制最后一条助手回复（斜杠动作「复制最后回复」，对应 TUI 的 `/copy`）。
    *
    * 文本由 Pi 侧的 `get_last_assistant_text` 给出（它自己跳过无文本的回合），
@@ -422,7 +501,8 @@ export function App(): JSX.Element {
           return;
         case "reload": {
           // 重载 = 重启子进程：运行中重启会丢掉这一轮，先让用户停。
-          if (chat.streaming) {
+          // 重启会 kill 子进程：生成中、压缩中、或正在跑 `!command` 都不该重载。
+          if (chat.streaming || chat.compacting || bash?.running || switching) {
             setActionError(t("notice.reloadBlocked"));
             return;
           }
@@ -742,6 +822,9 @@ export function App(): JSX.Element {
                 workspace={workspace}
                 streaming={chat.streaming}
                 retry={chat.retry}
+                bash={bash}
+                onAbortBash={() => void controller.abortBash()}
+                onDismissBash={() => setBash(null)}
                 onCancelRetry={() => {
                   // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
                   // （仓库里所有「操作后消失」的控件都做这件事）。
@@ -773,9 +856,9 @@ export function App(): JSX.Element {
               ) : null}
 
               <Composer
-                onSend={controller.send}
-                onSteer={controller.steer}
-                onFollowUp={controller.followUp}
+                onSend={sendMessage}
+                onSteer={sendSteer}
+                onFollowUp={sendFollowUp}
                 onClearQueue={controller.clearQueue}
                 onStop={controller.stop}
                 streaming={chat.streaming}
@@ -793,7 +876,7 @@ export function App(): JSX.Element {
                 dense={Boolean(extUi.drawer)}
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
-                disabled={runtimes.activeId === null}
+                disabled={runtimes.activeId === null || switching}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}

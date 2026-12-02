@@ -13,7 +13,8 @@
  * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）；
  * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）；
  * - `get_fork_messages` / `fork` / `clone`（`/fork`、`/clone`）；
- * - `get_tree`（`/tree` 只读视图）。
+ * - `get_tree`（`/tree` 只读视图）；
+ * - `bash` / `abort_bash`（`!command`）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -453,6 +454,35 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         const frame = recorder.responseFor("get_tree");
         expect(frame?.success).toBe(true);
         expect(frame?.data as Record<string, unknown>).toHaveProperty("tree");
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "!command：bash 返回输出与退出码，abort_bash 在空闲时也成功",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        // 真命令：非零退出码要原样带回来（界面据此显示「退出码 N」）。
+        const result = await service.runBash("printf hi && exit 3");
+        expect(result.output).toBe("hi");
+        expect(result.exitCode).toBe(3);
+        expect(result.cancelled).toBe(false);
+
+        const frame = recorder.responseFor("bash");
+        expect(frame?.success).toBe(true);
+        expect(frame?.data as Record<string, unknown>).toHaveProperty("exitCode");
+
+        // 输出进入会话上下文：这与「工具调用」不同，是用户直接执行的命令。
+        const messages = await service.getMessages();
+        expect(JSON.stringify(messages)).toContain("printf hi && exit 3");
+
+        // 空闲时中止是安全的（按钮在任何时候都可能被点到）。
+        await expect(service.abortBash()).resolves.toBeUndefined();
+        expect(recorder.responseFor("abort_bash")?.success).toBe(true);
       } finally {
         await service.stop();
       }

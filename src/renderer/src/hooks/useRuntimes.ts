@@ -281,6 +281,10 @@ export function useRuntimes(): RuntimesController {
         activate(info.id);
         return true;
       } catch (error) {
+        // 旧进程已经被 dispose：不管失败原因是什么，都不能把它留在列表里
+        // （否则界面看起来正常，但每条命令都报「运行时已结束」）。
+        setRuntimes((previous) => previous.filter((item) => item.id !== runtimeId));
+        if (activeRef.current === runtimeId) setActiveId(null);
         setError(error instanceof Error ? error.message : String(error));
         return false;
       } finally {

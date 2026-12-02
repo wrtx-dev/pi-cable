@@ -145,6 +145,9 @@ const runtimeApi: RuntimeApi = {
   abort: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT, runtimeId),
   abortRetry: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.ABORT_RETRY, runtimeId),
+  runBash: (runtimeId: string, command: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.BASH, runtimeId, command),
+  abortBash: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT_BASH, runtimeId),
   clearQueue: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLEAR_QUEUE, runtimeId),
   newSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.NEW_SESSION, runtimeId),
   switchSession: (runtimeId: string, sessionPath: string) =>

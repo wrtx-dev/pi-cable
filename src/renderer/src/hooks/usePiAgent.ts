@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
 import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
+  BashResult,
   ExportResult,
   ForkTarget,
   SessionTreeView,
@@ -144,6 +145,15 @@ export interface PiAgentController {
    * 只影响重试等待：不会中止整轮，也不会清空排队消息。
    */
   abortRetry: () => Promise<void>;
+  /**
+   * 直接执行一条 shell 命令（对齐 TUI 的 `!command`）。
+   *
+   * @param command 命令（已去掉 `!` 前缀）。
+   * @returns 输出 / 退出码 / 中止与截断标记。
+   */
+  runBash: (command: string) => Promise<BashResult>;
+  /** 中止正在运行的 bash。 */
+  abortBash: () => Promise<void>;
   /** 新建会话。 */
   newSession: () => Promise<void>;
   /** 切换到指定会话文件。 */
@@ -746,6 +756,41 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [refreshStats, runtimeId]);
 
+  /**
+   * 直接执行 shell 命令（`!command`）。
+   *
+   * 与 `send` 不同：不经过模型，Pi 直接把输出记进会话上下文；
+   * 界面把结果渲染成卡片（在 `App` 里维护）。
+   */
+  const runBash = useCallback(
+    async (command: string): Promise<BashResult> => {
+      if (runtimeId === "") {
+        return { output: "", cancelled: false, truncated: false, error: "no-runtime" };
+      }
+      try {
+        return await window.runtimeApi.runBash(runtimeId, command);
+      } catch (error) {
+        // 失败必须与「命令以非零退出码结束」区分开：前者没有结果，后者是正常结果。
+        return {
+          output: "",
+          cancelled: false,
+          truncated: false,
+          error: readableIpcError(error),
+        };
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  const abortBash = useCallback(async () => {
+    if (runtimeId === "") return;
+    try {
+      await window.runtimeApi.abortBash(runtimeId);
+    } catch (error) {
+      reportError(error);
+    }
+  }, [reportError, runtimeId]);
+
   const abortRetry = useCallback(async () => {
     if (runtimeId === "") return;
     try {
@@ -1093,6 +1138,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      runBash,
+      abortBash,
       abortRetry,
       newSession,
       switchSession,
@@ -1135,6 +1182,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      runBash,
+      abortBash,
       abortRetry,
       newSession,
       switchSession,

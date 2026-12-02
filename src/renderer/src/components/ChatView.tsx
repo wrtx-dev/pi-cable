@@ -9,6 +9,7 @@
 import { ArrowDown, Sparkles, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
+import { BashCard, type BashExecution } from "@renderer/components/BashCard";
 import { RetryCard } from "@renderer/components/RetryCard";
 import { canCancelRetry } from "@renderer/lib/retry";
 import { MessageItem } from "@renderer/components/MessageItem";
@@ -82,6 +83,9 @@ export function ChatView({
   loading,
   retry = null,
   onCancelRetry,
+  bash = null,
+  onAbortBash,
+  onDismissBash,
   compact = false,
 }: {
   entries: ChatEntry[];
@@ -97,6 +101,12 @@ export function ChatView({
   retry?: RetryState | null;
   /** 取消自动重试（`abort_retry`，§7.13）；不传则重试卡片不显示按钮。 */
   onCancelRetry?: () => void;
+  /** 最近一次直接执行的 shell 命令（`!command`，§7.13）。 */
+  bash?: BashExecution | null;
+  /** 中止正在运行的命令。 */
+  onAbortBash?: () => void;
+  /** 关闭卡片。 */
+  onDismissBash?: () => void;
   /**
    * 是否允许对话区被压到 0 高。
    *
@@ -134,7 +144,7 @@ export function ChatView({
   // 内容增长时，仅在处于「跟随」状态才滚动，避免打断用户的回看。
   useEffect(() => {
     if (following) scrollToBottom("auto");
-  }, [compacting, entries, following, scrollToBottom]);
+  }, [bash, compacting, entries, following, scrollToBottom]);
 
   // 切换会话（消息数量骤变）时强制回到底部。
   useEffect(() => {
@@ -204,13 +214,20 @@ export function ChatView({
             <div className="min-h-0 flex-1">
               <EmptyState session={session} workspace={workspace} />
             </div>
-            {compacting || retry ? (
+            {compacting || retry || bash ? (
               <div className="mx-auto w-full max-w-[46rem] shrink-0 px-6 pb-4">
                 {compacting ? <CompactionRunningCard /> : null}
                 {retry ? (
                   <RetryCard
                     retry={retry}
                     onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
+                  />
+                ) : null}
+                {bash ? (
+                  <BashCard
+                    execution={bash}
+                    onAbort={() => onAbortBash?.()}
+                    onDismiss={() => onDismissBash?.()}
                   />
                 ) : null}
               </div>
@@ -238,11 +255,19 @@ export function ChatView({
             {compacting ? <CompactionRunningCard /> : null}
             {/* 重试卡片跟在压缩卡片之后：两者都表示「这一轮还没真正结束」。 */}
             {retry ? (
-                  <RetryCard
-                    retry={retry}
-                    onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
-                  />
-                ) : null}
+              <RetryCard
+                retry={retry}
+                onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
+              />
+            ) : null}
+            {/* 直接执行的 shell 命令：与「这一轮是否结束」无关，单独一张卡。 */}
+            {bash ? (
+              <BashCard
+                execution={bash}
+                onAbort={() => onAbortBash?.()}
+                onDismiss={() => onDismissBash?.()}
+              />
+            ) : null}
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}

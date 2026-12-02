@@ -81,6 +81,10 @@ export const IPC_RUNTIME = {
   ABORT: "runtime:abort",
   /** 取消正在进行的自动重试（§7.9.1、§7.13）。 */
   ABORT_RETRY: "runtime:abort-retry",
+  /** 直接执行 shell 命令（TUI 的 `!command`）。 */
+  BASH: "runtime:bash",
+  /** 中止正在运行的 bash。 */
+  ABORT_BASH: "runtime:abort-bash",
   CLEAR_QUEUE: "runtime:clear-queue",
   GET_STATE: "runtime:get-state",
   GET_MESSAGES: "runtime:get-messages",

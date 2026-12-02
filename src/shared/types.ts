@@ -758,6 +758,14 @@ export interface RuntimeApi {
    * 只影响重试等待，不中止整轮运行；没有重试时调用是安全的。
    */
   abortRetry(runtimeId: string): Promise<void>;
+  /**
+   * 直接执行一条 shell 命令（RPC `bash`，对齐 TUI 输入框里的 `!command`）。
+   *
+   * 输出会进入会话上下文（与 TUI 一致），界面把它展示成一张卡片。
+   */
+  runBash(runtimeId: string, command: string): Promise<BashResult>;
+  /** 中止正在运行的 `bash`（TUI 的 Esc / `abort_bash`）。 */
+  abortBash(runtimeId: string): Promise<void>;
   clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
   newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
@@ -1042,6 +1050,24 @@ export interface SystemPromptSection {
   label: string;
   /** 段落正文（重放后的生效内容）。 */
   text: string;
+}
+
+/** 直接执行 shell 命令的结果（RPC `bash`，对齐 TUI 的 `!command`）。 */
+export interface BashResult {
+  /** 输出（可能被 Pi 截断，见 `truncated`）。 */
+  output: string;
+  /** 退出码；被中止时为 undefined。 */
+  exitCode?: number;
+  /** 是否被 `abort_bash` 中止。 */
+  cancelled: boolean;
+  /** 输出是否被截断（完整内容在 Pi 的临时文件里，界面只提示）。 */
+  truncated: boolean;
+  /**
+   * 执行失败的原因（IPC 失败 / 超时 / 运行时已结束）。
+   *
+   * 与「命令以非零退出码结束」不同：那属于正常结果（`exitCode` 有值）。
+   */
+  error?: string;
 }
 
 /** 一条可分叉的历史用户消息（`get_fork_messages` 的一项）。 */

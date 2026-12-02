@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone`、`/tree` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone`、`/tree`、`/reload`、`!command` 已完成） |
 
 ## 2. 验收记录
 
@@ -1862,6 +1862,58 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 16 | 低 | 文档/测试口径（§8 缺 `getTree`、§5 缺组件、TODO 仍写待做、注释说按 parentId 上溯、emoji 截断无用例） | 均已修；补 emoji 截断用例（断言 200 字符且无孤立代理项） |
 | 17 | 低 | 窗口化（虚拟列表） | 记「不修」：先修了缩进封顶与 memo，实测 3 行树无需虚拟化；上千行会话的体验待有真实数据再评估 |
 | 18 | 低 | `TreeDialog` 组件级测试 | 记「不修」：仓库无 `.test.tsx` 基础设施，键盘/渲染由 CDP e2e 覆盖（已记录） |
+
+**M57-9 `/reload`（重载资源）**
+
+实现：RPC 没有对应命令，因此用「重启子进程 + 切回原会话」复刻：新增
+`runtime:reload` 通道，主进程 dispose 旧进程后按原 workspace 与会话文件重新
+`ensure`，运行时 id 会变并由 `useRuntimes.reload` 切过去。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 界面链路 | 隔离 dev 实例 + 假 pi（CDP）：点「重载资源」→ 运行时 id `rt-1` → `rt-2`、`sessionFile` 不变、出现「已重载」提示 | 通过 |
+| 失败不误报 | 代码：`useRuntimes.reload` 返回布尔，App 只在成功时提示；失败写错误横幅（子代理评审时实测过「重启失败 → 列表为空」这条路径） | 通过 |
+| 生成中拒绝 | 面板动作在 `chat.streaming` 时提示「先停止再重载」 | 通过（代码路径） |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 36 文件 / 263 例全绿 | 通过 |
+
+**M57-10 `!command`（直接执行 shell）**
+
+实现：`PiService.runBash()` / `abortBash()` + `BashCard`（命令、状态、输出、中止）；
+输入框以 `!` 开头即进入 bash 模式（纯函数 `lib/bash-input.ts` 解析）；输出进入会话上下文
+（与 TUI 一致），主进程校验命令类型与长度。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 解析边界 | `bash-input.test.ts`（6 例）：普通文本、`!` 前缀去空白、`!` 前有空格、`!` 后为空、`!!`、多行命令 | 通过 |
+| 归一化 | `pi-service.bash.test.ts`（5 例，假传输层）：输出 / 退出码 / 中止 / 截断 / 字段缺失 / abort 命令 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：`printf hi && exit 3` 返回 `hi` + 退出码 3，且该命令进入会话上下文；空闲 `abort_bash` 成功 | 通过 |
+| 界面 | 隔离 dev 实例 + 假 pi（CDP）：输入 `!echo hi` 回车 → 卡片显示「直接执行 / $ echo hi / 执行成功 / 输出」、输入框清空、可关闭（截图 `/tmp/pc-ui/bash.png`） | 通过 |
+| 未做 | 流式输出（`bash_execution_update` 事件未消费，卡片在结束时一次性出现）；中止按钮只验证了通道（未跑到长命令） | **未验证**（记入 `TODO.md` P2） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 38 文件 / 278 例全绿 | 通过 |
+
+**M57-9/10 评审记录（子代理 review：3 高 / 8 中 / 7 低，15 项已修 / 3 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 超长命令被**静默截断后照旧执行**（等于执行了另一条命令） | 改为超限**拒绝**并给出可读错误（`main.commandTooLong`）；§7.1 文案同步 |
+| 2 | **高** | 生成中输入的 `!command` 绕过 bash 模式，被当普通文本发给模型 | `sendSteer` / `sendFollowUp` 也先解析：非 prompt 时拒绝并提示「先停止」，抛错让 Composer 回填文本 |
+| 3 | **高** | `bash` 用 120s 默认超时，长命令「界面失败但本机还在跑」 | 新增 `BASH_TIMEOUT_MS`（30 分钟，与 prompt 同档） |
+| 4 | 中 | reload 失败后渲染层仍留着已死的运行时 | 主进程 dispose 后**无论成败**广播 `{closed:true}`；`useRuntimes.reload` 的 catch 里清列表与活动 id |
+| 5 | 中 | bash 失败被渲染成「执行成功」 | `BashResult.error` 区分「没有结果」与「非零退出码」；卡片新增 `bash.failed` |
+| 6 | 中 | bash 卡片是 App 级单例，跨会话残留、与持久化气泡重复 | 切换运行时即清空卡片 |
+| 7 | 中 | 一条命令会锁住输入框（submit 一直 await） | 改为 fire-and-forget：结果到了再更新卡片 |
+| 8 | 中 | `/reload` 期间仍可发送 | Composer 在 `switching` 时禁用 |
+| 9 | 中 | `!` 后为空时输入框照样被清空 | 抛错让 Composer 回填（与注释一致） |
+| 10 | 中 | 卡片出现 / 输出增长不触发自动跟随滚动 | 滚动依赖加 `bash` |
+| 11 | 中 | `/reload` 无自动测试、失败路径无覆盖 | 记「不修」并说明：reload 是 Electron 主进程 handler（无 node 级测试），已验证 CDP 链路；失败路径已在代码里保证状态一致 |
+| 12 | 低 | `/reload` 行仍写「待实现」、TODO 仍留条目 | 已同步 |
+| 13 | 低 | 两处过期注释互相矛盾（`bash_execution_update` 是否消费） | 统一为「不消费流式更新」 |
+| 14 | 低 | `bashExecution.output` 绕过展示载荷裁剪 | `truncateMessage` 增加该角色分支（裁 `output`） |
+| 15 | 低 | `!` 不可转义、前导空白也算 bash | 改为「`!` 必须在第 0 列」；补前导空白 / 制表符用例 |
+| 16 | 低 | `/reload` 连点、压缩中、命令运行中不拦 | 护栏扩展为 `streaming / compacting / bash.running / switching` |
+| 17 | 低 | `bash.abortHint` 写着「TUI 里是 Esc」，GUI 里 Esc 不中止 bash | 文案去掉该括注（GUI 用卡片上的「中止」） |
+| 18 | 低 | 测试缺口（`success:false`、非字符串字段、制表符、`!\n`） | 已补 4 例 |
+| 19 | 低 | 把 `!` 分发抽成可测的纯函数（含 streaming 分支） | 记「不修」：解析已抽成 `parseComposerInput`，streaming 分支由 App 的两行判断覆盖，依赖 React 上下文，抽纯函数收益低 |
 
 ## 3. 已知问题
 

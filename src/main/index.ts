@@ -278,6 +278,9 @@ const DISPOSE_ABORT_TIMEOUT_MS = 1_500;
  */
 const COMPACT_INSTRUCTIONS_LIMIT = 8_000;
 
+/** `!command` 的命令长度上限（字符）：误粘贴整份文件会变成一条超长命令行。 */
+const BASH_COMMAND_LIMIT = 8_000;
+
 /**
  * 按 id 取运行时，取不到时抛出可读错误。
  *
@@ -702,6 +705,9 @@ function registerRuntimeHandlers(): void {
     // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
     await manager.dispose(runtimeId);
     if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+    // 与 DISPOSE 对齐：旧进程已经不在了，必须告诉渲染层，否则它会继续用
+    // 一个「看起来正常但每条命令都失败」的 id（reload 失败时尤其明显）。
+    broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true });
 
     const prepared = await prepareWorkspace(workspace);
     if (!prepared.ok) throw new Error(prepared.error);
@@ -772,6 +778,22 @@ function registerRuntimeHandlers(): void {
   );
   ipcMain.handle(IPC_RUNTIME.ABORT_RETRY, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abortRetry(),
+  );
+  ipcMain.handle(IPC_RUNTIME.BASH, (_event, runtimeId: string, command: unknown) => {
+    // 渲染层不可信（§10）：命令必须是字符串，且给个长度上限
+    // （误粘贴整份文件会变成一条超长命令行）。
+    if (typeof command !== "string" || command.trim() === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    // 超长**拒绝**而不是截断：截断会执行一条与用户输入不同的命令
+    // （`rm -rf …/build` 被切在中间就变成 `rm -rf …/bu`），而且卡片显示的仍是原文。
+    if (command.length > BASH_COMMAND_LIMIT) {
+      throw new Error(tm("main.commandTooLong", { limit: BASH_COMMAND_LIMIT }));
+    }
+    return requireRuntime(runtimeId).service.runBash(command);
+  });
+  ipcMain.handle(IPC_RUNTIME.ABORT_BASH, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.abortBash(),
   );
   ipcMain.handle(IPC_RUNTIME.CLEAR_QUEUE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.clearQueue(),
