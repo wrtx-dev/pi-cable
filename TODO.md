@@ -12,11 +12,10 @@
 （如 `-e`、`--append-system-prompt`、`--session-dir`）与 RPC 命令。
 **灰区已裁定**：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout`
 **允许**；`/import` 写 Pi 会话目录**禁止**。
-本轮不改代码，先把现存违规登记在册；移除前不得新增入口、不得扩展写入范围。
+**已完成**：settings.json 镜像 / models.json Provider / Skills 开关 / MCP 写盘 / `/import` 均已移除，并由 `src/main/redline.test.ts` 守卫（见 `PROGRESS.md` M58）。
 
 | 项 | 现状 | 建议方案 / 验收 |
 |---|---|---|
-| 改造或移除 `/import`（§7.13） | `import-session.ts` 把文件复制进 `<agentDir>/sessions` | 方案 A：复制到应用自管目录，启动时用 `--session-dir` 指向它；方案 B：移除导入。验收：不动 `<agentDir>` 下任何文件 |
 | 统一「是否落盘」文案 | `i18n.ts` 的运行时说明已经统一为「由 Pi 自己写进它的 settings.json」 | 已完成 |
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
@@ -31,7 +30,6 @@
 | 扩展 UI 队列提示 | 两个对话框同时到达时副标题应显示「还有 N 个请求排队」；本次只验证了单个 | 测试扩展一次性发起两个 `ctx.ui.select`（第二个不回答），核对副标题 |
 | 扩展 UI 超时自动收起 | 带 `timeout` 的请求到点应自动关闭并补发取消 | 用带超时的对话框请求，观察是否在 timeout+250ms 后消失且不留错误 |
 | 扩展 UI 重载补回 | dev HMR 或窗口刷新后，仍在等待的对话框应恢复显示 | 打开对话框后触发一次 renderer 热更新，观察弹窗是否复现 |
-| 导入文件对话框（需人工） | 导入走原生 `dialog.showOpenDialog`，无法自动化；会话校验与文件名规则已单测，`switch_session` 环节有真进程冒烟 | 点一次「导入会话」选一个 `.jsonl`，确认会话出现在侧边栏并可直接对话 |
 | `!command` 的流式输出与中止 | 目前卡片在命令结束时一次出现（未消费 `bash_execution_update`），中止按钮只验证了 RPC 通道 | 跑一条 `sleep 30`：运行中卡片应显示「等待输出…」并可点「中止」，中止后状态变「已中止」 |
 | 扩展 UI 非法载荷 | 缺 `id` / 未知 `method` / 空选项应被丢弃且不崩 | 用测试扩展发一个畸形 `extension_ui_request`（可直接改测试扩展的 payload） |
 | 打开文件夹 | `shell.openPath(workspace)` 目前只走了代码路径，没真正拉起过文件管理器 | 点一次标题栏「在文件管理器中打开」，确认弹出的是当前 workspace |

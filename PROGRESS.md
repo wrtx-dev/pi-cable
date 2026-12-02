@@ -1916,7 +1916,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 18 | 低 | 测试缺口（`success:false`、非字符串字段、制表符、`!\n`） | 已补 4 例 |
 | 19 | 低 | 把 `!` 分发抽成可测的纯函数（含 streaming 分支） | 记「不修」：解析已抽成 `parseComposerInput`，streaming 分支由 App 的两行判断覆盖，依赖 React 上下文，抽纯函数收益低 |
 
-**M57-11 `/import`（导入会话文件）**
+**M57-11 `/import`（导入会话文件）——已在 M58-3 移除，以下为历史记录**
 
 实现：RPC 没有「导入」命令，因此用「复制进会话目录 + `switch_session`」复刻
 （直接切外部路径会让之后的对话写回用户原文件）。主进程弹 `showOpenDialog`、
@@ -1961,7 +1961,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 不再写 `models.json` | 删除 `saveProvider` / `removeProvider` / `readProviders` / `probeProviderEndpoint`、Provider 页整文件、IPC 通道与 preload 方法 | 通过 |
 | 工具页只剩运行时开关 | `ToolsSettings.tsx` 重写：只保留四个 RPC 开关；`SettingsView` 去掉 Provider 面板与 `SHOW_PROVIDER_SETTINGS` | 通过（typecheck 零错误） |
 | i18n 收尾 | 删除 `settings.tools.*`（保留 `corrupt`）/ `settings.context.*` / `settings.providers.*` / `settings.nav.providers*` / `main.invalidTokenCount` / `main.provider*` / `main.probeTimeout`；`settings.mcp.secretSet` 替代被删的 `providers.hasSecretShort` | 通过（39 文件 / 290 例全绿） |
-| 文档同步 | §0.4 删掉两行；§19 整章重写为「运行时开关 + 已移除历史」；§2.2/§7.6 分类改为六类并写明只读边界；§7.13 判定口径去掉「走设置页」；§5 目录树更新 | 通过 |
+| 文档同步 | §0.4 删掉两行；§19 整章重写为「运行时开关 + 已移除历史」；§2.2/§7.6 分类与只读边界更新；§7.13 判定口径去掉「走设置页」；§5 目录树更新 | 通过 |
 
 **M58-2 移除 Skills 开关与 MCP 写盘（§19.4 / §20）**
 
@@ -2013,8 +2013,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| **不侵入 Pi（红线）** | 2026-12-02 确立并裁定：应用只做前端，**不修改 Pi 的代码 / 配置文件 / 配置目录**；允许 CLI 参数（`-e`、`--append-system-prompt`、`--session-dir` 等）与 RPC 命令。裁定结果：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout` **允许**；`/import` 写 Pi 会话目录**禁止**。现存 5 处写盘实现（§19.2 二三层、§19.4 skills 开关、§20.2 mcp.json、`/import`）登记在 `TODO.md` P0，冻结待移除 | 规范见 `AGENTS.md` §0；证据与风险见 `docs/pi-embedded-changes.md` |
-| Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
+| **不侵入 Pi（红线）** | 2026-12-02 确立并裁定：应用只做前端，**不修改 Pi 的代码 / 配置文件 / 配置目录**；允许 CLI 参数（`-e`、`--append-system-prompt`、`--session-dir` 等）与 RPC 命令。裁定结果：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout` **允许**；`/import` 写 Pi 会话目录**禁止**。现存写盘实现已全部移除（settings/models、skills 开关、mcp.json、`/import`），并由 `src/main/redline.test.ts` 守护 | 规范见 `AGENTS.md` §0；证据与风险见 `docs/pi-embedded-changes.md` |
+| Provider 页移除 | 设置页导航 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx` 与 `models.json` 读写已按 §0 删除（M58） | 不再恢复；自定义 provider 由用户在 Pi 侧配置（`TODO.md` P4） |
 
 ### 代码审查发现（2026-12-01，M46，**未修复**）
 

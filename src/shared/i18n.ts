@@ -513,9 +513,9 @@ const zhCN = {
   "main.commandTimeout": "{command} 在 {ms}ms 后超时",
   "main.commandRejected": "{command}：{detail}",
   "main.dialogPickFolder": "选择项目文件夹",
-  "main.notConnected": "Pi 进程未运行，无法修改运行时设置",
   "main.dialogPickButton": "选择",
 
+  "main.writeTargetInsideAgentDir": "不能把写入目标放在 Pi 的配置目录里：{path}",
   "main.wsEmptyPath": "路径不能为空",
   "main.wsNotAbsolute": "请填写绝对路径（以 / 开头）",
   "main.wsMkdirFailed": "无法创建目录：{detail}",
@@ -533,12 +533,13 @@ const zhCN = {
 
   // ---- Pi 自身设置（§19）----
   "settings.nav.tools": "工具",
-  "settings.nav.toolsHint": "工具集与运行时开关",
+  "settings.nav.toolsHint": "运行时开关",
 
-  "settings.tools.corrupt": "配置文件损坏，已禁止写入：{path}（{error}）",
+  "settings.mcp.corrupt": "无法解析 MCP 配置文件：{path}（{error}）",
+  "settings.skills.corrupt": "无法解析 Pi 的 skills 配置：{path}（{error}）；下面的「已禁用」状态不可信。",
 
   "settings.runtime.group": "运行时开关",
-  "settings.runtime.groupDesc": "通过 RPC 修改，立即生效，不写入配置文件。",
+  "settings.runtime.groupDesc": "通过 RPC 下发，立即生效；是否落盘由 Pi 决定。",
   "settings.runtime.steering": "引导消息投递",
   "settings.runtime.steeringDesc": "运行中插入的指令，是逐条投递还是一次性全部投递。",
   "settings.runtime.followUp": "跟进消息投递",
@@ -572,7 +573,7 @@ const zhCN = {
   "settings.skills.disabled": "已禁用（Pi 侧配置）",
   "settings.skills.scope.user": "用户",
   "settings.skills.scope.project": "项目",
-  "settings.skills.needsRestart": "已保存，重启 Pi 后生效。",
+  "settings.skills.needsRestart": "安装/卸载已由 Pi 完成，重启 Pi 后生效。",
   "settings.skills.installGroup": "安装 / 卸载",
   "settings.skills.installGroupDesc":
     "调用官方 pi install / pi remove，包与依赖由 Pi 自己管理。",
@@ -580,7 +581,6 @@ const zhCN = {
   "settings.skills.sourcePlaceholder": "npm:pi-web-access 或 git+https://…",
   "settings.skills.install": "安装",
   "settings.skills.remove": "卸载",
-  "settings.skills.output": "命令输出",
 
   "settings.mcp.group": "MCP 服务器",
   "settings.mcp.groupDesc":
@@ -594,12 +594,14 @@ const zhCN = {
   "settings.mcp.probing": "正在连接…",
   "settings.mcp.probeHint": "会真的启动本地进程或发起 HTTP 请求，可能需要几十秒。",
   "settings.mcp.tools": "{n} 个工具",
+  "settings.mcp.stateConnected": "已连接",
+  "settings.mcp.stateError": "连接失败",
   "settings.mcp.login": "登录",
   "settings.mcp.logout": "登出",
   "settings.mcp.loggingIn": "正在等待浏览器完成登录…",
   "settings.mcp.cancelLogin": "取消",
 
-  "settings.runtime.persistedHint": "这些开关由 Pi 自己写进它的 settings.json，重启后仍然生效。",
+  "settings.runtime.persistedHint": "引导 / 跟进 / 自动压缩由 Pi 自己写进它的 settings.json；自动重试不持久，重启 Pi 后回到默认（开）。",
 
 
 
@@ -1096,9 +1098,9 @@ const enUS: Record<MessageKey, string> = {
   "main.commandTimeout": "{command} timed out after {ms}ms",
   "main.commandRejected": "{command}: {detail}",
   "main.dialogPickFolder": "Choose a project folder",
-  "main.notConnected": "Pi is not running, cannot change runtime settings",
   "main.dialogPickButton": "Choose",
 
+  "main.writeTargetInsideAgentDir": "Refusing to write inside Pi's config directory: {path}",
   "main.wsEmptyPath": "Path cannot be empty",
   "main.wsNotAbsolute": "Please provide an absolute path (starting with /)",
   "main.wsMkdirFailed": "Could not create the directory: {detail}",
@@ -1116,12 +1118,14 @@ const enUS: Record<MessageKey, string> = {
 
   // ---- Pi's own settings (§19) ----
   "settings.nav.tools": "Tools",
-  "settings.nav.toolsHint": "Tools · runtime",
+  "settings.nav.toolsHint": "Runtime switches",
+  "settings.mcp.corrupt": "Cannot parse the MCP config file: {path} ({error})",
+  "settings.skills.corrupt": "Cannot parse Pi's skills config: {path} ({error}); the disabled badges below are unreliable.",
 
-  "settings.tools.corrupt": "Config file is corrupt; writing is disabled: {path} ({error})",
+
 
   "settings.runtime.group": "Runtime switches",
-  "settings.runtime.groupDesc": "Changed over RPC — effective immediately, not persisted.",
+  "settings.runtime.groupDesc": "Sent over RPC and effective immediately; Pi decides whether to persist it.",
   "settings.runtime.steering": "Steering delivery",
   "settings.runtime.steeringDesc": "Whether mid-run instructions are delivered one at a time or all at once.",
   "settings.runtime.followUp": "Follow-up delivery",
@@ -1155,7 +1159,7 @@ const enUS: Record<MessageKey, string> = {
   "settings.skills.disabled": "Disabled (set in Pi)",
   "settings.skills.scope.user": "User",
   "settings.skills.scope.project": "Project",
-  "settings.skills.needsRestart": "Saved. Restart Pi to apply.",
+  "settings.skills.needsRestart": "Installed/removed by Pi. Restart Pi to apply.",
   "settings.skills.installGroup": "Install / remove",
   "settings.skills.installGroupDesc":
     "Runs the official pi install / pi remove; packages and dependencies are managed by Pi.",
@@ -1163,7 +1167,6 @@ const enUS: Record<MessageKey, string> = {
   "settings.skills.sourcePlaceholder": "npm:pi-web-access or git+https://…",
   "settings.skills.install": "Install",
   "settings.skills.remove": "Remove",
-  "settings.skills.output": "Command output",
 
   "settings.mcp.group": "MCP servers",
   "settings.mcp.groupDesc":
@@ -1177,12 +1180,14 @@ const enUS: Record<MessageKey, string> = {
   "settings.mcp.probing": "Connecting…",
   "settings.mcp.probeHint": "Really starts local processes or makes HTTP requests; may take a while.",
   "settings.mcp.tools": "{n} tools",
+  "settings.mcp.stateConnected": "connected",
+  "settings.mcp.stateError": "failed",
   "settings.mcp.login": "Sign in",
   "settings.mcp.logout": "Sign out",
   "settings.mcp.loggingIn": "Waiting for the browser to finish signing in…",
   "settings.mcp.cancelLogin": "Cancel",
 
-  "settings.runtime.persistedHint": "Pi writes these switches into its own settings.json; they survive restarts.",
+  "settings.runtime.persistedHint": "Pi persists steering / follow-up / auto-compaction into its own settings.json; auto-retry is not persisted and returns to its default (on).",
 
 
 

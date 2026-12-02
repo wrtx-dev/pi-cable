@@ -3,106 +3,169 @@
  *
  * 这条测试不看行为，只看**源码里有没有出现被禁止的写法**：
  * - 任何地方都不再出现 `writePreserving`（原来的唯一写入口）；
- * - 访问 Pi 配置目录的模块（`pi-agent-config.ts` / `pi-skills.ts` / `pi-mcp.ts` /
- *   `pi-runtime-settings.ts`）里不允许出现写文件调用；
- * - 不再有 `runtime:import` 通道与 `import-session.ts`（导入会写 Pi 的会话目录）；
- * - `pi` 子命令只允许白名单（`install` / `remove` / `mcp list|login|logout`）。
+ * - 访问 Pi 配置目录的模块里不允许出现写文件调用（含同步 API 与写模式 `open`）；
+ * - 写文件只允许出现在「应用自己的存储」与「用户显式选择的目标」这几个模块；
+ * - 不再有 `runtime:import` / `import-session.ts`（导入会写 Pi 的会话目录）；
+ * - `pi` 子命令与 `execFile` 只允许白名单。
  *
  * 为什么用源码扫描而不是运行时断言：红线是**设计约束**，最容易在「以后顺手加一个
  * 保存按钮」时被破坏；这类回归用运行时测试很难覆盖，扫描源码却能立刻失败。
  *
- * 限制：只匹配明显的写法（`writeFile(` 等），刻意混淆仍可绕过 —— 它挡的是疏忽，
- * 不是恶意。新增合法例外时请同步更新这里的白名单，并在 `AGENTS.md` §0 说明理由。
+ * 已知限制（刻意接受）：
+ * - 只看 `src/main` 下的直接写法，无法识别动态拼接的函数名 / `Function` 构造；
+ * - 白名单模块内部若真的写 Pi 配置，本测试不会发现 —— 它们在代码评审里单独把关。
  */
 
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-/** 源码根目录（相对仓库根）。 */
-const MAIN_DIR = join(process.cwd(), "src", "main");
+/** 仓库根（用本文件位置推导，避免依赖 vitest 的 cwd）。 */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** 主进程源码目录。 */
+const MAIN_DIR = join(REPO_ROOT, "src", "main");
 
 /**
- * 读取 `src/main` 下的全部 `.ts` 源文件（不含测试）。
+ * 递归读取 `src/main` 下的全部 `.ts`（不含测试）。
  *
- * @returns 文件名 → 内容。
+ * @param dir 目录。
+ * @returns 相对路径 → 内容。
  */
-async function readMainSources(): Promise<Map<string, string>> {
+async function readSources(dir = MAIN_DIR): Promise<Map<string, string>> {
   const result = new Map<string, string>();
-  for (const name of await readdir(MAIN_DIR)) {
-    if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
-    result.set(name, await readFile(join(MAIN_DIR, name), "utf-8"));
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      for (const [name, text] of await readSources(full)) result.set(name, text);
+      continue;
+    }
+    if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) continue;
+    result.set(full.slice(MAIN_DIR.length + 1), await readFile(full, "utf-8"));
   }
   return result;
 }
 
-/** 写文件的调用形态（覆盖 fs/promises 的常用 API 与旧的 writePreserving）。 */
-const WRITE_CALL = /\b(writeFile|appendFile|copyFile|rename|chmod|mkdir|rm|unlink|writePreserving)\s*\(/u;
+/**
+ * 写文件的调用形态。
+ *
+ * 覆盖：异步 / 同步 API、写模式的 `open`、流式写入。读模式的 `open(path, "r")`
+ * 不匹配（Pi 的会话扫描是只读的）。
+ */
+const WRITE_CALL =
+  /\b(writeFile|appendFile|copyFile|cp|rename|chmod|chown|mkdir|rmdir|rm|unlink|truncate|writev|createWriteStream|writeFileSync|appendFileSync|copyFileSync|renameSync|chmodSync|mkdirSync|rmSync|rmdirSync|unlinkSync|truncateSync)\s*\(|\bopen\s*\([^)]*,\s*["'`](?:[wa]|r\+)/u;
 
 /** 会访问 Pi 配置目录的模块：这些文件里**不允许**出现任何写调用。 */
 const PI_CONFIG_MODULES = ["pi-agent-config.ts", "pi-skills.ts", "pi-mcp.ts", "pi-runtime-settings.ts"];
 
+/** 允许出现写调用的模块（应用自己的存储 / 用户显式选择的目标）。 */
+const WRITE_ALLOWED = new Set([
+  "config-store.ts",
+  "system-prompt.ts",
+  "export-session.ts",
+  "workspace.ts",
+]);
+
 describe("红线守卫（§0：不侵入 Pi）", () => {
+  it("覆盖了所有预期的源文件（防止改名后守卫空转）", async () => {
+    const sources = await readSources();
+    for (const name of PI_CONFIG_MODULES) {
+      expect(sources.has(name), `缺少受保护模块 ${name}（改名了？同步更新本测试）`).toBe(true);
+    }
+    // 至少要扫到主进程的主要模块，避免路径算错导致「零文件、零违规」。
+    expect(sources.size).toBeGreaterThan(15);
+  });
+
   it("全仓不再出现 writePreserving（旧写入口已删除）", async () => {
-    const sources = await readMainSources();
-    const offenders = [...sources]
+    const offenders = [...(await readSources())]
       .filter(([, text]) => text.includes("writePreserving"))
       .map(([name]) => name);
     expect(offenders).toEqual([]);
   });
 
   it("访问 Pi 配置目录的模块里没有任何写文件调用", async () => {
-    const sources = await readMainSources();
-    const offenders: string[] = [];
-    for (const name of PI_CONFIG_MODULES) {
+    const sources = await readSources();
+    const offenders = PI_CONFIG_MODULES.filter((name) => {
       const text = sources.get(name);
-      if (text === undefined) continue;
-      if (WRITE_CALL.test(text)) offenders.push(name);
-    }
+      return text !== undefined && WRITE_CALL.test(text);
+    });
     expect(offenders).toEqual([]);
   });
 
-  it("写文件只出现在允许的模块里（应用自己的存储 / 用户在对话框里选的路径）", async () => {
-    const sources = await readMainSources();
-    // 允许清单：应用 config.json、附加指令文件、导出目标、用户选的项目目录。
-    const allowed = new Set([
-      "config-store.ts",
-      "system-prompt.ts",
-      "export-session.ts",
-      "workspace.ts",
-    ]);
-    const offenders = [...sources]
-      .filter(([name]) => !allowed.has(name))
+  it("写文件只出现在允许的模块里", async () => {
+    const offenders = [...(await readSources())]
+      .filter(([name]) => !WRITE_ALLOWED.has(name))
       .filter(([, text]) => WRITE_CALL.test(text))
       .map(([name]) => name)
       .sort();
     expect(offenders).toEqual([]);
   });
 
+  it("三个写入目标入口都调用了配置目录守卫（§0.2 第 1 条例外）", async () => {
+    const sources = await readSources();
+    // `--session-dir`、workspace（会被 mkdir）、导出目标：都必须先过守卫。
+    expect(sources.get("pi-service.ts")).toContain("checkWritableTarget(");
+    expect(sources.get("workspace.ts")).toContain("checkWritableTarget(");
+    expect(sources.get("index.ts")).toContain("checkWritableTargetReal(");
+  });
+
   it("不再存在导入会话的通道与模块（/import 会写 Pi 的会话目录）", async () => {
-    const sources = await readMainSources();
+    const sources = await readSources();
     expect(sources.has("import-session.ts")).toBe(false);
     const offender = [...sources].find(
-      ([, text]) => text.includes("runtime:import") || text.includes("performImport"),
+      ([, text]) =>
+        text.includes("runtime:import") ||
+        text.includes("performImport") ||
+        text.includes("importSession"),
     );
     expect(offender).toBeUndefined();
   });
 
   it("pi 子命令只允许 §0.2 第 5 条的白名单", async () => {
-    const sources = await readMainSources();
-    /** 允许的子命令前缀（install / remove / mcp list|login|logout）。 */
-    const allowed = [
-      'runPi(["install"',
-      'runPi(["remove"',
-      'runPi(["mcp", "list"',
-      'runPi(["mcp", "login"',
-      'runPi(["mcp", "logout"',
+    const sources = await readSources();
+    /** 允许的 `runPi([...])` 首元素 + 可选的第二元素。 */
+    const allowed: Array<{ first: string; second?: string }> = [
+      { first: "install" },
+      { first: "remove" },
+      { first: "mcp", second: "list" },
+      { first: "mcp", second: "login" },
+      { first: "mcp", second: "logout" },
     ];
+
     const offenders: string[] = [];
     for (const [name, text] of sources) {
-      for (const match of text.matchAll(/runPi\(\[([^\]]*)\]/gu)) {
-        const call = `runPi([${match[1]}]`;
-        if (!allowed.some((prefix) => call.startsWith(prefix))) offenders.push(`${name}: ${call}`);
+      for (const match of text.matchAll(/runPi\(/gu)) {
+        const at = match.index ?? 0;
+        // 跳过函数定义本身（`function runPi(`）。
+        if (/function\s+$/u.test(text.slice(Math.max(0, at - 20), at))) continue;
+
+        const rest = text.slice(at + match[0].length);
+        const trimmed = rest.trimStart();
+        // 只接受字面量数组：`runPi(args)` / 拼接写法一律判失败（否则白名单可被绕开）。
+        if (!trimmed.startsWith("[")) {
+          offenders.push(`${name}: runPi(${trimmed.slice(0, 30)}…`);
+          continue;
+        }
+        const close = trimmed.indexOf("]");
+        const list = close === -1 ? "" : trimmed.slice(1, close);
+        const tokens = [...list.matchAll(/"([^"]+)"/gu)].map((item) => item[1]);
+        const [first, second] = tokens;
+        const ok = allowed.some(
+          (entry) => entry.first === first && (entry.second === undefined || entry.second === second),
+        );
+        if (!ok) offenders.push(`${name}: runPi([${list.slice(0, 40)}…`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("execFile 只用于 `pi --version` 探测", async () => {
+    const sources = await readSources();
+    const offenders: string[] = [];
+    for (const [name, text] of sources) {
+      for (const match of text.matchAll(/execFile\w*\(\s*[^,]+,\s*(\[[^\]]*\])/gu)) {
+        const args = match[1] ?? "";
+        if (!args.includes("--version")) offenders.push(`${name}: execFile(…, ${args})`);
       }
     }
     expect(offenders).toEqual([]);

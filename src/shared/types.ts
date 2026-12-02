@@ -1298,6 +1298,13 @@ export interface PiSkillEntry {
 export interface PiSkillsView {
   /** 发现的技能列表。 */
   skills: PiSkillEntry[];
+  /**
+   * Pi 的 `settings.json` 读不出来时的诊断信息（只读展示）。
+   *
+   * 读不到配置时「排除列表」为空，界面会把所有技能都显示成已启用 ——
+   * 必须让用户知道这个状态不可信。
+   */
+  corrupt?: { path: string; error: string };
 }
 
 /** 一个 MCP server（已脱敏）。 */
@@ -1390,6 +1397,4 @@ export interface McpApi {
   logout(name: string): Promise<{ ok: boolean; output: string }>;
   /** 取消正在进行的登录。 */
   cancelLogin(): Promise<void>;
-  /** 读取 mcp.log 尾部。 */
-  logTail(): Promise<string>;
 }

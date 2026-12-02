@@ -16,6 +16,7 @@ import {
   SegmentedControl,
   Toggle,
 } from "@renderer/components/settings/SettingRow";
+import { Button } from "@renderer/components/ui/button";
 import { useSettings } from "@renderer/hooks/useSettings";
 import type { PiRuntimeSettings } from "@shared/types";
 
@@ -56,8 +57,20 @@ export function ToolsSettings(): JSX.Element {
     }
   };
 
+  // 「没有活动运行时」是常态（引导页 / 刚启动）：必须给出原因与重试，
+  // 否则页面会永久停在「正在读取…」。
   if (!runtime) {
-    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    if (!error) {
+      return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    }
+    return (
+      <div className="space-y-2">
+        <p className="break-all text-2xs leading-relaxed text-destructive">{error}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
+          {t("common.retry")}
+        </Button>
+      </div>
+    );
   }
 
   return (

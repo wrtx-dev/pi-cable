@@ -50,8 +50,19 @@ export function McpSettings(): JSX.Element {
     void load();
   }, [load]);
 
+  // 首次加载失败时给出原因与重试，而不是永久停在「正在读取…」。
   if (!view) {
-    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    if (!error) {
+      return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    }
+    return (
+      <div className="space-y-2">
+        <p className="break-all text-2xs leading-relaxed text-destructive">{error}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
+          {t("common.retry")}
+        </Button>
+      </div>
+    );
   }
 
   /**
@@ -91,6 +102,28 @@ export function McpSettings(): JSX.Element {
   };
 
   /**
+   * 登出（`pi mcp logout`）。
+   *
+   * 与登录一样：显式动作、可能失败、成功后重连一次（凭据已失效，旧状态不可信）。
+   *
+   * @param name server 名。
+   */
+  const logout = async (name: string): Promise<void> => {
+    setLoggingIn(name);
+    setLoginOutput(null);
+    setError(null);
+    try {
+      const result = await window.mcpApi.logout(name);
+      setLoginOutput(result.output);
+      if (result.ok) setProbe(await window.mcpApi.probe());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setLoggingIn(null);
+    }
+  };
+
+  /**
    * 取消登录。
    */
   const cancelLogin = async (): Promise<void> => {
@@ -107,7 +140,7 @@ export function McpSettings(): JSX.Element {
         <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-all">
-            {t("settings.tools.corrupt", { path: view.corrupt.path, error: view.corrupt.error })}
+            {t("settings.mcp.corrupt", { path: view.corrupt.path, error: view.corrupt.error })}
           </span>
         </div>
       ) : null}
@@ -169,7 +202,11 @@ export function McpSettings(): JSX.Element {
                               : "bg-destructive/10 text-destructive",
                           )}
                         >
-                          {status.state}
+                          {status.state === "connected"
+                            ? t("settings.mcp.stateConnected")
+                            : status.state === "error"
+                              ? t("settings.mcp.stateError")
+                              : status.state}
                           {status.tools > 0 ? ` · ${t("settings.mcp.tools", { n: status.tools })}` : ""}
                         </span>
                       ) : null}
@@ -181,10 +218,17 @@ export function McpSettings(): JSX.Element {
                         : server.url}
                     </p>
 
-                    {server.timeout !== undefined ? (
+                    {server.timeout !== undefined ||
+                    server.exposure !== "" ||
+                    server.toolExposure !== "" ? (
                       <p className="mt-0.5 font-mono text-2xs text-muted-foreground/70">
-                        timeout {server.timeout}s
-                        {server.toolExposure ? ` · toolExposure ${server.toolExposure}` : ""}
+                        {[
+                          server.timeout !== undefined ? `timeout ${server.timeout}s` : "",
+                          server.exposure ? `exposure ${server.exposure}` : "",
+                          server.toolExposure ? `toolExposure ${server.toolExposure}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                     ) : null}
 
@@ -235,10 +279,8 @@ export function McpSettings(): JSX.Element {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={async () => {
-                            const result = await window.mcpApi.logout(server.name);
-                            setLoginOutput(result.output);
-                          }}
+                          disabled={loggingIn !== null}
+                          onClick={() => void logout(server.name)}
                         >
                           {t("settings.mcp.logout")}
                         </Button>

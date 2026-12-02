@@ -23,7 +23,7 @@
 
 > 检索基线：`grep -rn "writeFile\|rename\|copyFile" src/main` 全仓只有
 > `pi-agent-config.ts`（Pi 配置）、`config-store.ts`（应用配置）、`system-prompt.ts`（userData）、
-> `import-session.ts` / `export-session.ts` / `index.ts`（会话文件）四处写入点。
+> `export-session.ts` / `index.ts`（会话文件）的写入点。`import-session.ts` 已随 M58 删除。
 
 ---
 

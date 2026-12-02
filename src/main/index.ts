@@ -42,6 +42,7 @@ import type {
   SessionState,
   SettingsSection,
 } from "../shared/types";
+import { checkWritableTargetReal } from "./pi-agent-config";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { defaultExportName } from "./export-path";
 import { performExport } from "./export-session";
@@ -60,7 +61,7 @@ import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
-import { loginMcp, logoutMcp, probeMcp, readMcp, readMcpLogTail } from "./pi-mcp";
+import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
@@ -426,7 +427,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_MCP.LOGOUT, (_event, name: string) =>
     logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name),
   );
-  ipcMain.handle(IPC_MCP.LOG_TAIL, () => readMcpLogTail());
 
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, () => probe.health());
@@ -902,6 +902,10 @@ function registerRuntimeHandlers(): void {
     const target = /\.(html|jsonl)$/iu.test(picked.filePath)
       ? picked.filePath
       : `${picked.filePath}.html`;
+
+    // §0.2 第 1 条：导出目标不能落进 Pi 的配置目录（可能覆盖 settings.json）。
+    const guard = await checkWritableTargetReal(target);
+    if (guard) return { ok: false, error: guard };
 
     // 覆盖确认由我们自己弹：`showOverwriteConfirmation` 只在 macOS / Windows 生效。
     const exists = await stat(target).then(

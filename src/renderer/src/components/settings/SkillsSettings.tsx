@@ -90,12 +90,30 @@ export function SkillsSettings(): JSX.Element {
     }
   };
 
+  // 首次加载失败时不能停在「正在读取…」：给出原因与重试（错误段落此前不可达）。
   if (!view) {
-    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    if (!error) {
+      return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+    }
+    return (
+      <div className="space-y-2">
+        <p className="break-all text-2xs leading-relaxed text-destructive">{error}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
+          {t("common.retry")}
+        </Button>
+      </div>
+    );
   }
 
   return (
     <div>
+      {/* 读不到 Pi 的 skills 配置时，「已禁用」状态不可信（只读诊断，不写盘） */}
+      {view.corrupt ? (
+        <p className="mb-4 break-all rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
+          {t("settings.skills.corrupt", { path: view.corrupt.path, error: view.corrupt.error })}
+        </p>
+      ) : null}
+
       <SettingsGroup
         title={t("settings.skills.group")}
         description={t("settings.skills.groupDesc")}

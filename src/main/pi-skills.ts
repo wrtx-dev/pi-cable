@@ -215,7 +215,14 @@ export async function readSkills(workspace: string | undefined): Promise<PiSkill
 
   skills.sort((a, b) => a.name.localeCompare(b.name));
 
-  return { skills };
+  return {
+    skills,
+    // 读不到配置时「排除列表」为空：把原因带回去，界面据此提示状态不可信。
+    corrupt:
+      settings.status === "corrupt"
+        ? { path: settings.path, error: settings.error }
+        : undefined,
+  };
 }
 
 /**

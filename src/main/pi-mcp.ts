@@ -60,6 +60,22 @@ function toEntry(
     : [];
 
   /**
+   * 数一个 env/headers 对象里有多少「明文密钥」。
+   *
+   * 明文 = 非空字符串且不是 `$VAR` / `${VAR}` / `!command` 这类间接引用。
+   * 空串（用户只想占位）不算密钥，否则界面会误标「已设置」。
+   *
+   * @param record env 或 headers 对象。
+   * @returns 明文值的个数。
+   */
+  const countPlainSecrets = (record: unknown): number => {
+    if (!record || typeof record !== "object") return 0;
+    return Object.values(record as Record<string, unknown>).filter(
+      (value) => typeof value === "string" && value.trim() !== "" && !isIndirectValue(value),
+    ).length;
+  };
+
+  /**
    * 提取「可回显的间接值」；明文一律丢弃。
    *
    * @param record env 或 headers 对象。
@@ -101,9 +117,8 @@ function toEntry(
     toolExposure: typeof config.toolExposure === "string" ? config.toolExposure : "",
     description: typeof config.description === "string" ? config.description : "",
     timeout: typeof config.timeout === "number" ? config.timeout : undefined,
-    hasSecret:
-      Object.keys(envSummary.shown).length !== envSummary.keys.length ||
-      Object.keys(headerSummary.shown).length !== headerSummary.keys.length,
+    // 有密钥 = 存在「非空且不可回显（明文）」的值；空串与 `${ENV}` 都不算。
+    hasSecret: countPlainSecrets(config.env) + countPlainSecrets(config.headers) > 0,
   };
 }
 
@@ -271,20 +286,4 @@ export async function logoutMcp(
 
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   return { ok: result.code === 0, output: output || tm("main.cliNoOutput") };
-}
-
-/**
- * 读取 mcp.log 尾部（诊断连接问题时有用）。
- *
- * @param bytes 读取的尾部字节数。
- * @returns 日志尾部；不存在时为空字符串。
- */
-export async function readMcpLogTail(bytes = 4000): Promise<string> {
-  const path = join(agentDir(), "mcp.log");
-  try {
-    const text = await readFile(path, "utf-8");
-    return text.slice(-bytes);
-  } catch {
-    return "";
-  }
 }

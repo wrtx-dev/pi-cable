@@ -56,6 +56,7 @@ import { tm } from "./i18n";
 import { createToolUpdateThrottle } from "./stream-throttle";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
+import { checkWritableTarget } from "./pi-agent-config";
 import { resolveInitialWorkspace } from "./workspace";
 import { normalize, resolve as resolvePath } from "node:path";
 import type { SessionIndex } from "./session-index";
@@ -252,7 +253,15 @@ export class PiService {
     // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
     // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
     const sessionDir = process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
-    if (sessionDir) extraArgs.push("--session-dir", sessionDir);
+    if (sessionDir) {
+      // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录。
+      const guard = checkWritableTarget(sessionDir);
+      if (guard) {
+        this.setStatus({ phase: "error", message: guard });
+        throw new Error(guard);
+      }
+      extraArgs.push("--session-dir", sessionDir);
+    }
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；

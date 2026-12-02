@@ -271,7 +271,6 @@ const mcpApi: McpApi = {
   logout: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGOUT, name),
   cancelLogin: (): Promise<void> => ipcRenderer.invoke(IPC_MCP.CANCEL_LOGIN),
-  logTail: (): Promise<string> => ipcRenderer.invoke(IPC_MCP.LOG_TAIL),
 };
 
 /**

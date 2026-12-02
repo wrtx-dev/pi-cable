@@ -118,7 +118,7 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
 - **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单）。
-- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 六类，
+- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类，
   持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
   - 其中「工具」页只是 Pi 的**运行时开关**（RPC，无需重启）；「技能 / MCP」页只做**只读清单 +
     允许的 CLI 动作**（`pi install/remove`、`pi mcp login/logout`）。按 §0 红线，
@@ -137,7 +137,7 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
-- **修改 Pi 自身设置 / Provider / 技能 / MCP 的界面**（与 §0 红线冲突；现有实现在 §0.4 列名，待移除）。
+- **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
 
@@ -372,7 +372,7 @@ pi --mode rpc
 | `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态栏 + 会话信息弹窗（§7.13） |
 | `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
 | `new_session` | 新建会话 | Sidebar 新建 |
-| `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 + 导入会话（§7.13） |
+| `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
 | `get_available_models` / `set_model` | 模型列表与切换 | 输入框选择器（§7.1）+ 循环快捷键（§7.13） |
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | 输入框选择器 + 循环快捷键（§7.13） |
@@ -1388,8 +1388,7 @@ busy = streaming                                   // 正在生成
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
   `switchSession` / `getForkMessages` / `getTree` / `forkFrom` / `cloneSession` / `renameSession` /
   `setModel` / `setThinkingLevel` / `cycleModel` / `cycleThinkingLevel` / `restart` /
-  `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession` /
-  `importSession`（§7.13 的应用动作）。
+  `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
   避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 
@@ -1501,7 +1500,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
-- MCP / 扩展 / 技能的**只读**查看 UI（列表 + 探测 + 登录登出）；
+- MCP / 扩展 / 技能的**只读**查看 UI 已交付（§20）；后续只做只读增强（如扩展清单、日志查看）；
   **任何「在界面里直接写 Pi 配置」的管理功能一律不实现**（§0.1）。
   通过允许的 `pi install` / `pi mcp login` 完成的安装与登录不算违规（§0.2 第 5 条）。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：

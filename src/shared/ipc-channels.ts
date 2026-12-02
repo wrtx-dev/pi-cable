@@ -296,6 +296,4 @@ export const IPC_MCP = {
   LOGOUT: "mcp:logout",
   /** 取消登录。 */
   CANCEL_LOGIN: "mcp:cancel-login",
-  /** 读取 mcp.log 尾部。 */
-  LOG_TAIL: "mcp:log-tail",
 } as const;
