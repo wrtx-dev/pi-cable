@@ -46,7 +46,7 @@ import {
   readAppendPrompt,
   writeAppendPrompt,
 } from "./system-prompt";
-import { expandFileMentions, listWorkspaceFiles } from "./file-mentions";
+import { expandFileMentions, listWorkspaceFilesCached } from "./file-mentions";
 import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
@@ -197,6 +197,23 @@ let isQuitting = false;
 const eventCoalescers = new Map<string, EventCoalescer>();
 
 /**
+ * 释放某个运行时的合帧器，并把缓存的最后一段增量发出去。
+ *
+ * 由 `RuntimeManager` 在**所有**摘除路径上回调（显式关闭、空闲回收、进程退出）：
+ * 早先只有两条路径清了它，其余路径漏掉后，合帧器、它的 33ms 定时器与闭包里的
+ * 事件对象会一直留在主进程，开过的会话越多积累越多。
+ *
+ * @param runtimeId 运行时 id。
+ */
+function releaseCoalescer(runtimeId: string): void {
+  const coalescer = eventCoalescers.get(runtimeId);
+  if (!coalescer) return;
+  eventCoalescers.delete(runtimeId);
+  coalescer.flush();
+  coalescer.dispose();
+}
+
+/**
  * 向所有存活窗口广播一条推送消息。
  *
  * @param channel 推送通道名。
@@ -241,6 +258,14 @@ function currentWorkspace(): string {
   const configured = configStore?.current().backend.lastWorkspace.trim();
   return configured || process.cwd();
 }
+
+/**
+ * 「结束运行」时等待 `abort` 响应的上限。
+ *
+ * 超过就当作 Pi 已经卡住，直接停进程：用户点「结束运行」的意图是立刻释放，
+ * 不是再等两分钟。
+ */
+const DISPOSE_ABORT_TIMEOUT_MS = 1_500;
 
 /**
  * 按 id 取运行时，取不到时抛出可读错误。
@@ -458,17 +483,29 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
   // 流式增量按帧合并后再广播（§6.2、§7.9）：一条长回答会推上千条 text_delta，
   // 逐条 IPC + 渲染层 dispatch 成本虽小，但量级上完全是浪费。
   const coalescer = createEventCoalescer((event) => {
+    // §7.12：只有**当前显示**的运行时的事件需要过 IPC。
+    // 渲染层只为活动运行时的会话状态服务（其余事件在渲染层被 `id !== runtimeId` 丢掉），
+    // 所以后台运行时的增量广播过去只是一次白白的结构化克隆 —— 一次工具输出
+    // 最多 64KB，几个后台会话同时跑就是数倍的 IPC 流量。
+    // 切回后台会话时读取的是快照（`get_messages` / `get_state`），不依赖这些增量。
+    if (runtimeId !== activeRuntimeId) return;
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
   });
   eventCoalescers.set(runtimeId, coalescer);
 
   service.onEvent((event) => {
-    // 增量交给合帧器；其它事件（含 message_start/end、工具、生命周期）直接送，
-    // 合帧器会先把缓冲的增量冲刷出去，因此顺序不变。
-    coalescer.push(
-      event,
-      event.type === "message_update" ? event.usage : undefined,
-    );
+    // 只有**活动**运行时的事件需要送出去（§7.12）：
+    // 渲染层只归并活动运行时的会话状态，其余事件到了那边也按 runtimeId 丢弃。
+    // 因此在主进程就拦住 —— 否则后台会话的每条增量仍要进合帧器（拼字符串、
+    // 开 33ms 定时器）、再做一次结构化克隆。切回后台会话读的是快照，不依赖增量。
+    if (runtimeId === activeRuntimeId) {
+      // 增量交给合帧器；其它事件（含 message_start/end、工具、生命周期）直接送，
+      // 合帧器会先把缓冲的增量冲刷出去，因此顺序不变。
+      coalescer.push(
+        event,
+        event.type === "message_update" ? event.usage : undefined,
+      );
+    }
     // 侧边栏的「运行中」标记只依赖这些事件，不必轮询状态。
     if (event.type === "agent_start") {
       runtimeManager?.update(runtimeId, { streaming: true, busy: true });
@@ -494,35 +531,42 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
         busy: service.getPendingExtensionUi().length > 0,
       });
       // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
-      // 但「跑完」不等于「空闲」：若还在等扩展提问的回答（busy），回收会连带
-      // 杀掉那条扩展命令，因此这里必须再看一次 busy。
-      if (runtimeId !== activeRuntimeId && !runtimeManager?.get(runtimeId)?.busy) {
-        void runtimeManager?.dispose(runtimeId).then(() => {
+      // 但「跑完」不等于「可以回收」：若还在等扩展提问的回答（busy），回收会连带
+      // 杀掉那条扩展命令；刚被点开（保护窗口内）或正在启动的也不能动，
+      // 否则界面会拿到一个已经被停掉的 runtimeId。判据统一收在 `canRecycle`。
+      if (runtimeId !== activeRuntimeId && runtimeManager?.canRecycle(runtimeId)) {
+        void runtimeManager.dispose(runtimeId).then(() => {
           broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
         });
       }
     }
   });
   service.onStatus((status) => {
-    // 退出前把还在缓冲的增量发掉，避免最后一段文字丢失。
-    if (status.phase === "exited" || status.phase === "error") {
-      eventCoalescers.get(runtimeId)?.flush();
+    // 状态同理：后台运行时的「退出了 / 报错了」由下面的收回逻辑转化为
+    // `runtime:info` 的 closed 广播，渲染层不需要逐条收其它运行时的状态。
+    if (runtimeId === activeRuntimeId) {
+      broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
     }
-    broadcast(IPC_RUNTIME_EVENT.STATUS, { runtimeId, status });
     // 生成中状态同时更新侧边栏标记。
     if (status.phase === "exited" || status.phase === "error") {
       // 进程没了：生成态与任务态一起清掉，否则侧边栏会留一个永远亮着的圆点；
       // 表项也要摘掉 —— 否则侧边栏里那条会话还能点，点了只会得到「进程已结束」。
       runtimeManager?.update(runtimeId, { streaming: false, busy: false });
+      // 活动运行时先同步清掉（`dispose` 是异步的，中间这几微秒里仍有 IPC 会打进来，
+      // 那时 `currentWorkspace()` / 广播应该已经当作「没有活动运行时」处理）。
+      if (activeRuntimeId === runtimeId) activeRuntimeId = null;
       if (runtimeManager?.get(runtimeId)) {
         void runtimeManager.dispose(runtimeId).then((closed) => {
           if (closed) broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
-          if (activeRuntimeId === runtimeId) activeRuntimeId = null;
         });
       }
     }
   });
-  service.onStderr((chunk) => broadcast(IPC_RUNTIME_EVENT.STDERR, { runtimeId, chunk }));
+  // stderr 只是诊断：非活动运行时的 stderr 不该占 IPC（后台进程刷屏时尤其明显）。
+  service.onStderr((chunk) => {
+    if (runtimeId !== activeRuntimeId) return;
+    broadcast(IPC_RUNTIME_EVENT.STDERR, { runtimeId, chunk });
+  });
   service.onExtensionUi((request) => {
     broadcast(IPC_RUNTIME_EVENT.EXT_UI, { runtimeId, request });
     // 只有**需要回答**的请求才算「有任务」（圆点亮着、切走不回收）。
@@ -578,11 +622,9 @@ function registerRuntimeHandlers(): void {
    * @returns 真的回收了返回 true。
    */
   const recycleIfIdle = async (runtimeId: string): Promise<boolean> => {
-    const entry = manager.get(runtimeId);
-    // 有任务（生成中或等用户回答扩展 UI）就不回收。
-    if (!entry || entry.busy || entry.streaming) return false;
-    eventCoalescers.get(runtimeId)?.dispose();
-    eventCoalescers.delete(runtimeId);
+    // 有任务（生成中 / 等用户回答扩展 UI）、正在启动、刚被点开的都不回收（`canRecycle`）。
+    if (!manager.canRecycle(runtimeId)) return false;
+    // 附属资源（合帧器等）由 manager.dispose 统一清理，这里不再单独处理。
     await manager.dispose(runtimeId);
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
     return true;
@@ -594,12 +636,14 @@ function registerRuntimeHandlers(): void {
    * 「运行态」只属于有任务的会话；空闲的子进程没有保留价值，切走即回收，
    * 下次打开该会话时再 `ensure` 重新起（重新载入会话文件，内容不丢）。
    *
+   * 并行而不是逐个 await：每次停在 `STOP_GRACE_MS`（2s）上限以内的等待串起来，
+   * 会直接拖慢一次切会话的 IPC 返回（用户看到的是输入框一直被禁用）。
+   *
    * @param keepId 要保留的运行时（当前活动 / 刚创建的）。
    */
   const recycleIdleExcept = async (keepId: string | null): Promise<void> => {
-    for (const info of manager.list()) {
-      if (info.id !== keepId) await recycleIfIdle(info.id);
-    }
+    const targets = manager.list().filter((info) => info.id !== keepId);
+    await Promise.all(targets.map((info) => recycleIfIdle(info.id)));
   };
 
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
@@ -607,6 +651,8 @@ function registerRuntimeHandlers(): void {
     // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
     if (runtimeId && !manager.get(runtimeId)) return;
     activeRuntimeId = runtimeId;
+    // 认领即解除保护窗口：之后由「活动运行时」这层身份保护它（回收永远跳过活动项）。
+    if (runtimeId) manager.acknowledge(runtimeId);
     await recycleIdleExcept(activeRuntimeId);
   });
 
@@ -614,12 +660,22 @@ function registerRuntimeHandlers(): void {
     const prepared = await prepareWorkspace(target.workspace);
     if (!prepared.ok) throw new Error(prepared.error);
 
-    const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile: target.sessionFile },
-      startRuntime,
-    );
+    /** 启动（或复用）目标会话；并发同名启动已由 `ensure` 合并。 */
+    const boot = () =>
+      manager.ensure({ workspace: prepared.path, sessionFile: target.sessionFile }, startRuntime);
+
+    let result = await boot();
+    // 兜底：启动期间进程可能已经退出（带 `--session` 的会话文件被删、pi 崩掉），
+    // 那种情况下 `ensure` 内部已经摘除了条目，这里用同一参数再试一次 ——
+    // 否则界面会拿到一个不存在的 runtimeId，之后每条命令都报「运行时已结束」。
+    if (!manager.get(result.info.id)) result = await boot();
+
+    const { info, state } = result;
+    // 路径没变时 `setLastWorkspace` 直接返回，不会每次都写盘（§9.2）。
     await store.setLastWorkspace(prepared.path);
     activeRuntimeId = info.id;
+    // 这里**不做** `acknowledge`：要等渲染层真的切过去（`set_active`）再解保护，
+    // 否则一条迟到的 `set_active(旧)` 会把这个刚建好的运行时当成空闲回收掉。
     broadcast(IPC_RUNTIME_EVENT.INFO, info);
     // 新建/切到某个会话后，其它空闲会话的进程立即回收。
     await recycleIdleExcept(info.id);
@@ -627,14 +683,17 @@ function registerRuntimeHandlers(): void {
   });
 
   ipcMain.handle(IPC_RUNTIME.DISPOSE, async (_event, runtimeId: string) => {
-    // 先把缓冲的增量发出去（用户还能看到已经生成的内容），再停进程。
-    eventCoalescers.get(runtimeId)?.flush();
-    eventCoalescers.get(runtimeId)?.dispose();
-    eventCoalescers.delete(runtimeId);
     const entry = manager.get(runtimeId);
     if (entry) {
-      // 先尝试有序中止：避免留下正在跑的工具进程。
-      await entry.service.abort().catch(() => undefined);
+      // 先尝试有序中止：避免留下正在跑的工具进程（合帧器的收尾在 dispose 里做）。
+      //
+      // 必须给 abort 设上限：`abort` 走的是普通请求通道（超时 120s），
+      // 一个卡死的后台会话会让「结束运行」按钮转两分钟，用户只能强退应用。
+      // 到点就直接停进程 —— 会话已经落盘，剩下的收尾由 Pi 自己处理。
+      await Promise.race([
+        entry.service.abort().catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, DISPOSE_ABORT_TIMEOUT_MS)),
+      ]);
     }
     await manager.dispose(runtimeId);
     if (activeRuntimeId === runtimeId) activeRuntimeId = null;
@@ -701,7 +760,13 @@ function registerRuntimeHandlers(): void {
     const result = await requireRuntime(runtimeId).service.newSession();
     // `null` 才是「清空」：传 `undefined` 在 update 里表示「不改这个字段」，
     // 早期就是这么写的，结果新会话仍挂着上一个会话文件（侧边栏会指错）。
-    if (!result.cancelled) manager.update(runtimeId, { sessionFile: null, title: undefined });
+    if (!result.cancelled) {
+      manager.update(runtimeId, { sessionFile: null, title: undefined });
+      // 会话文件变了就要告诉渲染层：侧边栏的圆点按 `sessionFile` 的文件名匹配，
+      // 不推这一条，圆点会留在上一个会话上（或干脆消失）。
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
     return result;
   });
   ipcMain.handle(IPC_RUNTIME.SWITCH_SESSION, async (_event, runtimeId: string, path: string) => {
@@ -717,6 +782,10 @@ function registerRuntimeHandlers(): void {
         // 否则下次启动仍回到旧项目（这条不经过重启路径，最容易漏）。
         await store.setLastWorkspace(cwd);
       }
+      // 会话文件与 workspace 都换了：推一次运行时描述，侧边栏按文件名匹配的
+      // 「运行中」圆点才跟着搬过去（否则它还挂在切换前的那个会话上）。
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
     }
     return result;
   });
@@ -752,9 +821,11 @@ function registerRuntimeHandlers(): void {
     const entry = manager.get(runtimeId);
     return entry ? entry.service.getCommands() : [];
   });
+  // `@` 补全的文件列表：走带 TTL 的缓存。多会话并行下用户在会话之间来回切时，
+  // 每次载入都会拉一次，而这个列表只在「目录真的变了」时才需要重扫。
   ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) => {
     const entry = manager.get(runtimeId);
-    return entry ? listWorkspaceFiles(entry.workspace) : [];
+    return entry ? listWorkspaceFilesCached(entry.workspace) : [];
   });
   ipcMain.handle(IPC_RUNTIME.COMPACT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.compact(),
@@ -813,6 +884,8 @@ async function bootstrap(): Promise<void> {
       if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
     },
     (runtimeId, service) => wireRuntimeEvents(runtimeId, service),
+    // 所有摘除路径的收尾：把合帧器与它的定时器一起释放（见 `releaseCoalescer`）。
+    releaseCoalescer,
   );
 
   registerIpcHandlers();

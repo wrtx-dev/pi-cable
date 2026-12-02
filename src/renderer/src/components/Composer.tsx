@@ -56,6 +56,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
  * @param props.onAppAction 选中「应用动作」（压缩上下文 / 新建会话 / 重命名）时的回调。
+ * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  */
 export function Composer({
   onSend,
@@ -75,6 +76,7 @@ export function Composer({
   files,
   onAppAction,
   dense = false,
+  disabled = false,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -99,6 +101,13 @@ export function Composer({
    * 而不会把抽屉或自己顶出窗口。
    */
   dense?: boolean;
+  /**
+   * 没有任何运行中的会话时置 true（§7.12）。
+   *
+   * 该状态下发送**什么也不会发生**（没有 runtimeId 可路由），
+   * 与其静默吞掉用户敲的字，不如禁用输入并直接说明原因。
+   */
+  disabled?: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
@@ -382,7 +391,7 @@ export function Composer({
     ],
   );
 
-  const canSend = value.trim() !== "" && !busy;
+  const canSend = value.trim() !== "" && !busy && !disabled;
   const queuedEntries = flattenQueue(queue);
   const paletteOpen = trigger !== null && paletteItems.length > 0;
 
@@ -503,11 +512,14 @@ export function Composer({
               onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onKeyDown={handleKeyDown}
               placeholder={
-                streaming
-                  ? t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
-                  : t("composer.placeholder")
+                disabled
+                  ? t("composer.placeholderNoRuntime")
+                  : streaming
+                    ? t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
+                    : t("composer.placeholder")
               }
               rows={1}
+              disabled={disabled}
               className="max-h-[200px] min-h-[28px] px-1.5 py-0.5"
             />
           </div>

@@ -518,6 +518,9 @@ export function App(): JSX.Element {
                 files={controller.files}
                 onAppAction={runAppAction}
                 dense={Boolean(extUi.drawer)}
+                // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
+                // 发送没有可路由的 runtimeId，只能禁用并说明原因。
+                disabled={runtimes.activeId === null}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
