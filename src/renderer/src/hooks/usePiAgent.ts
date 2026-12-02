@@ -17,6 +17,7 @@ import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
   BashResult,
   ExportResult,
+  ImportResult,
   ForkTarget,
   SessionTreeView,
   HealthReport,
@@ -107,6 +108,14 @@ export interface PiAgentController {
   commands: PiCommandInfo[];
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
+  /**
+   * 导入外部会话文件（斜杠动作「导入会话」）。
+   *
+   * 成功后运行时的会话文件已经换掉，因此需要整体回填（与 fork / clone 同一套）。
+   *
+   * @returns 导入结果（成功路径 / 取消 / 可读原因）。
+   */
+  importSession: () => Promise<ImportResult>;
   /**
    * 导出当前会话（斜杠动作「导出会话」）。
    *
@@ -871,6 +880,17 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [reportError, runtimeId]);
 
+  const importSession = useCallback(async (): Promise<ImportResult> => {
+    if (runtimeId === "") return { ok: false, error: "" };
+    try {
+      const result = await window.runtimeApi.importSession(runtimeId);
+      if (result.ok) await reloadAfterBranch();
+      return result;
+    } catch (error) {
+      return { ok: false, error: readableIpcError(error) };
+    }
+  }, [reloadAfterBranch, runtimeId]);
+
   const forkFrom = useCallback(
     async (entryId: string): Promise<ForkOutcome> => {
       if (runtimeId === "" || branchRef.current) return { status: "failed" };
@@ -1126,6 +1146,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      importSession,
       exportSession,
       readLastReply,
       compact,
@@ -1170,6 +1191,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      importSession,
       exportSession,
       readLastReply,
       compact,

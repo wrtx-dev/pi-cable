@@ -199,6 +199,8 @@ export function App(): JSX.Element {
 
   /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
   const exportingRef = useRef(false);
+  /** 导入同理（多了「复制文件 + 切会话」的副作用）。 */
+  const importingRef = useRef(false);
   /** 直接执行的 shell 命令（`!command`）。 */
   const [bash, setBash] = useState<BashExecution | null>(null);
   // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
@@ -488,6 +490,34 @@ export function App(): JSX.Element {
               }
             } finally {
               exportingRef.current = false;
+            }
+          })();
+          return;
+        }
+        case "import": {
+          // 原生对话框可能停留很久：一次只处理一个；切会话 / 跑命令期间也不做。
+          if (importingRef.current) return;
+          if (chat.streaming || runtimes.switching || bash?.running) {
+            setActionError(t("error.importBusy"));
+            return;
+          }
+          importingRef.current = true;
+          void (async () => {
+            try {
+              const result = await controller.importSession();
+              if (result.ok) {
+                setActionError(null);
+                showNotice(t("notice.imported"));
+              }
+              else if (result.cancelled !== true) {
+                setActionError(
+                  result.error === ""
+                    ? t("error.importNoRuntime")
+                    : t("error.importFailed", { detail: result.error }),
+                );
+              }
+            } finally {
+              importingRef.current = false;
             }
           })();
           return;

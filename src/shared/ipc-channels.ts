@@ -117,6 +117,8 @@ export const IPC_RUNTIME = {
   SYSTEM_PROMPT: "runtime:system-prompt",
   /** 导出会话（保存对话框 + `export_html` / JSONL 复制，§7.13）。 */
   EXPORT: "runtime:export",
+  /** 导入外部会话文件（TUI `/import`）：复制进会话目录后 switch_session。 */
+  IMPORT: "runtime:import",
   RESPOND_EXT_UI: "runtime:respond-ext-ui",
   PENDING_EXT_UI: "runtime:pending-ext-ui",
 } as const;

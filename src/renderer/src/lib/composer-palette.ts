@@ -23,6 +23,7 @@ export type AppActionId =
   | "compact"
   | "copy"
   | "export"
+  | "import"
   | "fork"
   | "clone"
   | "tree"
@@ -36,6 +37,7 @@ export type AppActionLabelKey =
   | "palette.actionCompact"
   | "palette.actionCopy"
   | "palette.actionExport"
+  | "palette.actionImport"
   | "palette.actionFork"
   | "palette.actionClone"
   | "palette.actionTree"
@@ -72,6 +74,7 @@ export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLa
   { id: "compact", labelKey: "palette.actionCompact" },
   { id: "copy", labelKey: "palette.actionCopy" },
   { id: "export", labelKey: "palette.actionExport" },
+  { id: "import", labelKey: "palette.actionImport" },
   { id: "fork", labelKey: "palette.actionFork" },
   { id: "clone", labelKey: "palette.actionClone" },
   { id: "tree", labelKey: "palette.actionTree" },

@@ -290,7 +290,7 @@ pi --mode rpc
 | `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态栏 + 会话信息弹窗（§7.13） |
 | `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
 | `new_session` | 新建会话 | Sidebar 新建 |
-| `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
+| `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 + 导入会话（§7.13） |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
 | `get_available_models` / `set_model` | 模型列表与切换 | 输入框选择器（§7.1）+ 循环快捷键（§7.13） |
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | 输入框选择器 + 循环快捷键（§7.13） |
@@ -1237,7 +1237,8 @@ busy = streaming                                   // 正在生成
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 标题栏 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
-`/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
+| `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
+| `/import <path>` | 无单条命令：**复制**进会话目录 + `switch_session` | `/` 面板「导入会话」 | 已实现 |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
@@ -1272,6 +1273,12 @@ busy = streaming                                   // 正在生成
 - 分叉 / 复制得到的会话**在发出第一条消息之前没有落盘文件**（`get_state().sessionFile`
   已是新路径，但磁盘上没有它，实测 `stat` ENOENT）。侧边栏因此暂时列不出这条会话，
   这与「新建未落盘会话」是同一形态，不是缺陷。
+- **导入必须复制**：`/import` 不接受直接 `switch_session` 到外部路径 —— 那会让之后的
+  对话写回用户的原始会话文件。落点文件名带时间戳保证唯一（同名覆盖等于删掉别人的会话），
+  超过 64MB、非会话文件、读不到 / 写不进、切换被扩展否决都要能给出可读原因，
+  且切换失败时删掉刚复制进来的文件（不在侧边栏留一条打不开的会话）。
+- 导入文件里的 `cwd` 可能来自另一台机器：只有真实存在的目录才会被采纳为 workspace，
+  否则保持当前值（不写 `lastWorkspace`）。
 - `fork` / `clone` 要求当前会话**已落盘**：新建后还没发过消息的会话会被 Pi 拒绝
   （`has not been saved yet`），界面把它映射成「先发一条消息」的提示。
 - 动作的成功反馈用**一次性轻提示**（顶部横幅，4 秒后自动消失），失败走同一个位置的
@@ -1300,7 +1307,8 @@ busy = streaming                                   // 正在生成
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
   `switchSession` / `getForkMessages` / `getTree` / `forkFrom` / `cloneSession` / `renameSession` /
   `setModel` / `setThinkingLevel` / `cycleModel` / `cycleThinkingLevel` / `restart` /
-  `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession`（§7.13 的应用动作）。
+  `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession` /
+  `importSession`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
   避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 

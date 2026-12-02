@@ -14,7 +14,8 @@
  * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）；
  * - `get_fork_messages` / `fork` / `clone`（`/fork`、`/clone`）；
  * - `get_tree`（`/tree` 只读视图）；
- * - `bash` / `abort_bash`（`!command`）。
+ * - `bash` / `abort_bash`（`!command`）；
+ * - `switch_session` 加载复制进来的会话（`/import` 的核心步骤）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -483,6 +484,32 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         // 空闲时中止是安全的（按钮在任何时候都可能被点到）。
         await expect(service.abortBash()).resolves.toBeUndefined();
         expect(recorder.responseFor("abort_bash")?.success).toBe(true);
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/import：复制进来的会话文件可以被 switch_session 加载",
+    async () => {
+      const { service } = await startService();
+      try {
+        const seeded = await seedSession(service, "imp1");
+
+        // 导入的做法就是「复制进会话目录 + switch_session」（主进程负责对话框与复制）。
+        const imported = join(sessionDir, "2026-01-02T00-00-00-000Z_imported-copy.jsonl");
+        await writeFile(imported, await readFile(seeded.path, "utf8"), "utf8");
+
+        const switched = await service.switchSession(imported);
+        expect(switched.cancelled).toBe(false);
+
+        const state = await service.getState();
+        expect(state.sessionFile).toBe(imported);
+        // 消息被完整带过来（导入不是开一个空会话）。
+        const messages = await service.getMessages();
+        expect(messages.length).toBe(2);
       } finally {
         await service.stop();
       }

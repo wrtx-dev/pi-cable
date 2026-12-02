@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone`、`/tree`、`/reload`、`!command` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/import`、`/fork`、`/clone`、`/tree`、`/reload`、`!command` 已完成） |
 
 ## 2. 验收记录
 
@@ -1914,6 +1914,41 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 17 | 低 | `bash.abortHint` 写着「TUI 里是 Esc」，GUI 里 Esc 不中止 bash | 文案去掉该括注（GUI 用卡片上的「中止」） |
 | 18 | 低 | 测试缺口（`success:false`、非字符串字段、制表符、`!\n`） | 已补 4 例 |
 | 19 | 低 | 把 `!` 分发抽成可测的纯函数（含 streaming 分支） | 记「不修」：解析已抽成 `parseComposerInput`，streaming 分支由 App 的两行判断覆盖，依赖 React 上下文，抽纯函数收益低 |
+
+**M57-11 `/import`（导入会话文件）**
+
+实现：RPC 没有「导入」命令，因此用「复制进会话目录 + `switch_session`」复刻
+（直接切外部路径会让之后的对话写回用户原文件）。主进程弹 `showOpenDialog`、
+校验首行 session 头、按安全文件名落盘，再同步运行时与 `lastWorkspace`。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 纯逻辑 | `import-session.test.ts`（7 例）：合法头、非 JSON / 非 session / 缺 id / 缺 cwd 拒绝、保留原文件名、非法字符替换、补 `.jsonl`、目录穿越不可能 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：把种子会话复制成另一个文件 → `switch_session` 加载 → `sessionFile` 指向副本且两条消息完整 | 通过 |
+| 界面入口 | `/` 面板新增「导入会话」（动作顺序已由 `composer-palette.test.ts` 锁定） | 通过 |
+| 原生文件对话框 | 无法自动化 | **未验证**（需人工，已入 `TODO.md` P0） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 39 文件 / 290 例全绿 | 通过 |
+
+**M57-11 评审记录（子代理 review：1 高 / 7 中 / 7 低，14 项已修 / 1 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | `copyFile` 无同文件 / 已存在目标保护（可能清空或覆盖已有会话） | 落点文件名一律带时间戳（唯一），并拒绝 `resolve(source) === resolve(target)` |
+| 2 | 中 | 自定义会话目录不存在时没有 `mkdir` | `performImport` 里 `mkdir -p` |
+| 3 | 中 | `switch_session` 失败会留下垃圾会话文件 | 取消 / 失败路径 `rm(target)` |
+| 4 | 中 | 读整文件取首行（几 GB 文件会打满内存） | 改为 `open` + 读 8KB；先 `stat` 校验 64MB 上限 |
+| 5 | 中 | 直接信任文件里的 `cwd` 并写 `lastWorkspace` | 只采纳真实存在的目录，否则保持原 workspace |
+| 6 | 中 | 提交点（switch 成功）之后失败仍返回失败，界面与运行时会错位 | 之后的副作用单独 try/catch，仍返回成功 |
+| 7 | 中 | 复制 / 落点 / 清理 / workspace 同步零覆盖 | 抽出 `performImport`（依赖可注入）+ 11 例单测（大小、非会话、ENOENT / EACCES、唯一名、目录创建） |
+| 8 | 中 | 导入无在途与忙状态护栏 | `importingRef` + `streaming / switching / bash.running` 拦截 |
+| 9 | 低 | 成功时不清旧错误横幅 | 已加 `setActionError(null)` |
+| 10 | 低 | 借用「无法导出 / 分叉或复制」的文案 | 新增 `error.importBusy` / `error.importNoRuntime` |
+| 11 | 低 | Node 原始英文错误直接进横幅 | `ENOENT` / `EACCES` 映射成可读文案 |
+| 12 | 低 | header 校验比本应用自己的读取器更严（BOM / 空行 / 缺 cwd 会被拒） | 容忍 BOM 与前 5 行、缺 `cwd` 降级；补 3 例 |
+| 13 | 低 | 目标文件名规则与注释理由不成立（无人按文件名解析） | 改为「基名 + 时间戳」保证唯一；同时处理 Windows 反斜杠与全符号基名 |
+| 14 | 低 | 文档：§7.13 缺 `/import`、§8 缺 `importSession`、TODO 标题写成「保存对话框」 | 已修 |
+| 15 | 低 | `properties` / `filePaths[0]` 的无谓断言 | 改用 `OpenDialogOptions` 类型标注 |
+| 16 | 低 | 导入失败后的错误对象里含原始路径（可能泄露目录结构到界面） | 记「不修」：错误横幅本来就是给本人看的排障信息，去掉路径反而无法定位 |
 
 ## 3. 已知问题
 
