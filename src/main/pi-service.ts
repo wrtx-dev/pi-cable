@@ -925,6 +925,56 @@ export class PiService {
   }
 
   /**
+   * 列出可用来分叉的用户消息（docs/rpc-commands.md#get_fork_messages）。
+   *
+   * 对应 TUI 的 `/fork`：选中一条历史用户消息，从那里开一个新会话。
+   *
+   * @returns 消息文本与对应的 entry id（按会话顺序）。
+   */
+  async getForkMessages(): Promise<Array<{ entryId: string; text: string }>> {
+    const data = await this.request<{ messages?: unknown[] }>("get_fork_messages");
+    const list = Array.isArray(data?.messages) ? data.messages : [];
+
+    return list.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const entryId = typeof record.entryId === "string" ? record.entryId : "";
+      if (entryId === "") return [];
+      return [{ entryId, text: typeof record.text === "string" ? record.text : "" }];
+    });
+  }
+
+  /**
+   * 从某个历史用户消息分叉出新会话（docs/rpc-commands.md#fork）。
+   *
+   * 实测（pi 1.7.0）：分叉会**新建一个空会话文件**，并把被分叉的消息文本返回给
+   * 调用方 —— TUI 就是把它放回编辑器让用户改完再发。因此界面要在分叉后
+   * 同步运行时的会话文件，并把文本预填进输入框。
+   *
+   * @param entryId 来自 `getForkMessages` 的 entry id。
+   * @returns 被分叉的消息文本；扩展否决时为 `cancelled`。
+   */
+  async fork(entryId: string): Promise<{ text: string; cancelled: boolean }> {
+    const data = await this.request<{ text?: unknown; cancelled?: boolean }>("fork", { entryId });
+    return {
+      text: typeof data?.text === "string" ? data.text : "",
+      cancelled: data?.cancelled === true,
+    };
+  }
+
+  /**
+   * 复制当前分支为新会话（docs/rpc-commands.md#clone）。
+   *
+   * 与 `fork` 的区别：`clone` 保留整段对话，只是换一个会话文件继续写。
+   *
+   * @returns 扩展否决时为 `cancelled`。
+   */
+  async clone(): Promise<{ cancelled: boolean }> {
+    const data = await this.request<{ cancelled?: boolean }>("clone");
+    return { cancelled: data?.cancelled === true };
+  }
+
+  /**
    * 按绝对文件路径加载已持久化会话。
    * @param sessionPath 来自 `SessionSummary.path` 的路径。
    * @returns 扩展否决切换时 `cancelled` 为 true。

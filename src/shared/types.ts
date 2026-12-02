@@ -753,6 +753,18 @@ export interface RuntimeApi {
   clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
   newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
+  /** 列出可用来分叉的用户消息（`get_fork_messages`）。 */
+  getForkMessages(runtimeId: string): Promise<ForkTarget[]>;
+  /**
+   * 从某条用户消息分叉出新会话（`fork`）。
+   *
+   * 分叉后运行时的会话文件会变；主进程负责同步运行时描述。
+   *
+   * @returns 被分叉的消息文本（界面据此预填输入框）与是否被扩展否决。
+   */
+  fork(runtimeId: string, entryId: string): Promise<{ text: string; cancelled: boolean }>;
+  /** 复制当前分支为新会话（`clone`）。 */
+  clone(runtimeId: string): Promise<{ cancelled: boolean }>;
   setSessionName(runtimeId: string, name: string): Promise<void>;
   getModels(runtimeId: string): Promise<ModelInfo[]>;
   setModel(runtimeId: string, provider: string, modelId: string): Promise<void>;
@@ -996,6 +1008,14 @@ export interface SystemPromptSection {
  * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
  * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
  */
+/** 一条可分叉的历史用户消息（`get_fork_messages` 的一项）。 */
+export interface ForkTarget {
+  /** Pi 的 entry id（`fork` 的入参）。 */
+  entryId: string;
+  /** 消息文本（可能为空）。 */
+  text: string;
+}
+
 /** 导出会话的结果（区分成功 / 用户取消 / 失败）。 */
 export type ExportResult =
   | { ok: true; path: string }

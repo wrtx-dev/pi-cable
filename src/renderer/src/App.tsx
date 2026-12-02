@@ -10,6 +10,7 @@ import { AlertTriangle, Check, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import { ForkDialog } from "@renderer/components/ForkDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
@@ -195,6 +196,29 @@ export function App(): JSX.Element {
 
   /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
   const exportingRef = useRef(false);
+  /** 分叉选择框。 */
+  const [forkOpen, setForkOpen] = useState(false);
+
+  /**
+   * 输入框预填（分叉后的原文回填）。
+   *
+   * 与扩展的 `set_editor_text` 共用一个 prop：两处都只是「把一段文本放进输入框」，
+   * 各持一个状态会让后到的那条被另一条覆盖。这里统一成一个来源 + 自增序号。
+   */
+  const [composerPrefill, setComposerPrefill] = useState<{ text: string; seq: number } | null>(null);
+  const prefillSeqRef = useRef(0);
+
+  /** 把一段文本预填进输入框（序号自增，保证同一段文本也能重复触发）。 */
+  const prefillComposer = useCallback((text: string) => {
+    prefillSeqRef.current += 1;
+    setComposerPrefill({ text, seq: prefillSeqRef.current });
+  }, []);
+
+  // 扩展的 `set_editor_text` 也走同一个通道。
+  useEffect(() => {
+    if (!extUi.editorText) return;
+    prefillComposer(extUi.editorText.text);
+  }, [extUi.editorText, prefillComposer]);
 
   /**
    * 把绝对路径缩成适合一行展示的形式。
@@ -386,6 +410,26 @@ export function App(): JSX.Element {
           })();
           return;
         }
+        case "fork":
+          if (chat.streaming) {
+            setActionError(t("error.branchWhileStreaming"));
+            return;
+          }
+          setForkOpen(true);
+          return;
+        case "clone": {
+          // 生成中不做这类操作：它会换掉会话文件并整体回填，把在途的流丢掉。
+          if (chat.streaming) {
+            setActionError(t("error.branchWhileStreaming"));
+            return;
+          }
+          void (async () => {
+            const result = await controller.cloneSession();
+            if (result === "ok") showNotice(t("notice.cloned"));
+            else if (result === "cancelled") showNotice(t("notice.branchCancelled"));
+          })();
+          return;
+        }
         case "sessionInfo":
           setSessionInfoOpen(true);
           return;
@@ -401,7 +445,7 @@ export function App(): JSX.Element {
         }
       }
     },
-    [controller, copyLastReply, runtimes, showNotice, t, workspace],
+    [chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
   );
 
   /**
@@ -723,7 +767,7 @@ export function App(): JSX.Element {
                 }
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
-                prefill={extUi.editorText}
+                prefill={composerPrefill}
                 commands={controller.commands}
                 files={controller.files}
                 onAppAction={runAppAction}
@@ -800,6 +844,23 @@ export function App(): JSX.Element {
         compacting={chat.compacting}
         onOpenChange={setCompactingOpen}
         onConfirm={(customInstructions) => void controller.compact(customInstructions)}
+      />
+
+      <ForkDialog
+        open={forkOpen}
+        onOpenChange={setForkOpen}
+        load={controller.getForkMessages}
+        onPick={async (entryId) => {
+          const outcome = await controller.forkFrom(entryId);
+          if (outcome.status === "cancelled") {
+            showNotice(t("notice.branchCancelled"));
+            return;
+          }
+          if (outcome.status !== "ok") return;
+          // 分叉后 Pi 会新建空会话；把原文放回输入框，用户改完即可继续。
+          if (outcome.text !== "") prefillComposer(outcome.text);
+          showNotice(t("notice.forked"));
+        }}
       />
 
       <SessionInfoDialog

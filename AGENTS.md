@@ -58,7 +58,7 @@
 ### 2.3 非目标（本轮不做，见 §12）
 
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
-- fork / clone / 会话树可视化（底层 RPC 已支持，UI 后续再做）。
+- 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、MCP 配置 UI、扩展商店。
@@ -297,6 +297,8 @@ pi --mode rpc
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `export_html` | 导出会话为单文件 HTML | `/` 面板「导出会话」（§7.13） |
+| `get_fork_messages` / `fork` | 列出可分叉的用户消息 / 从某条分叉 | `/` 面板「从历史消息分叉」（§7.13） |
+| `clone` | 复制当前分支为新会话 | `/` 面板「复制为新会话」（§7.13） |
 | `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
 | `abort_retry` | 取消正在进行的**助手回合**重试（不含压缩 / 摘要重试） | 重试卡片「取消重试」（§7.9.1、§7.13） |
 | `cycle_model` / `cycle_thinking_level` | 循环切换模型 / 思考等级 | 快捷键（§7.13） |
@@ -1227,7 +1229,9 @@ busy = streaming                                   // 正在生成
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
 `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
-| `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
+| `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
+| `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
+| `/tree` | `get_tree`（只读） | — | 待实现 |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
 | 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level`（反向无 RPC：取列表前一项 + `set_model` / `set_thinking_level`） | 快捷键 `Ctrl/Cmd+P`、`Shift+Ctrl/Cmd+P`、`Shift+Tab`、`Shift+Ctrl/Cmd+Tab` | 已实现 |
@@ -1253,6 +1257,14 @@ busy = streaming                                   // 正在生成
   多个 `get_state` 响应互相覆盖会让界面停在中途某个模型上。
 - 会改变会话文件的操作（`fork` / `clone` / 新建）必须同步运行时的**会话键**与
   `manager.update(sessionFile)`，否则 `ensure` 会复用到「其实是另一个会话」的进程。
+- `fork` 的语义是「新建一个**空**会话 + 把被分叉的消息原文还给客户端」（实测 `pi 1.7.0`：
+  新会话 `messageCount` 为 0）。因此界面的动作是「把原文预填回输入框」，
+  而不是「切到一条已存在的分支」。
+- 分叉 / 复制得到的会话**在发出第一条消息之前没有落盘文件**（`get_state().sessionFile`
+  已是新路径，但磁盘上没有它，实测 `stat` ENOENT）。侧边栏因此暂时列不出这条会话，
+  这与「新建未落盘会话」是同一形态，不是缺陷。
+- `fork` / `clone` 要求当前会话**已落盘**：新建后还没发过消息的会话会被 Pi 拒绝
+  （`has not been saved yet`），界面把它映射成「先发一条消息」的提示。
 - 动作的成功反馈用**一次性轻提示**（顶部横幅，4 秒后自动消失），失败走同一个位置的
   错误横幅（错误优先）；不弹模态、不写日志了事。
 - 新增动作必须同时补：`zhCN` / `enUS` 两份文案、单元测试（纯逻辑）、
@@ -1277,8 +1289,9 @@ busy = streaming                                   // 正在生成
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
-  `switchSession` / `renameSession` / `setModel` / `setThinkingLevel` / `restart` /
-  `getSessionStats` / `getSystemPrompt` / `readLastReply`（§7.13 的应用动作）。
+  `switchSession` / `getForkMessages` / `forkFrom` / `cloneSession` / `renameSession` /
+  `setModel` / `setThinkingLevel` / `cycleModel` / `cycleThinkingLevel` / `restart` /
+  `getSessionStats` / `getSystemPrompt` / `readLastReply` / `exportSession`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
   避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 
@@ -1388,7 +1401,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 - SSH 远程控制远程机器的 `pi`：`PiTransport` 接口已预留（§4.2），后续实现 `SshTransport` + 远程目标管理 UI。
 - 文件树 / 项目目录选择器 / 多 workspace。
-- 会话树、fork / clone、分支可视化。
+- 会话树的可交互视图与分支导航（`/tree` 目前只读）。
 - 图片输入、语音输入。
 - MCP / 扩展 / 技能管理 UI。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：

@@ -148,6 +148,11 @@ const runtimeApi: RuntimeApi = {
   newSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.NEW_SESSION, runtimeId),
   switchSession: (runtimeId: string, sessionPath: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SWITCH_SESSION, runtimeId, sessionPath),
+  getForkMessages: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK_MESSAGES, runtimeId),
+  fork: (runtimeId: string, entryId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK, runtimeId, entryId),
+  clone: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLONE, runtimeId),
   setSessionName: (runtimeId: string, name: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_SESSION_NAME, runtimeId, name),
   getModels: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MODELS, runtimeId),

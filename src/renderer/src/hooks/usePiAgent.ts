@@ -16,6 +16,7 @@ import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
 import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
   ExportResult,
+  ForkTarget,
   HealthReport,
   ModelInfo,
   CompactSummary,
@@ -50,6 +51,12 @@ declare global {
     runtimeApi: import("@shared/types").RuntimeApi;
   }
 }
+
+/** 分叉的结果（成功带原文 / 扩展取消 / 失败）。 */
+export type ForkOutcome =
+  | { status: "ok"; text: string }
+  | { status: "cancelled" }
+  | { status: "failed" };
 
 /** 循环切换的方向。 */
 export type CycleDirection = "forward" | "backward";
@@ -140,6 +147,27 @@ export interface PiAgentController {
   newSession: () => Promise<void>;
   /** 切换到指定会话文件。 */
   switchSession: (path: string) => Promise<void>;
+  /**
+   * 列出可分叉的历史用户消息（`get_fork_messages`）。
+   *
+   * 失败返回空数组：选择列表为空时界面提示「没有可分叉的消息」，
+   * 不需要区分「没有」与「读失败」（错误已进横幅）。
+   */
+  getForkMessages: () => Promise<ForkTarget[]>;
+  /**
+   * 从某条用户消息分叉（`fork`）。
+   *
+   * 分叉会新建会话文件并清空消息；返回被分叉的原文，供调用方预填输入框。
+   *
+   * @returns 成功（原文）/ 被扩展取消 / 失败。
+   */
+  forkFrom: (entryId: string) => Promise<ForkOutcome>;
+  /**
+   * 复制当前分支为新会话（`clone`）。
+   *
+   * @returns 成功 / 被扩展取消 / 失败（三者要分开：取消不是错误）。
+   */
+  cloneSession: () => Promise<"ok" | "cancelled" | "failed">;
   /** 重命名当前会话。 */
   /** 重命名当前会话；失败时返回 false（并写错误横幅）。 */
   renameSession: (name: string) => Promise<boolean>;
@@ -238,6 +266,13 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
+
+  /**
+   * 是否有分叉 / 复制在途。
+   *
+   * 两者都不幂等（每次都新建会话文件），连点会并发两条 RPC 与两次整体回填。
+   */
+  const branchRef = useRef(false);
 
   /**
    * 是否有循环切换在途。
@@ -716,6 +751,104 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [reportError, runtimeId]);
 
+  const getForkMessages = useCallback(async () => {
+    if (runtimeId === "") return [];
+    try {
+      return await window.runtimeApi.getForkMessages(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return [];
+    }
+  }, [reportError, runtimeId]);
+
+  /**
+   * 分叉 / 复制之后重新载入会话。
+   *
+   * 两者都会**换掉会话文件**：消息可能完全不同（分叉是空会话、复制保留全部），
+   * 因此必须整体回填，而不是仅追加一条。会话键的同步由主进程负责。
+   */
+  /**
+   * 把分叉 / 复制相关的错误映射成可读文案。
+   *
+   * Pi 在会话尚未落盘时拒绝这两个操作，原文是英文。
+   *
+   * @param error 捕获到的异常。
+   */
+  const reportBranchError = useCallback(
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      reportError(/has not been saved yet/i.test(message) ? "error.sessionNotSaved" : message);
+    },
+    [reportError],
+  );
+
+  const reloadAfterBranch = useCallback(async () => {
+    if (runtimeId === "") return;
+    // 大会话的 clone 与切会话一样需要一次完整回填：给同样的「载入中」轻提示。
+    setLoadingSession(true);
+    try {
+      const [messages, state, levels] = await Promise.all([
+        window.runtimeApi.getMessages(runtimeId),
+        window.runtimeApi.getState(runtimeId),
+        window.runtimeApi.getThinkingLevels(runtimeId),
+      ]);
+      dispatch({
+        type: "reset",
+        entries: messages,
+        streaming: state.isStreaming,
+        compacting: state.isCompacting === true,
+      });
+      setSession(state);
+      setThinkingLevels(levels);
+      setThroughput(idleThroughput);
+      turnStartedAtRef.current = null;
+      // 列表 / 统计后台刷新：先让消息出来。
+      void Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+    } finally {
+      setLoadingSession(false);
+    }
+  }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
+
+  const forkFrom = useCallback(
+    async (entryId: string): Promise<ForkOutcome> => {
+      if (runtimeId === "" || branchRef.current) return { status: "failed" };
+      branchRef.current = true;
+      try {
+        const result = await window.runtimeApi.fork(runtimeId, entryId);
+        if (result.cancelled) return { status: "cancelled" };
+        await reloadAfterBranch();
+        return { status: "ok", text: result.text };
+      } catch (error) {
+        // 分叉 / 复制要求会话已经落盘：新建但还没发过消息的会话会被 Pi 拒绝，
+        // 换成可读提示，避免用户看到英文原文。
+        reportBranchError(error);
+        // 主进程可能已经改掉了 sessionFile：刷新列表，避免侧边栏与界面长期不一致。
+        void refreshSessions();
+        return { status: "failed" };
+      } finally {
+        branchRef.current = false;
+      }
+    },
+    [refreshSessions, reloadAfterBranch, reportBranchError, runtimeId],
+  );
+
+  const cloneSession = useCallback(async (): Promise<"ok" | "cancelled" | "failed"> => {
+    if (runtimeId === "" || branchRef.current) return "failed";
+    branchRef.current = true;
+    try {
+      const result = await window.runtimeApi.clone(runtimeId);
+      if (result.cancelled) return "cancelled";
+      await reloadAfterBranch();
+      return "ok";
+    } catch (error) {
+      reportBranchError(error);
+      void refreshSessions();
+      return "failed";
+    } finally {
+      branchRef.current = false;
+    }
+  }, [refreshSessions, reloadAfterBranch, reportBranchError, runtimeId]);
+
   const newSession = useCallback(async () => {
     if (runtimeId === "") return;
     const result = await window.runtimeApi.newSession(runtimeId);
@@ -946,6 +1079,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       abortRetry,
       newSession,
       switchSession,
+      getForkMessages,
+      forkFrom,
+      cloneSession,
       renameSession,
       setModel,
       setThinkingLevel,
@@ -984,6 +1120,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       abortRetry,
       newSession,
       switchSession,
+      getForkMessages,
+      forkFrom,
+      cloneSession,
       renameSession,
       setModel,
       setThinkingLevel,

@@ -23,6 +23,8 @@ export type AppActionId =
   | "compact"
   | "copy"
   | "export"
+  | "fork"
+  | "clone"
   | "sessionInfo"
   | "newSession"
   | "renameSession";
@@ -32,6 +34,8 @@ export type AppActionLabelKey =
   | "palette.actionCompact"
   | "palette.actionCopy"
   | "palette.actionExport"
+  | "palette.actionFork"
+  | "palette.actionClone"
   | "palette.actionSessionInfo"
   | "palette.actionNew"
   | "palette.actionRename";
@@ -64,6 +68,8 @@ export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLa
   { id: "compact", labelKey: "palette.actionCompact" },
   { id: "copy", labelKey: "palette.actionCopy" },
   { id: "export", labelKey: "palette.actionExport" },
+  { id: "fork", labelKey: "palette.actionFork" },
+  { id: "clone", labelKey: "palette.actionClone" },
   { id: "sessionInfo", labelKey: "palette.actionSessionInfo" },
   { id: "newSession", labelKey: "palette.actionNew" },
   { id: "renameSession", labelKey: "palette.actionRename" },

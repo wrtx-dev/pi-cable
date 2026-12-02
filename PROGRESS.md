@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export`、`/fork`、`/clone` 已完成） |
 
 ## 2. 验收记录
 
@@ -1788,6 +1788,43 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 12 | 低 | 连点会并发弹两个对话框 | `exportingRef` 在途去重 |
 | 13 | 低 | 文档漂移（§7.13 表格行、Composer JSDoc、重复依赖项） | 已修 |
 | 14 | 低 | 导出 HTML 但用户想导出 JSONL filter 的平台差异 | 记「不修」：已用扩展名补全兜住；是否改成两个独立入口待人工在 Linux 上验证后再定 |
+
+**M57-7 `/fork` 与 `/clone`（分叉 / 复制会话）**
+
+实现：`PiService.getForkMessages()` / `fork()` / `clone()` + 三条通道；
+`ForkDialog`（键盘 ↑↓/Enter 可用，焦点自动落在列表上）+ `/` 面板两个应用动作；
+主进程在分叉 / 复制成功后同步运行时会话文件并广播（§7.12 的会话键规则）；
+分叉得到的原文预填回输入框（与 TUI 一致）。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 归一化 | `pi-service.fork.test.ts`（5 例，假传输层）：丢弃缺 `entryId` 的条目、异常结构返回空、`fork` 原样带 entryId 并返回原文、`cancelled` 透出 | 通过 |
+| 真进程语义 | `pi-command-parity.smoke.test.ts`：手工构造带两条消息的会话 → `get_fork_messages` 含该用户消息 → `clone` 换会话文件且仍有 2 条消息 → `fork` 换会话文件、消息清空、返回原文 | 通过 |
+| 界面链路 | 隔离 dev 实例 + 假 pi（两条历史用户消息，CDP）：面板动作「从历史消息分叉」→ 对话框列出两条 → 选第二条 → 对话框关闭、提示「已分叉：新会话已就绪，原文放回了输入框。」、输入框出现「第二条历史问题」、消息区清空；「复制为新会话」→ 提示「已复制为新的会话。」（截图 `/tmp/pc-ui/fork.png`） | 通过 |
+| 未落盘提示 | 代码路径：`has not been saved yet` 映射为 `error.sessionNotSaved`（真进程实测该错误文案） | 通过（文案映射，未做界面截图） |
+| 键盘路径 | 隔离 dev 实例（CDP）：打开对话框后焦点落在 `role="listbox"`（`aria-activedescendant=fork-option-0`），ArrowDown 后变成 `fork-option-1`，Enter 完成分叉并把第二条消息放回输入框 | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 34 文件 / 241 例全绿 | 通过 |
+
+**M57-7 评审记录（子代理 review：1 高 / 7 中 / 8 低，13 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 对话框的 `onKeyDown` 挂在列表上，但 Radix 把焦点给了页脚按钮 → 键盘完全失效（hint 与实际不符） | 键盘处理移到 `DialogContent`；列表 `tabIndex=0` + 打开后自动聚焦 + `aria-activedescendant` + `scrollIntoView`；CDP 实测键盘路径通过 |
+| 2 | 中 | `cloneSession` 漏了 `sessionNotSaved` 文案映射 | 抽 `reportBranchError` 供 fork / clone 共用 |
+| 3 | 中 | 首次打开先闪「没有可分叉消息」；重开闪上一份候选 | `loading` 初值 true；打开时清空 `items` |
+| 4 | 中 | `busy` 跨对话框生命周期残留，重开后点击被静默丢弃 | 打开时复位 `busy` |
+| 5 | 中 | fork / clone 无在途去重（都不幂等） | 控制器 `branchRef` 守卫 |
+| 6 | 中 | 生成中仍可 fork / clone，`reset` 会吞掉在途流 | 面板动作在 `chat.streaming` 时拒绝并给 `error.branchWhileStreaming` |
+| 7 | 中 | 多处文档仍写「fork / clone 未实现」 | §2.3 / §12 / TODO 改为只剩「会话树与分支导航」；§8 命令清单补三个方法 |
+| 8 | 中 | PROGRESS 声称键盘可用，实际不可用 | 见第 1 条：修复后补了键盘验证行 |
+| 9 | 低 | fork 后运行时 `title` 未清（潜在串名） | `manager.update` 的 `title` 接受 `null`，fork 分支传 `null` |
+| 10 | 低 | `reloadAfterBranch` 缺运行时守卫、无载入提示、不刷新思考等级 | 补齐三者（守卫 / `loadingSession` / `getThinkingLevels`） |
+| 11 | 低 | fork 成功但回填失败时界面与主进程指向不同会话 | catch 里补 `refreshSessions()` 并保留错误横幅 |
+| 12 | 低 | 列表 a11y（listbox 子结构、无 activedescendant、不滚动到选中项、空态无 role） | 已修（`li role="presentation"` + 选项 id + 空态 `role="status"`） |
+| 13 | 低 | 渲染层用了 `main.*` 文案键、notice 键位置混乱 | 改为 `fork.none`；notice 两条归到 notice 段 |
+| 14 | 低 | `{ entryId, text }` 在四处重复声明 | 收敛为 `shared/types.ts` 的 `ForkTarget` |
+| 15 | 低 | 扩展取消（`cancelled`）零反馈 | fork / clone 改为判别式结果（`ok` / `cancelled` / `failed`），取消时给 `notice.branchCancelled` |
+| 16 | 低 | 会话键同步与 fork 帧形状无自动化保护；未确认新会话落盘 | 冒烟补 `fork` 帧断言，并**实测出新事实**：fork 出的会话在第一条消息前没有文件（`stat` ENOENT），已写入 §7.13；管理器同步属 Electron 主进程代码，无 node 级单测（记录不修） |
 
 ## 3. 已知问题
 

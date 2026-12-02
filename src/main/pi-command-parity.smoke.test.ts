@@ -11,7 +11,8 @@
  * - `compact` + `customInstructions`（`/compact [instructions]`）；
  * - `abort_retry`（取消自动重试）；
  * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）；
- * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）。
+ * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）；
+ * - `get_fork_messages` / `fork` / `clone`（`/fork`、`/clone`）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -20,7 +21,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -78,6 +79,63 @@ async function startService(): Promise<{ service: PiService; recorder: Recording
   const service = new PiService(sessionIndex, () => settings, userData, () => recorder);
   await service.start({ cwd: workspace });
   return { service, recorder };
+}
+
+/**
+ * 手工写一份带两条消息的会话文件并切过去。
+ *
+ * @param service 已启动的服务。
+ * @param suffix 文件名后缀（避免多个用例互相覆盖）。
+ * @returns 会话文件路径与两条消息的 entry id。
+ */
+async function seedSession(
+  service: PiService,
+  suffix: string,
+): Promise<{ path: string; userId: string; assistantId: string }> {
+  const now = Date.now();
+  const userId = `aaaa${suffix}`;
+  const assistantId = `bbbb${suffix}`;
+  const path = join(sessionDir, `2026-01-01T00-00-00-000Z_seed-${suffix}.jsonl`);
+  const entries = [
+    {
+      type: "session",
+      version: 3,
+      id: `seed-${suffix}`,
+      timestamp: new Date(now).toISOString(),
+      cwd: workspace,
+    },
+    {
+      type: "message",
+      id: userId,
+      parentId: null,
+      timestamp: new Date(now).toISOString(),
+      message: { role: "user", content: [{ type: "text", text: "分叉探针问题" }], timestamp: now },
+    },
+    {
+      type: "message",
+      id: assistantId,
+      parentId: userId,
+      timestamp: new Date(now + 1).toISOString(),
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "分叉探针回答" }],
+        timestamp: now + 1,
+        stopReason: "stop",
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      },
+    },
+  ];
+  await writeFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", "utf8");
+  const switched = await service.switchSession(path);
+  expect(switched.cancelled).toBe(false);
+  return { path, userId, assistantId };
 }
 
 describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）", () => {
@@ -305,6 +363,61 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         const frame = recorder.responseFor("export_html");
         expect(frame?.success).toBe(true);
         expect(typeof (frame?.data as Record<string, unknown>)?.path).toBe("string");
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/fork 与 /clone：分叉出新空会话并返回原文，复制保留消息",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        const seeded = await seedSession(service, "fork1");
+
+        // 1) 可分叉的消息：只有用户消息，按会话顺序。
+        const targets = await service.getForkMessages();
+        expect(targets.map((item) => item.entryId)).toContain(seeded.userId);
+        expect(targets.find((item) => item.entryId === seeded.userId)?.text).toContain("分叉探针问题");
+
+        const before = await service.getState();
+
+        // 2) clone：换会话文件但保留整段对话（先做 clone：分叉出来的新会话
+        //    在发出第一条消息之前是「尚未保存」的，Pi 会拒绝 clone/fork 它）。
+        const cloned = await service.clone();
+        expect(cloned.cancelled).toBe(false);
+        const afterClone = await service.getState();
+        expect(afterClone.sessionFile).not.toBe(before.sessionFile);
+        const clonedMessages = await service.getMessages();
+        expect(clonedMessages.length).toBe(2);
+
+        // 3) fork：新建空会话 + 返回原文（与实测一致）。
+        const forked = await service.fork(seeded.userId);
+        expect(forked.cancelled).toBe(false);
+        expect(forked.text).toContain("分叉探针问题");
+
+        const forkFrame = recorder.responseFor("fork");
+        expect(forkFrame?.success).toBe(true);
+        expect(forkFrame?.data as Record<string, unknown>).toHaveProperty("text");
+
+        const afterFork = await service.getState();
+        expect(afterFork.sessionFile).not.toBe(afterClone.sessionFile);
+        expect(await service.getMessages()).toEqual([]);
+        // 实测：fork 出来的会话**在发出第一条消息之前没有文件**。
+        // `get_state().sessionFile` 已经是新路径，但磁盘上还没有它 —— 侧边栏因此
+        // 暂时看不到这条会话（与「新建未落盘会话」同一形态）。
+        const forkFile = afterFork.sessionFile;
+        expect(forkFile).toBeTruthy();
+        const exists = await stat(forkFile as string).then(
+          () => true,
+          () => false,
+        );
+        expect(exists).toBe(false);
+
+        const cloneFrame = recorder.responseFor("clone");
+        expect(cloneFrame?.success).toBe(true);
       } finally {
         await service.stop();
       }

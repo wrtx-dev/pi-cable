@@ -425,7 +425,8 @@ export class RuntimeManager {
     patch: {
       /** 新的会话文件；传 `null` 表示「回到新建未落盘状态」（`new_session` 之后）。 */
       sessionFile?: string | null;
-      title?: string;
+      /** 新的显示名；传 `null` 表示「没有名字」（例如刚 fork 出的会话）。 */
+      title?: string | null;
       streaming?: boolean;
       busy?: boolean;
     },
@@ -437,7 +438,7 @@ export class RuntimeManager {
       // 键必须随会话一起搬：否则旧路径与 `#new` 都会指向这个进程。
       this.reindex(entry);
     }
-    if (patch.title !== undefined) entry.title = patch.title;
+    if (patch.title !== undefined) entry.title = patch.title ?? undefined;
     // 只有**真的变了**才推送：圆点点亮与熄灭都要推，否则界面会残留一个亮着的圆点
     // （早期版本只在 busy 为真时推送，熄灭事件被吞掉，实测踩到过）。
     const changed =

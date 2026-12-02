@@ -806,6 +806,38 @@ function registerRuntimeHandlers(): void {
     }
     return result;
   });
+  ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getForkMessages(),
+  );
+  ipcMain.handle(IPC_RUNTIME.FORK, async (_event, runtimeId: string, entryId: unknown) => {
+    // 渲染层不可信（§10）：entryId 必须是字符串，否则当作非法请求。
+    if (typeof entryId !== "string" || entryId === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.fork(entryId);
+    if (!result.cancelled) {
+      // 分叉会**新建**会话文件：不同步运行时的会话键，侧边栏会继续指着旧会话，
+      // `ensure` 也会复用到错误的进程（§7.12）。
+      const state = await entry.service.getState();
+      // fork 出来的是**无名**新会话：标题必须一起清掉，否则侧边栏/描述里会挂着父会话名。
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null, title: null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
+  ipcMain.handle(IPC_RUNTIME.CLONE, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.clone();
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
   ipcMain.handle(
     IPC_RUNTIME.SET_SESSION_NAME,
     async (_event, runtimeId: string, name: string) => {

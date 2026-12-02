@@ -46,6 +46,8 @@ describe("buildSlashItems", () => {
       "compact",
       "copy",
       "export",
+      "fork",
+      "clone",
       "sessionInfo",
       "newSession",
       "renameSession",
@@ -55,6 +57,8 @@ describe("buildSlashItems", () => {
       "compact",
       "copy",
       "export",
+      "fork",
+      "clone",
       "sessionInfo",
       "newSession",
       "renameSession",
@@ -81,11 +85,20 @@ describe("buildSlashItems", () => {
   });
 
   it("按查询只留下匹配的动作（中文与英文各自可匹配）", () => {
+    // 中文「复制」同时命中「复制最后回复」与「复制为新会话」（clone），顺序即动作顺序。
     const zh = buildSlashItems([], "复制", translator("zh-CN"));
-    expect(zh.map((item) => item.action)).toEqual(["copy"]);
+    expect(zh.map((item) => item.action)).toEqual(["copy", "clone"]);
 
-    const en = buildSlashItems([], "copy", translator("en-US"));
-    expect(en.map((item) => item.action)).toEqual(["copy"]);
+    const zhLast = buildSlashItems([], "最后回复", translator("zh-CN"));
+    expect(zhLast.map((item) => item.action)).toEqual(["copy"]);
+
+    // 英文查询 "copy" 同时命中 "Copy last reply" 与 "Clone as new session"
+    // （clone 的英文文案里没有 copy，这里用 "clone" 精确定位）。
+    const en = buildSlashItems([], "clone", translator("en-US"));
+    expect(en.map((item) => item.action)).toEqual(["clone"]);
+
+    const enCopy = buildSlashItems([], "last reply", translator("en-US"));
+    expect(enCopy.map((item) => item.action)).toEqual(["copy"]);
   });
 
   it("每个动作的文案键在中英两个字典里都有（不漏 key）", () => {
