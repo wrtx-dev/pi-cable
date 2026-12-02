@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-03（M59：侧边栏「新建工作区」与分组 + 按钮）
+最后更新：2026-12-03（M60：分组行视觉整理）
 
 ---
 
@@ -60,6 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
+| M60 分组行视觉 | 组标题去分隔线、计数改纯数字（0 不显示）、当前 workspace 只留 3px 竖条、顶部新建工作区改幽灵按钮+细边 | 已完成 |
 | M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
@@ -2092,6 +2093,44 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 4 | 非当前分组默认**展开**（与 §7.7 相反，46 条会话首屏全铺开）；`config.backend.cwd` 指向不存在的目录时被 boot 的 `ensure` 静默 `mkdir`（绕过「必须报错」）；同 workspace 已有未落盘会话时，`+` 复用旧运行时（点了没反应） | 折叠状态改存「已展开」集合（新键 `pi-gui-workspace-expanded`）→ 默认折叠；boot / 打开历史会话 / 重启 Pi 一律 `createDirectory:false`；`RuntimeTarget.freshKey` + 运行时条目记住 `freshKey`（`reindex` 不再丢键），`+` 每次真开新运行时。dev 已验证：默认只有当前组展开；连点两次 `+` 得到 `rt-3` → `rt-4`；`config.cwd` 写成不存在的目录时界面只显示「工作目录不存在…」且目录未被创建 |
 | 4（低） | 会话 cwd 未归一，软链路径会多出一个空且不 current 的组；`workspace:resolve` 无调用方；`pi-service` 的 `startInWorkspace` / `noteWorkspace` 是死代码；`⋯` 菜单项与 §7.7 不符 | `SessionIndex` 把 cwd 归一为 realpath（带缓存，新增 4 例单测）；删除 `workspace:resolve` 链路与两个死方法；补文档。另修「当前会话文件不在列表里时整组不高亮」（`session-groups` 用 `fileListed` 判断，新增 2 例单测） |
 | 4（收尾） | `/reload` 未透传 `freshKey`（未落盘会话重载后可能复用到另一个会话的进程）；新增会话动作缺少在途守卫（连按一次起一个进程）；`canonical` 就地改写缓存对象；`localStorage.setItem` 未 try/catch | 重载传 `freshKey`；动作套 `newSessionRef`；`canonical` 返回副本；写入 catch。新增 2 例单测（令牌往返、缓存命中后仍为 realpath） |
+
+### M60 workspace 分组行的视觉整理（§7.7）
+
+**问题**：收起的历史工作区是一排「圆角容器 + `border-t` 分隔线」，圆角让分隔线两端缺口、
+看起来像表格断了；计数画成带边框的小方块，和右侧 `+` 抢注意力；当前 workspace 整块铺底色，
+收起时比任何一条会话都显眼。
+
+**改动**（`WorkspaceGroup.tsx`、`Sidebar.tsx`）
+
+- 去掉组间分隔线，改为 `mt-2` 留白分组。
+- 计数改成等宽纯数字、偏弱色；`0` 条时不显示。
+- 当前 workspace：左侧 3px 竖条 + 更实字重，不再铺底色；竖条只打在**标题行**上（展开后不划过会话）；当前组不加 hover 底色并带 `aria-current`。
+- 顶部「新建工作区」由 `secondary` 改为幽灵按钮（深色下 `secondary` 是整块高亮实色）。
+- `+` 用略弱的默认色，悬停变前景色。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 收起态不再有断裂分隔线 | dev 通道截图（浅色 / 深色各一张，`/tmp/pc-ui/collapsed-after.png`、`/tmp/pc-ui/groups-light.png`）：组间只剩留白 | 通过 |
+| 计数不喧宾夺主 | 同上截图：计数为纯数字；当前组 0 条会话时不显示数字 | 通过 |
+| 当前 workspace 仍有明确标记 | 同上：左侧竖条 + 加粗名称；展开后竖条不延伸（`groups-expanded.png`） | 通过 |
+| 长 workspace 名不撑破侧边栏 | 新建 `a-very-long-workspace-directory-name-for-testing`：标题按钮 `scrollWidth === clientWidth`，名称以省略号截断，侧边栏无横向滚动 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm test` 42 文件 / 328 例全绿；`npm run package` 成功 | 通过 |
+
+**评审记录（一轮）**
+
+| 发现 | 处理 |
+|---|---|
+| `Sidebar` 的 `space-y-0.5` 特异性高于组容器的 `mt-2`，组间距实际仍是 2px（去线后组会粘成一片） | 删掉列表容器的 `space-y-*`，由组容器 `mt-2` 负责 |
+| 计数与 `+` 用 `text-muted-foreground/70`，11px/14px 小元素对比度掉到 3.0–4.2:1（低于 AA） | 改回 `text-muted-foreground` 本体 |
+| 顶部按钮注释写「细边」但实现无边框，静止态无可点击线索；焦点环在浅色下也弱 | 补 `border border-border/60`，hover 用 `bg-accent`（不再 `/60`） |
+| 当前组点击标题无效却仍有 hover 底色，且无程序化语义 | 当前组去掉 hover 底色，加 `aria-current` |
+| 组级与会话级竖条同为 2px 且位置一致，分不清标的是 workspace 还是会话 | 组级改 3px、贯穿整行、更淡（`/45`）；会话级竖条内缩 6px（不同列）。曾试过 `-left-1`，但负偏移被滚动容器裁掉（实测竖条直接不见了） |
+| `+` 命中区 22×22 且紧贴折叠区（差 1px 就误收起）；两个裸 `<button>` 无 `focus-visible` | `size-4 p-1` = 24×24；补 `focus-visible:ring-1 focus-visible:ring-ring`；浅色 `--ring` 由 65% 压到 45%（原 2.44:1） |
+| `hover:bg-accent/50` 在白底只有 1.06:1；占位项与选中行只差 2pp；非当前组名称比会话名更弱 | 统一整档 `hover:bg-accent`；占位改 `bg-muted` + `ring-1 ring-border`；非当前组名称改 `foreground/70` |
+| 注释与实现不符（「2px 竖条」「更实的字重」） | 注释与 §7.7 表格一并对齐 |
+| 复检：两级竖条仍同列（只差 1px）；`+` 命中区 22×22；裸 button 无 `focus-visible`；`hover:bg-accent/50` 仅 1.06:1；占位与选中行同色；父级文字比子级更弱 | 已全部修复（见上），并按浅色 / 深色截图复核：`groups-light.png`、`groups-dark.png` |
 
 ## 3. 已知问题
 

@@ -171,9 +171,12 @@ export function Sidebar({
         {/* 单一动作：新建工作区（选目录 → 切过去 → 新会话）。
             历史工作区里的「新建会话」在各自组标题的 + 按钮上（§7.7）。 */}
         <Button
-          variant="secondary"
+          // 幽灵按钮 + 细边：`secondary` 在深色主题下是一块高亮实色，
+          // 比侧边栏里所有内容都显眼（唯一的例外是主按钮，这里不是）；
+          // 但完全无边框时静止态没有任何可点击线索，所以留一条极细的边。
+          variant="ghost"
           size="sm"
-          className="w-full justify-start gap-2"
+          className="w-full justify-start gap-2 border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
           onClick={onNewWorkspace}
           disabled={busy}
         >
@@ -190,7 +193,9 @@ export function Sidebar({
             {t("sidebar.emptyHint")}
           </p>
         ) : (
-          <div className="space-y-0.5">
+          // 组间距由 WorkspaceGroup 的 `mt-2` 负责：这里再套 `space-y-*`
+          // 会以更高特异性覆盖它，把分组留白压回 2px（组又粘成一片）。
+          <div>
             {groups.map((group) => (
               <WorkspaceGroup
                 key={group.key}
