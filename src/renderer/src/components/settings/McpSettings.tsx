@@ -310,7 +310,7 @@ export function McpSettings(): JSX.Element {
                           })}
                           className="rounded bg-muted px-1 py-0.5 text-2xs text-muted-foreground"
                         >
-                          {t("settings.providers.hasSecretShort")}
+                          {t("settings.mcp.secretSet")}
                         </span>
                       ) : null}
 

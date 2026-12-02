@@ -255,27 +255,16 @@ export const IPC_WORKSPACE = {
 } as const;
 
 /**
- * Pi 自身设置与 Provider 通道（AGENTS.md §19）。
+ * Pi 运行时设置通道（AGENTS.md §19.2 第一层）。
  *
- * 第二、三层会改写 Pi 的配置文件，写入纪律见 §19.3（保留未知字段、原子写、备份、600 权限）。
+ * 只承载「读 `get_state` 的真值」与「RPC setter」两件事：**不读写 Pi 的配置文件**
+ * （§0 红线）。四个开关由 Pi 自己决定是否落盘。
  */
 export const IPC_PI_SETTINGS = {
-  /** 读取 settings.json 的设置视图。 */
-  GET: "pi-settings:get",
-  /** 写入 settings.json。 */
-  UPDATE: "pi-settings:update",
-  /** 读取运行时设置（第一层）。 */
+  /** 读取运行时设置。 */
   RUNTIME_GET: "pi-settings:runtime-get",
-  /** 修改运行时设置（第一层）。 */
+  /** 修改运行时设置。 */
   RUNTIME_UPDATE: "pi-settings:runtime-update",
-  /** 读取 provider 列表。 */
-  PROVIDERS_GET: "pi-settings:providers-get",
-  /** 新增或更新 provider。 */
-  PROVIDER_SAVE: "pi-settings:provider-save",
-  /** 删除 provider。 */
-  PROVIDER_REMOVE: "pi-settings:provider-remove",
-  /** 探测 provider endpoint 是否可达（会联网，用户点击才执行）。 */
-  PROVIDER_PROBE: "pi-settings:provider-probe",
 } as const;
 
 /**

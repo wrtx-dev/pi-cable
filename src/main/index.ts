@@ -63,14 +63,6 @@ import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import {
-  probeProviderEndpoint,
-  readAgentSettings,
-  readProviders,
-  removeProvider,
-  saveProvider,
-  writeAgentSettings,
-} from "./pi-settings";
-import {
   loginMcp,
   logoutMcp,
   probeMcp,
@@ -391,11 +383,7 @@ function registerIpcHandlers(): void {
 
   registerRuntimeHandlers();
 
-  // ---- Pi 自身设置与 Provider（§19）----
-  ipcMain.handle(IPC_PI_SETTINGS.GET, () => readAgentSettings());
-  ipcMain.handle(IPC_PI_SETTINGS.UPDATE, (_event, patch: Parameters<typeof writeAgentSettings>[0]) =>
-    writeAgentSettings(patch),
-  );
+  // ---- Pi 运行时设置（§19.2 第一层：只走 RPC，不写配置文件）----
   ipcMain.handle(IPC_PI_SETTINGS.RUNTIME_GET, () =>
     requireRuntime(activeRuntimeId ?? "").service.getRuntimeSettings(),
   );
@@ -403,15 +391,6 @@ function registerIpcHandlers(): void {
     IPC_PI_SETTINGS.RUNTIME_UPDATE,
     (_event, patch: Parameters<PiService["updateRuntimeSettings"]>[0]) =>
       requireRuntime(activeRuntimeId ?? "").service.updateRuntimeSettings(patch),
-  );
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDERS_GET, () => readProviders());
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_SAVE, (_event, input: Parameters<typeof saveProvider>[0]) =>
-    saveProvider(input),
-  );
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_REMOVE, (_event, name: string) => removeProvider(name));
-  // 联网探测：只在用户点「检测」时执行，不随页面加载。
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_PROBE, (_event, url: string) =>
-    probeProviderEndpoint(url),
   );
 
   // ---- Skills（§20.1）----

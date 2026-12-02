@@ -1244,7 +1244,7 @@ export class PiService {
    */
   async getRuntimeSettings(): Promise<PiRuntimeSettings> {
     const data = await this.request<Record<string, unknown>>("get_state");
-    const { buildRuntimeSettings } = await import("./pi-settings");
+    const { buildRuntimeSettings } = await import("./pi-runtime-settings");
     // get_state 不回报重试开关，用本地镜像补齐。
     return { ...buildRuntimeSettings(data), autoRetry: this.autoRetryEnabled };
   }

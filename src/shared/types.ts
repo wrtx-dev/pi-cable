@@ -1265,7 +1265,7 @@ export interface ConfigApi {
 // Pi 自身设置（AGENTS.md §19）
 // ---------------------------------------------------------------------------
 
-/** Pi 运行时设置（第一层）：走 RPC，立即生效、不落盘。 */
+/** Pi 运行时设置（第一层）：只走 RPC，应用不写配置文件（§0）。 */
 export interface PiRuntimeSettings {
   /** 引导消息投递方式。 */
   steeringMode: "all" | "one-at-a-time";
@@ -1277,146 +1277,12 @@ export interface PiRuntimeSettings {
   autoRetry: boolean;
 }
 
-/** 工具集配置（第二层）。 */
-export interface PiToolsSettings {
-  /** settings.json 里显式配置的 `defaultTools`；空数组表示未配置。 */
-  configured: string[];
-  /** Pi 内置默认工具集，用于界面对比「未配置时会发生什么」。 */
-  builtinDefaults: string[];
-}
-
-/** 压缩相关设置（第二层）。 */
-export interface PiCompactionSettings {
-  /** 是否启用自动压缩；undefined 表示未显式配置。 */
-  enabled?: boolean;
-  /** 触发压缩的剩余 token 阈值。 */
-  reserveTokens?: number;
-  /** 压缩时原样保留的近期 token 数。 */
-  keepRecentTokens?: number;
-}
-
-/** 成本提示开关（第二层）。 */
-export interface PiNoticesSettings {
-  /** 缓存未命中导致重计费时提示。 */
-  cacheMisses?: boolean;
-  /** 缓存预热开销提示。 */
-  cacheWarming?: boolean;
-  /** 压缩与分支摘要开销提示。 */
-  compactionCosts?: boolean;
-}
-
-/** Pi 设置页的完整视图（第二层 + 只读信息）。 */
-export interface PiAgentSettingsView {
-  /** 工具集。 */
-  tools: PiToolsSettings;
-  /** 压缩设置。 */
-  compaction: PiCompactionSettings;
-  /** 模型范围（`enabledModels`）；空数组表示未限制。 */
-  enabledModels: string[];
-  /** 成本提示。 */
-  notices: PiNoticesSettings;
-  /**
-   * Pi 的启动默认值，只读展示（§19.6）。
-   * 应用自身配置会随后覆盖，因此这里不允许编辑。
-   */
-  startupDefaults: {
-    provider: string | null;
-    model: string | null;
-    thinkingLevel: string | null;
-  };
-  /** settings.json 的绝对路径，供界面展示与排障。 */
-  settingsPath: string;
-  /** Pi 的 agent 目录。 */
-  agentDir: string;
-  /** 文件损坏信息；存在时禁止写入。 */
-  corrupt?: { path: string; error: string };
-}
-
-/** 一个自定义 provider（第三层）。 */
-export interface PiProviderEntry {
-  /** provider 键名，例如 `ollama`。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议标识，例如 `openai-completions`。 */
-  api: string;
-  /** 该 provider 下的模型 id 列表。 */
-  models: string[];
-  /**
-   * 可回显的 apiKey：仅当它是 `$VAR` / `!command` 这类间接引用时才有值。
-   * 明文永远不会回传到渲染层（§19.5）。
-   */
-  apiKey?: string;
-  /** 是否已设置密钥（明文或间接引用）。 */
-  hasSecret: boolean;
-  /**
-   * 本界面不认识、但会在写入时原样保留的字段名（§19.5）。
-   * 用于在编辑表单里提示「这些字段不会被删」，避免用户以为编辑会清空它们。
-   */
-  unknownKeys: string[];
-}
-
-/** 新增 / 编辑 provider 的表单输入。 */
-export interface PiProviderInput {
-  /** provider 键名。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议；空字符串表示沿用已有值。 */
-  api: string;
-  /** 模型 id 列表。 */
-  models: string[];
-  /**
-   * 新密钥。
-   * `undefined` 表示「保持原样」，空字符串表示「清除」。
-   */
-  apiKey?: string;
-}
-
-/** 一次 provider endpoint 探测的结果。 */
-export interface PiProviderProbeResult {
-  /** 是否可达（HTTP 2xx/3xx/401/403 都算「服务在」）。 */
-  reachable: boolean;
-  /** HTTP 状态码；连接失败时不存在。 */
-  status?: number;
-  /** 耗时（毫秒）。 */
-  elapsedMs: number;
-  /** 失败原因或响应摘要。 */
-  detail?: string;
-}
-
-/** Pi 设置与 Provider 的桥（`window.piSettingsApi`）。 */
+/** Pi 运行时设置的桥（`window.piSettingsApi`）。 */
 export interface PiSettingsApi {
-  /** 读取第二层设置视图。 */
-  get(): Promise<PiAgentSettingsView>;
-  /** 写入第二层设置（settings.json）。 */
-  update(patch: {
-    tools?: string[];
-    compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
-    enabledModels?: string[];
-    notices?: { cacheMisses?: boolean; cacheWarming?: boolean; compactionCosts?: boolean };
-  }): Promise<PiAgentSettingsView>;
-
-  /** 读取第一层运行时设置（来自 `get_state`）。 */
+  /** 读取运行时设置（来自 `get_state` 的运行时真值）。 */
   getRuntime(): Promise<PiRuntimeSettings>;
-  /** 修改第一层运行时设置，立即生效。 */
+  /** 修改运行时设置，立即生效（RPC setter；是否落盘由 Pi 决定）。 */
   updateRuntime(patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings>;
-
-  /** 读取 provider 列表。 */
-  getProviders(): Promise<{
-    providers: PiProviderEntry[];
-    modelsPath: string;
-    corrupt?: { path: string; error: string };
-  }>;
-  /** 新增或更新一个 provider。 */
-  saveProvider(input: PiProviderInput): Promise<PiProviderEntry[]>;
-  /** 删除一个 provider。 */
-  removeProvider(name: string): Promise<PiProviderEntry[]>;
-  /**
-   * 探测某个 endpoint 是否可达（用户点击才执行，不随页面加载联网）。
-   * @param baseUrl 要探测的地址。
-   */
-  probeProvider(baseUrl: string): Promise<PiProviderProbeResult>;
 }
 
 // ---------------------------------------------------------------------------
