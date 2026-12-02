@@ -92,8 +92,12 @@ export interface PiAgentController {
    * @returns 文本；没有可用文本时为 null。
    */
   readLastReply: () => Promise<string | null>;
-  /** 手动压缩上下文，返回压缩前后的估算。 */
-  compact: () => Promise<CompactSummary | null>;
+  /**
+   * 手动压缩上下文，返回压缩前后的估算。
+   *
+   * @param customInstructions 自定义压缩指令（可空）。
+   */
+  compact: (customInstructions?: string) => Promise<CompactSummary | null>;
   send: (text: string) => Promise<void>;
   /** 生成中插入一条引导（本轮工具调用结束后投递）。 */
   steer: (text: string) => Promise<void>;
@@ -591,10 +595,10 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    * 压缩期间 Pi 会发 `compaction_start` / `compaction_end`，
    * 状态栏据此显示「压缩中」；结束后刷新统计（上下文占用会明显下降）。
    */
-  const compact = useCallback(async () => {
+  const compact = useCallback(async (customInstructions?: string) => {
     if (runtimeId === "") return null;
     try {
-      const summary = await window.runtimeApi.compact(runtimeId);
+      const summary = await window.runtimeApi.compact(runtimeId, customInstructions);
       await refreshStats();
       return summary;
     } catch (error) {

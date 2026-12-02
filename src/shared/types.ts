@@ -755,7 +755,12 @@ export interface RuntimeApi {
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
   listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
-  compact(runtimeId: string): Promise<CompactSummary | null>;
+  /**
+   * 手动压缩上下文。
+   *
+   * @param customInstructions 自定义压缩指令（可空，对应 TUI `/compact <instructions>`）。
+   */
+  compact(runtimeId: string, customInstructions?: string): Promise<CompactSummary | null>;
   getSystemPrompt(runtimeId: string): Promise<SystemPromptView | null>;
   respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
   getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;

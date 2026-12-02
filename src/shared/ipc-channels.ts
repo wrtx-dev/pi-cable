@@ -92,6 +92,7 @@ export const IPC_RUNTIME = {
   SESSION_STATS: "runtime:session-stats",
   COMMANDS: "runtime:commands",
   LIST_FILES: "runtime:list-files",
+  /** 手动压缩上下文（可带自定义指令，§7.9、§7.13）。 */
   COMPACT: "runtime:compact",
   SYSTEM_PROMPT: "runtime:system-prompt",
   RESPOND_EXT_UI: "runtime:respond-ext-ui",

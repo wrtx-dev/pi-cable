@@ -160,7 +160,8 @@ const runtimeApi: RuntimeApi = {
   getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
   listWorkspaceFiles: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
-  compact: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId),
+  compact: (runtimeId: string, customInstructions?: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SYSTEM_PROMPT, runtimeId),
   respondExtensionUi: (runtimeId: string, response) =>

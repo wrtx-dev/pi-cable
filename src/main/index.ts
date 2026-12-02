@@ -268,6 +268,14 @@ function currentWorkspace(): string {
 const DISPOSE_ABORT_TIMEOUT_MS = 1_500;
 
 /**
+ * 自定义压缩指令的长度上限（字符）。
+ *
+ * 这段文本会被拼进模型请求，误粘贴一整份文件会把上下文挤满；
+ * 超长时截断而不是报错 —— 用户的意图（自定义摘要要求）仍然成立。
+ */
+const COMPACT_INSTRUCTIONS_LIMIT = 8_000;
+
+/**
  * 按 id 取运行时，取不到时抛出可读错误。
  *
  * @param runtimeId 运行时 id。
@@ -830,8 +838,19 @@ function registerRuntimeHandlers(): void {
     const entry = manager.get(runtimeId);
     return entry ? listWorkspaceFilesCached(entry.workspace) : [];
   });
-  ipcMain.handle(IPC_RUNTIME.COMPACT, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.compact(),
+  ipcMain.handle(
+    IPC_RUNTIME.COMPACT,
+    (_event, runtimeId: string, customInstructions?: unknown) => {
+      // 渲染层不可信（§10）：非字符串一律当作「没给指令」，
+      // 否则 `.trim()` 会抛 TypeError，界面只会看到一句英文堆栈。
+      const raw = typeof customInstructions === "string" ? customInstructions : undefined;
+      // 这段文本会被拼进模型请求：给一个上限，避免误粘贴整份文件把上下文挤满。
+      // 超长时截断而不是报错 —— 用户的意图（自定义摘要要求）仍然成立。
+      const capped = raw && raw.length > COMPACT_INSTRUCTIONS_LIMIT
+        ? raw.slice(0, COMPACT_INSTRUCTIONS_LIMIT)
+        : raw;
+      return requireRuntime(runtimeId).service.compact(capped);
+    },
   );
   ipcMain.handle(IPC_RUNTIME.SYSTEM_PROMPT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getSystemPrompt(),

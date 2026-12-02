@@ -7,7 +7,8 @@
  * 刻意不发 `prompt`：那会真的调模型、耗 token 且依赖凭据。
  * 本文件随 §7.13 的命令逐条累积，**已覆盖**：
  * - `get_last_assistant_text`（`/copy`）；
- * - `get_state` + `get_session_stats`（`/session`）。
+ * - `get_state` + `get_session_stats`（`/session`）；
+ * - `compact` + `customInstructions`（`/compact [instructions]`）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -143,6 +144,28 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         for (const key of ["sessionId", "totalMessages", "tokens", "cost"]) {
           expect(statsData, `get_session_stats 缺少 ${key}`).toHaveProperty(key);
         }
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/compact：带 customInstructions 时 Pi 接受并按「会话太短」失败",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        // 新会话没有可压缩的切点：Pi 返回 `success: false` + `Nothing to compact`。
+        // 注意证据强度：实测 Pi 对**未知字段**是静默忽略（只对未知命令报错），
+        // 所以这条用例能证明「命令存在 + 错误原样透传」，**不能**证明字段名被接受；
+        // 字段名由 `pi-service.compact.test.ts` 的载荷断言与文档共同固定。
+        await expect(service.compact("只保留结论")).rejects.toThrow(/Nothing to compact/i);
+
+        const frame = recorder.responseFor("compact");
+        expect(frame).toBeDefined();
+        expect(frame?.success).toBe(false);
+        expect(String(frame?.error ?? "")).toMatch(/Nothing to compact/i);
       } finally {
         await service.stop();
       }

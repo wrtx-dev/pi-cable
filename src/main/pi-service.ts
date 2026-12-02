@@ -1176,10 +1176,20 @@ export class PiService {
    * 压缩过程会发 `compaction_start` / `compaction_end` 事件，
    * 界面据此显示「压缩中」并刷新统计。
    *
-   * @returns 压缩前后的 token 估算；上游未给出时返回 null。
+   * @param customInstructions 自定义压缩指令（TUI `/compact <instructions>`）。
+   *   只在去掉首尾空白后非空时发送 —— 空字符串会被 Pi 当成「有指令」，
+   *   而它的语义是「按这段要求重写摘要」，空串等于让摘要变空。
+   * @returns 压缩前后的 token 估算；上游未给出对应字段时为 undefined。
    */
-  async compact(): Promise<CompactSummary | null> {
-    const data = await this.request<Record<string, unknown>>("compact", {}, COMPACT_TIMEOUT_MS);
+  async compact(customInstructions?: string): Promise<CompactSummary | null> {
+    // `trim()` 之后真值即非空：不需要再判 `!== ""`。
+    const instructions = customInstructions?.trim();
+    const payload = instructions ? { customInstructions: instructions } : {};
+    const data = await this.request<Record<string, unknown>>(
+      "compact",
+      payload,
+      COMPACT_TIMEOUT_MS,
+    );
     if (!data) return null;
 
     const num = (value: unknown): number | undefined =>

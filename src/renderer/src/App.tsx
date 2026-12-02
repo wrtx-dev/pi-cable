@@ -681,7 +681,7 @@ export function App(): JSX.Element {
         stats={controller.stats}
         compacting={chat.compacting}
         onOpenChange={setCompactingOpen}
-        onConfirm={() => void controller.compact()}
+        onConfirm={(customInstructions) => void controller.compact(customInstructions)}
       />
 
       <SessionInfoDialog

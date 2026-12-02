@@ -296,7 +296,7 @@ pi --mode rpc
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
-| `compact` | 手动压缩上下文 | ctx 浮层「压缩上下文」（§7.9） |
+| `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
 
 - `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
   而处理函数常年在等用户回答扩展对话框 —— 因此该命令的超时单独放宽到 30 分钟，
@@ -788,6 +788,9 @@ interface SystemPromptView {
   **不放进浮层菜单**：这是主动的空间管理动作，藏在明细浮层里等于不可发现（用户明确要求）。
   - 点击弹确认框（`CompactDialog`）：展示当前占用 + 「较早的消息会被摘要替换」的风险说明，
     点「开始压缩」才执行 —— 不丢消息，但模型看不到原文，误触代价较大，因此不做一键直跑。
+  - 确认框里有一个**可选的自定义压缩指令**输入框（对齐 TUI `/compact [instructions]`）：
+    留空即 Pi 的默认摘要策略；填了就按这段要求重写摘要。每次打开都清空，
+    上一次的指令不会悄悄沿用到下一次。
   - 压缩期间按钮进入呼吸态、文字变成「压缩中」（来自 `compaction_start/end`），
     结束后刷新统计（上下文占用会下降；刚压缩完 `percent` 为 null，显示 `—`）。
   - **压缩过程与结果都要出现在消息流里**（用户要求：不能只在状态栏一闪）：
@@ -1202,7 +1205,7 @@ busy = streaming                                   // 正在生成
 | TUI 命令 | RPC | 入口 | 状态 |
 |---|---|---|---|
 | `/copy` | `get_last_assistant_text` | `/` 面板「复制最后回复」 | 已实现 |
-| `/compact [instructions]` | `compact`（含 `customInstructions`） | 状态栏「压缩」+ `/` 面板「压缩上下文」 | 仅无指令形式 |
+| `/compact [instructions]` | `compact`（含 `customInstructions`） | 状态栏「压缩」+ `/` 面板「压缩上下文」 | 已实现（含自定义指令） |
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 标题栏 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |

@@ -12,7 +12,6 @@
 
 | 项 | 状态 |
 |---|---|
-| `/compact [instructions]` | 待做 |
 | 取消自动重试（`abort_retry`） | 待做 |
 | 模型 / 思考等级循环（`cycle_model` / `cycle_thinking_level`） | 待做 |
 | `/export`（`export_html`） | 待做 |
@@ -106,8 +105,6 @@
 | 文件树 / 项目选择器 | chat-first 之外的第二种布局 |
 | 会话树 / fork / clone | 底层 RPC 已支持，缺 UI |
 | 图片输入、语音输入 | 协议支持 `images` 字段，界面未做 |
-| 命令面板 | `/` 斜杠命令、skills、prompt templates（`get_commands` 已可用） |
-| 压缩上下文按钮 | `compact` 命令未接界面 |
 
 ## 已决定不做（避免反复讨论）
 
