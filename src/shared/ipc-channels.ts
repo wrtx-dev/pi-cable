@@ -68,6 +68,8 @@ export const IPC_RUNTIME = {
   LIST: "runtime:list",
   /** 结束一个运行时。 */
   DISPOSE: "runtime:dispose",
+  /** 重载运行时：重启子进程（重新读取扩展 / 技能 / 模板 / 设置），会话内容保留。 */
+  RELOAD: "runtime:reload",
   /** 标记当前活动运行时。 */
   SET_ACTIVE: "runtime:set-active",
   /** 读取某个运行时的当前传输状态（首次订阅时补齐）。 */

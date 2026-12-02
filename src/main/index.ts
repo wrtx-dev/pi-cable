@@ -693,6 +693,29 @@ function registerRuntimeHandlers(): void {
     return { info, state };
   });
 
+  ipcMain.handle(IPC_RUNTIME.RELOAD, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const workspace = entry.workspace;
+    const sessionFile = entry.sessionFile;
+
+    // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
+    // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
+    await manager.dispose(runtimeId);
+    if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+
+    const prepared = await prepareWorkspace(workspace);
+    if (!prepared.ok) throw new Error(prepared.error);
+
+    const { info, state } = await manager.ensure(
+      { workspace: prepared.path, sessionFile },
+      startRuntime,
+    );
+    activeRuntimeId = info.id;
+    await store.setLastWorkspace(prepared.path);
+    broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    await recycleIdleExcept(info.id);
+    return { info, state };
+  });
   ipcMain.handle(IPC_RUNTIME.DISPOSE, async (_event, runtimeId: string) => {
     const entry = manager.get(runtimeId);
     if (entry) {

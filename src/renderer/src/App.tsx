@@ -420,6 +420,19 @@ export function App(): JSX.Element {
           }
           setForkOpen(true);
           return;
+        case "reload": {
+          // 重载 = 重启子进程：运行中重启会丢掉这一轮，先让用户停。
+          if (chat.streaming) {
+            setActionError(t("notice.reloadBlocked"));
+            return;
+          }
+          if (!runtimes.activeId) return;
+          void runtimes.reload(runtimes.activeId).then((ok) => {
+            // 失败时 useRuntimes 已经写入错误横幅，这里不能再报「已重载」。
+            if (ok) showNotice(t("notice.reloaded"));
+          });
+          return;
+        }
         case "tree":
           setTreeOpen(true);
           return;

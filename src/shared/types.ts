@@ -725,6 +725,14 @@ export interface RuntimeApi {
   list(): Promise<RuntimeInfo[]>;
   /** 结束一个运行时（停止子进程）。 */
   dispose(runtimeId: string): Promise<void>;
+  /**
+   * 重载运行时（对齐 TUI 的 `/reload`）。
+   *
+   * RPC 没有「重载资源」的命令，因此实现方式是**重启子进程**并切回原会话：
+   * Pi 启动时会重新读取扩展、技能、prompt 模板、AGENTS.md 与设置。
+   * 运行时 id 会变（新的进程），调用方需要切到返回的新 id。
+   */
+  reload(runtimeId: string): Promise<{ info: RuntimeInfo; state: SessionState }>;
   /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
   setActive(runtimeId: string | null): Promise<void>;
 

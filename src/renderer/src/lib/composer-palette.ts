@@ -26,6 +26,7 @@ export type AppActionId =
   | "fork"
   | "clone"
   | "tree"
+  | "reload"
   | "sessionInfo"
   | "newSession"
   | "renameSession";
@@ -38,6 +39,7 @@ export type AppActionLabelKey =
   | "palette.actionFork"
   | "palette.actionClone"
   | "palette.actionTree"
+  | "palette.actionReload"
   | "palette.actionSessionInfo"
   | "palette.actionNew"
   | "palette.actionRename";
@@ -73,6 +75,7 @@ export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLa
   { id: "fork", labelKey: "palette.actionFork" },
   { id: "clone", labelKey: "palette.actionClone" },
   { id: "tree", labelKey: "palette.actionTree" },
+  { id: "reload", labelKey: "palette.actionReload" },
   { id: "sessionInfo", labelKey: "palette.actionSessionInfo" },
   { id: "newSession", labelKey: "palette.actionNew" },
   { id: "renameSession", labelKey: "palette.actionRename" },
