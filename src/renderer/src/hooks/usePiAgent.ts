@@ -724,7 +724,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       await refreshStats();
       return summary;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = readableIpcError(error);
       // 「没什么可压缩」是常见且无害的结果（会话还短），
       // 用一条本地化提示代替原始 IPC 报错，免得用户以为出故障了。
       dispatch({

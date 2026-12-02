@@ -63,7 +63,7 @@
 | 英文措辞审校（需人工） | 字典由我按技术产品惯用语翻译，需母语者过一遍（尤其设置页长句） |
 | 更多语言 | 字典已是 `Record<MessageKey, string>` 结构，新增语言只需补一份完整映射 |
 | 货币格式化 | 费用目前固定 4 位小数 + `$`；多币种或多 locale 时再按 `Intl.NumberFormat` 精调 |
-| IPC 错误前缀（部分完成） | 已加 `lib/pi-errors.ts` 的 `readableIpcError` 并用于设置页、`usePiAgent`、`useRuntimes`、`useSettings`、`BackendSettings`、`ModelSettings`；剩余直接展示 `error.message` 的位置应逐步替换（preload 统一剥离仍是更彻底的方案） |
+| IPC 错误前缀（已覆盖主要错误面） | `readableIpcError` 已用于设置页、`usePiAgent`（载入失败 / reportError / compact）、`useRuntimes`、`useSettings`、`BackendSettings`、`ModelSettings`；后续新代码请沿用该函数 |
 
 ## P3 — Skills / MCP 收尾
 

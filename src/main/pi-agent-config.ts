@@ -31,7 +31,23 @@ export type ConfigFileRead =
  */
 export function agentDir(): string {
   const override = process.env.PI_GUI_AGENT_DIR?.trim();
-  return override || join(homedir(), ".pi", "agent");
+  if (override) return override;
+  // Pi 自己用 `PI_CODING_AGENT_DIR` 换配置目录：只读定位跟随它，
+  // 否则界面读的是 `~/.pi/agent`、Pi 用的是别处，两边结论会互相矛盾。
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  return piDir || join(homedir(), ".pi", "agent");
+}
+
+/**
+ * Pi **真实**使用的配置目录（会话目录与凭据都写在这里）。
+ *
+ * 与 `agentDir()` 的区别：不受 `PI_GUI_AGENT_DIR`（只影响本应用读写）影响。
+ *
+ * @returns Pi 真实 agent 目录的绝对路径。
+ */
+export function piRealAgentDir(): string {
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  return resolve(piDir || join(homedir(), ".pi", "agent"));
 }
 
 /** settings.json 路径。 */
@@ -118,13 +134,15 @@ export function checkWritableTarget(
 ): string | null {
   const target = resolve(path);
 
-  // 逐个根判断（`PI_GUI_AGENT_DIR` 与 Pi 真实目录可能不同）：
-  // 落进任一根都算违规；豁免也只对**该根**自己的 `sessions` 生效。
+  // 逐个根判断（`PI_GUI_AGENT_DIR` 与 Pi 真实目录可能不同）：落进任一根都算违规。
+  // 豁免只对 **Pi 真实目录**的 `sessions` 生效 —— 那是「不配置时 Pi 本来就会写」的位置；
+  // 本应用的覆盖目录不是 Pi 的写入目标，不享受豁免。
+  const realRoot = piRealAgentDir();
   for (const root of agentDirs()) {
     const inside = target === root || target.startsWith(`${root}${sep}`);
     if (!inside) continue;
 
-    if (options.allowDefaultSessions === true) {
+    if (options.allowDefaultSessions === true && resolve(root) === realRoot) {
       const sessions = join(root, "sessions");
       if (target === sessions || target.startsWith(`${sessions}${sep}`)) continue;
     }
@@ -152,11 +170,15 @@ export async function checkWritableTargetReal(
   const real = await realpath(path).catch(async () => {
     // 文件可能还不存在：解析父目录的真实路径，再拼回末段。
     const parent = await realpath(dirname(path)).catch(() => null);
-    // 末段本身可能是**悬空**符号链接（目标不存在）：readlink 拿到它指向的位置，
-    // 否则写盘会跟着链接落进配置目录而我们判成安全。
-    const target = await readlink(path).catch(() => null);
-    const resolvedTarget = target === null ? null : resolve(dirname(path), target);
-    if (resolvedTarget !== null) return resolvedTarget;
+    // 末段本身可能是**悬空**符号链接（目标不存在）：逐跳 readlink，
+    // 否则写盘会跟着链接落进配置目录而我们判成安全。限 3 跳防成环。
+    let current = path;
+    for (let hop = 0; hop < 3; hop += 1) {
+      const target = await readlink(current).catch(() => null);
+      if (target === null) break;
+      current = resolve(dirname(current), target);
+    }
+    if (current !== path) return current;
     return parent ? join(parent, basename(path)) : path;
   });
   const directReal = checkWritableTarget(real, options);

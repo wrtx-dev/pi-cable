@@ -2026,6 +2026,19 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | IPC 错误前缀 | 设置页之外再覆盖 `usePiAgent`（载入失败、`reportError`）、`useRuntimes`、`useSettings`、`BackendSettings`、`ModelSettings`；`readableIpcError` 补 3 例 | 通过 |
 | 测试脆弱点 | `workspace.test.ts` 去掉 `require`；`pi-agent-config.test.ts` 改 `mkdtemp` 且清理不跨用例；`session-dir.test.ts` 用 `resolve()` | 通过（41 文件 / 308 例全绿） |
 
+**M58-7 第五轮评审修复（半生效、已读路径、CLI 排空）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| sessionDir 半生效 | `settingsView` **无条件**使用启动时解析的绝对路径（空即空）：保存新值后必须重启应用才生效，与 §7.6 一致 | 通过 |
+| 只读路径不认 Pi 真实目录 | `agentDir()` 依次取 `PI_GUI_AGENT_DIR` → `PI_CODING_AGENT_DIR` → `~/.pi/agent`；sessions 豁免只给 Pi 真实根（`piRealAgentDir()`）；补双根用例（10 例） | 通过 |
+| 悬空符号链接多跳 | realpath 失败时最多解 3 跳 `readlink` | 通过（代码路径） |
+| CLI 输出排空 | `exit` 后 300ms 宽限、`close` 到达即结算；`signal.aborted` 预检 | 通过 |
+| 剩余错误文案 | `useRuntimes`（ensure / dispose）、`usePiAgent.compact`、`ModelSettings` 均用 `readableIpcError` | 通过 |
+| 探测按钮 | 登录/登出进行中也禁用探测（主进程另有互斥闸门） | 通过 |
+| 孤儿通道 | 删除无 handler 的 `IPC_WORKSPACE.LIST_FILES` | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 309 例全绿；`npm run package` 成功 | 通过 |
+
 ## 3. 已知问题
 
 ### 环境相关（非代码缺陷）

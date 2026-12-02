@@ -1015,10 +1015,12 @@ async function bootstrap(): Promise<void> {
    */
   const settingsView = () => {
     const current = configStore!.current();
-    if (absoluteSessionDir === null) return current;
+    // **无条件**用启动时解析出的值：空也就是空（不传 --session-dir）。
+    // 若在启动后按新配置重新解析，会出现「设置页显示新目录、Pi 与列表各用一个」
+    // 的半生效状态；会话目录的改动按 §7.6 需要重启应用才生效。
     return {
       ...current,
-      backend: { ...current.backend, sessionDir: absoluteSessionDir },
+      backend: { ...current.backend, sessionDir: absoluteSessionDir ?? "" },
     };
   };
 

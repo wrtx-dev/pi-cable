@@ -80,7 +80,10 @@ describe("checkWritableTargetReal", () => {
  * 设置覆盖目录。
  */
 function useAgentDir(): void {
+  // 同时设置两个根：常见情形是「本应用与 Pi 用同一个目录」。
+  // 双根不同的情形单独有用例。
   process.env.PI_GUI_AGENT_DIR = AGENT;
+  process.env.PI_CODING_AGENT_DIR = AGENT;
 }
 
 describe("isInsideAgentDir", () => {
@@ -130,5 +133,23 @@ describe("checkWritableTarget", () => {
     expect(checkWritableTarget(join(AGENT, "sessions", "--proj--"), allow)).toBeNull();
     // 豁免不能扩散到 sessions 之外的配置目录路径。
     expect(checkWritableTarget(join(AGENT, "settings.json"), allow)).not.toBeNull();
+  });
+});
+
+describe("双根（本应用覆盖目录 ≠ Pi 真实目录）", () => {
+  it("Pi 真实目录里的写入同样拒绝；sessions 豁免只给 Pi 真实目录", async () => {
+    process.env.PI_GUI_AGENT_DIR = AGENT;
+    const realPi = await mkdtemp(join(tmpdir(), "pi-cable-real-pi-"));
+    process.env.PI_CODING_AGENT_DIR = realPi;
+    try {
+      // 落进 Pi 真实目录：拒绝（即使本应用的目录是另一个）。
+      expect(checkWritableTarget(join(realPi, "settings.json"))).toBeTruthy();
+      // Pi 真实目录的 sessions：`--session-dir` 豁免。
+      expect(checkWritableTarget(join(realPi, "sessions"), { allowDefaultSessions: true })).toBeNull();
+      // 本应用覆盖目录的 sessions：**不**豁免（Pi 不会写那里）。
+      expect(checkWritableTarget(join(AGENT, "sessions"), { allowDefaultSessions: true })).toBeTruthy();
+    } finally {
+      await rm(realPi, { recursive: true, force: true });
+    }
   });
 });

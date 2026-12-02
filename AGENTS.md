@@ -58,6 +58,8 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
      再把同一个绝对路径传给 Pi —— 否则守卫与应用、Pi 的解析基准会不一致。
    - 守卫比对的是「本应用的 agent 目录」与「Pi 真实目录（`PI_CODING_AGENT_DIR`）」
      两个根，并用 realpath 处理符号链接（含 macOS `/tmp -> /private/tmp`）。
+   - 只读定位同时认 `PI_GUI_AGENT_DIR`（优先）与 `PI_CODING_AGENT_DIR`（Pi 真实目录）：
+     两者不同时，界面读的是 Pi 真正在用的那份配置。
 2. **RPC 命令**：`prompt` / `steer` / `follow_up` / `abort` / `get_*` / `set_model` /
    `set_thinking_level` / `compact` / `bash` / `fork` / `clone` / `switch_session` /
    `set_session_name` 等。Pi 因此写**会话文件**属于它的正常运行行为，不算应用改配置。

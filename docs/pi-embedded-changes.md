@@ -222,7 +222,7 @@ IPC 入口：`index.ts:395-398`（GET/UPDATE）、`:422-430`（skills）；prelo
 | `PI_GUI_PI_PATH` | `pi-transport.ts:201`、`pi-cli.ts:54`、`probe.ts:23`、`config-store.ts:450,474` | 决定用哪个可执行文件 | 只影响本应用选的 exe（变量本身也随 env 传给子进程，但 Pi 不读） |
 | `PI_GUI_SESSION_DIR` | `session-index.ts:36-38`、`config-store.ts:453,475`、`pi-service.ts:254` | 列表扫描根 + Pi 落盘目录 | **是**（显式 `--session-dir`） |
 | `PI_GUI_AGENT_DIR` | `pi-agent-config.ts:36-39`、`pi-mcp.ts:24`、`pi-skills.ts:40,174` | 只改**本应用读写哪份配置** | **否**（`pi-cli.ts:10-13,56` 明确不加 `--agent-dir`；Pi 1.7.0 子命令判它未知选项） |
-| `PI_CODING_AGENT_DIR`（隐含） | 应用不读，但 `env` 全量继承 | 这是**唯一**能真正让 Pi 换配置目录的途径 | **是**（Pi 自己读） |
+| `PI_CODING_AGENT_DIR`（隐含） | 应用**只读跟随**（与 `PI_GUI_AGENT_DIR` 一起构成双根） | 这是**唯一**能真正让 Pi 换配置目录的途径；守卫与只读视图都认它 | **是**（Pi 自己读） |
 
 > 风险：设置 `PI_GUI_AGENT_DIR` 时，GUI 编辑的是 A 目录，Pi 与 `pi install/mcp login` 作用于
 > 真实 `~/.pi/agent`（B 目录）→ 「改了没生效」。这已在 `AGENTS.md:1840-1846` 记录，

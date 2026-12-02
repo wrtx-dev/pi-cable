@@ -90,6 +90,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (graceTimer !== null) clearTimeout(graceTimer);
       options.signal?.removeEventListener("abort", onAbort);
       resolve({ code, stdout, stderr, timedOut, cancelled });
     };
@@ -131,8 +132,16 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       finish(null);
     });
 
-    // 用 `close` 而不是 `exit`：`exit` 可能早于 stdio 排空触发，
-    // 那样「把输出尾部展示给用户排障」会丢掉最后一段。
-    child.on("close", (code) => finish(code));
+    // `close` 保证 stdio 已排空，但**祖孙进程**（npm / 浏览器回调服务）继承了管道时
+    // 会拖到超时才触发；`exit` 及时却可能丢尾部。折中：`exit` 后给 300ms 排空宽限，
+    // `close` 到达则立即结算。
+    let graceTimer: NodeJS.Timeout | null = null;
+    child.on("exit", (code) => {
+      graceTimer = setTimeout(() => finish(code), 300);
+    });
+    child.on("close", (code) => {
+      if (graceTimer !== null) clearTimeout(graceTimer);
+      finish(code);
+    });
   });
 }

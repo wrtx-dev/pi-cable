@@ -332,7 +332,7 @@ export function McpSettings(): JSX.Element {
 
       {/* 操作区：只剩「探测」（登录/登出在 HTTP server 行内） */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={() => void runProbe()} disabled={probing}>
+        <Button size="sm" variant="ghost" onClick={() => void runProbe()} disabled={probing || oauth !== null}>
           {probing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
           {probing ? t("settings.mcp.probing") : t("settings.mcp.probe")}
         </Button>
