@@ -101,6 +101,8 @@ export const IPC_RUNTIME = {
   /** 手动压缩上下文（可带自定义指令，§7.9、§7.13）。 */
   COMPACT: "runtime:compact",
   SYSTEM_PROMPT: "runtime:system-prompt",
+  /** 导出会话（保存对话框 + `export_html` / JSONL 复制，§7.13）。 */
+  EXPORT: "runtime:export",
   RESPOND_EXT_UI: "runtime:respond-ext-ui",
   PENDING_EXT_UI: "runtime:pending-ext-ui",
 } as const;

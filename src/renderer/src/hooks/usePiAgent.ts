@@ -13,8 +13,9 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
-import { isAlreadyProcessing } from "@renderer/lib/pi-errors";
+import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
+  ExportResult,
   HealthReport,
   ModelInfo,
   CompactSummary,
@@ -97,6 +98,14 @@ export interface PiAgentController {
   commands: PiCommandInfo[];
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
+  /**
+   * 导出当前会话（斜杠动作「导出会话」）。
+   *
+   * 保存对话框在主进程弹出，因此渲染层无法取消；结果区分成功 / 取消 / 失败。
+   *
+   * @returns 导出结果（路径 / 取消 / 可读原因）。
+   */
+  exportSession: () => Promise<ExportResult>;
   /**
    * 读取最后一条助手回复的纯文本（斜杠动作「复制最后回复」）。
    *
@@ -618,6 +627,19 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   }, [reportError, runtimeId]);
 
   /**
+   * 导出当前会话（HTML 或 JSONL，由保存对话框的扩展名决定）。
+   */
+  const exportSession = useCallback(async (): Promise<ExportResult> => {
+    // 空串表示「没有活动运行时」：界面用固定文案，不把内部标记当错误显示。
+    if (runtimeId === "") return { ok: false, error: "" };
+    try {
+      return await window.runtimeApi.exportSession(runtimeId);
+    } catch (error) {
+      return { ok: false, error: readableIpcError(error) };
+    }
+  }, [runtimeId]);
+
+  /**
    * 读取最后一条助手回复的纯文本。
    *
    * 出错时不抛给界面，只写错误横幅：复制失败不应该阻断任何操作。
@@ -909,6 +931,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      exportSession,
       readLastReply,
       compact,
       tokensPerSecond: throughput.tokensPerSecond,
@@ -946,6 +969,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      exportSession,
       readLastReply,
       compact,
       throughput.tokensPerSecond,

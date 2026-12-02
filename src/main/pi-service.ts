@@ -81,6 +81,14 @@ const HEALTH_PROBE_TTL_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 /**
+ * 导出的超时。
+ *
+ * 超大会话（含图片与长工具输出）生成单文件 HTML 可能远超普通命令的 120s，
+ * 但这又是纯本地操作，不需要 `compact` 那样的 30 分钟档。
+ */
+const EXPORT_TIMEOUT_MS = 300_000;
+
+/**
  * `prompt` 的专用超时。
  *
  * 为什么不一样：扩展命令（`/mycommand`）的响应要等**处理函数结束**才发出
@@ -1252,6 +1260,24 @@ export class PiService {
       tokensBefore: num(data.tokensBefore),
       estimatedTokensAfter: num(data.estimatedTokensAfter),
     };
+  }
+
+  /**
+   * 把会话导出为单文件 HTML（docs/rpc-commands.md#export_html）。
+   *
+   * 对应 TUI 的 `/export`。会话为空时 Pi 返回
+   * `Nothing to export yet - start a conversation first`，界面映射成可读提示。
+   *
+   * @param outputPath 目标文件绝对路径（由保存对话框给出）。
+   * @returns Pi 报告的实际写入路径；上游未给出时返回 null。
+   */
+  async exportHtml(outputPath: string): Promise<string | null> {
+    const data = await this.request<{ path?: unknown }>(
+      "export_html",
+      { outputPath },
+      EXPORT_TIMEOUT_MS,
+    );
+    return typeof data?.path === "string" ? data.path : null;
   }
 
   /**

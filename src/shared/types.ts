@@ -780,6 +780,14 @@ export interface RuntimeApi {
    */
   compact(runtimeId: string, customInstructions?: string): Promise<CompactSummary | null>;
   getSystemPrompt(runtimeId: string): Promise<SystemPromptView | null>;
+  /**
+   * 导出当前会话（保存对话框在主进程弹出）。
+   *
+   * `.html` 走 RPC `export_html`；`.jsonl` 直接复制会话文件（TUI 同样按扩展名区分）。
+   *
+   * @returns 成功（写入路径）/ 用户取消 / 失败（可读原因）。
+   */
+  exportSession(runtimeId: string): Promise<ExportResult>;
   respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
   getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;
 
@@ -988,6 +996,12 @@ export interface SystemPromptSection {
  * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
  * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
  */
+/** 导出会话的结果（区分成功 / 用户取消 / 失败）。 */
+export type ExportResult =
+  | { ok: true; path: string }
+  | { ok: false; cancelled: true }
+  | { ok: false; cancelled?: false; error: string };
+
 export interface SystemPromptView {
   /** 生效段落，按首次出现顺序排列。 */
   sections: SystemPromptSection[];

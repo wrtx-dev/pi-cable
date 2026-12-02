@@ -17,3 +17,19 @@
 export function isAlreadyProcessing(message: string): boolean {
   return /agent is already processing/i.test(message);
 }
+
+/**
+ * 剥掉 Electron IPC 包装前缀，留下真正的原因。
+ *
+ * 渲染层拿到的异常文案形如
+ * `Error invoking remote method 'runtime:export': Error: EACCES: permission denied`，
+ * 直接展示会让用户先读一段与问题无关的机械前缀（TODO P2 记录过这一点）。
+ *
+ * @param error 捕获到的异常。
+ * @returns 去掉前缀后的文案；识别不出前缀时原样返回。
+ */
+export function readableIpcError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const match = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?([\s\S]*)$/u.exec(message);
+  return match && match[1] ? match[1] : message;
+}

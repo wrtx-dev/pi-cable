@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、模型/思考循环 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、循环快捷键、`/export` 已完成） |
 
 ## 2. 验收记录
 
@@ -1754,6 +1754,40 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 11 | 低 | 文案与 TUI 语义不符（不支持思考也说「只有一个等级」）、键位文档漏 `Shift+Ctrl+Tab` | 文案改为「没有其它思考等级 / 没有其它可切换的模型」；§7.1 与 §7.13 补全键位 |
 | 12 | 低 | 反向路径与键盘分发无自动化覆盖 | 反向选择抽成纯函数并补 7 例；键盘分发用 CDP 合成事件覆盖 5 种情形（含「焦点不在输入框」与「补全面板打开」） |
 | 13 | 低 | `pi-service.cycle.test.ts` 未覆盖部分字段缺失 | 已覆盖整体缺失；`provider: ""` 等组合由同一分支处理（`provider === "" || id === ""`），补测收益低，记录不补 |
+
+**M57-6 `/export`（导出会话）**
+
+实现：`PiService.exportHtml(outputPath)`（RPC `export_html`）+ 主进程保存对话框
+（`dialog.showSaveDialog`）+ `performExport`（按扩展名分流：`.jsonl` 复制会话文件、其余走 RPC）；
+`/` 面板新增应用动作「导出会话」，成功给一次性提示、取消不提示、失败走错误横幅。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 默认文件名 | `export-path.test.ts`（5 例）：会话名 + 时间戳、无名字回退 `session`、非法字符替换、全非法字符不留一串横线、超长截断 | 通过 |
+| 写文件分支 | `export-session.test.ts`（7 例，注入依赖）：`.html` 走 RPC 并回退路径、`.jsonl` 复制且不调 RPC、未落盘时给提示、空会话错误映射为可读文案、其它错误原样透传 | 通过 |
+| 真进程导出 | `pi-command-parity.smoke.test.ts`：空会话 `export_html` 抛 `Nothing to export`；手工构造一份带对话的会话 → `switch_session` → `export_html` 写出 1000+ 字节、以 `<!DOCTYPE html>` 开头的文件，响应含 `data.path` | 通过 |
+| 界面入口 | 隔离 dev 实例（CDP）：`/` 面板出现 6 个应用动作，含「导出会话」（截图 `/tmp/pc-ui/export-palette.png`） | 通过 |
+| 保存对话框本身 | 原生模态，无法自动化 | **未验证**（需人工，已入 `TODO.md` P0） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 34 文件 / 234 例全绿 | 通过 |
+
+**M57-6 评审记录（子代理 review：无高危，4 中 / 9 低，13 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 覆盖完全依赖原生对话框（`showOverwriteConfirmation` 只在 macOS/Win 生效），且同文件复制可能截断会话 | 主进程用 `showMessageBox` 自己确认覆盖；`performExport` 拒绝 `resolve(target) === resolve(sessionFile)` |
+| 2 | 中 | 格式只看后缀，GTK 下选了 JSONL filter 但名字仍是 `.html` 会静默走 HTML | 路径无 `html/jsonl` 扩展名时补 `.html`；GTK 差异记入 `TODO.md` P0 待人工验证 |
+| 3 | 中 | 把 `Error invoking remote method …` 原文塞进中文模板 | 新增 `readableIpcError()` 剥前缀；主进程把 `getState` / 对话框失败映射成 `main.exportDialogFailed`；无运行时用 `error.noRuntime` |
+| 4 | 中 | 取消 / 失败 / 成功三态无自动化覆盖 | 抽出 `describeExportResult`（`lib/export-feedback.ts`）并补 5 例（含「取消不弹错误」） |
+| 5 | 低 | 「未落盘」用例无法发现漏检 `sessionFile` | 注入 `copy` 并断言未被调用；补「复制失败」「文件不存在」两例 |
+| 6 | 低 | 文件名截断会劈开 emoji 代理对 | 改 `Array.from(head).slice(0, 60)`，补 emoji 用例（断言无孤立代理项） |
+| 7 | 低 | 同一分钟内两次导出同名 | 时间戳精确到秒 |
+| 8 | 低 | 成功后不清旧错误横幅 | 成功分支 `setActionError(null)` |
+| 9 | 低 | 提示里的超长路径会撑成十几行 | 路径先 `tilde()` 缩写，提示最多三行（`line-clamp-3` + `title` 保留全文） |
+| 10 | 低 | RPC 报成功但文件不存在也当成功 | `performExport` 核实文件存在（`exists` 可注入），不存在时返回可读错误 |
+| 11 | 低 | 导出复用 120s 超时，大会话可能超时 | 新增 `EXPORT_TIMEOUT_MS = 300s` |
+| 12 | 低 | 连点会并发弹两个对话框 | `exportingRef` 在途去重 |
+| 13 | 低 | 文档漂移（§7.13 表格行、Composer JSDoc、重复依赖项） | 已修 |
+| 14 | 低 | 导出 HTML 但用户想导出 JSONL filter 的平台差异 | 记「不修」：已用扩展名补全兜住；是否改成两个独立入口待人工在 Linux 上验证后再定 |
 
 ## 3. 已知问题
 

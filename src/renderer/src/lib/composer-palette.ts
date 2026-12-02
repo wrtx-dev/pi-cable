@@ -22,6 +22,7 @@ export type PaletteMode = "slash" | "mention";
 export type AppActionId =
   | "compact"
   | "copy"
+  | "export"
   | "sessionInfo"
   | "newSession"
   | "renameSession";
@@ -30,6 +31,7 @@ export type AppActionId =
 export type AppActionLabelKey =
   | "palette.actionCompact"
   | "palette.actionCopy"
+  | "palette.actionExport"
   | "palette.actionSessionInfo"
   | "palette.actionNew"
   | "palette.actionRename";
@@ -55,12 +57,13 @@ export interface PaletteItem {
 /**
  * 应用动作清单（顺序即展示顺序）。
  *
- * 顺序原则：会话内的空间管理（压缩）→ 取出内容（复制）→ 查看状态（会话信息）
+ * 顺序原则：会话内的空间管理（压缩）→ 取出内容（复制 / 导出）→ 查看状态（会话信息）
  * → 会话级操作（新建 / 重命名）。
  */
 export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLabelKey }> = [
   { id: "compact", labelKey: "palette.actionCompact" },
   { id: "copy", labelKey: "palette.actionCopy" },
+  { id: "export", labelKey: "palette.actionExport" },
   { id: "sessionInfo", labelKey: "palette.actionSessionInfo" },
   { id: "newSession", labelKey: "palette.actionNew" },
   { id: "renameSession", labelKey: "palette.actionRename" },

@@ -296,6 +296,7 @@ pi --mode rpc
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
+| `export_html` | 导出会话为单文件 HTML | `/` 面板「导出会话」（§7.13） |
 | `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
 | `abort_retry` | 取消正在进行的**助手回合**重试（不含压缩 / 摘要重试） | 重试卡片「取消重试」（§7.9.1、§7.13） |
 | `cycle_model` / `cycle_thinking_level` | 循环切换模型 / 思考等级 | 快捷键（§7.13） |
@@ -1225,7 +1226,7 @@ busy = streaming                                   // 正在生成
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 标题栏 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
-| `/export` | `export_html` | — | 待实现 |
+`/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
 | `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |

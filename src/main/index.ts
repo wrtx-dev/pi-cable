@@ -11,6 +11,7 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
+import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import {
@@ -36,6 +37,8 @@ import type {
   SettingsSection,
 } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
+import { defaultExportName } from "./export-path";
+import { performExport } from "./export-session";
 import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
@@ -864,6 +867,75 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.SYSTEM_PROMPT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getSystemPrompt(),
   );
+  ipcMain.handle(IPC_RUNTIME.EXPORT, async (event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    // 读状态与弹对话框都可能失败（进程刚好退出 / 没有显示服务）：给出可读文案，
+    // 不要把 `Error invoking remote method …` 这类包装直接甩给用户。
+    let state: Awaited<ReturnType<typeof entry.service.getState>>;
+    try {
+      state = await entry.service.getState();
+    } catch {
+      return { ok: false, error: tm("main.exportDialogFailed") };
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    // 默认路径放到「文稿」目录：直接落在 cwd 里会污染用户的源码仓库。
+    const options = {
+      title: tm("main.exportTitle"),
+      defaultPath: join(
+        app.getPath("documents"),
+        `${defaultExportName(state.sessionName, new Date())}.html`,
+      ),
+      filters: [
+        { name: "HTML", extensions: ["html"] },
+        { name: "JSONL", extensions: ["jsonl"] },
+      ],
+    };
+    // 无父窗口时退回不带父窗口的重载（类型上 `undefined` 不合法）。
+    const picked = await (parent
+      ? dialog.showSaveDialog(parent, options)
+      : dialog.showSaveDialog(options));
+    if (picked.canceled || !picked.filePath) return { ok: false, cancelled: true };
+
+    // 部分平台（GTK）不会跟着 filter 改扩展名：名字没带认识的扩展名时按 HTML 补全，
+    // 否则用户选了「JSONL」却拿到 HTML，而且毫无提示。
+    const target = /\.(html|jsonl)$/iu.test(picked.filePath)
+      ? picked.filePath
+      : `${picked.filePath}.html`;
+
+    // 覆盖确认由我们自己弹：`showOverwriteConfirmation` 只在 macOS / Windows 生效。
+    const exists = await stat(target).then(
+      () => true,
+      () => false,
+    );
+    if (exists) {
+      const confirm = await (parent
+        ? dialog.showMessageBox(parent, {
+            type: "warning",
+            buttons: [tm("common.cancel"), tm("main.exportOverwrite")],
+            defaultId: 0,
+            cancelId: 0,
+            message: tm("main.exportOverwriteTitle"),
+            detail: target,
+          })
+        : dialog.showMessageBox({
+            type: "warning",
+            buttons: [tm("common.cancel"), tm("main.exportOverwrite")],
+            defaultId: 0,
+            cancelId: 0,
+            message: tm("main.exportOverwriteTitle"),
+            detail: target,
+          }));
+      if (confirm.response !== 1) return { ok: false, cancelled: true };
+    }
+
+    return performExport(
+      {
+        exportHtml: (path) => entry.service.exportHtml(path),
+        sessionFile: state.sessionFile,
+      },
+      target,
+    );
+  });
   ipcMain.handle(
     IPC_RUNTIME.RESPOND_EXT_UI,
     (_event, runtimeId: string, response: ExtensionUiResponse) => {

@@ -85,14 +85,19 @@ export class RecordingTransport implements PiTransport {
   }
 
   /**
-   * 找出某条命令的响应帧。
+   * 找出某条命令**最后一次**的响应帧。
+   *
+   * 取最后一次而不是第一次：同一条命令可能先失败后成功（例如先对空会话
+   * `export_html` 失败，再切到有内容的会话成功），断言应当看最近那条。
    *
    * @param command 命令名（例如 `get_last_assistant_text`）。
    * @returns 响应记录；没有收到时为 undefined。
    */
   responseFor(command: string): PiRecord | undefined {
-    return this.frames.find(
-      (frame) => frame.record.type === "response" && frame.record.command === command,
-    )?.record;
+    for (let index = this.frames.length - 1; index >= 0; index -= 1) {
+      const record = this.frames[index]?.record;
+      if (record?.type === "response" && record.command === command) return record;
+    }
+    return undefined;
   }
 }

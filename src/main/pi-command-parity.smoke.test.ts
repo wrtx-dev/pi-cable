@@ -10,7 +10,8 @@
  * - `get_state` + `get_session_stats`（`/session`）；
  * - `compact` + `customInstructions`（`/compact [instructions]`）；
  * - `abort_retry`（取消自动重试）；
- * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）。
+ * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）；
+ * - `export_html`（`/export`，用一份手工构造的会话文件导出真实 HTML）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -19,7 +20,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -226,6 +227,84 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
           const data = modelFrame?.data as Record<string, unknown>;
           expect(data).toHaveProperty("model");
         }
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "/export：export_html 写出真实 HTML 文件；空会话给出可读错误",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        // 1) 空会话：Pi 拒绝导出，错误原样抛出（界面映射成「还没有内容」）。
+        await expect(service.exportHtml(join(base, "empty.html"))).rejects.toThrow(
+          /Nothing to export/i,
+        );
+
+        // 2) 构造一份带对话的会话文件并切过去，导出的 HTML 里应能看到这段对话。
+        const sessionPath = join(sessionDir, "2026-01-01T00-00-00-000Z_export-probe.jsonl");
+        const now = Date.now();
+        const entries = [
+          {
+            type: "session",
+            version: 3,
+            id: "export-probe",
+            timestamp: new Date(now).toISOString(),
+            cwd: workspace,
+          },
+          {
+            type: "message",
+            id: "aaaa1111",
+            parentId: null,
+            timestamp: new Date(now).toISOString(),
+            message: { role: "user", content: [{ type: "text", text: "导出探针问题" }], timestamp: now },
+          },
+          {
+            type: "message",
+            id: "bbbb2222",
+            parentId: "aaaa1111",
+            timestamp: new Date(now + 1).toISOString(),
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "导出探针回答" }],
+              timestamp: now + 1,
+              stopReason: "stop",
+              usage: {
+                input: 1,
+                output: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 2,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+            },
+          },
+        ];
+        await writeFile(
+          sessionPath,
+          entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+          "utf8",
+        );
+        const switched = await service.switchSession(sessionPath);
+        expect(switched.cancelled).toBe(false);
+
+        const target = join(base, "exported.html");
+        const written = await service.exportHtml(target);
+        expect(written).toBe(target);
+
+        const html = await readFile(target, "utf8");
+        expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
+        expect(html.length).toBeGreaterThan(1000);
+        // 会话内容以 JSON 形式内嵌（可能被转义），因此只断言不会缺整体结构。
+        expect(html).toContain("<title>");
+
+        // 3) 用户取消 / 失败由主进程的保存对话框分支处理，这里只验证协议返回形状。
+        const frame = recorder.responseFor("export_html");
+        expect(frame?.success).toBe(true);
+        expect(typeof (frame?.data as Record<string, unknown>)?.path).toBe("string");
       } finally {
         await service.stop();
       }

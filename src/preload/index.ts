@@ -169,6 +169,7 @@ const runtimeApi: RuntimeApi = {
     ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SYSTEM_PROMPT, runtimeId),
+  exportSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.EXPORT, runtimeId),
   respondExtensionUi: (runtimeId: string, response) =>
     ipcRenderer.invoke(IPC_RUNTIME.RESPOND_EXT_UI, runtimeId, response),
   getPendingExtensionUi: (runtimeId: string) =>

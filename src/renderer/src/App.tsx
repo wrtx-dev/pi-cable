@@ -32,6 +32,7 @@ import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { describeExportResult } from "@renderer/lib/export-feedback";
 import { cn, tilde } from "@renderer/lib/utils";
 
 /** 视图类型：对话或设置。 */
@@ -192,6 +193,20 @@ export function App(): JSX.Element {
     setNotice((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
 
+  /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
+  const exportingRef = useRef(false);
+
+  /**
+   * 把绝对路径缩成适合一行展示的形式。
+   *
+   * 一次性提示是固定宽度浮层：300 字符的无空格路径会撑成十几行。
+   *
+   * @param path 绝对路径。
+   * @returns 缩写后的路径；未定义时原样返回。
+   */
+  const landscapePath = (path: string | undefined): string | undefined =>
+    path === undefined ? undefined : tilde(path, health?.homeDir);
+
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
@@ -346,6 +361,31 @@ export function App(): JSX.Element {
         case "copy":
           void copyLastReply();
           return;
+        case "export": {
+          // 连点会并发弹两个保存对话框并写同一个路径：一次只处理一个。
+          if (exportingRef.current) return;
+          exportingRef.current = true;
+          void (async () => {
+            try {
+              const result = await controller.exportSession();
+              const feedback = describeExportResult(
+                result,
+                t,
+                landscapePath(result.ok ? result.path : undefined),
+              );
+              if (feedback.kind === "notice") {
+                // 成功时清掉旧错误，否则「导出失败…」会和「已导出…」同时显示。
+                setActionError(null);
+                showNotice(feedback.text);
+              } else if (feedback.kind === "error") {
+                setActionError(feedback.text);
+              }
+            } finally {
+              exportingRef.current = false;
+            }
+          })();
+          return;
+        }
         case "sessionInfo":
           setSessionInfoOpen(true);
           return;
@@ -361,7 +401,7 @@ export function App(): JSX.Element {
         }
       }
     },
-    [copyLastReply, runtimes, workspace],
+    [controller, copyLastReply, runtimes, showNotice, t, workspace],
   );
 
   /**
@@ -595,7 +635,11 @@ export function App(): JSX.Element {
               data-app-notice=""
             >
               <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-              <span className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words">
+              {/* 超长路径（无空格）会撑成十几行：最多三行，超出省略。 */}
+              <span
+                className="selectable line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-all"
+                title={notice.text}
+              >
                 {notice.text}
               </span>
             </div>
