@@ -54,8 +54,9 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
    - 唯一例外：参数指定的**写入目标**本身落在 Pi 的配置目录里。代码层面
      `checkWritableTarget(Real)()` 只给 `--session-dir` 豁免 Pi 自己的 `<agentDir>/sessions`
      （不配置时 Pi 本来就写那里）；**workspace 与导出目标不享受该豁免**（§0.1 第 3 条）。
-   - 相对 `--session-dir` 先按 **workspace** 绝对化（`session-dir.ts`），
-     再把同一个绝对路径传给 Pi —— 否则守卫与应用、Pi 的解析基准会不一致。
+   - 相对 `--session-dir` 在**应用启动时**按当时的 workspace 绝对化（`session-dir.ts`），
+     之后所有子进程都拿到同一个绝对路径 —— 否则守卫、列表与 Pi 三者的解析基准会不一致。
+     因此**会话目录的改动需要重启应用**（不是重启 Pi），界面会明确提示。
    - 守卫比对的是「本应用的 agent 目录」与「Pi 真实目录（`PI_CODING_AGENT_DIR`）」
      两个根，并用 realpath 处理符号链接（含 macOS `/tmp -> /private/tmp`）。
    - 只读定位依次取 `PI_GUI_AGENT_DIR`（仅影响本应用）→ `PI_CODING_AGENT_DIR`（Pi 真实目录）
@@ -713,7 +714,7 @@ Windows / Linux:
 | 外观 | 消息字号 12–18px | 15 | 立即（CSS 变量） |
 | 外观 | 代码字号 11–16px | 13 | 立即（CSS 变量） |
 | 后端 | `pi` 可执行路径（空 = 走 PATH） | 空 | 保存后需重启 Pi |
-| 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器只在启动时构造） |
+| 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器与 `--session-dir` 在启动时定值；页面会显示待生效提示） |
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 保存后需重启 Pi |
 | 后端 | 打开终端时使用的终端程序（空 = 自动探测） | 空 | **立即**（每次点击都重新读配置） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |

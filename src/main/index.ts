@@ -186,6 +186,13 @@ let isQuitting = false;
 const eventCoalescers = new Map<string, EventCoalescer>();
 
 /**
+ * 本轮生效的会话目录（bootstrap 时解析一次）。
+ *
+ * 用于判断「配置已改、但还没重启应用」，见 `HEALTH` 的 `sessionDirPending`。
+ */
+let pinnedSessionDir: string | null = null;
+
+/**
  * 释放某个运行时的合帧器，并把缓存的最后一段增量发出去。
  *
  * 由 `RuntimeManager` 在**所有**摘除路径上回调（显式关闭、空闲回收、进程退出）：
@@ -451,7 +458,16 @@ function registerIpcHandlers(): void {
   });
 
   // ---- 健康检查 ----
-  ipcMain.handle(IPC.HEALTH, () => probe.health());
+  ipcMain.handle(IPC.HEALTH, async () => {
+    const report = await probe.health();
+    // 配置值按「当前 workspace」解析后与钉住值比较：不同说明用户改了会话目录，
+    // 但本轮仍用旧目录（保存并重启 Pi 也不会改变这一点）。
+    const configured = resolveSessionDir(
+      resolveBackend(configStore!.current()).sessionDir,
+      resolveInitialWorkspace(configStore!.current()).path ?? undefined,
+    );
+    return { ...report, sessionDirPending: configured !== pinnedSessionDir };
+  });
   // 「检测」用草稿值：直接用传入的路径探测，不读已保存配置（§7.6）。
   ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => probe.probePath(piPath));
 }
@@ -1004,6 +1020,9 @@ async function bootstrap(): Promise<void> {
     resolved.sessionDir,
     resolveInitialWorkspace(configStore.current()).path ?? undefined,
   );
+  // 会话目录在启动时钉住一次：列表扫描器与 `--session-dir` 必须同源，
+  // 后续改动只能重启应用生效（§7.6）。这里提升到模块级供 health 判定差异。
+  pinnedSessionDir = absoluteSessionDir;
   sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
 
   /**

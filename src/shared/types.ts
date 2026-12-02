@@ -632,6 +632,13 @@ export interface HealthReport {
   /** 将用于扫描历史记录的默认会话目录。 */
   sessionDir: string;
   /**
+   * 配置里的会话目录与**本轮生效的**会话目录不一致。
+   *
+   * 会话目录在应用启动时解析一次（列表扫描器与 `--session-dir` 同源），
+   * 「重启 Pi」不会让它生效 —— 界面据此提示「需退出并重新打开应用」。
+   */
+  sessionDirPending?: boolean;
+  /**
    * 实际生效的工作目录（配置的 cwd，为空时为主进程启动目录）。
    * 新会话尚未落盘、`sessions` 里查不到 cwd 时，界面用它兜底。
    */

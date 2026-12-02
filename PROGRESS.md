@@ -2046,7 +2046,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | `PI_GUI_SESSION_DIR` 被运行时重新解析 | `PiService.start` 只用 `settings.backend.sessionDir`（主进程 `settingsView` 已并入 env 并在启动时绝对化） | 通过 |
 | `piPath` 取值链不统一 | `settingsView` 的 `piPath` 走 `resolveBackend`（env 覆盖生效）；MCP/skills 的 CLI 调用也用它；`installSkill/removeSkill` 新增 `piPath` 参数 | 通过 |
 | realpath 版豁免未限定 Pi 真实根 | `checkWritableTargetReal` 的 exempt 增加 `realRoot === realPiRoot`；补双根 realpath 用例（10 例） | 通过 |
-| 会话目录「重启 Pi」承诺无效 | 后端页在保存后若改了会话目录，常驻提示「需退出并重新打开应用」；字段说明与 §7.6 同步 | 通过 |
+| 会话目录「重启 Pi」承诺无效 | 改为由主进程判定：`HealthReport.sessionDirPending` 比较「配置解析值 vs 本轮钉住值」，后端页据此常驻提示（不依赖本次改了什么、也不因切页丢失）。dev 通道 CDP 实测：保存后出现提示，点「保存并重启 Pi」后提示仍在；文案与 §7.6 同步 | 通过 |
 | 死代码 | 删除仅测试使用的 `isInsideAgentDir`（测试改由 `checkWritableTarget` 观察） | 通过 |
 | 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 309 例全绿 | 通过 |
 
