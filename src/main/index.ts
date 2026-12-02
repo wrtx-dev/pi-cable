@@ -50,6 +50,8 @@ import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
+import { resolveSessionDir } from "./session-dir";
+import { resolveInitialWorkspace } from "./workspace";
 import { sanitizeSessionName } from "./session-name";
 import {
   appendPromptPath,
@@ -397,16 +399,23 @@ function registerIpcHandlers(): void {
    * 并发登录既无意义也会让「取消」指向不明。
    */
   let loginAbort: AbortController | null = null;
+  /** 探测 / 登出是否在途（与登录互斥，避免并发拉起多份 CLI）。 */
+  let mcpBusy = false;
 
   ipcMain.handle(IPC_MCP.GET, () => readMcp(workspaceOf()));
   // 探测会真的连接服务器：只由用户点击触发，带 30s 超时。
   ipcMain.handle(IPC_MCP.PROBE, () => {
+    // 探测会真的起进程 / 发请求：登录进行中或并发探测都拒绝，避免拉起多份 npx。
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
+    mcpBusy = true;
     const piPath = store.current().backend.piPath.trim();
-    return probeMcp(workspaceOf(), piPath, 30_000);
+    return probeMcp(workspaceOf(), piPath, 30_000).finally(() => {
+      mcpBusy = false;
+    });
   });
 
   ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: string) => {
-    if (loginAbort) throw new Error(tm("main.mcpLoginBusy"));
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     loginAbort = new AbortController();
     try {
       return await loginMcp(
@@ -424,9 +433,16 @@ function registerIpcHandlers(): void {
     loginAbort?.abort();
   });
 
-  ipcMain.handle(IPC_MCP.LOGOUT, (_event, name: string) =>
-    logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name),
-  );
+  ipcMain.handle(IPC_MCP.LOGOUT, async (_event, name: string) => {
+    // 登出与登录/探测互斥：并发会让凭据状态与界面都说不清。
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
+    mcpBusy = true;
+    try {
+      return await logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name);
+    } finally {
+      mcpBusy = false;
+    }
+  });
 
   // ---- 健康检查 ----
   ipcMain.handle(IPC.HEALTH, () => probe.health());
@@ -976,7 +992,13 @@ async function bootstrap(): Promise<void> {
   await configStore.load();
 
   const resolved = resolveBackend(configStore.current());
-  sessionIndex = new SessionIndex(resolved.sessionDir || undefined);
+  // 会话目录可能是相对路径：Pi 按 workspace 解析，列表扫描必须用**同一个绝对路径**，
+  // 否则侧边栏扫的目录与 Pi 实际写的目录不是一处（表现为「列表一直为空」）。
+  const absoluteSessionDir = resolveSessionDir(
+    resolved.sessionDir,
+    resolveInitialWorkspace(configStore.current()).path ?? undefined,
+  );
+  sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
   // 探测用的实例：不做会话操作，只跑 `pi --version` 与健康检查。
   probeService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
 

@@ -1,14 +1,15 @@
 /**
- * MCP 服务器的读写、探测与登录（AGENTS.md §20.2）。
+ * MCP 服务器的**只读**清单、探测与登录（AGENTS.md §20.2）。
  *
- * 与其他模块的关键区别：**探测与登录会真的产生外部副作用**
+ * 按 §0 红线不写 `mcp.json`（增删改已移除）；与其他模块的关键区别：
+ * **探测与登录会真的产生外部副作用**
  * （起 npx 子进程、发 HTTP 请求、打开浏览器）。因此：
  * - 探测只能由用户显式点击触发，绝不随页面加载自动执行；
  * - 一律带超时，超时后杀子进程，不留孤儿；
  * - 输出回传界面，便于排障。
  */
 
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   PiMcpProbeResult,
@@ -262,6 +263,8 @@ export async function loginMcp(
 
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
 
+  // 用户主动取消不是「无输出」：给一条明确的文案，避免界面显示空白结果。
+  if (result.cancelled) return { ok: false, output: tm("main.cliCancelled") };
   if (result.timedOut) return { ok: false, output: tm("main.cliTimeout") };
   return { ok: result.code === 0, output: output || tm("main.cliNoOutput") };
 }

@@ -52,8 +52,12 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 1. **任何 `pi` 命令行参数**：`--mode rpc`、`-e <ext>`、`--append-system-prompt <file>`、
    `--session-dir <dir>`、`--tools …` 等。**通过命令行参数附加/注入的内容不算改动 Pi**。
    - 唯一例外：参数指定的**写入目标**本身落在 Pi 的配置目录里。代码层面
-     `checkWritableTarget()` 只给 `--session-dir` 豁免 Pi 自己的 `<agentDir>/sessions`
+     `checkWritableTarget(Real)()` 只给 `--session-dir` 豁免 Pi 自己的 `<agentDir>/sessions`
      （不配置时 Pi 本来就写那里）；**workspace 与导出目标不享受该豁免**（§0.1 第 3 条）。
+   - 相对 `--session-dir` 先按 **workspace** 绝对化（`session-dir.ts`），
+     再把同一个绝对路径传给 Pi —— 否则守卫与应用、Pi 的解析基准会不一致。
+   - 守卫比对的是「本应用的 agent 目录」与「Pi 真实目录（`PI_CODING_AGENT_DIR`）」
+     两个根，并用 realpath 处理符号链接（含 macOS `/tmp -> /private/tmp`）。
 2. **RPC 命令**：`prompt` / `steer` / `follow_up` / `abort` / `get_*` / `set_model` /
    `set_thinking_level` / `compact` / `bash` / `fork` / `clone` / `switch_session` /
    `set_session_name` 等。Pi 因此写**会话文件**属于它的正常运行行为，不算应用改配置。
@@ -269,6 +273,16 @@ pi-agent-gui/
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
 │  │  ├─ pi-runtime-settings.ts # 运行时四开关的视图归一化（只读 get_state）
 │  │  ├─ pi-agent-config.ts  # 只读：定位/解析 Pi 的配置文件（§0 红线，不写）
+│  │  ├─ runtime-manager.ts   # 多运行时：会话键 / 复用 / 回收（§7.12）
+│  │  ├─ jsonl.ts             # O(n) JSONL 分帧（§6.2）
+│  │  ├─ event-coalescer.ts   # 流式合帧（33ms，§6.2）
+│  │  ├─ stream-throttle.ts   # 工具快照在解析前节流（§6.2）
+│  │  ├─ display-payload.ts   # 展示载荷裁剪 + 图片 LRU（§7.9）
+│  │  ├─ image-store.ts       # 被裁剪图片的按需取回
+│  │  ├─ file-mentions.ts     # `@file` 展开与 workspace 文件列表（§7.1）
+│  │  ├─ session-name.ts      # 会话名清洗与限长
+│  │  ├─ terminal.ts          # 终端探测与「指定工作目录」参数映射（§7.8）
+│  │  ├─ menu.ts              # macOS 最小应用菜单（§7.5）
 │  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
 │  │  ├─ pi-mcp.ts           # MCP 只读清单 / 探测 / 登录登出（§20.2）
 │  │  ├─ pi-skills.ts        # 技能只读发现 + 安装/卸载（§20.1）

@@ -554,6 +554,7 @@ const zhCN = {
 
   // ---- Skills / MCP（§20）----
   "main.cliFailed": "执行 pi 失败：{detail}",
+  "main.cliCancelled": "已取消",
   "main.cliTimeout": "命令超时，已终止子进程",
   "main.cliNoOutput": "（无输出）",
   "main.skillSourceRequired": "请填写安装来源（例如 npm:pi-web-access）",
@@ -1141,6 +1142,7 @@ const enUS: Record<MessageKey, string> = {
 
   // ---- Skills / MCP (§20) ----
   "main.cliFailed": "Failed to run pi: {detail}",
+  "main.cliCancelled": "Cancelled",
   "main.cliTimeout": "Command timed out; the child process was killed",
   "main.cliNoOutput": "(no output)",
   "main.skillSourceRequired": "Enter an install source (e.g. npm:pi-web-access)",

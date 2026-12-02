@@ -153,6 +153,9 @@
 
 ### M7 Pi 设置与 Provider（§19）
 
+> **历史记录（2026-12-02）**：本节的「写 settings.json / models.json」验收项已随 §0 红线移除
+> （M58），保留原文只为回溯当时的实现与验证；代码现状见 §19 与 `src/main/redline.test.ts`。
+
 全部写入测试在独立 agent 目录（`PI_GUI_AGENT_DIR=/tmp/pi-agent-sandbox`）进行，
 未触碰真实 `~/.pi/agent`。
 
@@ -173,6 +176,9 @@
 | Provider 输入校验 | 非法名称 / 非 http(s) baseUrl / 空模型列表分别返回中文错误 | 通过 |
 
 ### M8 Skills 与 MCP（§20）
+
+> **历史记录（2026-12-02）**：技能开关与 MCP 增删改（写 `settings.json` / `mcp.json`）已随 §0
+> 移除（M58）；本节保留的验收项中只有「只读清单 / 探测 / 登录登出」仍然有效。
 
 | 需求 | 验证方式 | 结果 |
 |---|---|---|
@@ -1998,12 +2004,12 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 需求 | 验证方式 | 结果 |
 |---|---|---|
 | 守卫不可被常见写法绕过 | `redline.test.ts` 11 例：同步 API / `cp` / `cpSync` / 写模式 `open` / `symlink` / `link` / `mkdtemp`；禁止 `node:fs` 具名 import 别名；`node:child_process` 仅 4 个白名单模块；`shared` / `preload` 不碰 fs 与 `runtime:import`；`runPi` / `execFile` 只接受白名单字面量；受保护模块按 basename 精确命中 | 通过 |
-| 写入目标不能指进 Pi 配置目录 | `pi-agent-config.test.ts` 8 例：前缀比较（`agent-other` 不误判）、符号链接（`/tmp` 真实路径）识别、`sessions` 豁免仅限 `--session-dir`；`session-dir.test.ts` 4 例：相对路径按 workspace 绝对化 | 通过 |
+| 写入目标不能指进 Pi 配置目录 | `pi-agent-config.test.ts` 9 例：前缀比较（`agent-other` 不误判）、符号链接（`/tmp` 真实路径）识别、`sessions` 豁免仅限 `--session-dir`；`session-dir.test.ts` 4 例：相对路径按 workspace 绝对化 | 通过 |
 | 三个入口真正拦截 | 代码：`pi-service.start`（workspace + sessionDir，`allowDefaultSessions` 仅后者）、`workspace.prepareWorkspace`、导出 handler 均调用 realpath 版守卫；守卫测试断言调用点（剥注释后） | 通过 |
 | 设置页错误态 | 三页首次加载失败时显示原因 + 重试（此前永久停在「正在读取…」）；`load()` 成功清旧错误 + 在途去重 | 通过（代码 + CDP 正常态截图；失败态未造） |
 | MCP 登录/登出分离 | 登出显示「正在登出…」且无「取消」（登出没有 signal）；登录/登出共用忙态但文案分开 | 通过（typecheck） |
 | 密钥判定修正 | `isIndirectValue` 全串锚定（`sk-live$abc` 不再被当间接值回显）；`hasSecret` 只数非空明文 | 通过 |
-| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 301 例全绿 | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 305 例全绿 | 通过 |
 
 
 

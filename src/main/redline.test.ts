@@ -88,7 +88,11 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
     const sources = await readSources();
     const offenders = PI_CONFIG_MODULES.filter((name) => {
       const text = sources.get(name);
-      return text !== undefined && WRITE_CALL.test(text);
+      if (text === undefined) return false;
+      // `write(` 会误报 `stdin.write`，因此只对「访问 Pi 配置」的模块额外收紧；
+      // `require(` / `import(` 是绕过静态 import 白名单的常用写法。
+      const extra = /\bwrite\s*\(|\brequire\s*\(|\bimport\s*\(/u;
+      return WRITE_CALL.test(text) || extra.test(text);
     });
     expect(offenders).toEqual([]);
   });
@@ -111,8 +115,13 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
         .replace(/^\s*\/\/.*$/gmu, "");
 
     // `--session-dir`、workspace（会被 mkdir）、导出目标：都必须先过守卫。
-    expect(code("pi-service.ts")).toMatch(/checkWritableTargetReal\(\s*sessionDir/u);
-    expect(code("pi-service.ts")).toContain("allowDefaultSessions: true");
+    expect(code("pi-service.ts")).toMatch(
+      /checkWritableTargetReal\(\s*sessionDir,\s*\{\s*allowDefaultSessions:\s*true\s*\}/u,
+    );
+    // 豁免**只能**给 `--session-dir`：workspace 的守卫不许带这个选项。
+    expect(code("pi-service.ts")).not.toMatch(
+      /checkWritableTargetReal\(\s*effectiveCwd[^)]*allowDefaultSessions/u,
+    );
     // 相对 sessionDir 必须先按 workspace 绝对化，否则守卫与 Pi 的基准不一致。
     expect(code("pi-service.ts")).toContain("resolveSessionDir(");
     expect(code("workspace.ts")).toMatch(/checkWritableTargetReal\(target\)/u);
@@ -202,13 +211,27 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("execFile 只用于 `pi --version` 探测", async () => {
+  it("execFile / spawn 不得代用户改配置", async () => {
     const sources = await readSources();
+    /** 明确禁止的「改配置 / 换配置目录」参数。 */
+    const forbidden = /["'](config|auth|--agent-dir)["']/u;
     const offenders: string[] = [];
+
     for (const [name, text] of sources) {
       for (const match of text.matchAll(/execFile\w*\(\s*[^,]+,\s*(\[[^\]]*\])/gu)) {
         const args = match[1] ?? "";
         if (!args.includes("--version")) offenders.push(`${name}: execFile(…, ${args})`);
+        if (forbidden.test(args)) offenders.push(`${name}: execFile 含禁用参数`);
+      }
+      // spawn 的实参是变量时无法静态判断：只禁止字面量里出现禁用参数。
+      for (const match of text.matchAll(/spawn\w*\(\s*[^,]+,\s*(\[[^\]]*\])/gu)) {
+        if (forbidden.test(match[1] ?? "")) offenders.push(`${name}: spawn 含禁用参数`);
+      }
+      if (forbidden.test(text) && /runPi\(/u.test(text)) {
+        // 子命令白名单已在上面覆盖；这里防的是直接写进 spawn 参数的字面量。
+        for (const match of text.matchAll(/["'](config|auth|--agent-dir)["']/gu)) {
+          offenders.push(`${name}: 含禁用参数 ${match[1]}`);
+        }
       }
     }
     expect(offenders).toEqual([]);

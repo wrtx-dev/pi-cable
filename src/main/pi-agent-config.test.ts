@@ -18,6 +18,7 @@ const AGENT = "/tmp/pi-cable-test-agent";
 
 afterEach(() => {
   delete process.env.PI_GUI_AGENT_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
 });
 
 describe("checkWritableTargetReal", () => {
@@ -36,13 +37,34 @@ describe("checkWritableTargetReal", () => {
     }
   });
 
-  it("普通路径与非符号链接目录放行", async () => {
+  it("普通路径放行（agent 目录存在时也走 realpath 分支）", async () => {
     useAgentDir();
     const dir = await mkdtemp(join(tmpdir(), "pi-cable-guard-ok-"));
     try {
+      await mkdir(AGENT, { recursive: true });
       await expect(checkWritableTargetReal(join(dir, "out.html"))).resolves.toBeNull();
     } finally {
       await rm(dir, { recursive: true, force: true });
+      await rm(AGENT, { recursive: true, force: true });
+    }
+  });
+
+  it("realpath 版同样只豁免 <agentDir>/sessions", async () => {
+    useAgentDir();
+    await mkdir(join(AGENT, "sessions"), { recursive: true });
+    try {
+      const allow = { allowDefaultSessions: true };
+      await expect(checkWritableTargetReal(join(AGENT, "sessions"), allow)).resolves.toBeNull();
+      await expect(
+        checkWritableTargetReal(join(AGENT, "sessions", "x"), allow),
+      ).resolves.toBeNull();
+      await expect(
+        checkWritableTargetReal(join(AGENT, "settings.json"), allow),
+      ).resolves.toBeTruthy();
+      // 不带选项时，sessions 目录同样被拒（workspace / 导出目标）。
+      await expect(checkWritableTargetReal(join(AGENT, "sessions"))).resolves.toBeTruthy();
+    } finally {
+      await rm(AGENT, { recursive: true, force: true });
     }
   });
 });

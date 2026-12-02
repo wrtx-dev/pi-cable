@@ -26,6 +26,8 @@ export interface PiCliResult {
   stderr: string;
   /** 是否因超时被终止。 */
   timedOut: boolean;
+  /** 是否被调用方取消（与超时区分：用户主动取消不是错误）。 */
+  cancelled?: boolean;
 }
 
 /** 调用选项。 */
@@ -69,6 +71,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let cancelled = false;
     let settled = false;
 
     /** 输出上限，避免探测输出撑爆内存。 */
@@ -83,7 +86,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
-      resolve({ code, stdout, stderr, timedOut });
+      resolve({ code, stdout, stderr, timedOut, cancelled });
     };
 
     /** 超时或取消：强杀子进程。 */
@@ -104,6 +107,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
 
     /** 外部取消（用户点「取消登录」）。 */
     const onAbort = (): void => {
+      cancelled = true;
       kill();
       finish(null);
     };

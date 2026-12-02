@@ -66,18 +66,37 @@ export async function readConfigFile(path: string): Promise<ConfigFileRead> {
 }
 
 /**
+ * Pi 可能使用的全部配置目录。
+ *
+ * - `agentDir()`：本应用读写（只读）用的目录，可由 `PI_GUI_AGENT_DIR` 覆盖；
+ * - Pi 自己的真实目录：`PI_CODING_AGENT_DIR` 或 `~/.pi/agent`。
+ *
+ * 两者可能不同（`PI_GUI_AGENT_DIR` 只影响本应用），守卫必须**都**比对：
+ * 否则把导出目标写进 Pi 真正在读的目录时不会被发现。
+ *
+ * @returns 去重后的绝对路径列表。
+ */
+export function agentDirs(): string[] {
+  const roots = new Set<string>([resolve(agentDir())]);
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  roots.add(resolve(piDir && piDir !== "" ? piDir : join(homedir(), ".pi", "agent")));
+  return [...roots];
+}
+
+/**
  * 判断某个路径是否落在 Pi 的配置目录里（§0.1 第 3 条）。
  *
  * 用「路径前缀 + 分隔符」比较，避免 `/x/agent-other` 被误判成 `/x/agent` 的子路径。
  * 调用方应传入**已规范化**的绝对路径。
  *
  * @param path 目标路径（绝对路径）。
- * @returns 在 agent 目录内（含目录本身）返回 true。
+ * @returns 在任一 agent 目录内（含目录本身）返回 true。
  */
 export function isInsideAgentDir(path: string): boolean {
-  const root = resolve(agentDir());
   const target = resolve(path);
-  return target === root || target.startsWith(`${root}${sep}`);
+  return agentDirs().some(
+    (root) => target === root || target.startsWith(`${root}${sep}`),
+  );
 }
 
 /**
@@ -135,15 +154,18 @@ export async function checkWritableTargetReal(
 
   // 目标与 agent 目录都可能是符号链接（macOS 的 `/tmp -> /private/tmp`）：
   // 再把 agent 目录也解析成真实路径比一次，否则前缀比较会漏。
-  const root = resolve(agentDir());
-  const realRoot = await realpath(root).catch(() => null);
-  if (realRoot === null) return null;
   const realTarget = resolve(real);
-  const inside =
-    realTarget === realRoot ||
-    realTarget.startsWith(`${realRoot}${sep}`) ||
-    (options.allowDefaultSessions === true &&
-      (realTarget === join(realRoot, "sessions") ||
-        realTarget.startsWith(`${join(realRoot, "sessions")}${sep}`)));
-  return inside ? tm("main.writeTargetInsideAgentDir", { path: realTarget }) : null;
+  for (const root of agentDirs()) {
+    const realRoot = await realpath(root).catch(() => null);
+    if (realRoot === null) continue;
+
+    const sessions = join(realRoot, "sessions");
+    // 豁免必须参与取反：`--session-dir` 指向 Pi 自己的 sessions 目录应与默认行为等价。
+    const exempt =
+      options.allowDefaultSessions === true &&
+      (realTarget === sessions || realTarget.startsWith(`${sessions}${sep}`));
+    const inside = realTarget === realRoot || realTarget.startsWith(`${realRoot}${sep}`);
+    if (inside && !exempt) return tm("main.writeTargetInsideAgentDir", { path: realTarget });
+  }
+  return null;
 }

@@ -140,8 +140,9 @@ export function McpSettings(): JSX.Element {
    * 取消登录（只对登录有效；登出没有可取消的 signal）。
    */
   const cancelLogin = async (): Promise<void> => {
+    // 只发取消信号：忙态由 `login()` 的 finally 收尾。
+    // 这里若提前 `setOauth(null)`，用户立刻再点「登录」会撞上主进程的 busy 闸门。
     await window.mcpApi.cancelLogin();
-    setOauth(null);
   };
 
   /** 把探测结果按名字索引，渲染时查表。 */
@@ -230,6 +231,22 @@ export function McpSettings(): JSX.Element {
                         ? [server.command, ...server.args].filter(Boolean).join(" ")
                         : server.url}
                     </p>
+
+                    {Object.keys(server.envShown).length > 0 ||
+                    Object.keys(server.headerShown).length > 0 ? (
+                      <p className="mt-0.5 break-all font-mono text-2xs text-muted-foreground/70">
+                        {Object.entries(server.envShown).map(([key, value]) => (
+                          <span key={`env-${key}`} className="mr-2">
+                            {key}={value}
+                          </span>
+                        ))}
+                        {Object.entries(server.headerShown).map(([key, value]) => (
+                          <span key={`hdr-${key}`} className="mr-2">
+                            {key}: {value}
+                          </span>
+                        ))}
+                      </p>
+                    ) : null}
 
                     {server.timeout !== undefined ||
                     server.exposure !== "" ||
