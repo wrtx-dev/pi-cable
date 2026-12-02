@@ -10,13 +10,15 @@
  */
 
 import { Archive } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Textarea } from "@renderer/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from "@renderer/components/ui/dialog";
-import { formatCompact } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 import { useSettings } from "@renderer/hooks/useSettings";
 import type { SessionStats } from "@shared/types";
 
@@ -27,7 +29,7 @@ import type { SessionStats } from "@shared/types";
  * @param props.stats 当前统计（用于展示压缩前的上下文占用）。
  * @param props.compacting 是否已经 在压缩（按钮置灰）。
  * @param props.onOpenChange 开关变化。
- * @param props.onConfirm 确认压缩。
+ * @param props.onConfirm 确认压缩（带回自定义指令；空串表示不指定）。
  */
 export function CompactDialog({
   open,
@@ -40,10 +42,18 @@ export function CompactDialog({
   stats: SessionStats | null;
   compacting: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  onConfirm: (customInstructions: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
   const context = stats?.contextUsage;
+  /** 自定义压缩指令（对应 TUI `/compact <instructions>`）。 */
+  const [instructions, setInstructions] = useState("");
+
+  // 关闭时清空：下一次打开从空白开始，上一次的指令不该悄悄沿用。
+  // 放在「关闭」而不是「打开」这一拍 —— 打开时清空会让第一帧先画出旧文本再擦掉。
+  useEffect(() => {
+    if (!open) setInstructions("");
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -67,6 +77,36 @@ export function CompactDialog({
           </div>
         ) : null}
 
+        {/* 自定义指令：对齐 TUI 的 `/compact [instructions]`。留空即按 Pi 的默认摘要策略。
+            `label` 用 `htmlFor` 显式关联、提示用 `aria-describedby` —— 把提示写进
+            `label` 内部会让它被拼进输入框的可访问名，读屏时会念一整句说明。 */}
+        <div className="mt-3 pl-6">
+          <label
+            htmlFor="compact-instructions"
+            className="block text-2xs text-muted-foreground"
+          >
+            {t("compact.instructions")}
+          </label>
+          <div className="mt-1 rounded-md border border-border bg-background px-1.5 py-1 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+            <Textarea
+              id="compact-instructions"
+              value={instructions}
+              onChange={(event) => setInstructions(event.target.value)}
+              placeholder={t("compact.instructionsPlaceholder")}
+              rows={2}
+              // 压缩进行中时和确认按钮一起禁用：语义一致，不会让人以为还能改。
+              disabled={compacting}
+              aria-describedby="compact-instructions-hint"
+              className="font-mono text-2xs"
+              // 语言无关锚点：CDP 回归脚本与快捷键都靠它定位（与扩展抽屉同一约定）。
+              data-compact-instructions=""
+            />
+          </div>
+          <span id="compact-instructions-hint" className="t-meta mt-1 block">
+            {t("compact.instructionsHint")}
+          </span>
+        </div>
+
         <p className="mt-3 pl-6 text-2xs leading-relaxed text-muted-foreground">
           {t("compact.warning")}
         </p>
@@ -84,7 +124,7 @@ export function CompactDialog({
             disabled={compacting}
             onClick={() => {
               onOpenChange(false);
-              onConfirm();
+              onConfirm(instructions);
             }}
             className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
           >

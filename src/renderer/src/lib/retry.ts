@@ -25,3 +25,17 @@ export function retryRemainingMs(retry: RetryState, now: number): number {
 export function retryRemainingSeconds(remainingMs: number): number {
   return Math.max(0, Math.ceil(remainingMs / 1000));
 }
+
+/**
+ * 这次重试能否用 `abort_retry` 取消。
+ *
+ * **只有助手回合的重试可以**：实测 Pi 1.7.0 的 `abort_retry` 只中止回合重试的
+ * sleep 控制器，压缩 / 分支摘要的重试（`summarization_retry_*`）走另一条通路。
+ * 对后者显示按钮会给出「假装取消成功」的假象：Pi 仍在重试，卡片随后又冒回来。
+ *
+ * @param retry 当前重试状态。
+ * @returns 可以显示「取消重试」时为 true。
+ */
+export function canCancelRetry(retry: RetryState): boolean {
+  return retry.kind === "turn";
+}

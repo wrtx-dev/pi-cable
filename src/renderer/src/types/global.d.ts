@@ -43,7 +43,7 @@ declare global {
     systemApi: SystemApi;
     /** 工作区选择与校验（§7.10）。 */
     workspaceApi: WorkspaceApi;
-    /** Pi 自身设置与 Provider（§19）。 */
+    /** Pi 运行时开关（§19）。 */
     piSettingsApi: PiSettingsApi;
     /** 技能（§20.1）。 */
     skillsApi: SkillsApi;

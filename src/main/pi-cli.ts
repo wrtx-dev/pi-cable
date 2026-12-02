@@ -26,6 +26,8 @@ export interface PiCliResult {
   stderr: string;
   /** 是否因超时被终止。 */
   timedOut: boolean;
+  /** 是否被调用方取消（与超时区分：用户主动取消不是错误）。 */
+  cancelled?: boolean;
 }
 
 /** 调用选项。 */
@@ -59,6 +61,11 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise<PiCliResult>((resolve) => {
+    // 已经取消（例如用户在对话框里点了取消后才走到这里）：直接返回，不 spawn。
+    if (options.signal?.aborted === true) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: false, cancelled: true });
+      return;
+    }
     const child = spawn(exe, fullArgs, {
       cwd: options.cwd,
       // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
@@ -69,6 +76,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let cancelled = false;
     let settled = false;
 
     /** 输出上限，避免探测输出撑爆内存。 */
@@ -82,8 +90,9 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (graceTimer !== null) clearTimeout(graceTimer);
       options.signal?.removeEventListener("abort", onAbort);
-      resolve({ code, stdout, stderr, timedOut });
+      resolve({ code, stdout, stderr, timedOut, cancelled });
     };
 
     /** 超时或取消：强杀子进程。 */
@@ -104,6 +113,7 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
 
     /** 外部取消（用户点「取消登录」）。 */
     const onAbort = (): void => {
+      cancelled = true;
       kill();
       finish(null);
     };
@@ -122,6 +132,16 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       finish(null);
     });
 
-    child.on("exit", (code) => finish(code));
+    // `close` 保证 stdio 已排空，但**祖孙进程**（npm / 浏览器回调服务）继承了管道时
+    // 会拖到超时才触发；`exit` 及时却可能丢尾部。折中：`exit` 后给 300ms 排空宽限，
+    // `close` 到达则立即结算。
+    let graceTimer: NodeJS.Timeout | null = null;
+    child.on("exit", (code) => {
+      graceTimer = setTimeout(() => finish(code), 300);
+    });
+    child.on("close", (code) => {
+      if (graceTimer !== null) clearTimeout(graceTimer);
+      finish(code);
+    });
   });
 }

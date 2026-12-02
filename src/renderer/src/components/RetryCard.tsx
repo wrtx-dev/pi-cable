@@ -10,9 +10,12 @@
  *
  * 倒计时是客户端算的：协议只给 `delayMs`，`chat-state` 收到事件时记下 `startedAt`，
  * 这里每 250ms 重算一次（一次性 setTimeout 链会让「到点」与真实下一轮错位）。
+ *
+ * 卡片上有一个「取消重试」按钮（`abort_retry`）：只想放弃这次重试、
+ * 不想中止整轮对话时用它，比让用户去按 Esc（= abort 整轮）更准确。
  */
 
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { retryRemainingMs, retryRemainingSeconds } from "@renderer/lib/retry";
@@ -23,8 +26,15 @@ import { cn } from "@renderer/lib/utils";
  * 重试进行中的卡片。
  *
  * @param props.retry 当前重试状态。
+ * @param props.onCancel 取消这次重试（`abort_retry`）；不传则不显示按钮。
  */
-export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
+export function RetryCard({
+  retry,
+  onCancel,
+}: {
+  retry: RetryState;
+  onCancel?: () => void;
+}): JSX.Element {
   const { t } = useSettings();
   /** 用于驱动倒计时的当前时间；只在挂载期间走表。 */
   const [now, setNow] = useState(() => Date.now());
@@ -50,11 +60,12 @@ export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
         "my-1.5 rounded-lg border border-foreground/20 bg-muted/60 px-3 py-1.5",
         "text-foreground",
       )}
-      role="status"
-      aria-live="polite"
+      // 外层**不是** live region：卡片里有按钮，而倒计时每秒都在变；
+      // 整块标 `role="status"` 会让读屏器每秒把「标题 + 倒计时 + 原因 + 按钮」重读一遍。
+      // 只让纯文本部分（标题 / 倒计时 / 原因）参与播报。
       data-retry-card=""
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2" role="status" aria-live="polite">
         <RotateCcw className="size-3.5 shrink-0 animate-spin [animation-duration:2.5s]" />
         <span className="t-label text-xs">{title}</span>
         <span className="t-meta ml-auto shrink-0 font-mono">
@@ -70,12 +81,29 @@ export function RetryCard({ retry }: { retry: RetryState }): JSX.Element {
         <p
           className="mt-1 break-words font-mono text-2xs leading-relaxed opacity-90"
           title={retry.errorMessage}
+          // 原因属于纯文本信息：与标题 / 倒计时一起播报，但仍不含按钮。
+          aria-live="polite"
         >
           {t("retry.reason", { message: retry.errorMessage })}
         </p>
       ) : null}
 
-      <p className="mt-1 text-2xs opacity-70">{t("retry.hint")}</p>
+      <div className="mt-1 flex items-center gap-2">
+        <p className="min-w-0 flex-1 text-2xs opacity-70">{t("retry.hint")}</p>
+        {onCancel ? (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="flex shrink-0 items-center gap-1 rounded border border-border/70 px-1.5 py-0.5 text-2xs text-foreground/80 transition-colors hover:bg-accent"
+            title={t("retry.cancelHint")}
+            // 语言无关锚点：CDP 回归脚本靠它定位（按文案点击在切语言后就失效了）。
+            data-retry-cancel=""
+          >
+            <X className="size-3" />
+            {t("retry.cancel")}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { translate, type Language, type MessageKey, type MessageParams } from "@shared/i18n";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -148,7 +149,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
     } catch (caught) {
       // 主题 / 字号这类「立即生效」的开关如果写文件失败，界面会自己弹回，
       // 不提示的话用户只会以为开关坏了。存进上下文，由 App 的横幅统一展示。
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     }
   }, []);
 
@@ -162,7 +163,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
       setSnapshot(next);
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(readableIpcError(caught));
     }
   }, []);
 

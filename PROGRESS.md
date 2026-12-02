@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-02（M56：多会话并行专项评审 —— 竞态、泄漏与切会话成本）
+最后更新：2026-12-02（M58：按 §0 红线移除侵入 Pi 的功能）
 
 ---
 
@@ -60,6 +60,8 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
+| M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 
 ## 2. 验收记录
 
@@ -151,6 +153,9 @@
 
 ### M7 Pi 设置与 Provider（§19）
 
+> **历史记录（2026-12-02）**：本节的「写 settings.json / models.json」验收项已随 §0 红线移除
+> （M58），保留原文只为回溯当时的实现与验证；代码现状见 §19 与 `src/main/redline.test.ts`。
+
 全部写入测试在独立 agent 目录（`PI_GUI_AGENT_DIR=/tmp/pi-agent-sandbox`）进行，
 未触碰真实 `~/.pi/agent`。
 
@@ -167,10 +172,13 @@
 | Provider 新增 | 写 `ollama`（baseUrl + 模型 id），重启后 `get_available_models` 出现 `qwen2.5-coder:7b` | 通过 |
 | 明文密钥不回显 | 写入 `sk-plaintext-…` 后 `getProviders()` 返回 `apiKey: null`、`hasSecret: true` | 通过 |
 | 间接密钥可回显 | `$OLLAMA_KEY` 原样回显；未定义环境变量时 Pi 不加载该 provider 的模型（符合预期） | 通过 |
-| agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | 通过（此前会误写真实文件，已修） |
+| agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | **已作废（2026-12-02 更正）**：Pi 1.7.0 不支持 `--agent-dir`，该断言不成立；`PI_GUI_AGENT_DIR` 只影响本应用的读写，见 `AGENTS.md` §19.1 |
 | Provider 输入校验 | 非法名称 / 非 http(s) baseUrl / 空模型列表分别返回中文错误 | 通过 |
 
 ### M8 Skills 与 MCP（§20）
+
+> **历史记录（2026-12-02）**：技能开关与 MCP 增删改（写 `settings.json` / `mcp.json`）已随 §0
+> 移除（M58）；本节保留的验收项中只有「只读清单 / 探测 / 登录登出」仍然有效。
 
 | 需求 | 验证方式 | 结果 |
 |---|---|---|
@@ -1595,6 +1603,462 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 成功 | 通过 |
 | dev 通道 | `electron-vite dev --remoteDebuggingPort 9223` 跑两轮真实对话：状态栏显示「缓存 96%」，浮层「缓存命中率 96%（命中 10.1k / 提示 10.5k）」「本轮命中率 97%」 | 通过 |
 
+### M57 用 RPC 复刻 TUI 命令（§7.13）
+
+逐条实现「可以用 RPC 完成」的内置 TUI 命令，每条单独验证与提交。
+映射与「做不到的部分」见 `AGENTS.md` §7.13。
+
+**M57-1 `/copy`（复制最后回复）**
+
+实现：`PiService.getLastAssistantText()` → `get_last_assistant_text`；
+新增 IPC 通道 `runtime:last-assistant-text`、`runtimeApi.getLastAssistantText`、
+控制器 `readLastReply()`、`/` 面板应用动作「复制最后回复」与一次性提示横幅。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 命令确实可用（协议形状） | `pi-command-parity.smoke.test.ts`（本机 `pi 1.7.0` 真实子进程 + `RecordingTransport` 观察原始帧）：`success: true`、`data` 是对象、`text` 要么缺席要么 `string \| null` | 通过（316ms） |
+| 实测形状与文档的差异 | 真实帧为 `{"data":{}}` —— 空会话时 Pi **省略** `text` 字段（文档写的是 `text: null`）；归一化两种都接受，已写入 `getLastAssistantText` 的 JSDoc | 通过（记录） |
+| 归一化分支 | `pi-service.last-reply.test.ts`（假传输层 6 例）：正常文本 / `text: null` / 缺字段 / 空串与纯空白 / 非字符串 / 原始换行保留 / `success: false` 抛出上游错误 | 通过 |
+| `/` 面板动作清单与过滤 | `composer-palette.test.ts`（7 例）：动作顺序、命令／动作一起被查询过滤、中英均可匹配、文案键在两份字典里都存在、目录与文件类型 | 通过 |
+| `/` 面板出现该动作 | dev 通道（CDP）：输入 `/` 后读到 4 个应用动作（压缩上下文 / 复制最后回复 / 新建会话 / 重命名会话） | 通过 |
+| 正常路径（真实回复 → 剪贴板） | dev 通道（CDP）：发「请只回复两个字：收到」→ 助手回「收到」→ 点「复制最后回复」→ `navigator.clipboard.readText()` 得到 `收到`、右上角提示「已复制最后一条回复。」、无错误横幅（截图 `/tmp/pc-ui/copy-success.png`） | 通过 |
+| 空会话路径 | dev 通道（CDP）：空会话点动作 → 面板关闭、输入框清空、错误横幅「这个会话还没有可复制的助手回复。」（截图 `/tmp/pc-ui/copy-action.png`） | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 26 文件 / 160 例全绿 | 通过 |
+| 生产构建 | `npm run package` | 产物可打包；**启动**未验证（本机 AMFI 拦截未签名 Electron，见 §3 已知问题） |
+
+**M57-1 评审记录（子代理 review，结论：无高危，9 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 成功提示与错误横幅抢同一位置，旧错误会遮住新的成功提示 | 提示改为右上角独立浮层，不再与横幅共用槽位 |
+| 2 | 中 | 正常路径（剪贴板写入 + 成功提示）从未验证 | 已用真实模型一轮验证（见上表） |
+| 3 | 中 | 单测把 `/tmp` 当工作目录，Windows 上必然失败 | 改 `mkdtemp(tmpdir())` 并在 `afterAll` 清理 |
+| 4 | 中 | 冒烟只断言归一化结果，字段改名也能通过 | 新增 `RecordingTransport`，断言原始响应帧 |
+| 5 | 低 | `success: false` 分支无用例 | 补一例（`rejects.toThrow`） |
+| 6 | 低 | 候选构造无纯逻辑单测 | 抽到 `lib/composer-palette.ts` 并补 7 例 |
+| 7 | 低 | `runAppAction` 的 `else` 兜底会把新动作变成「重命名」 | 改 `switch` + `satisfies never` 穷尽检查 |
+| 8 | 低 | 剪贴板失败直接显示浏览器英文原文 | 改为 `error.clipboardFailed`（中英各一条） |
+| 9 | 低 | 同一条提示重复触发不重置倒计时 | `notice` 改为 `{ text, seq }`，按 `seq` 重启计时 |
+| 10 | 低 | 两份冒烟测试的 `hasPi()`／临时目录样板重复 | 不修：仅两处、语义不同（一个验证进程管理、一个验证命令形状），抽公共层反而增加间接 |
+| 11 | 低 | `AGENTS.md` §6.3 缺新命令、`readLastReply` 缺 `@returns`、`FakeTransport` 注释理由写错 | 已修 |
+
+**M57-2 `/session`（会话信息）**
+
+实现：`buildSessionInfoSections()`（`lib/session-info.ts`，纯函数）+ `SessionInfoDialog`；
+数据全部来自已有 RPC（`get_state` + `get_session_stats`），**不新增任何后端命令**，
+打开时刷新一次统计。`/` 面板新增应用动作「会话信息」。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 信息拼装（缺值 / 口径 / 格式） | `session-info.test.ts`（12 例）：分区顺序、身份六项、未命名与未落盘、`messageCount` 与 `totalMessages` 两个口径、三态运行状态、stats 为 null 全占位、刚压缩完 `tokens/percent` 为 null、上下文百分比、英文文案 | 通过 |
+| `/` 面板出现该动作 | dev 通道（CDP）：动作列表末尾为 压缩上下文 / 复制最后回复 / 会话信息 / 新建会话 / 重命名会话 | 通过 |
+| 打开后的实际内容 | dev 通道（CDP）：点「会话信息」→ 弹窗显示 名称（未命名）/ 会话 ID / 会话文件 / 工作目录（`~/project/pi-cable`）/ 模型（`opencode-go / deepseek-v4.1-flash`）/ 思考等级（`high`）/ 消息 3（当前分支 3，用户 1 / 助手 1）/ 工具 0 / 0 / 运行状态空闲 / 输入 45.0k、输出 3、合计 45.0k、费用 $0.0067 / 上下文 45.0k ÷ 1.0M（4%）；Esc 可关闭（截图 `/tmp/pc-ui/session-info.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 27 文件 / 177 例全绿 | 通过 |
+
+**M57-2 评审记录（子代理 review：无高危，15 项已修 / 1 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 未知费用显示成 `$0.00`（与「未知不写 0」的约定矛盾） | `formatCost` 接受 `null/undefined/NaN` 并返回 `—`；用量行只有 stats 存在时才格式化 |
+| 2 | 中 | 测试把该 bug 固化成了期望 | 断言改为 `—`，并补 `formatCost(null/undefined/NaN)` 三例 |
+| 3 | 中 | `session === null` 时仍断言「未命名 / 尚未落盘 / 空闲」 | 改为 `—`，并补 `{session: null, stats: null}` 用例 |
+| 4 | 中 | 「复制全文」丢掉 hint 与完整路径 | `toPlainText` 带上 `hint` 与 `title`，搬到 `lib/session-info.ts` 并补 2 例 |
+| 5 | 中 | 未补 `/session` 的真进程冒烟 | 冒烟补一例：`get_state` / `get_session_stats` 的原始帧字段形状 |
+| 6 | 低 | 复制失败被静默吞掉 | 新增 `onCopyError`，复用 `error.clipboardFailed` 错误横幅 |
+| 7 | 低 | 关闭弹窗后 `loading` 停在 true；刷新提示无 `role` 且会被滚出视野 | cleanup 里 `setLoading(false)`；提示移到标题下方并加 `role="status"` |
+| 8 | 低 | 每次渲染重建 sections | 改 `useMemo`（依赖 session/stats/workspace/homeDir/t） |
+| 9 | 低 | 三个格式化函数重复实现且已分叉（`tilde` 缺 `home === "/"` 守卫、不认反斜杠） | 新增 `lib/format.ts` 收拢 `formatCompact/formatCompactShort/formatCost`，`tilde` 直接用 `lib/utils`；五个组件改为共享导入 |
+| 10 | 低 | 测试缺口：`toPlainText` 无用例、英文只断言标题、`row()` 跨分区重名会静默通过 | 补三组用例（toPlainText、英文行标签、行 id 唯一性） |
+| 11 | 低 | 文档漂移（§6.3 触发 UI、组件树、TODO/PROGRESS 状态、Composer JSDoc） | 已全部同步 |
+| 12 | 低 | 用户文案里出现 RPC 命令名 | 描述改为「身份、消息计数与用量。」 |
+| 13 | 低 | tooltip 只显示 value，看不到 hint | tooltip 拼接 `title` 与 `hint` |
+| 14 | 低 | 标签未用 §7.2 的 `.t-meta` | 已改用 `.t-meta` |
+| 15 | 低 | 切换运行时瞬间 identity 与 stats 不同源 | 已修：`load()` 开头 `setStats(null)` |
+| 16 | 低 | 抽公共冒烟样板（`hasPi()` / 临时目录） | 不修：仅两处、职责不同（进程管理 vs 命令形状），抽层反而增加间接 |
+
+**M57-3 `/compact [instructions]`（自定义压缩指令）**
+
+实现：`PiService.compact(customInstructions?)` 只在去掉首尾空白后非空时带 `customInstructions`；
+`CompactDialog` 增加可选输入框（每次打开清空）；控制器与 IPC 透传参数。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 载荷正确 | `pi-service.compact.test.ts`（6 例，假传输层）：无指令 / 纯空白不发该字段，有指令去空白后发送，返回估算，上游缺字段时不编造，错误原样抛出 | 通过 |
+| 真进程行为 | `pi-command-parity.smoke.test.ts`：带「只保留结论」的 `compact` 在空会话返回 `success:false` + `Nothing to compact`，并收到 `compaction_start/end` 事件 | 通过（**证据边界**：实测 Pi 对未知字段静默忽略，因此这条只证明命令存在与错误透传；字段名由载荷单测固定） |
+| 界面链路 | dev 通道（CDP）：状态栏「压缩」→ 弹窗出现输入框与占位提示 → 填「只保留结论与未完成的待办」→ 点「开始压缩」→ 弹窗关闭、错误横幅「当前会话还短，暂时不需要压缩。」（截图 `/tmp/pc-ui/compact-instructions.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 28 文件 / 184 例全绿 | 通过 |
+| 生产构建 | `npm run package` | 通过（产物启动未验证，见 §3 环境限制） |
+
+**M57-3 评审记录（子代理 review：无高危，10 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 用了 `text-[11px]` 任意字号（§7.2 禁止），且丢掉该刻度行高 | 改 `.t-meta`；提示不再降透明度 |
+| 2 | 中 | 提示文案落在 `label` 内部，被拼进 textarea 的可访问名 | `htmlFor` + `id` 显式关联，提示改为 `aria-describedby` |
+| 3 | 中 | 冒烟用例声称能证明「字段名正确」，实际不能 | 如实改写注释与 PROGRESS：实测 Pi 对未知字段**静默忽略**（只对未知命令报错），该用例只证明命令存在与错误透传；字段名由载荷单测固定 |
+| 4 | 中 | 渲染层→preload→main 的透传无自动测试 | 不修（记录理由）：`main/index.ts` 的 handler 依赖 Electron 运行时，无法在 node 环境单测；改为在 handler 里做类型校验与长度上限，逻辑本身变简单且安全 |
+| 5 | 低 | 在「打开」时清空会让第一帧先画出旧文本 | 改在「关闭」时清空 |
+| 6 | 低 | JSDoc 与测试名把 `undefined` 写成 `null` | 已修正 |
+| 7 | 低 | `trim()` 后的 `!== ""` 是死条件 | 已删 |
+| 8 | 低 | 主进程未校验 `customInstructions` 类型、无长度上限 | 非字符串视为未提供；超 8000 字符截断（原因写入注释） |
+| 9 | 低 | `toEqual` 忽略 `undefined` 值，钉不住字段名 | 改为断言 `Object.keys(summary)` |
+| 10 | 低 | 文档漂移：TODO P7 过期行、AGENTS §6.3 的 compact 入口 | 已修（顺带删掉同为过期的「命令面板」行） |
+| 11 | 低 | 内联 `<textarea>` 而非 shadcn `Textarea` | 已改用 `Textarea` + 边框容器（与输入区同一形态），压缩中与确认按钮一起禁用 |
+| 12 | 低 | `data-compact-instructions` 无自动化使用 | 保留：它是 CDP 回归脚本的语言无关锚点（与 `data-ext-ui` / `data-composer-palette` 同一约定），已在注释里写明 |
+
+**M57-4 取消自动重试（`abort_retry`）**
+
+实现：`PiService.abortRetry()` + 通道 `runtime:abort-retry` + 控制器 `abortRetry()`；
+重试卡片增加「取消重试」按钮；`chat-state` 新增 `clearRetry`（只摘卡片，不改 `streaming`）。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| redux 语义 | `chat-state.test.ts`：`clearRetry` 只清 retry、保持 streaming；无重试时返回同一对象（空操作） | 通过 |
+| 真进程幂等 | `pi-command-parity.smoke.test.ts`：空闲时 `abort_retry` 返回成功（按钮在任何时候点都安全） | 通过 |
+| 界面链路（假 pi 推送重试事件） | 隔离 dev 实例（`PI_GUI_PI_PATH` 指向假 pi，握手后推 `auto_retry_start`）：卡片显示「请求失败，正在自动重试 / 27s 后重试 · 第 6/3 次 / 原因：529 overloaded / 取消重试」；点按钮后卡片消失、假 pi 日志出现 `cmd:abort_retry`（截图 `/tmp/pc-ui/retry-card.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 28 文件 / 191 例全绿 | 通过 |
+
+**M57-4 评审记录（子代理 review：1 高 / 2 中 / 4 低，全部已修）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 压缩 / 分支摘要的重试卡片也显示了「取消重试」，但 Pi 的 `abort_retry` 只中止回合重试 → 取消后卡片又冒回来（假装成功） | 新增 `lib/retry.ts` 的 `canCancelRetry`（只有 `kind === "turn"`），ChatView 据此决定是否传回调；补单测；§7.9.1 / §7.13 / §6.3 文案标注「只覆盖回合重试」 |
+| 2 | 中 | 取消后 Pi 发 `auto_retry_end {success:false, finalError:"Retry cancelled"}`，界面弹红色英文横幅 | `chat-state` 增加 `retryCancelled` 标记（`clearRetry` 置位、`agent_start` / `markStopped` / `auto_retry_end` 清除），该事件不再写 `lastError`；补两例（取消后无横幅 / 无人取消仍保留错误） |
+| 3 | 中 | 按钮嵌在 `role="status"` 活区里，倒计时每秒让读屏器重读整张卡片；取消后焦点落 body | live region 收到纯文本行（标题 / 倒计时 / 原因），按钮行在活区外；取消前把焦点还给输入框（CDP 实测 `focused: TEXTAREA`） |
+| 4 | 低 | `abort()` 的 JSDoc 被挪成了孤儿注释 | 已移回 |
+| 5 | 低 | 文档三处漂移（§6.3/§7.13 未注明回合限定、§8 命令清单缺 `abortRetry`、§7.9.1「本地立即摘卡片」措辞） | 已同步 |
+| 6 | 低 | `abortRetry` 失败分支无测试 | 不修（记录理由）：失败路径就是把错误交给既有的 `reportError` 横幅，与其它 RPC 包装一致；没有额外分支可测 |
+| 7 | 低 | 按钮缺 `data-*` 自动化锚点 | 加 `data-retry-cancel`（按文案点击在切语言后失效） |
+
+**M57-5 模型 / 思考等级循环（Ctrl+P、Shift+Ctrl+P、Shift+Tab）**
+
+实现：`PiService.cycleModel()` / `cycleThinkingLevel()`（RPC 正向）+ 控制器
+`cycleModel` / `cycleThinkingLevel`（反向用可用列表前一项 + `set_model` / `set_thinking_level`）；
+App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 + 输入框选择器同步反映。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 下标运算边界 | `cycle.test.ts`（9 例）：正反向首尾相接、无当前项（-1）、空列表、越界、provider+id 双匹配、未知等级 | 通过 |
+| 归一化 | `pi-service.cycle.test.ts`（6 例，假传输层）：正常模型、`data: null`（只有一个模型 / 不支持思考）、字段缺失不构造半个模型 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：真 pi 上 `cycle_thinking_level` 返回等级或在单等级时为 null、`cycle_model` 的单模型 `data: null` 分支，两者 `success: true` | 通过 |
+| 快捷键链路 | 隔离 dev 实例 + 假 pi（两个模型 / 两个等级，CDP 派发真实按键）：Ctrl+P → `cycle_model` → 选择器变 `Fake B`/`高`、提示「已切换到 fake-b。」；Shift+Ctrl+P → `set_model` → 回到 `Fake A`；Shift+Tab → `cycle_thinking_level` → 提示「思考等级：low。」（截图 `/tmp/pc-ui/cycle-keys.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 30 文件 / 211 例全绿 | 通过 |
+
+**M57-5 评审记录（子代理 review：2 高 / 6 中 / 6 低，除 1 项外全部已修）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 全局 `Shift+Tab` 吞掉平台的反向焦点导航；补全面板已消费的 Tab 还会再触发一次思考切换 | 监听器开头 `if (event.defaultPrevented) return`；`Shift+Tab` 限定在输入框内（`data-composer-input` 锚点）；对话框/抽屉用 `[role="dialog"], [data-modal]` 判定（抽屉新增 `data-modal`） |
+| 2 | **高** | 只有一个模型时反向会 `set_model` 同一个模型并谎报「已切换」 | 抽出 `pickPreviousModel`（`length <= 1` 或目标与当前相同 → null），补 3 例；等级同理 `pickPreviousValue` |
+| 3 | 中 | 模态判定漏了扩展提问抽屉 | 抽屉加 `data-modal="extension-drawer"`，判定改为 `[role="dialog"], [data-modal]` |
+| 4 | 中 | 反向循环不遵循 scoped models（正向遵循） | 记「不修」并写入文档：scope 列表未暴露给客户端；**已在 §7.13 共同约束里写明差异与删除条件**（上游支持 `direction` 后整体删除） |
+| 5 | 中 | 出错与「没有可切换项」共用一个 `null`，RPC 失败时会同时显示错误横幅与「没有其它模型」 | 控制器改为判别式结果（`ok` / `unavailable` / `error` / `no-runtime` / `busy`），提示只对 `unavailable` 显示 |
+| 6 | 中 | 反向思考等级读闭包里的旧 `session`，连按会原地不动 | 改为 `getThinkingLevels` + `getState` 并发取权威值再算 |
+| 7 | 中 | 长按快捷键连发 RPC，响应互相覆盖 | `event.repeat` 提前返回 + 控制器 `cyclingRef` 在途去重 |
+| 8 | 中 | 依赖 `controller` 让 keydown 监听器在流式期间每帧重建 | 改用 `cycleRef` 持有最新控制器，依赖收窄到 `[activeId, showNotice, t, view]` |
+| 9 | 低 | 提示用 `id` 而非展示名 | 结果带上 `name`（来自 `get_state.model`），提示优先显示名称 |
+| 10 | 低 | `nextIndex` 是死代码；`previousIndex` 越界会返回越界下标 | 删除 `nextIndex`；越界按末项处理并补用例 |
+| 11 | 低 | 文案与 TUI 语义不符（不支持思考也说「只有一个等级」）、键位文档漏 `Shift+Ctrl+Tab` | 文案改为「没有其它思考等级 / 没有其它可切换的模型」；§7.1 与 §7.13 补全键位 |
+| 12 | 低 | 反向路径与键盘分发无自动化覆盖 | 反向选择抽成纯函数并补 7 例；键盘分发用 CDP 合成事件覆盖 5 种情形（含「焦点不在输入框」与「补全面板打开」） |
+| 13 | 低 | `pi-service.cycle.test.ts` 未覆盖部分字段缺失 | 已覆盖整体缺失；`provider: ""` 等组合由同一分支处理（`provider === "" || id === ""`），补测收益低，记录不补 |
+
+**M57-6 `/export`（导出会话）**
+
+实现：`PiService.exportHtml(outputPath)`（RPC `export_html`）+ 主进程保存对话框
+（`dialog.showSaveDialog`）+ `performExport`（按扩展名分流：`.jsonl` 复制会话文件、其余走 RPC）；
+`/` 面板新增应用动作「导出会话」，成功给一次性提示、取消不提示、失败走错误横幅。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 默认文件名 | `export-path.test.ts`（5 例）：会话名 + 时间戳、无名字回退 `session`、非法字符替换、全非法字符不留一串横线、超长截断 | 通过 |
+| 写文件分支 | `export-session.test.ts`（7 例，注入依赖）：`.html` 走 RPC 并回退路径、`.jsonl` 复制且不调 RPC、未落盘时给提示、空会话错误映射为可读文案、其它错误原样透传 | 通过 |
+| 真进程导出 | `pi-command-parity.smoke.test.ts`：空会话 `export_html` 抛 `Nothing to export`；手工构造一份带对话的会话 → `switch_session` → `export_html` 写出 1000+ 字节、以 `<!DOCTYPE html>` 开头的文件，响应含 `data.path` | 通过 |
+| 界面入口 | 隔离 dev 实例（CDP）：`/` 面板出现 6 个应用动作，含「导出会话」（截图 `/tmp/pc-ui/export-palette.png`） | 通过 |
+| 保存对话框本身 | 原生模态，无法自动化 | **未验证**（需人工，已入 `TODO.md` P0） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 34 文件 / 234 例全绿 | 通过 |
+
+**M57-6 评审记录（子代理 review：无高危，4 中 / 9 低，13 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 覆盖完全依赖原生对话框（`showOverwriteConfirmation` 只在 macOS/Win 生效），且同文件复制可能截断会话 | 主进程用 `showMessageBox` 自己确认覆盖；`performExport` 拒绝 `resolve(target) === resolve(sessionFile)` |
+| 2 | 中 | 格式只看后缀，GTK 下选了 JSONL filter 但名字仍是 `.html` 会静默走 HTML | 路径无 `html/jsonl` 扩展名时补 `.html`；GTK 差异记入 `TODO.md` P0 待人工验证 |
+| 3 | 中 | 把 `Error invoking remote method …` 原文塞进中文模板 | 新增 `readableIpcError()` 剥前缀；主进程把 `getState` / 对话框失败映射成 `main.exportDialogFailed`；无运行时用 `error.noRuntime` |
+| 4 | 中 | 取消 / 失败 / 成功三态无自动化覆盖 | 抽出 `describeExportResult`（`lib/export-feedback.ts`）并补 5 例（含「取消不弹错误」） |
+| 5 | 低 | 「未落盘」用例无法发现漏检 `sessionFile` | 注入 `copy` 并断言未被调用；补「复制失败」「文件不存在」两例 |
+| 6 | 低 | 文件名截断会劈开 emoji 代理对 | 改 `Array.from(head).slice(0, 60)`，补 emoji 用例（断言无孤立代理项） |
+| 7 | 低 | 同一分钟内两次导出同名 | 时间戳精确到秒 |
+| 8 | 低 | 成功后不清旧错误横幅 | 成功分支 `setActionError(null)` |
+| 9 | 低 | 提示里的超长路径会撑成十几行 | 路径先 `tilde()` 缩写，提示最多三行（`line-clamp-3` + `title` 保留全文） |
+| 10 | 低 | RPC 报成功但文件不存在也当成功 | `performExport` 核实文件存在（`exists` 可注入），不存在时返回可读错误 |
+| 11 | 低 | 导出复用 120s 超时，大会话可能超时 | 新增 `EXPORT_TIMEOUT_MS = 300s` |
+| 12 | 低 | 连点会并发弹两个对话框 | `exportingRef` 在途去重 |
+| 13 | 低 | 文档漂移（§7.13 表格行、Composer JSDoc、重复依赖项） | 已修 |
+| 14 | 低 | 导出 HTML 但用户想导出 JSONL filter 的平台差异 | 记「不修」：已用扩展名补全兜住；是否改成两个独立入口待人工在 Linux 上验证后再定 |
+
+**M57-7 `/fork` 与 `/clone`（分叉 / 复制会话）**
+
+实现：`PiService.getForkMessages()` / `fork()` / `clone()` + 三条通道；
+`ForkDialog`（键盘 ↑↓/Enter 可用，焦点自动落在列表上）+ `/` 面板两个应用动作；
+主进程在分叉 / 复制成功后同步运行时会话文件并广播（§7.12 的会话键规则）；
+分叉得到的原文预填回输入框（与 TUI 一致）。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 归一化 | `pi-service.fork.test.ts`（5 例，假传输层）：丢弃缺 `entryId` 的条目、异常结构返回空、`fork` 原样带 entryId 并返回原文、`cancelled` 透出 | 通过 |
+| 真进程语义 | `pi-command-parity.smoke.test.ts`：手工构造带两条消息的会话 → `get_fork_messages` 含该用户消息 → `clone` 换会话文件且仍有 2 条消息 → `fork` 换会话文件、消息清空、返回原文 | 通过 |
+| 界面链路 | 隔离 dev 实例 + 假 pi（两条历史用户消息，CDP）：面板动作「从历史消息分叉」→ 对话框列出两条 → 选第二条 → 对话框关闭、提示「已分叉：新会话已就绪，原文放回了输入框。」、输入框出现「第二条历史问题」、消息区清空；「复制为新会话」→ 提示「已复制为新的会话。」（截图 `/tmp/pc-ui/fork.png`） | 通过 |
+| 未落盘提示 | 代码路径：`has not been saved yet` 映射为 `error.sessionNotSaved`（真进程实测该错误文案） | 通过（文案映射，未做界面截图） |
+| 键盘路径 | 隔离 dev 实例（CDP）：打开对话框后焦点落在 `role="listbox"`（`aria-activedescendant=fork-option-0`），ArrowDown 后变成 `fork-option-1`，Enter 完成分叉并把第二条消息放回输入框 | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 34 文件 / 241 例全绿 | 通过 |
+
+**M57-7 评审记录（子代理 review：1 高 / 7 中 / 8 低，13 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 对话框的 `onKeyDown` 挂在列表上，但 Radix 把焦点给了页脚按钮 → 键盘完全失效（hint 与实际不符） | 键盘处理移到 `DialogContent`；列表 `tabIndex=0` + 打开后自动聚焦 + `aria-activedescendant` + `scrollIntoView`；CDP 实测键盘路径通过 |
+| 2 | 中 | `cloneSession` 漏了 `sessionNotSaved` 文案映射 | 抽 `reportBranchError` 供 fork / clone 共用 |
+| 3 | 中 | 首次打开先闪「没有可分叉消息」；重开闪上一份候选 | `loading` 初值 true；打开时清空 `items` |
+| 4 | 中 | `busy` 跨对话框生命周期残留，重开后点击被静默丢弃 | 打开时复位 `busy` |
+| 5 | 中 | fork / clone 无在途去重（都不幂等） | 控制器 `branchRef` 守卫 |
+| 6 | 中 | 生成中仍可 fork / clone，`reset` 会吞掉在途流 | 面板动作在 `chat.streaming` 时拒绝并给 `error.branchWhileStreaming` |
+| 7 | 中 | 多处文档仍写「fork / clone 未实现」 | §2.3 / §12 / TODO 改为只剩「会话树与分支导航」；§8 命令清单补三个方法 |
+| 8 | 中 | PROGRESS 声称键盘可用，实际不可用 | 见第 1 条：修复后补了键盘验证行 |
+| 9 | 低 | fork 后运行时 `title` 未清（潜在串名） | `manager.update` 的 `title` 接受 `null`，fork 分支传 `null` |
+| 10 | 低 | `reloadAfterBranch` 缺运行时守卫、无载入提示、不刷新思考等级 | 补齐三者（守卫 / `loadingSession` / `getThinkingLevels`） |
+| 11 | 低 | fork 成功但回填失败时界面与主进程指向不同会话 | catch 里补 `refreshSessions()` 并保留错误横幅 |
+| 12 | 低 | 列表 a11y（listbox 子结构、无 activedescendant、不滚动到选中项、空态无 role） | 已修（`li role="presentation"` + 选项 id + 空态 `role="status"`） |
+| 13 | 低 | 渲染层用了 `main.*` 文案键、notice 键位置混乱 | 改为 `fork.none`；notice 两条归到 notice 段 |
+| 14 | 低 | `{ entryId, text }` 在四处重复声明 | 收敛为 `shared/types.ts` 的 `ForkTarget` |
+| 15 | 低 | 扩展取消（`cancelled`）零反馈 | fork / clone 改为判别式结果（`ok` / `cancelled` / `failed`），取消时给 `notice.branchCancelled` |
+| 16 | 低 | 会话键同步与 fork 帧形状无自动化保护；未确认新会话落盘 | 冒烟补 `fork` 帧断言，并**实测出新事实**：fork 出的会话在第一条消息前没有文件（`stat` ENOENT），已写入 §7.13；管理器同步属 Electron 主进程代码，无 node 级单测（记录不修） |
+
+**M57-8 `/tree`（会话树，只读）**
+
+实现：`PiService.getTree()`（归一化 + 预览截断）+ `lib/session-tree.ts`（先序扁平化、
+活动分支上溯、可分叉判定）+ `TreeDialog`；`/` 面板新增「会话树」，每行用户消息可「分叉」。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 归一化 | `pi-service.tree.test.ts`（5 例）：嵌套结构、丢弃缺 entry/id 的节点、预览截断到 200、无文本时用块类型占位、上层结构异常返回空树 | 通过 |
+| 扁平化语义 | `session-tree.test.ts`（9 例）：先序 + 深度、活动分支高亮（旁支不高亮）、多根、只有用户消息可分叉、非消息 entry、空会话、叶子缺失、父链成环不死循环 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：真 pi 的 `get_tree` 返回嵌套结构与 `leafId`，预览与角色正确 | 通过（**实测差异**：手工写入的会话里 `tree[].entry.id` 保留原 id 而 `leafId` 是归一化 id，两者可能不等；真实会话一致） |
+| 界面 | 隔离 dev 实例 + 假 pi（CDP）：会话树三行、缩进 0/14/28px、活动分支高亮、叶子带「当前」、只有 user 行有「分叉」、底部写明「分支导航暂不支持」；点最后一行的「分叉」→ 提示「已分叉…」+ 原文回到输入框（截图 `/tmp/pc-ui/tree.png`） | 通过 |
+| 键盘路径 | 隔离 dev 实例（CDP）：打开后焦点在 `role="tree"`（`aria-activedescendant=tree-row-0`），两次 ArrowDown → `tree-row-2`，Enter 完成分叉 | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 36 文件 / 263 例全绿 | 通过 |
+
+**M57-8 评审记录（子代理 review：3 高 / 7 中 / 7 低，15 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 缩进不封顶：线性会话第 39 条起预览被挤成 0 宽 | 缩进封顶 6 层（`Math.min(depth, 6) * 14px`） |
+| 2 | **高** | 树里的「分叉」绕过「生成中禁止 fork」护栏 | `TreeDialog` 新增 `forkDisabled`，App 传 `chat.streaming`；按钮 disabled 且 tooltip 说明原因；控制器里也挡（`forkFrom` 复用 `branchRef`） |
+| 3 | 中 | `label` / `timestamp` / `parentId` 归一化了却从不上屏 | `TreeRow` 带 `label`，行内显示为 chip；`parentId` 明确以 `children` 为准并写进注释 |
+| 4 | 中 | 压缩 / 分支摘要 entry 的预览永远是空 | `previewEntryText` 改为收整个 entry，依次回退 `summary` / `text` / `name`；补用例 |
+| 5 | 中 | `leafId` 与 entry id 不同源时整棵树不高亮 | `resolveBranch` 在 leafId 不在树里时回退到最后一个叶子；补两例 |
+| 6 | 中 | 键盘不可达、无 a11y 语义 | `role="tree"/treeitem"` + `aria-level` + `aria-activedescendant` + roving 光标 + Enter 分叉 + 打开后聚焦列表；分叉按钮带 `aria-label`（含消息预览） |
+| 7 | 中 | 每次渲染重新扁平化 + 全量重建行 | `useMemo(flattenTree)` |
+| 8 | 中 | 读取失败被渲染成「空会话」 | 新增 `error` 状态与 `tree.loadFailed` 文案 |
+| 9 | 中 | `canFork` 只判角色不判有无文本 | 要求 `preview.trim() !== ""`；补空消息用例 |
+| 10 | 低 | 深链递归可能爆栈 | `flattenTree` / `resolveBranch` 全部改为显式栈；补 5000 层用例 |
+| 11 | 低 | 重复 id 会让子树静默消失 | 行为保留（防环必需），补用例并在注释写明 |
+| 12 | 低 | 类型注释被截胡（SystemPromptView 丢了注释、树类型落在别的分节下） | 已分开成独立分节并补回 SystemPromptView 注释 |
+| 13 | 低 | 重开首帧闪上一份树 | 状态清理改到「关闭」这一拍 |
+| 14 | 低 | 预览没加 `.selectable`（选不中） | 已加 |
+| 15 | 低 | `role` 列不截断、`void fork` 可能 unhandled rejection、busy 看不到 | 列加 `truncate`；`fork` 内 catch；busy 与 `forkDisabled` 同时置灰 |
+| 16 | 低 | 文档/测试口径（§8 缺 `getTree`、§5 缺组件、TODO 仍写待做、注释说按 parentId 上溯、emoji 截断无用例） | 均已修；补 emoji 截断用例（断言 200 字符且无孤立代理项） |
+| 17 | 低 | 窗口化（虚拟列表） | 记「不修」：先修了缩进封顶与 memo，实测 3 行树无需虚拟化；上千行会话的体验待有真实数据再评估 |
+| 18 | 低 | `TreeDialog` 组件级测试 | 记「不修」：仓库无 `.test.tsx` 基础设施，键盘/渲染由 CDP e2e 覆盖（已记录） |
+
+**M57-9 `/reload`（重载资源）**
+
+实现：RPC 没有对应命令，因此用「重启子进程 + 切回原会话」复刻：新增
+`runtime:reload` 通道，主进程 dispose 旧进程后按原 workspace 与会话文件重新
+`ensure`，运行时 id 会变并由 `useRuntimes.reload` 切过去。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 界面链路 | 隔离 dev 实例 + 假 pi（CDP）：点「重载资源」→ 运行时 id `rt-1` → `rt-2`、`sessionFile` 不变、出现「已重载」提示 | 通过 |
+| 失败不误报 | 代码：`useRuntimes.reload` 返回布尔，App 只在成功时提示；失败写错误横幅（子代理评审时实测过「重启失败 → 列表为空」这条路径） | 通过 |
+| 生成中拒绝 | 面板动作在 `chat.streaming` 时提示「先停止再重载」 | 通过（代码路径） |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 36 文件 / 263 例全绿 | 通过 |
+
+**M57-10 `!command`（直接执行 shell）**
+
+实现：`PiService.runBash()` / `abortBash()` + `BashCard`（命令、状态、输出、中止）；
+输入框以 `!` 开头即进入 bash 模式（纯函数 `lib/bash-input.ts` 解析）；输出进入会话上下文
+（与 TUI 一致），主进程校验命令类型与长度。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 解析边界 | `bash-input.test.ts`（6 例）：普通文本、`!` 前缀去空白、`!` 前有空格、`!` 后为空、`!!`、多行命令 | 通过 |
+| 归一化 | `pi-service.bash.test.ts`（5 例，假传输层）：输出 / 退出码 / 中止 / 截断 / 字段缺失 / abort 命令 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：`printf hi && exit 3` 返回 `hi` + 退出码 3，且该命令进入会话上下文；空闲 `abort_bash` 成功 | 通过 |
+| 界面 | 隔离 dev 实例 + 假 pi（CDP）：输入 `!echo hi` 回车 → 卡片显示「直接执行 / $ echo hi / 执行成功 / 输出」、输入框清空、可关闭（截图 `/tmp/pc-ui/bash.png`） | 通过 |
+| 未做 | 流式输出（`bash_execution_update` 事件未消费，卡片在结束时一次性出现）；中止按钮只验证了通道（未跑到长命令） | **未验证**（记入 `TODO.md` P2） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 38 文件 / 278 例全绿 | 通过 |
+
+**M57-9/10 评审记录（子代理 review：3 高 / 8 中 / 7 低，15 项已修 / 3 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 超长命令被**静默截断后照旧执行**（等于执行了另一条命令） | 改为超限**拒绝**并给出可读错误（`main.commandTooLong`）；§7.1 文案同步 |
+| 2 | **高** | 生成中输入的 `!command` 绕过 bash 模式，被当普通文本发给模型 | `sendSteer` / `sendFollowUp` 也先解析：非 prompt 时拒绝并提示「先停止」，抛错让 Composer 回填文本 |
+| 3 | **高** | `bash` 用 120s 默认超时，长命令「界面失败但本机还在跑」 | 新增 `BASH_TIMEOUT_MS`（30 分钟，与 prompt 同档） |
+| 4 | 中 | reload 失败后渲染层仍留着已死的运行时 | 主进程 dispose 后**无论成败**广播 `{closed:true}`；`useRuntimes.reload` 的 catch 里清列表与活动 id |
+| 5 | 中 | bash 失败被渲染成「执行成功」 | `BashResult.error` 区分「没有结果」与「非零退出码」；卡片新增 `bash.failed` |
+| 6 | 中 | bash 卡片是 App 级单例，跨会话残留、与持久化气泡重复 | 切换运行时即清空卡片 |
+| 7 | 中 | 一条命令会锁住输入框（submit 一直 await） | 改为 fire-and-forget：结果到了再更新卡片 |
+| 8 | 中 | `/reload` 期间仍可发送 | Composer 在 `switching` 时禁用 |
+| 9 | 中 | `!` 后为空时输入框照样被清空 | 抛错让 Composer 回填（与注释一致） |
+| 10 | 中 | 卡片出现 / 输出增长不触发自动跟随滚动 | 滚动依赖加 `bash` |
+| 11 | 中 | `/reload` 无自动测试、失败路径无覆盖 | 记「不修」并说明：reload 是 Electron 主进程 handler（无 node 级测试），已验证 CDP 链路；失败路径已在代码里保证状态一致 |
+| 12 | 低 | `/reload` 行仍写「待实现」、TODO 仍留条目 | 已同步 |
+| 13 | 低 | 两处过期注释互相矛盾（`bash_execution_update` 是否消费） | 统一为「不消费流式更新」 |
+| 14 | 低 | `bashExecution.output` 绕过展示载荷裁剪 | `truncateMessage` 增加该角色分支（裁 `output`） |
+| 15 | 低 | `!` 不可转义、前导空白也算 bash | 改为「`!` 必须在第 0 列」；补前导空白 / 制表符用例 |
+| 16 | 低 | `/reload` 连点、压缩中、命令运行中不拦 | 护栏扩展为 `streaming / compacting / bash.running / switching` |
+| 17 | 低 | `bash.abortHint` 写着「TUI 里是 Esc」，GUI 里 Esc 不中止 bash | 文案去掉该括注（GUI 用卡片上的「中止」） |
+| 18 | 低 | 测试缺口（`success:false`、非字符串字段、制表符、`!\n`） | 已补 4 例 |
+| 19 | 低 | 把 `!` 分发抽成可测的纯函数（含 streaming 分支） | 记「不修」：解析已抽成 `parseComposerInput`，streaming 分支由 App 的两行判断覆盖，依赖 React 上下文，抽纯函数收益低 |
+
+**M57-11 `/import`（导入会话文件）——已在 M58-3 移除，以下为历史记录**
+
+实现：RPC 没有「导入」命令，因此用「复制进会话目录 + `switch_session`」复刻
+（直接切外部路径会让之后的对话写回用户原文件）。主进程弹 `showOpenDialog`、
+校验首行 session 头、按安全文件名落盘，再同步运行时与 `lastWorkspace`。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 纯逻辑 | `import-session.test.ts`（7 例）：合法头、非 JSON / 非 session / 缺 id / 缺 cwd 拒绝、保留原文件名、非法字符替换、补 `.jsonl`、目录穿越不可能 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：把种子会话复制成另一个文件 → `switch_session` 加载 → `sessionFile` 指向副本且两条消息完整 | 通过 |
+| 界面入口 | `/` 面板新增「导入会话」（动作顺序已由 `composer-palette.test.ts` 锁定） | 通过 |
+| 原生文件对话框 | 无法自动化 | **未验证**（需人工，已入 `TODO.md` P0） |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 39 文件 / 290 例全绿 | 通过 |
+
+**M57-11 评审记录（子代理 review：1 高 / 7 中 / 7 低，14 项已修 / 1 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | `copyFile` 无同文件 / 已存在目标保护（可能清空或覆盖已有会话） | 落点文件名一律带时间戳（唯一），并拒绝 `resolve(source) === resolve(target)` |
+| 2 | 中 | 自定义会话目录不存在时没有 `mkdir` | `performImport` 里 `mkdir -p` |
+| 3 | 中 | `switch_session` 失败会留下垃圾会话文件 | 取消 / 失败路径 `rm(target)` |
+| 4 | 中 | 读整文件取首行（几 GB 文件会打满内存） | 改为 `open` + 读 8KB；先 `stat` 校验 64MB 上限 |
+| 5 | 中 | 直接信任文件里的 `cwd` 并写 `lastWorkspace` | 只采纳真实存在的目录，否则保持原 workspace |
+| 6 | 中 | 提交点（switch 成功）之后失败仍返回失败，界面与运行时会错位 | 之后的副作用单独 try/catch，仍返回成功 |
+| 7 | 中 | 复制 / 落点 / 清理 / workspace 同步零覆盖 | 抽出 `performImport`（依赖可注入）+ 11 例单测（大小、非会话、ENOENT / EACCES、唯一名、目录创建） |
+| 8 | 中 | 导入无在途与忙状态护栏 | `importingRef` + `streaming / switching / bash.running` 拦截 |
+| 9 | 低 | 成功时不清旧错误横幅 | 已加 `setActionError(null)` |
+| 10 | 低 | 借用「无法导出 / 分叉或复制」的文案 | 新增 `error.importBusy` / `error.importNoRuntime` |
+| 11 | 低 | Node 原始英文错误直接进横幅 | `ENOENT` / `EACCES` 映射成可读文案 |
+| 12 | 低 | header 校验比本应用自己的读取器更严（BOM / 空行 / 缺 cwd 会被拒） | 容忍 BOM 与前 5 行、缺 `cwd` 降级；补 3 例 |
+| 13 | 低 | 目标文件名规则与注释理由不成立（无人按文件名解析） | 改为「基名 + 时间戳」保证唯一；同时处理 Windows 反斜杠与全符号基名 |
+| 14 | 低 | 文档：§7.13 缺 `/import`、§8 缺 `importSession`、TODO 标题写成「保存对话框」 | 已修 |
+| 15 | 低 | `properties` / `filePaths[0]` 的无谓断言 | 改用 `OpenDialogOptions` 类型标注 |
+| 16 | 低 | 导入失败后的错误对象里含原始路径（可能泄露目录结构到界面） | 记「不修」：错误横幅本来就是给本人看的排障信息，去掉路径反而无法定位 |
+
+### M58 落实「不侵入 Pi」红线（§0）
+
+**M58-1 移除 `settings.json` 镜像与 Provider 管理（§19.2 第二/三层）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 不再写 `settings.json` | 删除 `writeAgentSettings` / `readAgentSettings` 与整份 `pi-settings.ts`；新增 `pi-runtime-settings.ts` 只保留 `buildRuntimeSettings` | 通过（`grep -rn "writePreserving\|settingsFilePath" src/main` 只剩只读用途） |
+| 不再写 `models.json` | 删除 `saveProvider` / `removeProvider` / `readProviders` / `probeProviderEndpoint`、Provider 页整文件、IPC 通道与 preload 方法 | 通过 |
+| 工具页只剩运行时开关 | `ToolsSettings.tsx` 重写：只保留四个 RPC 开关；`SettingsView` 去掉 Provider 面板与 `SHOW_PROVIDER_SETTINGS` | 通过（typecheck 零错误） |
+| i18n 收尾 | 删除 `settings.tools.*`（保留 `corrupt`）/ `settings.context.*` / `settings.providers.*` / `settings.nav.providers*` / `main.invalidTokenCount` / `main.provider*` / `main.probeTimeout`；`settings.mcp.secretSet` 替代被删的 `providers.hasSecretShort` | 通过（39 文件 / 290 例全绿） |
+| 文档同步 | §0.4 删掉两行；§19 整章重写为「运行时开关 + 已移除历史」；§2.2/§7.6 分类与只读边界更新；§7.13 判定口径去掉「走设置页」；§5 目录树更新 | 通过 |
+
+**M58-2 移除 Skills 开关与 MCP 写盘（§19.4 / §20）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 不再写 `settings.json`（skills） | 删除 `setSkillCommandsEnabled` / `setSkillEnabled`、IPC 两个通道、preload 方法、`PiSkillsView` 的 `enableSkillCommands/settingsPath/configured/corrupt`；`readSkills` 只返回 `{ skills }` | 通过 |
+| 技能页只读 | `SkillsSettings.tsx` 重写：只读列表（含「已禁用（Pi 侧配置）」标记）+ `pi install/remove`；无任何 Toggle | 通过（typecheck） |
+| 不再写 `mcp.json` | 删除 `saveMcpServer` / `updateMcpServer` / `removeMcpServer` / `validateServerInput` / `parseKeyValueLines` / 无调用的 `userMcpExists`；删 IPC 三通道、preload 三个方法、`PiMcpServerInput` | 通过 |
+| MCP 页只读 | `McpSettings.tsx` 只留「列表 + 探测 + 登录/登出」；`enabled` 改为只读徽标；删表单、开关、编辑、删除、新增按钮 | 通过（typecheck） |
+| i18n 收尾 | 删除表单/开关类键（`settings.mcp.add/edit/remove/enabled/exposure*/name*/transport*/command*/args*/url/env/headers/description*/scope*/timeout*/toolExposure*/secretKeep/needsRestart/state/logTail`）与 `main.mcp*Invalid`；新增 `enabledOn/enabledOff/secretSet/disabled` | 通过（39 文件 / 290 例全绿） |
+| 文档同步 | §0.4 只剩 `/import`；§20 整章改为「只读 + 允许的 CLI」，验收标准随之重写；§2.3 扩展商店标注不实现 | 通过 |
+
+**M58-3 移除 `/import`（写 Pi 的会话目录）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 功能整块移除 | 删 `import-session.ts`（含 `performImport` / `parseSessionHeader` / `importFileName`）、`runtime:import` 通道、preload 方法、`ImportResult`、控制器 `importSession`、`/` 面板动作、App 分支、i18n 键 | 通过 |
+| 测试同步 | 删 `import-session.test.ts`（11 例）；冒烟里的 `/import` 用例删除；`composer-palette.test.ts` 去掉 `import` 期望 | 通过（38 文件 / 278 例全绿） |
+| 文档 | §7.13 删该行、在「做不了的部分」表里写明「不做（会写 Pi 会话目录）」；删「导入必须复制」等约束；§0.3/§0.4 更新 | 通过 |
+
+**M58-4 红线守卫测试**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 源码级守卫 | 新增 `src/main/redline.test.ts`：见 M58-5 的最终形态（11 例） | 通过 |
+| 与现有测试合跑 | `npx vitest run src/main/redline.test.ts` + 全量 `npm test` | 通过（38 文件 / 278 例） |
+
+**M58 收尾**：`pi-agent-config.ts` 已收缩为只读模块（`agentDir` / `settingsFilePath` /
+`readConfigFile` + `isInsideAgentDir` / `checkWritableTarget(Real)` 守卫）；写入入口、备份、
+临时文件清理全部删除。
+
+**M58-5 第二轮评审修复（守卫补齐 + 写入目标守卫 + 设置页错误态）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 守卫不可被常见写法绕过 | `redline.test.ts` 11 例：同步 API / `cp` / `cpSync` / 写模式 `open` / `symlink` / `link` / `mkdtemp`；禁止 `node:fs` 具名 import 别名；`node:child_process` 仅 4 个白名单模块；`shared` / `preload` 不碰 fs 与 `runtime:import`；`runPi` / `execFile` 只接受白名单字面量；受保护模块按 basename 精确命中 | 通过 |
+| 写入目标不能指进 Pi 配置目录 | `pi-agent-config.test.ts` 9 例：前缀比较（`agent-other` 不误判）、符号链接（`/tmp` 真实路径）识别、`sessions` 豁免仅限 `--session-dir`；`session-dir.test.ts` 4 例：相对路径按 workspace 绝对化 | 通过 |
+| 三个入口真正拦截 | 代码：`pi-service.start`（workspace + sessionDir，`allowDefaultSessions` 仅后者）、`workspace.prepareWorkspace`、导出 handler 均调用 realpath 版守卫；守卫测试断言调用点（剥注释后） | 通过 |
+| 设置页错误态 | 三页首次加载失败时显示原因 + 重试（此前永久停在「正在读取…」）；`load()` 成功清旧错误 + 在途去重 | 通过（代码 + CDP 正常态截图；失败态未造） |
+| MCP 登录/登出分离 | 登出显示「正在登出…」且无「取消」（登出没有 signal）；登录/登出共用忙态但文案分开 | 通过（typecheck） |
+| 密钥判定修正 | `isIndirectValue` 全串锚定（`sk-live$abc` 不再被当间接值回显）；`hasSecret` 只数非空明文 | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 305 例全绿 | 通过 |
+
+
+
+**M58-6 第三、四轮评审修复（守卫基准、双根、取消语义、错误文案）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `sessions` 豁免方向错误（上轮引入） | `checkWritableTarget(Real)` 改为「逐根判断 + exempt 参与取反」；`pi-agent-config.test.ts` 9 例（realpath 版正反） | 通过 |
+| 配置目录双根 | `agentDirs()` 同时比对 `PI_GUI_AGENT_DIR` 与 Pi 真实目录（`PI_CODING_AGENT_DIR` / `~/.pi/agent`）；`SessionIndex` 的默认根也跟随 `PI_CODING_AGENT_DIR`（只读定位） | 通过 |
+| 相对 sessionDir 的基准分叉 | bootstrap 时解析一次并注入所有 `PiService` 的配置视图（`settingsView`），列表扫描与子进程拿同一个绝对路径 | 通过（`session-dir.test.ts` 4 例 + 代码路径） |
+| 悬空符号链接 | `checkWritableTargetReal` 在 realpath 失败时 `readlink` 末段再判 | 通过（代码路径，未造悬空链接用例） |
+| CLI 取消语义 | `PiCliResult.cancelled`；`pi mcp login` 取消显示「已取消」；`spawn` 前预检 aborted；改用 `close` 事件避免丢输出尾部 | 通过（typecheck；真实取消未实测） |
+| MCP 忙态 | 探测 / 登出 / 登录三者互斥，`PROBE` 用 try/finally 防止忙态泄漏 | 通过（代码路径） |
+| IPC 错误前缀 | 设置页之外再覆盖 `usePiAgent`（载入失败、`reportError`）、`useRuntimes`、`useSettings`、`BackendSettings`、`ModelSettings`；`readableIpcError` 补 3 例 | 通过 |
+| 测试脆弱点 | `workspace.test.ts` 去掉 `require`；`pi-agent-config.test.ts` 改 `mkdtemp` 且清理不跨用例；`session-dir.test.ts` 用 `resolve()` | 通过（41 文件 / 308 例全绿） |
+
+**M58-7 第五轮评审修复（半生效、已读路径、CLI 排空）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| sessionDir 半生效 | `settingsView` **无条件**使用启动时解析的绝对路径（空即空）：保存新值后必须重启应用才生效，与 §7.6 一致 | 通过 |
+| 只读路径不认 Pi 真实目录 | `agentDir()` 依次取 `PI_GUI_AGENT_DIR` → `PI_CODING_AGENT_DIR` → `~/.pi/agent`；sessions 豁免只给 Pi 真实根（`piRealAgentDir()`）；补双根用例（10 例） | 通过 |
+| 悬空符号链接多跳 | realpath 失败时最多解 3 跳 `readlink` | 通过（代码路径） |
+| CLI 输出排空 | `exit` 后 300ms 宽限、`close` 到达即结算；`signal.aborted` 预检 | 通过 |
+| 剩余错误文案 | `useRuntimes`（ensure / dispose）、`usePiAgent.compact`、`ModelSettings` 均用 `readableIpcError` | 通过 |
+| 探测按钮 | 登录/登出进行中也禁用探测（主进程另有互斥闸门） | 通过 |
+| 孤儿通道 | 删除无 handler 的 `IPC_WORKSPACE.LIST_FILES` | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 309 例全绿；`npm run package` 成功 | 通过 |
+
+**M58-8 第六轮评审修复（配置链一致性）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `PI_GUI_SESSION_DIR` 被运行时重新解析 | `PiService.start` 只用 `settings.backend.sessionDir`（主进程 `settingsView` 已并入 env 并在启动时绝对化） | 通过 |
+| `piPath` 取值链不统一 | `settingsView` 的 `piPath` 走 `resolveBackend`（env 覆盖生效）；MCP/skills 的 CLI 调用也用它；`installSkill/removeSkill` 新增 `piPath` 参数 | 通过 |
+| realpath 版豁免未限定 Pi 真实根 | `checkWritableTargetReal` 的 exempt 增加 `realRoot === realPiRoot`；补双根 realpath 用例（10 例） | 通过 |
+| 会话目录「重启 Pi」承诺无效 | 改为由主进程判定：`HealthReport.sessionDirPending` 比较「配置解析值 vs 本轮钉住值」，后端页据此常驻提示（不依赖本次改了什么、也不因切页丢失）。dev 通道 CDP 实测：保存后出现提示，点「保存并重启 Pi」后提示仍在；文案与 §7.6 同步 | 通过 |
+| 死代码 | 删除仅测试使用的 `isInsideAgentDir`（测试改由 `checkWritableTarget` 观察） | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 309 例全绿 | 通过 |
+
+**M58-9 第八轮评审收尾（判定基准与入参校验）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 「待生效」判定基准漂移 | 抽 `isSessionDirPending(configured, pinned, pinnedBase)` 到 `session-dir.ts`，用**启动时**的 workspace 解析；切项目不再误报；补 4 例 | 通过 |
+| 绝对路径未归一化 | `resolveSessionDir` 对绝对路径也 `resolve()`：`/a/sessions/` 与 `/a/sessions` 视为同一值 | 通过 |
+| 入参校验 | `IPC_SKILLS.INSTALL/REMOVE`、`IPC_MCP.LOGIN/LOGOUT` 拒绝非字符串 / 空串 / 以 `-` 开头（会被 Pi 当选项） | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 313 例全绿 | 通过 |
+
 ## 3. 已知问题
 
 ### 环境相关（非代码缺陷）
@@ -1616,7 +2080,8 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
+| **不侵入 Pi（红线）** | 2026-12-02 确立并裁定：应用只做前端，**不修改 Pi 的代码 / 配置文件 / 配置目录**；允许 CLI 参数（`-e`、`--append-system-prompt`、`--session-dir` 等）与 RPC 命令。裁定结果：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout` **允许**；`/import` 写 Pi 会话目录**禁止**。现存写盘实现已全部移除（settings/models、skills 开关、mcp.json、`/import`），并由 `src/main/redline.test.ts` 守护 | 规范见 `AGENTS.md` §0；证据与风险见 `docs/pi-embedded-changes.md` |
+| Provider 页移除 | 设置页导航 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx` 与 `models.json` 读写已按 §0 删除（M58） | 不再恢复；自定义 provider 由用户在 Pi 侧配置（`TODO.md` P4） |
 
 ### 代码审查发现（2026-12-01，M46，**未修复**）
 

@@ -13,7 +13,8 @@
 
 import { Archive, Database, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
-import { ContextUsage, UsagePopover, formatCompact } from "@renderer/components/UsagePopover";
+import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";

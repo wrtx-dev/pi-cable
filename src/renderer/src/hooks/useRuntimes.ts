@@ -1,3 +1,4 @@
+import { readableIpcError } from "@renderer/lib/pi-errors";
 /**
  * 多运行时管理（AGENTS.md §7.12）。
  *
@@ -37,6 +38,14 @@ export interface RuntimesController {
   dispose: (runtimeId: string) => Promise<void>;
   /** 重启全部运行时（后端类配置变更后使用）。 */
   restartAll: () => Promise<void>;
+  /**
+   * 重载某个运行时（对齐 TUI `/reload`）：重启子进程并切回原会话。
+   *
+   * 运行时 id 会变，这里负责把列表与活动 id 一起换掉。
+   *
+   * @returns 成功为 true；失败为 false（原因已写入错误横幅）。
+   */
+  reload: (runtimeId: string) => Promise<boolean>;
   /** 清空错误提示。 */
   clearError: () => void;
 }
@@ -255,6 +264,37 @@ export function useRuntimes(): RuntimesController {
     }
   }, [beginSwitching, ensure, health?.cwd, runtimes]);
 
+  /**
+   * 重载单个运行时（重启子进程，重新读取扩展 / 技能 / 模板 / 设置）。
+   *
+   * @param runtimeId 目标运行时。
+   */
+  const reload = useCallback(
+    async (runtimeId: string): Promise<boolean> => {
+      const end = beginSwitching();
+      try {
+        const { info } = await window.runtimeApi.reload(runtimeId);
+        // 进程换了，id 也换了：列表里替换掉旧条目并切到新的那个。
+        setRuntimes((previous) => [
+          ...previous.filter((item) => item.id !== runtimeId && item.id !== info.id),
+          info,
+        ]);
+        activate(info.id);
+        return true;
+      } catch (error) {
+        // 旧进程已经被 dispose：不管失败原因是什么，都不能把它留在列表里
+        // （否则界面看起来正常，但每条命令都报「运行时已结束」）。
+        setRuntimes((previous) => previous.filter((item) => item.id !== runtimeId));
+        if (activeRef.current === runtimeId) setActiveId(null);
+        setError(readableIpcError(error));
+        return false;
+      } finally {
+        end();
+      }
+    },
+    [activate, beginSwitching],
+  );
+
   const clearError = useCallback(() => setError(null), []);
 
   return {
@@ -268,6 +308,7 @@ export function useRuntimes(): RuntimesController {
     activate,
     dispose,
     restartAll,
+    reload,
     clearError,
   };
 }

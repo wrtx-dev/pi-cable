@@ -36,7 +36,19 @@ export const OMIT_IMAGE_DATA = true;
  * @returns 裁剪后的消息（未超限时返回原对象，避免无谓复制）。
  */
 function truncateMessage(message: AgentMessage): AgentMessage {
-  const record = message as unknown as { content?: unknown };
+  const record = message as unknown as { content?: unknown; output?: unknown; role?: unknown };
+
+  // `bashExecution` 消息没有 `content`，正文在顶层 `output` 上（§7.13 的 `!command`）：
+  // 不裁它的话，一条 `!cat hugefile` 会整段过 IPC 并塞进 DOM。
+  if (record.role === "bashExecution" && typeof record.output === "string") {
+    if (record.output.length <= MAX_TEXT_BLOCK_CHARS) return message;
+    return {
+      ...record,
+      output: record.output.slice(0, MAX_TEXT_BLOCK_CHARS),
+      truncated: { fullChars: record.output.length },
+    } as unknown as AgentMessage;
+  }
+
   if (!Array.isArray(record.content)) return message;
 
   let changed = false;

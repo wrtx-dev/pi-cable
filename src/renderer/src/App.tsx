@@ -6,10 +6,15 @@
  * 这样切回时滚动位置、流式状态、输入框内容都还在（§7.6）。
  */
 
-import { AlertTriangle, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, Terminal, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import { ForkDialog } from "@renderer/components/ForkDialog";
+import { TreeDialog } from "@renderer/components/TreeDialog";
+import type { BashExecution } from "@renderer/components/BashCard";
+import { parseComposerInput } from "@renderer/lib/bash-input";
+import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
@@ -20,6 +25,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
+import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
@@ -30,6 +36,7 @@ import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { describeExportResult } from "@renderer/lib/export-feedback";
 import { cn, tilde } from "@renderer/lib/utils";
 
 /** 视图类型：对话或设置。 */
@@ -164,10 +171,85 @@ export function App(): JSX.Element {
   /** 选择项目时的错误文本（路径非法、不可写等）。 */
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  /**
+   * 操作成功的轻提示（复制、导出这类「做完了但没有后续界面」的动作）。
+   *
+   * **单独用一个右上角浮层，不占据错误横幅的位置**：横幅一次只显示一条，
+   * 早先把提示塞进同一个位置，会让「先报错、再成功」的第二次操作看不到任何反馈
+   * （旧错误遮住了提示，4 秒后提示静默过期）。
+   *
+   * `seq` 用于「重复触发同一句提示」：只比较字符串的话 React 认为没变化，
+   * effect 不会重跑，倒计时也不会重置（C2 实测会表现为第二次点击没反应）。
+   */
+  const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null);
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  /**
+   * 显示一条一次性成功提示（4 秒后自动消失）。
+   *
+   * @param text 已翻译好的文案。
+   */
+  const showNotice = useCallback((text: string) => {
+    setNotice((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }));
+  }, []);
+
+  /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
+  const exportingRef = useRef(false);
+  /** 直接执行的 shell 命令（`!command`）。 */
+  const [bash, setBash] = useState<BashExecution | null>(null);
+  // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
+  // 而且切回来时会与持久化的 bashExecution 气泡重复显示。
+  useEffect(() => {
+    setBash(null);
+  }, [runtimes.activeId]);
+
+  /** 分叉选择框。 */
+  const [forkOpen, setForkOpen] = useState(false);
+  /** 会话树（只读）。 */
+  const [treeOpen, setTreeOpen] = useState(false);
+
+  /**
+   * 输入框预填（分叉后的原文回填）。
+   *
+   * 与扩展的 `set_editor_text` 共用一个 prop：两处都只是「把一段文本放进输入框」，
+   * 各持一个状态会让后到的那条被另一条覆盖。这里统一成一个来源 + 自增序号。
+   */
+  const [composerPrefill, setComposerPrefill] = useState<{ text: string; seq: number } | null>(null);
+  const prefillSeqRef = useRef(0);
+
+  /** 把一段文本预填进输入框（序号自增，保证同一段文本也能重复触发）。 */
+  const prefillComposer = useCallback((text: string) => {
+    prefillSeqRef.current += 1;
+    setComposerPrefill({ text, seq: prefillSeqRef.current });
+  }, []);
+
+  // 扩展的 `set_editor_text` 也走同一个通道。
+  useEffect(() => {
+    if (!extUi.editorText) return;
+    prefillComposer(extUi.editorText.text);
+  }, [extUi.editorText, prefillComposer]);
+
+  /**
+   * 把绝对路径缩成适合一行展示的形式。
+   *
+   * 一次性提示是固定宽度浮层：300 字符的无空格路径会撑成十几行。
+   *
+   * @param path 绝对路径。
+   * @returns 缩写后的路径；未定义时原样返回。
+   */
+  const landscapePath = (path: string | undefined): string | undefined =>
+    path === undefined ? undefined : tilde(path, health?.homeDir);
+
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+  /** 会话信息弹窗（斜杠面板的「会话信息」动作，对齐 TUI `/session`）。 */
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   /** 正在结束运行的会话文件（先确认再中止）。 */
   const [closingSession, setClosingSession] = useState<string | null>(null);
 
@@ -205,6 +287,167 @@ export function App(): JSX.Element {
   }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
 
   /**
+   * 循环切换模型 / 思考等级的快捷键（AGENTS.md §7.13，对齐 TUI）。
+   *
+   * TUI 的绑定是 `Ctrl+P`（下一个模型）、`Shift+Ctrl+P`（上一个）、`Shift+Tab`（思考等级）。
+   * 这里沿用同一套语义：
+   * - 有模态（对话框 / 扩展提问抽屉）打开时完全不抢键：那里面 Tab 是焦点导航；
+   * - 设置页也不抢；
+   * - `Shift+Tab` 只在**输入框内**生效：在侧边栏或选择器上它是标准的反向焦点移动，
+   *   抢掉会破坏平台约定（实测这条最容易误伤）。
+   */
+  const cycleRef = useRef(controller);
+  cycleRef.current = controller;
+
+  useEffect(() => {
+    /** 键盘处理：只关心这三个组合，其余一律放行。 */
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (view !== "chat") return;
+      // 已被更内层（补全面板 / 扩展抽屉）处理过的按键不再重复消费。
+      if (event.defaultPrevented) return;
+      // 任何模态打开时不抢键：对话框里的 Tab 是焦点导航。
+      if (document.querySelector('[role="dialog"], [data-modal]')) return;
+      // 没有运行中的会话时切换没有意义（也没有可路由的 runtimeId）。
+      if (!runtimes.activeId) return;
+      // 长按会按系统重复率连发；这里只响应第一次按下。
+      if (event.repeat) return;
+
+      const withModifier = event.ctrlKey || event.metaKey;
+      const inComposer =
+        event.target instanceof HTMLElement && Boolean(event.target.closest("[data-composer-input]"));
+
+      /** 把结果翻译成一条轻提示（出错已经由控制器写进错误横幅）。 */
+      const notifyModel = (result: Awaited<ReturnType<typeof controller.cycleModel>>): void => {
+        if (result.status === "ok") {
+          showNotice(t("notice.model", { model: result.model.name ?? result.model.id }));
+        } else if (result.status === "unavailable") {
+          showNotice(t("notice.noOtherModels"));
+        }
+      };
+
+      /** 思考等级版本的提示。 */
+      const notifyLevel = (result: Awaited<ReturnType<typeof controller.cycleThinkingLevel>>): void => {
+        if (result.status === "ok") showNotice(t("notice.thinkingLevel", { level: result.level }));
+        else if (result.status === "unavailable") showNotice(t("notice.noThinkingLevels"));
+      };
+
+      if (event.key === "Tab" && event.shiftKey && inComposer) {
+        // Shift+Tab 是 TUI 的「循环思考等级」；再叠 Ctrl/Cmd 表示反向。
+        // 只在输入框内生效：其它位置的 Shift+Tab 属于焦点导航。
+        event.preventDefault();
+        void cycleRef.current
+          .cycleThinkingLevel(withModifier ? "backward" : "forward")
+          .then(notifyLevel);
+        return;
+      }
+
+      if (withModifier && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        void cycleRef.current
+          .cycleModel(event.shiftKey ? "backward" : "forward")
+          .then(notifyModel);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // 控制器通过 ref 读取最新值：把它放进依赖会让监听器在流式期间每帧重建。
+  }, [runtimes.activeId, showNotice, t, view]);
+
+  /**
+   * 发送消息或执行 `!command`。
+   *
+   * 解析放在纯函数里（`lib/bash-input.ts`）：`!` 前缀是 bash 模式，
+   * 其余照常发给模型。`!` 后面为空时不发送、也不清空输入框（由 Composer 回填）。
+   */
+  /**
+   * 生成中收到 `!command`：明确拒绝，而不是把命令当普通文本发给模型。
+   *
+   * 抛错是为了让 Composer 把文本回填到输入框（否则用户的命令会凭空消失）。
+   */
+  const rejectBashWhileStreaming = useCallback(() => {
+    setActionError(t("bash.blockedWhileStreaming"));
+    throw new Error(t("bash.blockedWhileStreaming"));
+  }, [t]);
+
+  const sendMessage = useCallback(
+    async (text: string) => {
+      const parsed = parseComposerInput(text);
+      if (parsed.kind === "prompt") {
+        await controller.send(parsed.text);
+        return;
+      }
+      if (parsed.kind === "empty-bash") {
+        // 抛错让 Composer 回填文本：`!` 后面为空时不该静默清空输入框。
+        setActionError(t("bash.emptyCommand"));
+        throw new Error(t("bash.emptyCommand"));
+      }
+
+      const command = parsed.command;
+      setBash({ command, running: true });
+      // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
+      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
+      void controller.runBash(command).then((result) => {
+        setBash({ command, running: false, result });
+        // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
+        void controller.refreshSessions();
+      });
+    },
+    [controller, t],
+  );
+
+  /**
+   * 生成中发送引导 / 跟进。
+   *
+   * 与 `sendMessage` 一样先解析 `!`：否则命令会被当成普通文本发给模型。
+   */
+  const sendSteer = useCallback(
+    async (text: string) => {
+      if (parseComposerInput(text).kind !== "prompt") {
+        rejectBashWhileStreaming();
+        return;
+      }
+      await controller.steer(text);
+    },
+    [controller, rejectBashWhileStreaming],
+  );
+
+  const sendFollowUp = useCallback(
+    async (text: string) => {
+      if (parseComposerInput(text).kind !== "prompt") {
+        rejectBashWhileStreaming();
+        return;
+      }
+      await controller.followUp(text);
+    },
+    [controller, rejectBashWhileStreaming],
+  );
+
+  /**
+   * 复制最后一条助手回复（斜杠动作「复制最后回复」，对应 TUI 的 `/copy`）。
+   *
+   * 文本由 Pi 侧的 `get_last_assistant_text` 给出（它自己跳过无文本的回合），
+   * 这里只负责写剪贴板并给一条轻提示；没有可复制内容时走错误横幅。
+   */
+  const copyLastReply = useCallback(async () => {
+    const text = await controller.readLastReply();
+    if (!text) {
+      setActionError(t("error.noLastReply"));
+      return;
+    }
+    try {
+      // 剪贴板写入发生在一次 IPC 往返之后：Electron 会把这里算作「用户手势的延续」，
+      // 但被拒时（NotAllowedError）仍然要能看见原因，不能静默。
+      await navigator.clipboard.writeText(text);
+      setActionError(null);
+      showNotice(t("notice.copiedReply"));
+    } catch {
+      // 浏览器原文是英文且以内部接口名开头（§18.3）：换成可读文案。
+      setActionError(t("error.clipboardFailed"));
+    }
+  }, [controller, showNotice, t]);
+
+  /**
    * 处理斜杠面板里的「应用动作」。
    *
    * Pi 的内置 TUI 命令在 RPC 下不可执行，但其中几个我们本来就有对应能力，
@@ -213,14 +456,95 @@ export function App(): JSX.Element {
    * @param id 动作标识。
    */
   const runAppAction = useCallback(
-    (id: "compact" | "newSession" | "renameSession") => {
-      if (id === "compact") setCompactingOpen(true);
-      else if (id === "newSession") {
-        if (workspace) void runtimes.ensure({ workspace });
+    (id: AppActionId) => {
+      // 用 switch 而不是 if/else 链：新增动作时若漏了分支，`default` 里的
+      // `satisfies never` 会直接编译失败，而不是默默掉进最后一个分支（曾把
+      // 「未实现的动作」变成「弹重命名框」）。
+      switch (id) {
+        case "compact":
+          setCompactingOpen(true);
+          return;
+        case "copy":
+          void copyLastReply();
+          return;
+        case "export": {
+          // 连点会并发弹两个保存对话框并写同一个路径：一次只处理一个。
+          if (exportingRef.current) return;
+          exportingRef.current = true;
+          void (async () => {
+            try {
+              const result = await controller.exportSession();
+              const feedback = describeExportResult(
+                result,
+                t,
+                landscapePath(result.ok ? result.path : undefined),
+              );
+              if (feedback.kind === "notice") {
+                // 成功时清掉旧错误，否则「导出失败…」会和「已导出…」同时显示。
+                setActionError(null);
+                showNotice(feedback.text);
+              } else if (feedback.kind === "error") {
+                setActionError(feedback.text);
+              }
+            } finally {
+              exportingRef.current = false;
+            }
+          })();
+          return;
+        }
+        case "fork":
+          if (chat.streaming) {
+            setActionError(t("error.branchWhileStreaming"));
+            return;
+          }
+          setForkOpen(true);
+          return;
+        case "reload": {
+          // 重载 = 重启子进程：运行中重启会丢掉这一轮，先让用户停。
+          // 重启会 kill 子进程：生成中、压缩中、或正在跑 `!command` 都不该重载。
+          if (chat.streaming || chat.compacting || bash?.running || switching) {
+            setActionError(t("notice.reloadBlocked"));
+            return;
+          }
+          if (!runtimes.activeId) return;
+          void runtimes.reload(runtimes.activeId).then((ok) => {
+            // 失败时 useRuntimes 已经写入错误横幅，这里不能再报「已重载」。
+            if (ok) showNotice(t("notice.reloaded"));
+          });
+          return;
+        }
+        case "tree":
+          setTreeOpen(true);
+          return;
+        case "clone": {
+          // 生成中不做这类操作：它会换掉会话文件并整体回填，把在途的流丢掉。
+          if (chat.streaming) {
+            setActionError(t("error.branchWhileStreaming"));
+            return;
+          }
+          void (async () => {
+            const result = await controller.cloneSession();
+            if (result === "ok") showNotice(t("notice.cloned"));
+            else if (result === "cancelled") showNotice(t("notice.branchCancelled"));
+          })();
+          return;
+        }
+        case "sessionInfo":
+          setSessionInfoOpen(true);
+          return;
+        case "newSession":
+          if (workspace) void runtimes.ensure({ workspace });
+          return;
+        case "renameSession":
+          setRenaming(true);
+          return;
+        default: {
+          const exhaustive: never = id;
+          void exhaustive;
+        }
       }
-      else setRenaming(true);
     },
-    [controller, runtimes, workspace],
+    [chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
   );
 
   /**
@@ -441,6 +765,29 @@ export function App(): JSX.Element {
             </div>
           ) : null}
 
+          {/* 成功提示：右上角浮层，不占横幅位置（否则旧错误会把它遮住）。 */}
+          {notice ? (
+            <div
+              key={notice.seq}
+              className={cn(
+                "pointer-events-none fixed right-4 top-12 z-40 flex w-72 items-start gap-2",
+                "rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg",
+              )}
+              role="status"
+              aria-live="polite"
+              data-app-notice=""
+            >
+              <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              {/* 超长路径（无空格）会撑成十几行：最多三行，超出省略。 */}
+              <span
+                className="selectable line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-all"
+                title={notice.text}
+              >
+                {notice.text}
+              </span>
+            </div>
+          ) : null}
+
           {needsWorkspace ? (
             <WorkspacePicker
               sessions={controller.sessions}
@@ -475,6 +822,15 @@ export function App(): JSX.Element {
                 workspace={workspace}
                 streaming={chat.streaming}
                 retry={chat.retry}
+                bash={bash}
+                onAbortBash={() => void controller.abortBash()}
+                onDismissBash={() => setBash(null)}
+                onCancelRetry={() => {
+                  // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
+                  // （仓库里所有「操作后消失」的控件都做这件事）。
+                  document.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+                  void controller.abortRetry();
+                }}
                 compact={Boolean(extUi.drawer)}
               />
 
@@ -500,9 +856,9 @@ export function App(): JSX.Element {
               ) : null}
 
               <Composer
-                onSend={controller.send}
-                onSteer={controller.steer}
-                onFollowUp={controller.followUp}
+                onSend={sendMessage}
+                onSteer={sendSteer}
+                onFollowUp={sendFollowUp}
                 onClearQueue={controller.clearQueue}
                 onStop={controller.stop}
                 streaming={chat.streaming}
@@ -513,14 +869,14 @@ export function App(): JSX.Element {
                 }
                 sendKey={settings?.interaction.sendKey ?? "enter"}
                 escStops={settings?.interaction.escStops ?? true}
-                prefill={extUi.editorText}
+                prefill={composerPrefill}
                 commands={controller.commands}
                 files={controller.files}
                 onAppAction={runAppAction}
                 dense={Boolean(extUi.drawer)}
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
-                disabled={runtimes.activeId === null}
+                disabled={runtimes.activeId === null || switching}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -589,7 +945,52 @@ export function App(): JSX.Element {
         stats={controller.stats}
         compacting={chat.compacting}
         onOpenChange={setCompactingOpen}
-        onConfirm={() => void controller.compact()}
+        onConfirm={(customInstructions) => void controller.compact(customInstructions)}
+      />
+
+      <TreeDialog
+        open={treeOpen}
+        onOpenChange={setTreeOpen}
+        forkDisabled={chat.streaming}
+        load={controller.getTree}
+        onFork={async (entryId) => {
+          const outcome = await controller.forkFrom(entryId);
+          if (outcome.status === "cancelled") {
+            showNotice(t("notice.branchCancelled"));
+            return;
+          }
+          if (outcome.status !== "ok") return;
+          if (outcome.text !== "") prefillComposer(outcome.text);
+          showNotice(t("notice.forked"));
+        }}
+      />
+
+      <ForkDialog
+        open={forkOpen}
+        onOpenChange={setForkOpen}
+        load={controller.getForkMessages}
+        onPick={async (entryId) => {
+          const outcome = await controller.forkFrom(entryId);
+          if (outcome.status === "cancelled") {
+            showNotice(t("notice.branchCancelled"));
+            return;
+          }
+          if (outcome.status !== "ok") return;
+          // 分叉后 Pi 会新建空会话；把原文放回输入框，用户改完即可继续。
+          if (outcome.text !== "") prefillComposer(outcome.text);
+          showNotice(t("notice.forked"));
+        }}
+      />
+
+      <SessionInfoDialog
+        open={sessionInfoOpen}
+        onOpenChange={setSessionInfoOpen}
+        session={session}
+        stats={controller.stats}
+        workspace={workspace}
+        homeDir={health?.homeDir}
+        onRefresh={controller.refreshStats}
+        onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
 
       <RenameSessionDialog

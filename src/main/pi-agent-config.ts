@@ -1,21 +1,17 @@
 /**
- * Pi 自身配置文件的读写（AGENTS.md §19）。
+ * Pi 配置文件的**只读**访问（AGENTS.md §0）。
  *
- * 这是本项目风险最高的模块：直接改写 Pi 的内部契约文件。
- * 因此这里集中实现 §19.3 的全部纪律，任何写入都必须经过 `writePreserving`：
+ * 应用不得修改 Pi 的代码 / 配置文件 / 配置目录（§0.1）。这个模块只做两件事：
+ * - 定位 `~/.pi/agent`（`PI_GUI_AGENT_DIR` 可覆盖读取路径）；
+ * - 读取并解析 JSON，供界面**展示**（技能清单、MCP 清单、运行时诊断）。
  *
- * 1. 只改自己负责的键，未知字段原样保留；
- * 2. 原子写（临时文件 + rename）；
- * 3. 首次写入前备份 `.bak`（只留一份）；
- * 4. 解析失败即拒绝写入；
- * 5. 写入后权限置 600；
- * 6. 不碰 Pi 维护的版本/包字段。
+ * **不要在这里加任何写入函数**：需要改变 Pi 的行为时走命令行参数或 RPC（§0.2）。
  */
 
-import { constants } from "node:fs";
-import { access, copyFile, mkdir, readFile, rename, rm, stat, writeFile, chmod } from "node:fs/promises";
+import { readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { tm } from "./i18n";
 
 /** 顶层为对象的 JSON 文档。 */
 type JsonObject = Record<string, unknown>;
@@ -35,17 +31,28 @@ export type ConfigFileRead =
  */
 export function agentDir(): string {
   const override = process.env.PI_GUI_AGENT_DIR?.trim();
-  return override || join(homedir(), ".pi", "agent");
+  if (override) return override;
+  // Pi 自己用 `PI_CODING_AGENT_DIR` 换配置目录：只读定位跟随它，
+  // 否则界面读的是 `~/.pi/agent`、Pi 用的是别处，两边结论会互相矛盾。
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  return piDir || join(homedir(), ".pi", "agent");
+}
+
+/**
+ * Pi **真实**使用的配置目录（会话目录与凭据都写在这里）。
+ *
+ * 与 `agentDir()` 的区别：不受 `PI_GUI_AGENT_DIR`（只影响本应用读写）影响。
+ *
+ * @returns Pi 真实 agent 目录的绝对路径。
+ */
+export function piRealAgentDir(): string {
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  return resolve(piDir || join(homedir(), ".pi", "agent"));
 }
 
 /** settings.json 路径。 */
 export function settingsFilePath(): string {
   return join(agentDir(), "settings.json");
-}
-
-/** models.json 路径。 */
-export function modelsFilePath(): string {
-  return join(agentDir(), "models.json");
 }
 
 /**
@@ -75,87 +82,110 @@ export async function readConfigFile(path: string): Promise<ConfigFileRead> {
 }
 
 /**
- * 备份原文件（仅在首次写入前）。
+ * Pi 可能使用的全部配置目录。
  *
- * 只保留最近一份 `.bak`：这些文件可能含密钥，不能无限累积。
+ * - `agentDir()`：本应用读写（只读）用的目录，可由 `PI_GUI_AGENT_DIR` 覆盖；
+ * - Pi 自己的真实目录：`PI_CODING_AGENT_DIR` 或 `~/.pi/agent`。
  *
- * @param path 目标文件路径。
+ * 两者可能不同（`PI_GUI_AGENT_DIR` 只影响本应用），守卫必须**都**比对：
+ * 否则把导出目标写进 Pi 真正在读的目录时不会被发现。
+ *
+ * @returns 去重后的绝对路径列表。
  */
-async function backupOnce(path: string): Promise<void> {
-  const backup = `${path}.bak`;
-  try {
-    await access(backup, constants.F_OK);
-    // 已有备份就不覆盖，保留「最初的样子」，更利于回溯。
-    return;
-  } catch {
-    // 没有备份，继续创建。
-  }
-
-  try {
-    await copyFile(path, backup);
-    await chmod(backup, 0o600);
-  } catch {
-    // 原文件不存在（首次写入）或备份失败，都不阻断主流程。
-  }
+export function agentDirs(): string[] {
+  const roots = new Set<string>([resolve(agentDir())]);
+  const piDir = process.env.PI_CODING_AGENT_DIR?.trim();
+  roots.add(resolve(piDir && piDir !== "" ? piDir : join(homedir(), ".pi", "agent")));
+  return [...roots];
 }
 
 /**
- * 写入 JSON 配置文件，遵守 §19.3 的全部纪律。
+ * 拒绝把**写入目标**指进 Pi 的配置目录（§0.2 第 1 条的例外）。
  *
- * @param path 目标文件路径。
- * @param mutate 在现有文档上做修改的函数；返回新文档。
- * @returns 写入后的文档。
- * @throws 现有文件损坏、或写入失败时抛出（调用方负责提示用户）。
+ * 三个入口共用：`--session-dir`、workspace（会被 mkdir）、导出目标。
+ *
+ * `--session-dir` 单独允许 Pi 自己的默认会话目录 `<agentDir>/sessions`：不配置时
+ * Pi 本来就写那里，显式配成同一路径与默认行为等价。**其它两个入口不享受这个豁免** ——
+ * 在配置目录里建 workspace 目录、或把导出文件写进会话目录，都是本应用在写 Pi 的目录。
+ *
+ * @param path 目标路径（绝对路径）。
+ * @param options.allowDefaultSessions 仅 `--session-dir` 传 true。
+ * @returns 可读错误；允许时返回 null。
  */
-export async function writePreserving(
+export function checkWritableTarget(
   path: string,
-  mutate: (current: JsonObject) => JsonObject,
-): Promise<JsonObject> {
-  const existing = await readConfigFile(path);
+  options: { allowDefaultSessions?: boolean } = {},
+): string | null {
+  const target = resolve(path);
 
-  // 损坏时**拒绝写入**：绝不在用户不知情的情况下覆盖掉一份可能还有救的配置。
-  if (existing.status === "corrupt") {
-    throw new Error(`配置文件损坏，已拒绝写入：${existing.path}（${existing.error}）`);
+  // 逐个根判断（`PI_GUI_AGENT_DIR` 与 Pi 真实目录可能不同）：落进任一根都算违规。
+  // 豁免只对 **Pi 真实目录**的 `sessions` 生效 —— 那是「不配置时 Pi 本来就会写」的位置；
+  // 本应用的覆盖目录不是 Pi 的写入目标，不享受豁免。
+  const realRoot = piRealAgentDir();
+  for (const root of agentDirs()) {
+    const inside = target === root || target.startsWith(`${root}${sep}`);
+    if (!inside) continue;
+
+    if (options.allowDefaultSessions === true && resolve(root) === realRoot) {
+      const sessions = join(root, "sessions");
+      if (target === sessions || target.startsWith(`${sessions}${sep}`)) continue;
+    }
+    return tm("main.writeTargetInsideAgentDir", { path: target });
   }
-
-  const base = existing.status === "ok" ? existing.data : {};
-  const next = mutate({ ...base });
-
-  // 目标文件可能在项目级目录（`.pi/mcp.json`），其父目录未必存在；
-  // 这里按「目标文件的父目录」创建，而不是写死 agentDir（曾因此报 ENOENT）。
-  await mkdir(dirname(path), { recursive: true });
-  await backupOnce(path);
-
-  // 原子写：先写临时文件，再 rename 覆盖。
-  const temp = `${path}.tmp-${process.pid}`;
-  // 创建时就给 0600：rename 之前也不要让含 apiKey 的文件短暂可按 0644 读取。
-  await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
-  await rename(temp, path);
-
-  // 可能包含密钥（models.json 的 apiKey），收紧权限。
-  await chmod(path, 0o600).catch(() => undefined);
-
-  return next;
+  return null;
 }
 
 /**
- * 判断文件是否存在。
+ * 解析真实路径后再判断（符号链接可能把目标指回配置目录）。
  *
- * @param path 文件绝对路径。
- * @returns 存在返回 true。
+ * 路径尚不存在时（导出目标、新建 workspace）回退到按父目录解析。
+ *
+ * @param path 目标路径（绝对路径）。
+ * @returns 可读错误；允许时返回 null。
  */
-export async function fileExists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
+export async function checkWritableTargetReal(
+  path: string,
+  options: { allowDefaultSessions?: boolean } = {},
+): Promise<string | null> {
+  const direct = checkWritableTarget(path, options);
+  if (direct) return direct;
 
-/**
- * 删除临时残留（进程被强杀时可能留下 `*.tmp-<pid>`）。
- *
- * @param path 目标文件路径。
- */
-export async function cleanupTempFiles(path: string): Promise<void> {
-  await rm(`${path}.tmp-${process.pid}`, { force: true });
+  // 符号链接可能把目标指回配置目录：解析真实路径后再判一次。
+  const real = await realpath(path).catch(async () => {
+    // 文件可能还不存在：解析父目录的真实路径，再拼回末段。
+    const parent = await realpath(dirname(path)).catch(() => null);
+    // 末段本身可能是**悬空**符号链接（目标不存在）：逐跳 readlink，
+    // 否则写盘会跟着链接落进配置目录而我们判成安全。限 3 跳防成环。
+    let current = path;
+    for (let hop = 0; hop < 3; hop += 1) {
+      const target = await readlink(current).catch(() => null);
+      if (target === null) break;
+      current = resolve(dirname(current), target);
+    }
+    if (current !== path) return current;
+    return parent ? join(parent, basename(path)) : path;
+  });
+  const directReal = checkWritableTarget(real, options);
+  if (directReal) return directReal;
+
+  // 目标与 agent 目录都可能是符号链接（macOS 的 `/tmp -> /private/tmp`）：
+  // 再把 agent 目录也解析成真实路径比一次，否则前缀比较会漏。
+  const realTarget = resolve(real);
+  // Pi 真实根的 realpath：豁免只对它的 `sessions` 生效（与同步版语义一致）。
+  const realPiRoot = await realpath(piRealAgentDir()).catch(() => piRealAgentDir());
+
+  for (const root of agentDirs()) {
+    const realRoot = await realpath(root).catch(() => null);
+    if (realRoot === null) continue;
+
+    const sessions = join(realRoot, "sessions");
+    // 豁免必须参与取反：`--session-dir` 指向 **Pi 自己** 的 sessions 目录应与默认行为等价。
+    const exempt =
+      options.allowDefaultSessions === true &&
+      realRoot === realPiRoot &&
+      (realTarget === sessions || realTarget.startsWith(`${sessions}${sep}`));
+    const inside = realTarget === realRoot || realTarget.startsWith(`${realRoot}${sep}`);
+    if (inside && !exempt) return tm("main.writeTargetInsideAgentDir", { path: realTarget });
+  }
+  return null;
 }

@@ -632,6 +632,13 @@ export interface HealthReport {
   /** 将用于扫描历史记录的默认会话目录。 */
   sessionDir: string;
   /**
+   * 配置里的会话目录与**本轮生效的**会话目录不一致。
+   *
+   * 会话目录在应用启动时解析一次（列表扫描器与 `--session-dir` 同源），
+   * 「重启 Pi」不会让它生效 —— 界面据此提示「需退出并重新打开应用」。
+   */
+  sessionDirPending?: boolean;
+  /**
    * 实际生效的工作目录（配置的 cwd，为空时为主进程启动目录）。
    * 新会话尚未落盘、`sessions` 里查不到 cwd 时，界面用它兜底。
    */
@@ -725,6 +732,14 @@ export interface RuntimeApi {
   list(): Promise<RuntimeInfo[]>;
   /** 结束一个运行时（停止子进程）。 */
   dispose(runtimeId: string): Promise<void>;
+  /**
+   * 重载运行时（对齐 TUI 的 `/reload`）。
+   *
+   * RPC 没有「重载资源」的命令，因此实现方式是**重启子进程**并切回原会话：
+   * Pi 启动时会重新读取扩展、技能、prompt 模板、AGENTS.md 与设置。
+   * 运行时 id 会变（新的进程），调用方需要切到返回的新 id。
+   */
+  reload(runtimeId: string): Promise<{ info: RuntimeInfo; state: SessionState }>;
   /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
   setActive(runtimeId: string | null): Promise<void>;
 
@@ -732,23 +747,84 @@ export interface RuntimeApi {
   getStatus(runtimeId: string): Promise<TransportStatus>;
   getState(runtimeId: string): Promise<SessionState>;
   getMessages(runtimeId: string): Promise<AgentMessage[]>;
+  /**
+   * 读取最后一条助手消息的纯文本（`get_last_assistant_text`）。
+   *
+   * 供斜杠动作「复制最后回复」用：只取文本，工具调用与思考块不算。
+   *
+   * @returns 文本；没有可用文本时为 null。
+   */
+  getLastAssistantText(runtimeId: string): Promise<string | null>;
   prompt(runtimeId: string, message: string): Promise<PromptDisposition>;
   steer(runtimeId: string, message: string): Promise<QueuedDisposition>;
   followUp(runtimeId: string, message: string): Promise<QueuedDisposition>;
   abort(runtimeId: string): Promise<void>;
+  /**
+   * 取消正在进行的自动重试（对应 TUI 里「不想等这次重试」）。
+   *
+   * 只影响重试等待，不中止整轮运行；没有重试时调用是安全的。
+   */
+  abortRetry(runtimeId: string): Promise<void>;
+  /**
+   * 直接执行一条 shell 命令（RPC `bash`，对齐 TUI 输入框里的 `!command`）。
+   *
+   * 输出会进入会话上下文（与 TUI 一致），界面把它展示成一张卡片。
+   */
+  runBash(runtimeId: string, command: string): Promise<BashResult>;
+  /** 中止正在运行的 `bash`（TUI 的 Esc / `abort_bash`）。 */
+  abortBash(runtimeId: string): Promise<void>;
   clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
   newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
+  /** 列出可用来分叉的用户消息（`get_fork_messages`）。 */
+  getForkMessages(runtimeId: string): Promise<ForkTarget[]>;
+  /** 读取会话树（`get_tree`，只读：协议没有移动 leaf 的能力）。 */
+  getTree(runtimeId: string): Promise<SessionTreeView>;
+  /**
+   * 从某条用户消息分叉出新会话（`fork`）。
+   *
+   * 分叉后运行时的会话文件会变；主进程负责同步运行时描述。
+   *
+   * @returns 被分叉的消息文本（界面据此预填输入框）与是否被扩展否决。
+   */
+  fork(runtimeId: string, entryId: string): Promise<{ text: string; cancelled: boolean }>;
+  /** 复制当前分支为新会话（`clone`）。 */
+  clone(runtimeId: string): Promise<{ cancelled: boolean }>;
   setSessionName(runtimeId: string, name: string): Promise<void>;
   getModels(runtimeId: string): Promise<ModelInfo[]>;
   setModel(runtimeId: string, provider: string, modelId: string): Promise<void>;
+  /**
+   * 切到下一个可用模型（RPC `cycle_model`）。
+   *
+   * @returns 新模型与（可能被 Pi 调整过的）思考等级；只有一个模型时为 null。
+   */
+  cycleModel(runtimeId: string): Promise<{ provider: string; id: string; thinkingLevel?: string } | null>;
   getThinkingLevels(runtimeId: string): Promise<string[]>;
   setThinkingLevel(runtimeId: string, level: string): Promise<void>;
+  /**
+   * 循环到下一个思考等级（RPC `cycle_thinking_level`）。
+   *
+   * @returns 新等级；模型不支持思考时为 null。
+   */
+  cycleThinkingLevel(runtimeId: string): Promise<string | null>;
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
   listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
-  compact(runtimeId: string): Promise<CompactSummary | null>;
+  /**
+   * 手动压缩上下文。
+   *
+   * @param customInstructions 自定义压缩指令（可空，对应 TUI `/compact <instructions>`）。
+   */
+  compact(runtimeId: string, customInstructions?: string): Promise<CompactSummary | null>;
   getSystemPrompt(runtimeId: string): Promise<SystemPromptView | null>;
+  /**
+   * 导出当前会话（保存对话框在主进程弹出）。
+   *
+   * `.html` 走 RPC `export_html`；`.jsonl` 直接复制会话文件（TUI 同样按扩展名区分）。
+   *
+   * @returns 成功（写入路径）/ 用户取消 / 失败（可读原因）。
+   */
+  exportSession(runtimeId: string): Promise<ExportResult>;
   respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
   getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;
 
@@ -938,6 +1014,38 @@ export interface SessionStats {
 }
 
 // ---------------------------------------------------------------------------
+// 会话树（`get_tree`，AGENTS.md §7.13）
+// ---------------------------------------------------------------------------
+
+/** 会话树的一个节点（`get_tree`）。 */
+export interface SessionTreeNode {
+  /** entry id（作为 `fork` 的入参）。 */
+  entryId: string;
+  /** 父节点 id；根为 null。 */
+  parentId: string | null;
+  /** entry 类型（`message` / `compaction` / …）。 */
+  type: string;
+  /** 消息角色（仅 `message` 有）。 */
+  role?: string;
+  /** 文本预览（主进程截断，避免整棵树撑爆 IPC）。 */
+  preview: string;
+  /** entry 时间戳（ISO 字符串）。 */
+  timestamp?: string;
+  /** 用户给该节点打的标签（Pi 的分支标签）。 */
+  label?: string;
+  /** 子节点（按会话顺序）。 */
+  children: SessionTreeNode[];
+}
+
+/** 会话树视图（`get_tree`）。 */
+export interface SessionTreeView {
+  /** 全部根节点（会话树可能有多个根）。 */
+  nodes: SessionTreeNode[];
+  /** 当前叶子节点 id；空会话为 null。 */
+  leafId: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // System Prompt 视图（AGENTS.md §7.8）
 // ---------------------------------------------------------------------------
 
@@ -951,11 +1059,49 @@ export interface SystemPromptSection {
   text: string;
 }
 
+/** 直接执行 shell 命令的结果（RPC `bash`，对齐 TUI 的 `!command`）。 */
+export interface BashResult {
+  /** 输出（可能被 Pi 截断，见 `truncated`）。 */
+  output: string;
+  /** 退出码；被中止时为 undefined。 */
+  exitCode?: number;
+  /** 是否被 `abort_bash` 中止。 */
+  cancelled: boolean;
+  /** 输出是否被截断（完整内容在 Pi 的临时文件里，界面只提示）。 */
+  truncated: boolean;
+  /**
+   * 执行失败的原因（IPC 失败 / 超时 / 运行时已结束）。
+   *
+   * 与「命令以非零退出码结束」不同：那属于正常结果（`exitCode` 有值）。
+   */
+  error?: string;
+}
+
+/** 一条可分叉的历史用户消息（`get_fork_messages` 的一项）。 */
+export interface ForkTarget {
+  /** Pi 的 entry id（`fork` 的入参）。 */
+  entryId: string;
+  /** 消息文本（可能为空）。 */
+  text: string;
+}
+
+/** 导出会话的结果（区分成功 / 用户取消 / 失败）。 */
+export type ExportResult =
+  | { ok: true; path: string }
+  | { ok: false; cancelled: true }
+  | { ok: false; cancelled?: false; error: string };
+
 /**
  * 重放全部 system 消息后得到的生效 System Prompt。
  *
  * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
  * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
+ */
+/**
+ * 重放后的 System Prompt 视图（AGENTS.md §7.8）。
+ *
+ * system 消息在会话里以「分段覆盖」的方式追加，因此必须按顺序重放才能得到
+ * 当前真实内容；这里给的是重放后的结果。
  */
 export interface SystemPromptView {
   /** 生效段落，按首次出现顺序排列。 */
@@ -1113,7 +1259,7 @@ export interface ConfigApi {
 // Pi 自身设置（AGENTS.md §19）
 // ---------------------------------------------------------------------------
 
-/** Pi 运行时设置（第一层）：走 RPC，立即生效、不落盘。 */
+/** Pi 运行时设置（第一层）：只走 RPC，应用不写配置文件（§0）。 */
 export interface PiRuntimeSettings {
   /** 引导消息投递方式。 */
   steeringMode: "all" | "one-at-a-time";
@@ -1125,146 +1271,12 @@ export interface PiRuntimeSettings {
   autoRetry: boolean;
 }
 
-/** 工具集配置（第二层）。 */
-export interface PiToolsSettings {
-  /** settings.json 里显式配置的 `defaultTools`；空数组表示未配置。 */
-  configured: string[];
-  /** Pi 内置默认工具集，用于界面对比「未配置时会发生什么」。 */
-  builtinDefaults: string[];
-}
-
-/** 压缩相关设置（第二层）。 */
-export interface PiCompactionSettings {
-  /** 是否启用自动压缩；undefined 表示未显式配置。 */
-  enabled?: boolean;
-  /** 触发压缩的剩余 token 阈值。 */
-  reserveTokens?: number;
-  /** 压缩时原样保留的近期 token 数。 */
-  keepRecentTokens?: number;
-}
-
-/** 成本提示开关（第二层）。 */
-export interface PiNoticesSettings {
-  /** 缓存未命中导致重计费时提示。 */
-  cacheMisses?: boolean;
-  /** 缓存预热开销提示。 */
-  cacheWarming?: boolean;
-  /** 压缩与分支摘要开销提示。 */
-  compactionCosts?: boolean;
-}
-
-/** Pi 设置页的完整视图（第二层 + 只读信息）。 */
-export interface PiAgentSettingsView {
-  /** 工具集。 */
-  tools: PiToolsSettings;
-  /** 压缩设置。 */
-  compaction: PiCompactionSettings;
-  /** 模型范围（`enabledModels`）；空数组表示未限制。 */
-  enabledModels: string[];
-  /** 成本提示。 */
-  notices: PiNoticesSettings;
-  /**
-   * Pi 的启动默认值，只读展示（§19.6）。
-   * 应用自身配置会随后覆盖，因此这里不允许编辑。
-   */
-  startupDefaults: {
-    provider: string | null;
-    model: string | null;
-    thinkingLevel: string | null;
-  };
-  /** settings.json 的绝对路径，供界面展示与排障。 */
-  settingsPath: string;
-  /** Pi 的 agent 目录。 */
-  agentDir: string;
-  /** 文件损坏信息；存在时禁止写入。 */
-  corrupt?: { path: string; error: string };
-}
-
-/** 一个自定义 provider（第三层）。 */
-export interface PiProviderEntry {
-  /** provider 键名，例如 `ollama`。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议标识，例如 `openai-completions`。 */
-  api: string;
-  /** 该 provider 下的模型 id 列表。 */
-  models: string[];
-  /**
-   * 可回显的 apiKey：仅当它是 `$VAR` / `!command` 这类间接引用时才有值。
-   * 明文永远不会回传到渲染层（§19.5）。
-   */
-  apiKey?: string;
-  /** 是否已设置密钥（明文或间接引用）。 */
-  hasSecret: boolean;
-  /**
-   * 本界面不认识、但会在写入时原样保留的字段名（§19.5）。
-   * 用于在编辑表单里提示「这些字段不会被删」，避免用户以为编辑会清空它们。
-   */
-  unknownKeys: string[];
-}
-
-/** 新增 / 编辑 provider 的表单输入。 */
-export interface PiProviderInput {
-  /** provider 键名。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议；空字符串表示沿用已有值。 */
-  api: string;
-  /** 模型 id 列表。 */
-  models: string[];
-  /**
-   * 新密钥。
-   * `undefined` 表示「保持原样」，空字符串表示「清除」。
-   */
-  apiKey?: string;
-}
-
-/** 一次 provider endpoint 探测的结果。 */
-export interface PiProviderProbeResult {
-  /** 是否可达（HTTP 2xx/3xx/401/403 都算「服务在」）。 */
-  reachable: boolean;
-  /** HTTP 状态码；连接失败时不存在。 */
-  status?: number;
-  /** 耗时（毫秒）。 */
-  elapsedMs: number;
-  /** 失败原因或响应摘要。 */
-  detail?: string;
-}
-
-/** Pi 设置与 Provider 的桥（`window.piSettingsApi`）。 */
+/** Pi 运行时设置的桥（`window.piSettingsApi`）。 */
 export interface PiSettingsApi {
-  /** 读取第二层设置视图。 */
-  get(): Promise<PiAgentSettingsView>;
-  /** 写入第二层设置（settings.json）。 */
-  update(patch: {
-    tools?: string[];
-    compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
-    enabledModels?: string[];
-    notices?: { cacheMisses?: boolean; cacheWarming?: boolean; compactionCosts?: boolean };
-  }): Promise<PiAgentSettingsView>;
-
-  /** 读取第一层运行时设置（来自 `get_state`）。 */
+  /** 读取运行时设置（来自 `get_state` 的运行时真值）。 */
   getRuntime(): Promise<PiRuntimeSettings>;
-  /** 修改第一层运行时设置，立即生效。 */
+  /** 修改运行时设置，立即生效（RPC setter；是否落盘由 Pi 决定）。 */
   updateRuntime(patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings>;
-
-  /** 读取 provider 列表。 */
-  getProviders(): Promise<{
-    providers: PiProviderEntry[];
-    modelsPath: string;
-    corrupt?: { path: string; error: string };
-  }>;
-  /** 新增或更新一个 provider。 */
-  saveProvider(input: PiProviderInput): Promise<PiProviderEntry[]>;
-  /** 删除一个 provider。 */
-  removeProvider(name: string): Promise<PiProviderEntry[]>;
-  /**
-   * 探测某个 endpoint 是否可达（用户点击才执行，不随页面加载联网）。
-   * @param baseUrl 要探测的地址。
-   */
-  probeProvider(baseUrl: string): Promise<PiProviderProbeResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1285,21 +1297,20 @@ export interface PiSkillEntry {
   origin: string;
   /** 技能是否声明「只能通过 /skill:name 调用」。 */
   commandOnly: boolean;
-  /** 当前是否启用（未被 `-path` 排除）。 */
+  /** 当前是否启用（Pi 的 `settings.skills` 未用 `-path` 排除；只读展示）。 */
   enabled: boolean;
 }
 
-/** 技能总览。 */
+/** 技能总览（只读：§0 红线，应用不写 `settings.json`）。 */
 export interface PiSkillsView {
   /** 发现的技能列表。 */
   skills: PiSkillEntry[];
-  /** 是否把技能注册为 `/skill:name` 命令。 */
-  enableSkillCommands: boolean;
-  /** settings.json 路径。 */
-  settingsPath: string;
-  /** settings.json 里显式配置的 skills 条目（供排障）。 */
-  configured: string[];
-  /** 配置文件损坏信息。 */
+  /**
+   * Pi 的 `settings.json` 读不出来时的诊断信息（只读展示）。
+   *
+   * 读不到配置时「排除列表」为空，界面会把所有技能都显示成已启用 ——
+   * 必须让用户知道这个状态不可信。
+   */
   corrupt?: { path: string; error: string };
 }
 
@@ -1351,42 +1362,6 @@ export interface PiMcpView {
   corrupt?: { path: string; error: string };
 }
 
-/** 新增 / 编辑 MCP server 的输入。 */
-export interface PiMcpServerInput {
-  /** server 名；仅字母、数字、下划线与连字符。 */
-  name: string;
-  /** 传输类型。 */
-  transport: "stdio" | "http";
-  /** stdio 可执行文件。 */
-  command: string;
-  /** stdio 参数。 */
-  args: string[];
-  /** http 地址。 */
-  url: string;
-  /**
-   * stdio 的 env，`KEY=VALUE` 多行文本。
-   * `undefined` 表示保持原样（用于编辑时不覆盖已有密钥）。
-   */
-  env?: string;
-  /** http 的 headers，`KEY=VALUE` 多行文本。`undefined` 表示保持原样。 */
-  headers?: string;
-  /** 描述。 */
-  description?: string;
-  /** 服务器级暴露方式；空字符串表示不设置。 */
-  exposure?: string;
-  /** 工具级暴露方式；空字符串表示不设置。 */
-  toolExposure?: string;
-  /** 单次请求超时（秒）；undefined 表示不设置。 */
-  timeout?: number;
-  /**
-   * 写入哪个文件。新增默认 `user`；编辑时沿用条目原有 scope，
-   * 避免把项目级条目复制到用户级（§20.2）。
-   */
-  scope: "user" | "project";
-  /** 是否启用。 */
-  enabled: boolean;
-}
-
 /** 一个 server 的探测结果。 */
 export interface PiMcpProbeEntry {
   /** server 名。 */
@@ -1409,13 +1384,9 @@ export interface PiMcpProbeResult {
 
 /** Skills 与 MCP 的桥（`window.piPiApi`… 实际命名 `window.skillsApi` / `window.mcpApi`）。 */
 export interface SkillsApi {
-  /** 读取技能总览。 */
+  /** 读取技能总览（只读）。 */
   get(): Promise<PiSkillsView>;
-  /** 开关「注册为 /skill:name」。 */
-  setCommandsEnabled(enabled: boolean): Promise<PiSkillsView>;
-  /** 启用 / 禁用单个技能。 */
-  setEnabled(path: string, enabled: boolean): Promise<PiSkillsView>;
-  /** 安装（调 `pi install`）。 */
+  /** 安装（调 `pi install`；写方是 Pi，§0.2 第 5 条）。 */
   install(source: string): Promise<{ output: string; view: PiSkillsView }>;
   /** 卸载（调 `pi remove`）。 */
   remove(source: string): Promise<{ output: string; view: PiSkillsView }>;
@@ -1425,12 +1396,6 @@ export interface SkillsApi {
 export interface McpApi {
   /** 读取 server 列表。 */
   get(): Promise<PiMcpView>;
-  /** 新增或更新 server。 */
-  save(input: PiMcpServerInput): Promise<PiMcpView>;
-  /** 切换 enabled / exposure。 */
-  update(name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView>;
-  /** 删除 server。 */
-  remove(name: string): Promise<PiMcpView>;
   /** 探测连接状态（会真的连接）。 */
   probe(): Promise<PiMcpProbeResult>;
   /** 触发 OAuth 登录；返回取消函数。 */
@@ -1439,6 +1404,4 @@ export interface McpApi {
   logout(name: string): Promise<{ ok: boolean; output: string }>;
   /** 取消正在进行的登录。 */
   cancelLogin(): Promise<void>;
-  /** 读取 mcp.log 尾部。 */
-  logTail(): Promise<string>;
 }

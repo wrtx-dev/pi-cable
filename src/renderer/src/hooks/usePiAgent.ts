@@ -12,8 +12,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { isAlreadyProcessing } from "@renderer/lib/pi-errors";
+import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
+import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
+  BashResult,
+  ExportResult,
+  ForkTarget,
+  SessionTreeView,
   HealthReport,
   ModelInfo,
   CompactSummary,
@@ -49,6 +54,25 @@ declare global {
   }
 }
 
+/** 分叉的结果（成功带原文 / 扩展取消 / 失败）。 */
+export type ForkOutcome =
+  | { status: "ok"; text: string }
+  | { status: "cancelled" }
+  | { status: "failed" };
+
+/** 循环切换的方向。 */
+export type CycleDirection = "forward" | "backward";
+
+/** 模型循环的结果（把「没有可切换项」与「出错」分开）。 */
+export type CycleModelResult =
+  | { status: "ok"; model: { provider: string; id: string; name?: string } }
+  | { status: "unavailable" | "error" | "no-runtime" | "busy" };
+
+/** 思考等级循环的结果。 */
+export type CycleLevelResult =
+  | { status: "ok"; level: string }
+  | { status: "unavailable" | "error" | "no-runtime" | "busy" };
+
 /** hook 对外暴露的完整接口。 */
 export interface PiAgentController {
   /** 子进程状态，用于标题栏与错误提示。 */
@@ -83,8 +107,29 @@ export interface PiAgentController {
   commands: PiCommandInfo[];
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
-  /** 手动压缩上下文，返回压缩前后的估算。 */
-  compact: () => Promise<CompactSummary | null>;
+  /**
+   * 导出当前会话（斜杠动作「导出会话」）。
+   *
+   * 保存对话框在主进程弹出，因此渲染层无法取消；结果区分成功 / 取消 / 失败。
+   *
+   * @returns 导出结果（路径 / 取消 / 可读原因）。
+   */
+  exportSession: () => Promise<ExportResult>;
+  /**
+   * 读取最后一条助手回复的纯文本（斜杠动作「复制最后回复」）。
+   *
+   * 走 RPC `get_last_assistant_text`（docs/rpc-commands.md），
+   * 由 Pi 判断哪些回合算「有文本」，界面不自己从消息数组里挑。
+   *
+   * @returns 文本；没有可用文本时为 null。
+   */
+  readLastReply: () => Promise<string | null>;
+  /**
+   * 手动压缩上下文，返回压缩前后的估算。
+   *
+   * @param customInstructions 自定义压缩指令（可空）。
+   */
+  compact: (customInstructions?: string) => Promise<CompactSummary | null>;
   send: (text: string) => Promise<void>;
   /** 生成中插入一条引导（本轮工具调用结束后投递）。 */
   steer: (text: string) => Promise<void>;
@@ -94,10 +139,52 @@ export interface PiAgentController {
   clearQueue: () => Promise<QueuedMessages>;
   /** 中止当前运行，并丢弃排队消息。 */
   stop: () => Promise<void>;
+  /**
+   * 取消正在等待的自动重试（`abort_retry`）。
+   *
+   * 只影响重试等待：不会中止整轮，也不会清空排队消息。
+   */
+  abortRetry: () => Promise<void>;
+  /**
+   * 直接执行一条 shell 命令（对齐 TUI 的 `!command`）。
+   *
+   * @param command 命令（已去掉 `!` 前缀）。
+   * @returns 输出 / 退出码 / 中止与截断标记。
+   */
+  runBash: (command: string) => Promise<BashResult>;
+  /** 中止正在运行的 bash。 */
+  abortBash: () => Promise<void>;
   /** 新建会话。 */
   newSession: () => Promise<void>;
   /** 切换到指定会话文件。 */
   switchSession: (path: string) => Promise<void>;
+  /**
+   * 列出可分叉的历史用户消息（`get_fork_messages`）。
+   *
+   * 失败返回空数组：选择列表为空时界面提示「没有可分叉的消息」，
+   * 不需要区分「没有」与「读失败」（错误已进横幅）。
+   */
+  getForkMessages: () => Promise<ForkTarget[]>;
+  /**
+   * 读取会话树（`get_tree`）。
+   *
+   * 只读：协议没有「移动 leaf」的命令。失败时返回空树（错误已进横幅）。
+   */
+  getTree: () => Promise<SessionTreeView>;
+  /**
+   * 从某条用户消息分叉（`fork`）。
+   *
+   * 分叉会新建会话文件并清空消息；返回被分叉的原文，供调用方预填输入框。
+   *
+   * @returns 成功（原文）/ 被扩展取消 / 失败。
+   */
+  forkFrom: (entryId: string) => Promise<ForkOutcome>;
+  /**
+   * 复制当前分支为新会话（`clone`）。
+   *
+   * @returns 成功 / 被扩展取消 / 失败（三者要分开：取消不是错误）。
+   */
+  cloneSession: () => Promise<"ok" | "cancelled" | "failed">;
   /** 重命名当前会话。 */
   /** 重命名当前会话；失败时返回 false（并写错误横幅）。 */
   renameSession: (name: string) => Promise<boolean>;
@@ -105,6 +192,25 @@ export interface PiAgentController {
   setModel: (provider: string, modelId: string) => Promise<void>;
   /** 切换思考等级。 */
   setThinkingLevel: (level: string) => Promise<void>;
+  /**
+   * 循环切换模型（TUI Ctrl+P / Shift+Ctrl+P）。
+   *
+   * 正向交给 RPC `cycle_model`（顺序由 Pi 决定，含 scoped models）；
+   * 反向没有对应 RPC，用「可用列表的前一项」+ `set_model` 实现。
+   *
+   * @param direction 方向。
+   * @returns 判别式结果：切换成功（含展示名）/ 没有可切换项 / 出错。
+   *   把「没有可切换项」与「出错」分开，界面才不会在请求失败时
+   *   同时显示错误横幅与「没有其它可用模型」。
+   */
+  cycleModel: (direction: CycleDirection) => Promise<CycleModelResult>;
+  /**
+   * 循环切换思考等级（TUI Shift+Tab / Shift+Ctrl+Tab）。
+   *
+   * @param direction 方向。
+   * @returns 判别式结果：新等级 / 没有其它等级 / 出错。
+   */
+  cycleThinkingLevel: (direction: CycleDirection) => Promise<CycleLevelResult>;
   /** 重新扫描会话列表。 */
   refreshSessions: () => Promise<void>;
   /** 重新读取会话统计（切换会话、压缩后）。 */
@@ -177,6 +283,21 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
+
+  /**
+   * 是否有分叉 / 复制在途。
+   *
+   * 两者都不幂等（每次都新建会话文件），连点会并发两条 RPC 与两次整体回填。
+   */
+  const branchRef = useRef(false);
+
+  /**
+   * 是否有循环切换在途。
+   *
+   * 长按快捷键会按系统重复率连续触发；在途时直接忽略，
+   * 否则多个 `get_state` 的响应会互相覆盖，界面停在中途某个模型上。
+   */
+  const cyclingRef = useRef(false);
 
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
   const sessionRef = useRef<SessionState | null>(null);
@@ -294,6 +415,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
      * 期间后台可能已经生成了一大段内容，重新拉取就能「切回即见」。
      */
     const load = async (): Promise<void> => {
+      // 先清掉上一个运行时的统计：否则切换运行时的那一刻，界面会把
+      // 「新会话的身份」与「旧会话的数字」摆在一起，看起来像数据错位（§7.12）。
+      setStats(null);
       try {
         const report = await window.piApi.health();
         if (cancelled) return;
@@ -328,7 +452,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         if (cancelled) return;
         setStatus({
           phase: "error",
-          message: error instanceof Error ? error.message : String(error),
+          message: readableIpcError(error),
         });
       } finally {
         if (!cancelled) {
@@ -478,7 +602,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    * @param error 错误对象或错误键。
    */
   const reportError = useCallback((error: unknown) => {
-    const raw = String(error).replace(/^Error:\s*/u, "");
+    // 剥掉 Electron 的 `Error invoking remote method '…':` 包装，只留真正的原因。
+    const raw = readableIpcError(error).replace(/^Error:\s*/u, "");
     dispatch({
       type: "event",
       event: { type: "auto_retry_end", success: false, attempt: 0, finalError: raw },
@@ -555,19 +680,51 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   }, [reportError, runtimeId]);
 
   /**
+   * 导出当前会话（HTML 或 JSONL，由保存对话框的扩展名决定）。
+   */
+  const exportSession = useCallback(async (): Promise<ExportResult> => {
+    // 空串表示「没有活动运行时」：界面用固定文案，不把内部标记当错误显示。
+    if (runtimeId === "") return { ok: false, error: "" };
+    try {
+      return await window.runtimeApi.exportSession(runtimeId);
+    } catch (error) {
+      return { ok: false, error: readableIpcError(error) };
+    }
+  }, [runtimeId]);
+
+  /**
+   * 读取最后一条助手回复的纯文本。
+   *
+   * 出错时不抛给界面，只写错误横幅：复制失败不应该阻断任何操作。
+   * 没有活动运行时（`runtimeId === ""`）同样返回 null —— 这是有意的降级：
+   * 调用方只需要知道「没有内容可复制」，不需要区分「没会话」与「没回复」。
+   *
+   * @returns 文本；没有可复制内容或读取失败时为 null。
+   */
+  const readLastReply = useCallback(async () => {
+    if (runtimeId === "") return null;
+    try {
+      return await window.runtimeApi.getLastAssistantText(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return null;
+    }
+  }, [reportError, runtimeId]);
+
+  /**
    * 手动压缩上下文（`compact`）。
    *
    * 压缩期间 Pi 会发 `compaction_start` / `compaction_end`，
    * 状态栏据此显示「压缩中」；结束后刷新统计（上下文占用会明显下降）。
    */
-  const compact = useCallback(async () => {
+  const compact = useCallback(async (customInstructions?: string) => {
     if (runtimeId === "") return null;
     try {
-      const summary = await window.runtimeApi.compact(runtimeId);
+      const summary = await window.runtimeApi.compact(runtimeId, customInstructions);
       await refreshStats();
       return summary;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = readableIpcError(error);
       // 「没什么可压缩」是常见且无害的结果（会话还短），
       // 用一条本地化提示代替原始 IPC 报错，免得用户以为出故障了。
       dispatch({
@@ -599,6 +756,161 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       void refreshStats();
     }
   }, [refreshStats, runtimeId]);
+
+  /**
+   * 直接执行 shell 命令（`!command`）。
+   *
+   * 与 `send` 不同：不经过模型，Pi 直接把输出记进会话上下文；
+   * 界面把结果渲染成卡片（在 `App` 里维护）。
+   */
+  const runBash = useCallback(
+    async (command: string): Promise<BashResult> => {
+      if (runtimeId === "") {
+        return { output: "", cancelled: false, truncated: false, error: "no-runtime" };
+      }
+      try {
+        return await window.runtimeApi.runBash(runtimeId, command);
+      } catch (error) {
+        // 失败必须与「命令以非零退出码结束」区分开：前者没有结果，后者是正常结果。
+        return {
+          output: "",
+          cancelled: false,
+          truncated: false,
+          error: readableIpcError(error),
+        };
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  const abortBash = useCallback(async () => {
+    if (runtimeId === "") return;
+    try {
+      await window.runtimeApi.abortBash(runtimeId);
+    } catch (error) {
+      reportError(error);
+    }
+  }, [reportError, runtimeId]);
+
+  const abortRetry = useCallback(async () => {
+    if (runtimeId === "") return;
+    try {
+      await window.runtimeApi.abortRetry(runtimeId);
+      // 本地先摘掉卡片：Pi 的 `auto_retry_end` 可能在下一轮重试时才到，
+      // 这期间不该继续显示「N 秒后重试」。
+      dispatch({ type: "clearRetry" });
+    } catch (error) {
+      reportError(error);
+    }
+  }, [reportError, runtimeId]);
+
+  const getForkMessages = useCallback(async () => {
+    if (runtimeId === "") return [];
+    try {
+      return await window.runtimeApi.getForkMessages(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return [];
+    }
+  }, [reportError, runtimeId]);
+
+  /**
+   * 分叉 / 复制之后重新载入会话。
+   *
+   * 两者都会**换掉会话文件**：消息可能完全不同（分叉是空会话、复制保留全部），
+   * 因此必须整体回填，而不是仅追加一条。会话键的同步由主进程负责。
+   */
+  /**
+   * 把分叉 / 复制相关的错误映射成可读文案。
+   *
+   * Pi 在会话尚未落盘时拒绝这两个操作，原文是英文。
+   *
+   * @param error 捕获到的异常。
+   */
+  const reportBranchError = useCallback(
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      reportError(/has not been saved yet/i.test(message) ? "error.sessionNotSaved" : message);
+    },
+    [reportError],
+  );
+
+  const reloadAfterBranch = useCallback(async () => {
+    if (runtimeId === "") return;
+    // 大会话的 clone 与切会话一样需要一次完整回填：给同样的「载入中」轻提示。
+    setLoadingSession(true);
+    try {
+      const [messages, state, levels] = await Promise.all([
+        window.runtimeApi.getMessages(runtimeId),
+        window.runtimeApi.getState(runtimeId),
+        window.runtimeApi.getThinkingLevels(runtimeId),
+      ]);
+      dispatch({
+        type: "reset",
+        entries: messages,
+        streaming: state.isStreaming,
+        compacting: state.isCompacting === true,
+      });
+      setSession(state);
+      setThinkingLevels(levels);
+      setThroughput(idleThroughput);
+      turnStartedAtRef.current = null;
+      // 列表 / 统计后台刷新：先让消息出来。
+      void Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+    } finally {
+      setLoadingSession(false);
+    }
+  }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
+
+  const getTree = useCallback(async (): Promise<SessionTreeView> => {
+    if (runtimeId === "") return { nodes: [], leafId: null };
+    try {
+      return await window.runtimeApi.getTree(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return { nodes: [], leafId: null };
+    }
+  }, [reportError, runtimeId]);
+
+  const forkFrom = useCallback(
+    async (entryId: string): Promise<ForkOutcome> => {
+      if (runtimeId === "" || branchRef.current) return { status: "failed" };
+      branchRef.current = true;
+      try {
+        const result = await window.runtimeApi.fork(runtimeId, entryId);
+        if (result.cancelled) return { status: "cancelled" };
+        await reloadAfterBranch();
+        return { status: "ok", text: result.text };
+      } catch (error) {
+        // 分叉 / 复制要求会话已经落盘：新建但还没发过消息的会话会被 Pi 拒绝，
+        // 换成可读提示，避免用户看到英文原文。
+        reportBranchError(error);
+        // 主进程可能已经改掉了 sessionFile：刷新列表，避免侧边栏与界面长期不一致。
+        void refreshSessions();
+        return { status: "failed" };
+      } finally {
+        branchRef.current = false;
+      }
+    },
+    [refreshSessions, reloadAfterBranch, reportBranchError, runtimeId],
+  );
+
+  const cloneSession = useCallback(async (): Promise<"ok" | "cancelled" | "failed"> => {
+    if (runtimeId === "" || branchRef.current) return "failed";
+    branchRef.current = true;
+    try {
+      const result = await window.runtimeApi.clone(runtimeId);
+      if (result.cancelled) return "cancelled";
+      await reloadAfterBranch();
+      return "ok";
+    } catch (error) {
+      reportBranchError(error);
+      void refreshSessions();
+      return "failed";
+    } finally {
+      branchRef.current = false;
+    }
+  }, [refreshSessions, reloadAfterBranch, reportBranchError, runtimeId]);
 
   const newSession = useCallback(async () => {
     if (runtimeId === "") return;
@@ -695,7 +1007,94 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     [reportError, runtimeId],
   );
 
-    const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
+  /**
+   * 循环切换模型。
+   *
+   * 正向走 RPC（Pi 决定顺序，含 scoped models）；反向在可用列表里取前一项再 `set_model`。
+   * 两种方向都从 `get_state` 取权威结果，并刷新思考等级 —— `cycle_model` 会顺手
+   * 调整思考等级（不同模型支持的范围不同）。
+   *
+   * 说明：反向切换不看 scoped models（RPC 没有暴露 scope 列表），
+   * 只有正向严格遵循 Pi 的循环顺序。
+   */
+  const cycleModel = useCallback(
+    async (direction: CycleDirection): Promise<CycleModelResult> => {
+      if (runtimeId === "") return { status: "no-runtime" };
+      // 长按会按系统重复率连发；一次只处理一个循环，避免多个响应互相覆盖。
+      if (cyclingRef.current) return { status: "busy" };
+      cyclingRef.current = true;
+      try {
+        if (direction === "forward") {
+          const cycled = await window.runtimeApi.cycleModel(runtimeId);
+          if (!cycled) return { status: "unavailable" };
+        } else {
+          const [available, currentState] = await Promise.all([
+            window.runtimeApi.getModels(runtimeId),
+            window.runtimeApi.getState(runtimeId),
+          ]);
+          const target = pickPreviousModel(available, currentState.model);
+          if (!target) return { status: "unavailable" };
+          await window.runtimeApi.setModel(runtimeId, target.provider, target.id);
+        }
+
+        // 状态以 Pi 为准（cycle_model 可能同时改思考等级）。
+        const state = await window.runtimeApi.getState(runtimeId);
+        setSession(state);
+        setThinkingLevels(await window.runtimeApi.getThinkingLevels(runtimeId));
+
+        const model = state.model;
+        if (!model) return { status: "unavailable" };
+        return { status: "ok", model: { provider: model.provider, id: model.id, name: model.name } };
+      } catch (error) {
+        reportError(error);
+        return { status: "error" };
+      } finally {
+        cyclingRef.current = false;
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  /**
+   * 循环切换思考等级。
+   *
+   * 正向走 RPC（`cycle_thinking_level`）；反向在等级列表里取前一项再 `set_thinking_level`。
+   * 反向必须重新读一次状态：连续按键时闭包里的 `session` 还是旧值，
+   * 直接用它计算会「原地不动」（同一个等级被重复设置）。
+   */
+  const cycleThinking = useCallback(
+    async (direction: CycleDirection): Promise<CycleLevelResult> => {
+      if (runtimeId === "") return { status: "no-runtime" };
+      if (cyclingRef.current) return { status: "busy" };
+      cyclingRef.current = true;
+      try {
+        if (direction === "forward") {
+          const level = await window.runtimeApi.cycleThinkingLevel(runtimeId);
+          if (level === null) return { status: "unavailable" };
+          setSession((previous) => (previous ? { ...previous, thinkingLevel: level } : previous));
+          return { status: "ok", level };
+        }
+
+        const [levels, state] = await Promise.all([
+          window.runtimeApi.getThinkingLevels(runtimeId),
+          window.runtimeApi.getState(runtimeId),
+        ]);
+        const target = pickPreviousValue(levels, state.thinkingLevel);
+        if (!target) return { status: "unavailable" };
+        await window.runtimeApi.setThinkingLevel(runtimeId, target);
+        setSession((previous) => (previous ? { ...previous, thinkingLevel: target } : previous));
+        return { status: "ok", level: target };
+      } catch (error) {
+        reportError(error);
+        return { status: "error" };
+      } finally {
+        cyclingRef.current = false;
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
 
   const getToolRun = useCallback(
     (toolCallId: string) => chat.toolRuns[toolCallId],
@@ -728,6 +1127,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      exportSession,
+      readLastReply,
       compact,
       tokensPerSecond: throughput.tokensPerSecond,
       booting,
@@ -738,11 +1139,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      runBash,
+      abortBash,
+      abortRetry,
       newSession,
       switchSession,
+      getForkMessages,
+      getTree,
+      forkFrom,
+      cloneSession,
       renameSession,
       setModel,
       setThinkingLevel,
+      cycleModel,
+      cycleThinkingLevel: cycleThinking,
       refreshSessions,
       
       refreshStats,
@@ -761,6 +1171,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      exportSession,
+      readLastReply,
       compact,
       throughput.tokensPerSecond,
       booting,
@@ -771,11 +1183,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      runBash,
+      abortBash,
+      abortRetry,
       newSession,
       switchSession,
+      getForkMessages,
+      getTree,
+      forkFrom,
+      cloneSession,
       renameSession,
       setModel,
       setThinkingLevel,
+      cycleModel,
+      cycleThinking,
       refreshSessions,
       refreshStats,
       clearError,

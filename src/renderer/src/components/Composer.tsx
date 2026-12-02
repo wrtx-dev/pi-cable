@@ -12,7 +12,13 @@
 
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
+import { ComposerPalette } from "@renderer/components/ComposerPalette";
+import {
+  type PaletteItem,
+  type PaletteMode,
+  buildFileItems,
+  buildSlashItems,
+} from "@renderer/lib/composer-palette";
 import { Textarea } from "@renderer/components/ui/textarea";
 import { useSettings } from "@renderer/hooks/useSettings";
 import {
@@ -29,6 +35,7 @@ import {
   mentionText,
   type TriggerMatch,
 } from "@renderer/lib/composer-trigger";
+import type { AppActionId } from "@renderer/lib/composer-palette";
 import { cn } from "@renderer/lib/utils";
 import type { PiCommandInfo, StreamingSendMode, WorkspaceFileEntry } from "@shared/types";
 
@@ -55,7 +62,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onAppAction 选中「应用动作」（压缩上下文 / 新建会话 / 重命名）时的回调。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  */
 export function Composer({
@@ -93,7 +100,7 @@ export function Composer({
   toolbar?: React.ReactNode;
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
-  onAppAction: (id: "compact" | "newSession" | "renameSession") => void;
+  onAppAction: (id: AppActionId) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
    *
@@ -502,6 +509,8 @@ export function Composer({
           <div className="px-2 pt-1.5">
             <Textarea
               ref={textareaRef}
+              // 语言无关锚点：快捷键据此判断「焦点在输入框内」，自动化也靠它定位。
+              data-composer-input=""
               value={value}
               onChange={(event) => {
                 setValue(event.target.value);

@@ -7,11 +7,10 @@
  * 表单组件只负责渲染与收集值，写配置一律通过 `useSettings().update`。
  */
 
-import { Wrench, Boxes, Palette, Plug, Puzzle, Sparkles, MousePointerClick } from "lucide-react";
+import { Wrench, Palette, Plug, Puzzle, Sparkles, MousePointerClick } from "lucide-react";
 import { useState } from "react";
 import { AppearanceSettings } from "@renderer/components/settings/AppearanceSettings";
 import { McpSettings } from "@renderer/components/settings/McpSettings";
-import { ProviderSettings } from "@renderer/components/settings/ProviderSettings";
 import { SkillsSettings } from "@renderer/components/settings/SkillsSettings";
 import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
@@ -25,21 +24,10 @@ import type { MessageKey, ModelInfo, SessionState, SettingsSection } from "@shar
  * 设置页的面板标识。
  *
  * 前四类对应应用自身配置（`AppSettings` 的键，可「重置本页」）；
- * `tools` / `providers` 读写的是 Pi 自己的配置文件（§19），
- * 不属于 `AppSettings`，因此单独列出。
+ * `tools` / `skills` / `mcp` 只展示 Pi 的运行时值或只读清单 ——
+ * 按 §0 红线，应用**不写** Pi 的配置文件。
  */
-export type SettingsPane = SettingsSection | "tools" | "providers" | "skills" | "mcp";
-
-/**
- * Provider 管理面板的显示开关（AGENTS.md §19.5）。
- *
- * 暂时隐藏：Provider（`models.json` 的 `providers` 段）怎么写、写到哪一层
- * 仍在斟酌，先不把它暴露给用户，避免「界面能点但语义没定」。
- *
- * 代码、主进程能力与 IPC 全部保留：
- * 把这个常量改回 `true` 即恢复入口，无需改其它文件。
- */
-const SHOW_PROVIDER_SETTINGS = false;
+export type SettingsPane = SettingsSection | "tools" | "skills" | "mcp";
 
 /** 设置页的分类定义。 */
 const SECTIONS: Array<{
@@ -57,10 +45,6 @@ const SECTIONS: Array<{
   { key: "model", labelKey: "settings.nav.model", icon: Sparkles, hintKey: "settings.nav.modelHint" },
   { key: "interaction", labelKey: "settings.nav.interaction", icon: MousePointerClick, hintKey: "settings.nav.interactionHint" },
   { key: "tools", labelKey: "settings.nav.tools", icon: Wrench, hintKey: "settings.nav.toolsHint" },
-  // Provider 面板暂不展示，见 SHOW_PROVIDER_SETTINGS 的说明。
-  ...(SHOW_PROVIDER_SETTINGS
-    ? [{ key: "providers" as const, labelKey: "settings.nav.providers" as MessageKey, icon: Boxes, hintKey: "settings.nav.providersHint" as MessageKey }]
-    : []),
   { key: "skills", labelKey: "settings.nav.skills", icon: Puzzle, hintKey: "settings.nav.skillsHint" },
   { key: "mcp", labelKey: "settings.nav.mcp", icon: Plug, hintKey: "settings.nav.mcpHint" },
 ];
@@ -132,10 +116,7 @@ export function SettingsView({
             />
           ) : null}
           {active === "interaction" ? <InteractionSettings /> : null}
-          {active === "tools" ? <ToolsSettings onRestartPi={onRestartPi} /> : null}
-          {active === "providers" && SHOW_PROVIDER_SETTINGS ? (
-            <ProviderSettings onRestartPi={onRestartPi} />
-          ) : null}
+          {active === "tools" ? <ToolsSettings /> : null}
           {active === "skills" ? <SkillsSettings /> : null}
           {active === "mcp" ? <McpSettings /> : null}
         </div>

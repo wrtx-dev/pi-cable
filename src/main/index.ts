@@ -11,8 +11,15 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
+import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  type IpcMainInvokeEvent,
+} from "electron";
 import {
   IPC,
   IPC_CONFIG,
@@ -35,11 +42,16 @@ import type {
   SessionState,
   SettingsSection,
 } from "../shared/types";
+import { checkWritableTargetReal } from "./pi-agent-config";
 import { ConfigStore, resolveBackend } from "./config-store";
+import { defaultExportName } from "./export-path";
+import { performExport } from "./export-session";
 import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
 import { PiService } from "./pi-service";
 import { SessionIndex } from "./session-index";
+import { isSessionDirPending, resolveSessionDir } from "./session-dir";
+import { resolveInitialWorkspace } from "./workspace";
 import { sanitizeSessionName } from "./session-name";
 import {
   appendPromptPath,
@@ -51,31 +63,8 @@ import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
-import {
-  probeProviderEndpoint,
-  readAgentSettings,
-  readProviders,
-  removeProvider,
-  saveProvider,
-  writeAgentSettings,
-} from "./pi-settings";
-import {
-  loginMcp,
-  logoutMcp,
-  probeMcp,
-  readMcp,
-  readMcpLogTail,
-  removeMcpServer,
-  saveMcpServer,
-  updateMcpServer,
-} from "./pi-mcp";
-import {
-  installSkill,
-  readSkills,
-  removeSkill,
-  setSkillCommandsEnabled,
-  setSkillEnabled,
-} from "./pi-skills";
+import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
+import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
@@ -197,6 +186,21 @@ let isQuitting = false;
 const eventCoalescers = new Map<string, EventCoalescer>();
 
 /**
+ * 本轮生效的会话目录（bootstrap 时解析一次）。
+ *
+ * 用于判断「配置已改、但还没重启应用」，见 `HEALTH` 的 `sessionDirPending`。
+ */
+let pinnedSessionDir: string | null = null;
+
+/**
+ * 启动时用于解析相对会话目录的 workspace。
+ *
+ * `resolveInitialWorkspace` 会跟随 `lastWorkspace` 变化；判定「待生效」必须用
+ * 启动时的基准，否则切换项目就会误报。
+ */
+let pinnedSessionBase: string | undefined;
+
+/**
  * 释放某个运行时的合帧器，并把缓存的最后一段增量发出去。
  *
  * 由 `RuntimeManager` 在**所有**摘除路径上回调（显式关闭、空闲回收、进程退出）：
@@ -266,6 +270,17 @@ function currentWorkspace(): string {
  * 不是再等两分钟。
  */
 const DISPOSE_ABORT_TIMEOUT_MS = 1_500;
+
+/**
+ * 自定义压缩指令的长度上限（字符）。
+ *
+ * 这段文本会被拼进模型请求，误粘贴一整份文件会把上下文挤满；
+ * 超长时截断而不是报错 —— 用户的意图（自定义摘要要求）仍然成立。
+ */
+const COMPACT_INSTRUCTIONS_LIMIT = 8_000;
+
+/** `!command` 的命令长度上限（字符）：误粘贴整份文件会变成一条超长命令行。 */
+const BASH_COMMAND_LIMIT = 8_000;
 
 /**
  * 按 id 取运行时，取不到时抛出可读错误。
@@ -369,11 +384,7 @@ function registerIpcHandlers(): void {
 
   registerRuntimeHandlers();
 
-  // ---- Pi 自身设置与 Provider（§19）----
-  ipcMain.handle(IPC_PI_SETTINGS.GET, () => readAgentSettings());
-  ipcMain.handle(IPC_PI_SETTINGS.UPDATE, (_event, patch: Parameters<typeof writeAgentSettings>[0]) =>
-    writeAgentSettings(patch),
-  );
+  // ---- Pi 运行时设置（§19.2 第一层：只走 RPC，不写配置文件）----
   ipcMain.handle(IPC_PI_SETTINGS.RUNTIME_GET, () =>
     requireRuntime(activeRuntimeId ?? "").service.getRuntimeSettings(),
   );
@@ -382,37 +393,25 @@ function registerIpcHandlers(): void {
     (_event, patch: Parameters<PiService["updateRuntimeSettings"]>[0]) =>
       requireRuntime(activeRuntimeId ?? "").service.updateRuntimeSettings(patch),
   );
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDERS_GET, () => readProviders());
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_SAVE, (_event, input: Parameters<typeof saveProvider>[0]) =>
-    saveProvider(input),
-  );
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_REMOVE, (_event, name: string) => removeProvider(name));
-  // 联网探测：只在用户点「检测」时执行，不随页面加载。
-  ipcMain.handle(IPC_PI_SETTINGS.PROVIDER_PROBE, (_event, url: string) =>
-    probeProviderEndpoint(url),
-  );
 
   // ---- Skills（§20.1）----
   // 技能发现需要知道当前 workspace（项目级技能在 <workspace>/.pi|.agents/skills）。
   const workspaceOf = (): string | undefined => currentWorkspace();
 
   ipcMain.handle(IPC_SKILLS.GET, () => readSkills(workspaceOf()));
-  ipcMain.handle(IPC_SKILLS.SET_COMMANDS, (_event, enabled: boolean) =>
-    setSkillCommandsEnabled(enabled, workspaceOf()),
-  );
-  ipcMain.handle(IPC_SKILLS.SET_ENABLED, (_event, path: string, enabled: boolean) => {
-    // 这个值会原样写进 settings.json 的 skills 数组，必须按「不信任渲染层」校验（§10）。
-    if (typeof path !== "string" || !isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
-      throw new Error(tm("main.skillPathInvalid"));
+  ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: unknown) => {
+    // 渲染层不可信：非字符串 / 空串 / 以 `-` 开头（会被 Pi 当成选项）一律拒绝。
+    if (typeof source !== "string" || source.trim() === "" || source.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
     }
-    return setSkillEnabled(path, enabled, workspaceOf());
+    return installSkill(source, workspaceOf(), resolveBackend(store.current()).piPath);
   });
-  ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
-    installSkill(source, workspaceOf()),
-  );
-  ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: string) =>
-    removeSkill(source, workspaceOf()),
-  );
+  ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: unknown) => {
+    if (typeof source !== "string" || source.trim() === "" || source.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    return removeSkill(source, workspaceOf(), resolveBackend(store.current()).piPath);
+  });
 
   // ---- MCP（§20.2）----
   /**
@@ -422,31 +421,38 @@ function registerIpcHandlers(): void {
    * 并发登录既无意义也会让「取消」指向不明。
    */
   let loginAbort: AbortController | null = null;
+  /** 探测 / 登出是否在途（与登录互斥，避免并发拉起多份 CLI）。 */
+  let mcpBusy = false;
 
   ipcMain.handle(IPC_MCP.GET, () => readMcp(workspaceOf()));
-  ipcMain.handle(IPC_MCP.SAVE, (_event, input: Parameters<typeof saveMcpServer>[0]) =>
-    saveMcpServer(input, workspaceOf()),
-  );
-  ipcMain.handle(
-    IPC_MCP.UPDATE,
-    (_event, name: string, patch: { enabled?: boolean; exposure?: string }) =>
-      updateMcpServer(workspaceOf(), name, patch),
-  );
-  ipcMain.handle(IPC_MCP.REMOVE, (_event, name: string) => removeMcpServer(workspaceOf(), name));
-
   // 探测会真的连接服务器：只由用户点击触发，带 30s 超时。
   ipcMain.handle(IPC_MCP.PROBE, () => {
-    const piPath = store.current().backend.piPath.trim();
-    return probeMcp(workspaceOf(), piPath, 30_000);
+    // 探测会真的起进程 / 发请求：登录进行中或并发探测都拒绝，避免拉起多份 npx。
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
+    mcpBusy = true;
+    try {
+      const piPath = resolveBackend(store.current()).piPath.trim();
+      // 同步求值也放在 try 内：任一处抛出都不会把忙态永久占住。
+      return probeMcp(workspaceOf(), piPath, 30_000).finally(() => {
+        mcpBusy = false;
+      });
+    } catch (error) {
+      mcpBusy = false;
+      throw error;
+    }
   });
 
-  ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: string) => {
-    if (loginAbort) throw new Error(tm("main.mcpLoginBusy"));
+  ipcMain.handle(IPC_MCP.LOGIN, async (_event, name: unknown) => {
+    // server 名会作为 CLI 参数传给 Pi：非字符串 / 以 `-` 开头一律拒绝（不信任渲染层）。
+    if (typeof name !== "string" || name.trim() === "" || name.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     loginAbort = new AbortController();
     try {
       return await loginMcp(
         workspaceOf(),
-        store.current().backend.piPath.trim(),
+        resolveBackend(store.current()).piPath.trim(),
         name,
         loginAbort.signal,
       );
@@ -459,13 +465,33 @@ function registerIpcHandlers(): void {
     loginAbort?.abort();
   });
 
-  ipcMain.handle(IPC_MCP.LOGOUT, (_event, name: string) =>
-    logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name),
-  );
-  ipcMain.handle(IPC_MCP.LOG_TAIL, () => readMcpLogTail());
+  ipcMain.handle(IPC_MCP.LOGOUT, async (_event, name: unknown) => {
+    if (typeof name !== "string" || name.trim() === "" || name.startsWith("-")) {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    // 登出与登录/探测互斥：并发会让凭据状态与界面都说不清。
+    if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
+    mcpBusy = true;
+    try {
+      return await logoutMcp(workspaceOf(), resolveBackend(store.current()).piPath.trim(), name);
+    } finally {
+      mcpBusy = false;
+    }
+  });
 
   // ---- 健康检查 ----
-  ipcMain.handle(IPC.HEALTH, () => probe.health());
+  ipcMain.handle(IPC.HEALTH, async () => {
+    const report = await probe.health();
+    // 用**启动时的**基准解析配置值再与钉住值比较：不同说明用户改了会话目录，
+    // 但本轮仍用旧目录（保存并重启 Pi 也不会改变这一点）。基准必须固定，
+    // 否则切换项目（`lastWorkspace` 变化）会让相对路径误报。
+    const pending = isSessionDirPending(
+      resolveBackend(configStore!.current()).sessionDir,
+      pinnedSessionDir,
+      pinnedSessionBase,
+    );
+    return { ...report, sessionDirPending: pending };
+  });
   // 「检测」用草稿值：直接用传入的路径探测，不读已保存配置（§7.6）。
   ipcMain.handle(IPC.PROBE_PATH, (_event, piPath: string) => probe.probePath(piPath));
 }
@@ -682,6 +708,32 @@ function registerRuntimeHandlers(): void {
     return { info, state };
   });
 
+  ipcMain.handle(IPC_RUNTIME.RELOAD, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const workspace = entry.workspace;
+    const sessionFile = entry.sessionFile;
+
+    // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
+    // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
+    await manager.dispose(runtimeId);
+    if (activeRuntimeId === runtimeId) activeRuntimeId = null;
+    // 与 DISPOSE 对齐：旧进程已经不在了，必须告诉渲染层，否则它会继续用
+    // 一个「看起来正常但每条命令都失败」的 id（reload 失败时尤其明显）。
+    broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true });
+
+    const prepared = await prepareWorkspace(workspace);
+    if (!prepared.ok) throw new Error(prepared.error);
+
+    const { info, state } = await manager.ensure(
+      { workspace: prepared.path, sessionFile },
+      startRuntime,
+    );
+    activeRuntimeId = info.id;
+    await store.setLastWorkspace(prepared.path);
+    broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    await recycleIdleExcept(info.id);
+    return { info, state };
+  });
   ipcMain.handle(IPC_RUNTIME.DISPOSE, async (_event, runtimeId: string) => {
     const entry = manager.get(runtimeId);
     if (entry) {
@@ -736,6 +788,25 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.ABORT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abort(),
   );
+  ipcMain.handle(IPC_RUNTIME.ABORT_RETRY, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.abortRetry(),
+  );
+  ipcMain.handle(IPC_RUNTIME.BASH, (_event, runtimeId: string, command: unknown) => {
+    // 渲染层不可信（§10）：命令必须是字符串，且给个长度上限
+    // （误粘贴整份文件会变成一条超长命令行）。
+    if (typeof command !== "string" || command.trim() === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    // 超长**拒绝**而不是截断：截断会执行一条与用户输入不同的命令
+    // （`rm -rf …/build` 被切在中间就变成 `rm -rf …/bu`），而且卡片显示的仍是原文。
+    if (command.length > BASH_COMMAND_LIMIT) {
+      throw new Error(tm("main.commandTooLong", { limit: BASH_COMMAND_LIMIT }));
+    }
+    return requireRuntime(runtimeId).service.runBash(command);
+  });
+  ipcMain.handle(IPC_RUNTIME.ABORT_BASH, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.abortBash(),
+  );
   ipcMain.handle(IPC_RUNTIME.CLEAR_QUEUE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.clearQueue(),
   );
@@ -755,6 +826,9 @@ function registerRuntimeHandlers(): void {
   });
   ipcMain.handle(IPC_RUNTIME.GET_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getMessages(),
+  );
+  ipcMain.handle(IPC_RUNTIME.LAST_ASSISTANT_TEXT, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getLastAssistantText(),
   );
   ipcMain.handle(IPC_RUNTIME.NEW_SESSION, async (_event, runtimeId: string) => {
     const result = await requireRuntime(runtimeId).service.newSession();
@@ -789,6 +863,12 @@ function registerRuntimeHandlers(): void {
     }
     return result;
   });
+  ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getForkMessages(),
+  );
+  ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getTree(),
+  );
   ipcMain.handle(
     IPC_RUNTIME.SET_SESSION_NAME,
     async (_event, runtimeId: string, name: string) => {
@@ -801,6 +881,12 @@ function registerRuntimeHandlers(): void {
   );
   ipcMain.handle(IPC_RUNTIME.GET_MODELS, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getModels(),
+  );
+  ipcMain.handle(IPC_RUNTIME.CYCLE_MODEL, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.cycleModel(),
+  );
+  ipcMain.handle(IPC_RUNTIME.CYCLE_THINKING_LEVEL, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.cycleThinkingLevel(),
   );
   ipcMain.handle(
     IPC_RUNTIME.SET_MODEL,
@@ -827,12 +913,96 @@ function registerRuntimeHandlers(): void {
     const entry = manager.get(runtimeId);
     return entry ? listWorkspaceFilesCached(entry.workspace) : [];
   });
-  ipcMain.handle(IPC_RUNTIME.COMPACT, (_event, runtimeId: string) =>
-    requireRuntime(runtimeId).service.compact(),
+  ipcMain.handle(
+    IPC_RUNTIME.COMPACT,
+    (_event, runtimeId: string, customInstructions?: unknown) => {
+      // 渲染层不可信（§10）：非字符串一律当作「没给指令」，
+      // 否则 `.trim()` 会抛 TypeError，界面只会看到一句英文堆栈。
+      const raw = typeof customInstructions === "string" ? customInstructions : undefined;
+      // 这段文本会被拼进模型请求：给一个上限，避免误粘贴整份文件把上下文挤满。
+      // 超长时截断而不是报错 —— 用户的意图（自定义摘要要求）仍然成立。
+      const capped = raw && raw.length > COMPACT_INSTRUCTIONS_LIMIT
+        ? raw.slice(0, COMPACT_INSTRUCTIONS_LIMIT)
+        : raw;
+      return requireRuntime(runtimeId).service.compact(capped);
+    },
   );
   ipcMain.handle(IPC_RUNTIME.SYSTEM_PROMPT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getSystemPrompt(),
   );
+  ipcMain.handle(IPC_RUNTIME.EXPORT, async (event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    // 读状态与弹对话框都可能失败（进程刚好退出 / 没有显示服务）：给出可读文案，
+    // 不要把 `Error invoking remote method …` 这类包装直接甩给用户。
+    let state: Awaited<ReturnType<typeof entry.service.getState>>;
+    try {
+      state = await entry.service.getState();
+    } catch {
+      return { ok: false, error: tm("main.exportDialogFailed") };
+    }
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    // 默认路径放到「文稿」目录：直接落在 cwd 里会污染用户的源码仓库。
+    const options = {
+      title: tm("main.exportTitle"),
+      defaultPath: join(
+        app.getPath("documents"),
+        `${defaultExportName(state.sessionName, new Date())}.html`,
+      ),
+      filters: [
+        { name: "HTML", extensions: ["html"] },
+        { name: "JSONL", extensions: ["jsonl"] },
+      ],
+    };
+    // 无父窗口时退回不带父窗口的重载（类型上 `undefined` 不合法）。
+    const picked = await (parent
+      ? dialog.showSaveDialog(parent, options)
+      : dialog.showSaveDialog(options));
+    if (picked.canceled || !picked.filePath) return { ok: false, cancelled: true };
+
+    // 部分平台（GTK）不会跟着 filter 改扩展名：名字没带认识的扩展名时按 HTML 补全，
+    // 否则用户选了「JSONL」却拿到 HTML，而且毫无提示。
+    const target = /\.(html|jsonl)$/iu.test(picked.filePath)
+      ? picked.filePath
+      : `${picked.filePath}.html`;
+
+    // §0.2 第 1 条：导出目标不能落进 Pi 的配置目录（可能覆盖 settings.json）。
+    const guard = await checkWritableTargetReal(target);
+    if (guard) return { ok: false, error: guard };
+
+    // 覆盖确认由我们自己弹：`showOverwriteConfirmation` 只在 macOS / Windows 生效。
+    const exists = await stat(target).then(
+      () => true,
+      () => false,
+    );
+    if (exists) {
+      const confirm = await (parent
+        ? dialog.showMessageBox(parent, {
+            type: "warning",
+            buttons: [tm("common.cancel"), tm("main.exportOverwrite")],
+            defaultId: 0,
+            cancelId: 0,
+            message: tm("main.exportOverwriteTitle"),
+            detail: target,
+          })
+        : dialog.showMessageBox({
+            type: "warning",
+            buttons: [tm("common.cancel"), tm("main.exportOverwrite")],
+            defaultId: 0,
+            cancelId: 0,
+            message: tm("main.exportOverwriteTitle"),
+            detail: target,
+          }));
+      if (confirm.response !== 1) return { ok: false, cancelled: true };
+    }
+
+    return performExport(
+      {
+        exportHtml: (path) => entry.service.exportHtml(path),
+        sessionFile: state.sessionFile,
+      },
+      target,
+    );
+  });
   ipcMain.handle(
     IPC_RUNTIME.RESPOND_EXT_UI,
     (_event, runtimeId: string, response: ExtensionUiResponse) => {
@@ -868,14 +1038,47 @@ async function bootstrap(): Promise<void> {
   await configStore.load();
 
   const resolved = resolveBackend(configStore.current());
-  sessionIndex = new SessionIndex(resolved.sessionDir || undefined);
+  // 会话目录可能是相对路径：Pi 按 workspace 解析，列表扫描必须用**同一个绝对路径**，
+  // 否则侧边栏扫的目录与 Pi 实际写的目录不是一处（表现为「列表一直为空」）。
+  pinnedSessionBase = resolveInitialWorkspace(configStore.current()).path ?? undefined;
+  const absoluteSessionDir = resolveSessionDir(resolved.sessionDir, pinnedSessionBase);
+  // 会话目录在启动时钉住一次：列表扫描器与 `--session-dir` 必须同源，
+  // 后续改动只能重启应用生效（§7.6）。这里提升到模块级供 health 判定差异。
+  pinnedSessionDir = absoluteSessionDir;
+  sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
+
+  /**
+   * 交给 `PiService` 的配置视图。
+   *
+   * 会话目录**只在这里解析一次**（bootstrap 时按当时的 workspace 绝对化），
+   * 之后所有运行时都拿到同一个绝对路径 —— 否则相对路径会被每个子进程按
+   * 它自己的 workspace 重新解析，侧边栏扫的目录与 Pi 实际写的目录会分叉。
+   */
+  const settingsView = () => {
+    const current = configStore!.current();
+    // **无条件**用启动时解析出的值：空也就是空（不传 --session-dir）。
+    // 若在启动后按新配置重新解析，会出现「设置页显示新目录、Pi 与列表各用一个」
+    // 的半生效状态；会话目录的改动按 §7.6 需要重启应用才生效。
+    return {
+      ...current,
+      backend: {
+        ...current.backend,
+        // `piPath` 走统一的 env 解析：否则配置了非空 piPath 时 `PI_GUI_PI_PATH`
+        // 会被静默忽略（设置页却显示「已被环境变量覆盖」）。
+        piPath: resolveBackend(current).piPath,
+        // 会话目录钉住启动时的解析结果（空即空）：改动需重启应用，见 §7.6。
+        sessionDir: absoluteSessionDir ?? "",
+      },
+    };
+  };
+
   // 探测用的实例：不做会话操作，只跑 `pi --version` 与健康检查。
-  probeService = new PiService(sessionIndex, () => configStore!.current(), userDataDir);
+  probeService = new PiService(sessionIndex, settingsView, userDataDir);
 
   // 每个运行时一个 `PiService`（一个子进程）：工厂只造实例，
   // 事件监听在 onCreate 里挂（那时才有 runtimeId）。
   runtimeManager = new RuntimeManager(
-    () => new PiService(sessionIndex!, () => configStore!.current(), userDataDir),
+    () => new PiService(sessionIndex!, settingsView, userDataDir),
     (runtimeId) => {
       // 任务状态变化时把最新的运行时描述推给侧边栏（圆点标记）。
       // 注意必须用 info()：直接展开内部条目会把 `service` 也带上，

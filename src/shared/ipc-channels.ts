@@ -68,6 +68,8 @@ export const IPC_RUNTIME = {
   LIST: "runtime:list",
   /** 结束一个运行时。 */
   DISPOSE: "runtime:dispose",
+  /** 重载运行时：重启子进程（重新读取扩展 / 技能 / 模板 / 设置），会话内容保留。 */
+  RELOAD: "runtime:reload",
   /** 标记当前活动运行时。 */
   SET_ACTIVE: "runtime:set-active",
   /** 读取某个运行时的当前传输状态（首次订阅时补齐）。 */
@@ -77,21 +79,44 @@ export const IPC_RUNTIME = {
   STEER: "runtime:steer",
   FOLLOW_UP: "runtime:follow-up",
   ABORT: "runtime:abort",
+  /** 取消正在进行的自动重试（§7.9.1、§7.13）。 */
+  ABORT_RETRY: "runtime:abort-retry",
+  /** 直接执行 shell 命令（TUI 的 `!command`）。 */
+  BASH: "runtime:bash",
+  /** 中止正在运行的 bash。 */
+  ABORT_BASH: "runtime:abort-bash",
   CLEAR_QUEUE: "runtime:clear-queue",
   GET_STATE: "runtime:get-state",
   GET_MESSAGES: "runtime:get-messages",
+  /** 读取最后一条助手消息的纯文本（斜杠动作「复制最后回复」用）。 */
+  LAST_ASSISTANT_TEXT: "runtime:last-assistant-text",
   NEW_SESSION: "runtime:new-session",
   SWITCH_SESSION: "runtime:switch-session",
+  /** 列出可分叉的用户消息（TUI `/fork` 的选择列表）。 */
+  FORK_MESSAGES: "runtime:fork-messages",
+  /** 读取会话树（只读，TUI `/tree`）。 */
+  TREE: "runtime:tree",
+  /** 从某条用户消息分叉（新会话 + 返回原文）。 */
+  FORK: "runtime:fork",
+  /** 复制当前分支为新会话（TUI `/clone`）。 */
+  CLONE: "runtime:clone",
   SET_SESSION_NAME: "runtime:set-session-name",
   GET_MODELS: "runtime:get-models",
   SET_MODEL: "runtime:set-model",
+  /** 切到下一个模型（TUI Ctrl+P）。 */
+  CYCLE_MODEL: "runtime:cycle-model",
   GET_THINKING_LEVELS: "runtime:get-thinking-levels",
   SET_THINKING_LEVEL: "runtime:set-thinking-level",
+  /** 切到下一个思考等级（TUI Shift+Tab）。 */
+  CYCLE_THINKING_LEVEL: "runtime:cycle-thinking-level",
   SESSION_STATS: "runtime:session-stats",
   COMMANDS: "runtime:commands",
   LIST_FILES: "runtime:list-files",
+  /** 手动压缩上下文（可带自定义指令，§7.9、§7.13）。 */
   COMPACT: "runtime:compact",
   SYSTEM_PROMPT: "runtime:system-prompt",
+  /** 导出会话（保存对话框 + `export_html` / JSONL 复制，§7.13）。 */
+  EXPORT: "runtime:export",
   RESPOND_EXT_UI: "runtime:respond-ext-ui",
   PENDING_EXT_UI: "runtime:pending-ext-ui",
 } as const;
@@ -228,41 +253,26 @@ export const IPC_WORKSPACE = {
 } as const;
 
 /**
- * Pi 自身设置与 Provider 通道（AGENTS.md §19）。
+ * Pi 运行时设置通道（AGENTS.md §19.2 第一层）。
  *
- * 第二、三层会改写 Pi 的配置文件，写入纪律见 §19.3（保留未知字段、原子写、备份、600 权限）。
+ * 只承载「读 `get_state` 的真值」与「RPC setter」两件事：**不读写 Pi 的配置文件**
+ * （§0 红线）。四个开关由 Pi 自己决定是否落盘。
  */
 export const IPC_PI_SETTINGS = {
-  /** 读取 settings.json 的设置视图。 */
-  GET: "pi-settings:get",
-  /** 写入 settings.json。 */
-  UPDATE: "pi-settings:update",
-  /** 读取运行时设置（第一层）。 */
+  /** 读取运行时设置。 */
   RUNTIME_GET: "pi-settings:runtime-get",
-  /** 修改运行时设置（第一层）。 */
+  /** 修改运行时设置。 */
   RUNTIME_UPDATE: "pi-settings:runtime-update",
-  /** 读取 provider 列表。 */
-  PROVIDERS_GET: "pi-settings:providers-get",
-  /** 新增或更新 provider。 */
-  PROVIDER_SAVE: "pi-settings:provider-save",
-  /** 删除 provider。 */
-  PROVIDER_REMOVE: "pi-settings:provider-remove",
-  /** 探测 provider endpoint 是否可达（会联网，用户点击才执行）。 */
-  PROVIDER_PROBE: "pi-settings:provider-probe",
 } as const;
 
 /**
  * Skills 通道（AGENTS.md §20.1）。
  *
- * 安装/卸载走官方 `pi install` / `pi remove`，不自己维护 packages 字段。
+ * 只读列表 + 官方 CLI（`pi install` / `pi remove`）：应用**不写** `settings.json`（§0 红线）。
  */
 export const IPC_SKILLS = {
   /** 读取技能总览。 */
   GET: "skills:get",
-  /** 开关「注册为 /skill:name」。 */
-  SET_COMMANDS: "skills:set-commands",
-  /** 启用 / 禁用单个技能。 */
-  SET_ENABLED: "skills:set-enabled",
   /** 安装。 */
   INSTALL: "skills:install",
   /** 卸载。 */
@@ -272,17 +282,12 @@ export const IPC_SKILLS = {
 /**
  * MCP 通道（AGENTS.md §20.2）。
  *
- * 探测与登录会真的连接服务器 / 打开浏览器，只能由用户显式触发。
+ * **只读 + 官方 CLI**：不写 `mcp.json`（§0 红线）。探测与登录会真的连接服务器 /
+ * 打开浏览器，只能由用户显式触发。
  */
 export const IPC_MCP = {
   /** 读取 server 列表。 */
   GET: "mcp:get",
-  /** 新增或更新 server。 */
-  SAVE: "mcp:save",
-  /** 切换 enabled / exposure。 */
-  UPDATE: "mcp:update",
-  /** 删除。 */
-  REMOVE: "mcp:remove",
   /** 探测连接（有副作用）。 */
   PROBE: "mcp:probe",
   /** OAuth 登录（有副作用，可取消）。 */
@@ -291,6 +296,4 @@ export const IPC_MCP = {
   LOGOUT: "mcp:logout",
   /** 取消登录。 */
   CANCEL_LOGIN: "mcp:cancel-login",
-  /** 读取 mcp.log 尾部。 */
-  LOG_TAIL: "mcp:log-tail",
 } as const;

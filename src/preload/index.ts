@@ -52,13 +52,8 @@ import type {
   SettingsSection,
   StartResult,
   SystemPromptView,
-  PiAgentSettingsView,
-  PiProviderEntry,
-  PiProviderInput,
-  PiProviderProbeResult,
   McpApi,
   PiMcpProbeResult,
-  PiMcpServerInput,
   PiMcpView,
   PiRuntimeSettings,
   PiSettingsApi,
@@ -127,12 +122,15 @@ const runtimeApi: RuntimeApi = {
   list: (): Promise<RuntimeInfo[]> => ipcRenderer.invoke(IPC_RUNTIME.LIST),
   dispose: (runtimeId: string): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.DISPOSE, runtimeId),
+  reload: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId),
   setActive: (runtimeId: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
 
   getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
   getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),
   getMessages: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MESSAGES, runtimeId),
+  getLastAssistantText: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LAST_ASSISTANT_TEXT, runtimeId),
   prompt: (runtimeId: string, message: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.PROMPT, runtimeId, message),
   steer: (runtimeId: string, message: string) =>
@@ -140,13 +138,27 @@ const runtimeApi: RuntimeApi = {
   followUp: (runtimeId: string, message: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.FOLLOW_UP, runtimeId, message),
   abort: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT, runtimeId),
+  abortRetry: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.ABORT_RETRY, runtimeId),
+  runBash: (runtimeId: string, command: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.BASH, runtimeId, command),
+  abortBash: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT_BASH, runtimeId),
   clearQueue: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLEAR_QUEUE, runtimeId),
   newSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.NEW_SESSION, runtimeId),
   switchSession: (runtimeId: string, sessionPath: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SWITCH_SESSION, runtimeId, sessionPath),
+  getForkMessages: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK_MESSAGES, runtimeId),
+  getTree: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.TREE, runtimeId),
+  fork: (runtimeId: string, entryId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK, runtimeId, entryId),
+  clone: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLONE, runtimeId),
   setSessionName: (runtimeId: string, name: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_SESSION_NAME, runtimeId, name),
   getModels: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MODELS, runtimeId),
+  cycleModel: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CYCLE_MODEL, runtimeId),
+  cycleThinkingLevel: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.CYCLE_THINKING_LEVEL, runtimeId),
   setModel: (runtimeId: string, provider: string, modelId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_MODEL, runtimeId, provider, modelId),
   getThinkingLevels: (runtimeId: string) =>
@@ -158,9 +170,11 @@ const runtimeApi: RuntimeApi = {
   getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
   listWorkspaceFiles: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
-  compact: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId),
+  compact: (runtimeId: string, customInstructions?: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SYSTEM_PROMPT, runtimeId),
+  exportSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.EXPORT, runtimeId),
   respondExtensionUi: (runtimeId: string, response) =>
     ipcRenderer.invoke(IPC_RUNTIME.RESPOND_EXT_UI, runtimeId, response),
   getPendingExtensionUi: (runtimeId: string) =>
@@ -223,27 +237,12 @@ const windowApi: WindowApi = {
 /**
  * Pi 设置桥：`window.piSettingsApi`（§19）。
  *
- * 第二、三层的写入会改 Pi 的配置文件，纪律由主进程保证（§19.3）；
- * 渲染层只负责收集表单值。
+ * 只承载运行时设置（读 `get_state` + RPC setter），不碰 Pi 的配置文件（§0）。
  */
 const piSettingsApi: PiSettingsApi = {
-  get: (): Promise<PiAgentSettingsView> => ipcRenderer.invoke(IPC_PI_SETTINGS.GET),
-  update: (patch): Promise<PiAgentSettingsView> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.UPDATE, patch),
   getRuntime: (): Promise<PiRuntimeSettings> => ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_GET),
   updateRuntime: (patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings> =>
     ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_UPDATE, patch),
-  getProviders: (): Promise<{
-    providers: PiProviderEntry[];
-    modelsPath: string;
-    corrupt?: { path: string; error: string };
-  }> => ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDERS_GET),
-  saveProvider: (input: PiProviderInput): Promise<PiProviderEntry[]> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_SAVE, input),
-  removeProvider: (name: string): Promise<PiProviderEntry[]> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_REMOVE, name),
-  probeProvider: (baseUrl: string): Promise<PiProviderProbeResult> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_PROBE, baseUrl),
 };
 
 /**
@@ -253,10 +252,6 @@ const piSettingsApi: PiSettingsApi = {
  */
 const skillsApi: SkillsApi = {
   get: (): Promise<PiSkillsView> => ipcRenderer.invoke(IPC_SKILLS.GET),
-  setCommandsEnabled: (enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_COMMANDS, enabled),
-  setEnabled: (path: string, enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_ENABLED, path, enabled),
   install: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
     ipcRenderer.invoke(IPC_SKILLS.INSTALL, source),
   remove: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
@@ -270,18 +265,12 @@ const skillsApi: SkillsApi = {
  */
 const mcpApi: McpApi = {
   get: (): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.GET),
-  save: (input: PiMcpServerInput): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.SAVE, input),
-  update: (name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.UPDATE, name, patch),
-  remove: (name: string): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.REMOVE, name),
   probe: (): Promise<PiMcpProbeResult> => ipcRenderer.invoke(IPC_MCP.PROBE),
   login: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGIN, name),
   logout: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGOUT, name),
   cancelLogin: (): Promise<void> => ipcRenderer.invoke(IPC_MCP.CANCEL_LOGIN),
-  logTail: (): Promise<string> => ipcRenderer.invoke(IPC_MCP.LOG_TAIL),
 };
 
 /**

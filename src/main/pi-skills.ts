@@ -1,5 +1,8 @@
 /**
- * Skills 的发现与开关（AGENTS.md §20.1）。
+ * Skills 的**只读**发现与安装/卸载（AGENTS.md §20.1）。
+ *
+ * 按 §0 红线，这里**只读**：扫描技能目录与 `settings.json`，
+ * 不做任何写入（启用/禁用在 Pi 侧配置，应用只展示）。
  *
  * 为什么自己扫盘而不是用 `get_commands`：
  * 后者只返回**注册成命令**的技能，`enableSkillCommands: false` 时列表会整体空掉，
@@ -13,7 +16,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PiSkillEntry, PiSkillsView } from "../shared/types";
-import { agentDir, readConfigFile, settingsFilePath, writePreserving } from "./pi-agent-config";
+import { agentDir, readConfigFile, settingsFilePath } from "./pi-agent-config";
 import { runPi } from "./pi-cli";
 import { tm } from "./i18n";
 
@@ -177,7 +180,6 @@ export async function readSkills(workspace: string | undefined): Promise<PiSkill
   const configured = Array.isArray(raw.skills)
     ? raw.skills.filter((item): item is string => typeof item === "string")
     : [];
-  const enableSkillCommands = raw.enableSkillCommands !== false;
 
   // `-path` 形式的条目就是「排除」（Pi 的精确排除语法）。
   const excluded = configured
@@ -215,65 +217,12 @@ export async function readSkills(workspace: string | undefined): Promise<PiSkill
 
   return {
     skills,
-    enableSkillCommands,
-    settingsPath: settingsFilePath(),
-    // 显式配置的条目（供排障展示）。
-    configured,
+    // 读不到配置时「排除列表」为空：把原因带回去，界面据此提示状态不可信。
     corrupt:
       settings.status === "corrupt"
         ? { path: settings.path, error: settings.error }
         : undefined,
   };
-}
-
-/**
- * 设置「是否注册 `/skill:name`」。
- *
- * @param enabled 是否注册。
- * @returns 更新后的技能视图。
- */
-export async function setSkillCommandsEnabled(
-  enabled: boolean,
-  workspace: string | undefined,
-): Promise<PiSkillsView> {
-  await writePreserving(settingsFilePath(), (current) => ({
-    ...current,
-    enableSkillCommands: enabled,
-  }));
-  return readSkills(workspace);
-}
-
-/**
- * 启用 / 禁用单个技能。
- *
- * 禁用 = 往 `skills` 追加 `-<绝对路径>`；启用 = 移除该条目。
- * 只动这一条，其它条目（含 glob、`+path`）原样保留（§20.1）。
- *
- * @param path 技能目录绝对路径。
- * @param enabled 目标状态。
- * @param workspace 当前工作目录。
- * @returns 更新后的技能视图。
- */
-export async function setSkillEnabled(
-  path: string,
-  enabled: boolean,
-  workspace: string | undefined,
-): Promise<PiSkillsView> {
-  await writePreserving(settingsFilePath(), (current) => {
-    const entries = Array.isArray(current.skills)
-      ? (current.skills as unknown[]).filter((item): item is string => typeof item === "string")
-      : [];
-
-    const without = entries.filter((entry) => entry.trim() !== `-${path}`);
-    const next = enabled ? without : [...without, `-${path}`];
-
-    const draft = { ...current };
-    if (next.length === 0) delete draft.skills;
-    else draft.skills = next;
-    return draft;
-  });
-
-  return readSkills(workspace);
 }
 
 /**
@@ -288,12 +237,14 @@ export async function setSkillEnabled(
 export async function installSkill(
   source: string,
   workspace: string | undefined,
+  piPath = "",
 ): Promise<{ output: string; view: PiSkillsView }> {
   const trimmed = source.trim();
   if (trimmed === "") throw new Error(tm("main.skillSourceRequired"));
 
   const result = await runPi(["install", trimmed], {
     cwd: workspace,
+    piPath: piPath.trim() || undefined,
     // 安装要拉包，给足时间但仍要有上限。
     timeoutMs: 180_000,
   });
@@ -318,8 +269,13 @@ export async function installSkill(
 export async function removeSkill(
   source: string,
   workspace: string | undefined,
+  piPath = "",
 ): Promise<{ output: string; view: PiSkillsView }> {
-  const result = await runPi(["remove", source.trim()], { cwd: workspace, timeoutMs: 60_000 });
+  const result = await runPi(["remove", source.trim()], {
+    cwd: workspace,
+    piPath: piPath.trim() || undefined,
+    timeoutMs: 60_000,
+  });
 
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   if (result.code !== 0) {
