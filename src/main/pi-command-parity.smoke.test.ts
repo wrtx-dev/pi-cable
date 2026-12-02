@@ -8,7 +8,8 @@
  * 本文件随 §7.13 的命令逐条累积，**已覆盖**：
  * - `get_last_assistant_text`（`/copy`）；
  * - `get_state` + `get_session_stats`（`/session`）；
- * - `compact` + `customInstructions`（`/compact [instructions]`）。
+ * - `compact` + `customInstructions`（`/compact [instructions]`）；
+ * - `abort_retry`（取消自动重试）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -166,6 +167,25 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         expect(frame).toBeDefined();
         expect(frame?.success).toBe(false);
         expect(String(frame?.error ?? "")).toMatch(/Nothing to compact/i);
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "取消重试：空闲时调用 abort_retry 也成功（幂等）",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        // 没有重试在进行时调用必须是安全的：界面不区分「正在重试」与「已经结束」，
+        // 按钮都可能被点到。Pi 对空闲状态返回成功。
+        await expect(service.abortRetry()).resolves.toBeUndefined();
+
+        const frame = recorder.responseFor("abort_retry");
+        expect(frame).toBeDefined();
+        expect(frame?.success).toBe(true);
       } finally {
         await service.stop();
       }

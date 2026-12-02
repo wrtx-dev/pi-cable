@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retryRemainingMs, retryRemainingSeconds } from "@renderer/lib/retry";
+import { canCancelRetry, retryRemainingMs, retryRemainingSeconds } from "@renderer/lib/retry";
 import type { RetryState } from "@renderer/lib/chat-state";
 
 const base: RetryState = {
@@ -45,5 +45,33 @@ describe("retryRemainingSeconds", () => {
   it("0 与负数都是 0", () => {
     expect(retryRemainingSeconds(0)).toBe(0);
     expect(retryRemainingSeconds(-100)).toBe(0);
+  });
+});
+
+describe("canCancelRetry", () => {
+  it("只有助手回合的重试可以取消", () => {
+    // 实测 pi 1.7.0 的 abort_retry 只中止回合重试；
+    // 对压缩 / 分支摘要重试显示按钮会假装取消成功，随后卡片又冒回来。
+    expect(
+      canCancelRetry({
+        kind: "turn",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 1000,
+        startedAt: 0,
+        errorMessage: "529 overloaded",
+      }),
+    ).toBe(true);
+    expect(
+      canCancelRetry({
+        kind: "summarization",
+        source: "compaction",
+        attempt: 1,
+        maxAttempts: 3,
+        delayMs: 1000,
+        startedAt: 0,
+        errorMessage: "terminated",
+      }),
+    ).toBe(false);
   });
 });

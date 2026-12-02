@@ -744,6 +744,12 @@ export interface RuntimeApi {
   steer(runtimeId: string, message: string): Promise<QueuedDisposition>;
   followUp(runtimeId: string, message: string): Promise<QueuedDisposition>;
   abort(runtimeId: string): Promise<void>;
+  /**
+   * 取消正在进行的自动重试（对应 TUI 里「不想等这次重试」）。
+   *
+   * 只影响重试等待，不中止整轮运行；没有重试时调用是安全的。
+   */
+  abortRetry(runtimeId: string): Promise<void>;
   clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
   newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;

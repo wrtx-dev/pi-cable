@@ -12,7 +12,6 @@
 
 | 项 | 状态 |
 |---|---|
-| 取消自动重试（`abort_retry`） | 待做 |
 | 模型 / 思考等级循环（`cycle_model` / `cycle_thinking_level`） | 待做 |
 | `/export`（`export_html`） | 待做 |
 | `/tree`（只读树 + 从节点 fork） | 待做 |

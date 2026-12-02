@@ -77,6 +77,8 @@ export const IPC_RUNTIME = {
   STEER: "runtime:steer",
   FOLLOW_UP: "runtime:follow-up",
   ABORT: "runtime:abort",
+  /** 取消正在进行的自动重试（§7.9.1、§7.13）。 */
+  ABORT_RETRY: "runtime:abort-retry",
   CLEAR_QUEUE: "runtime:clear-queue",
   GET_STATE: "runtime:get-state",
   GET_MESSAGES: "runtime:get-messages",

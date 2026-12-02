@@ -107,6 +107,12 @@ export interface PiAgentController {
   clearQueue: () => Promise<QueuedMessages>;
   /** 中止当前运行，并丢弃排队消息。 */
   stop: () => Promise<void>;
+  /**
+   * 取消正在等待的自动重试（`abort_retry`）。
+   *
+   * 只影响重试等待：不会中止整轮，也不会清空排队消息。
+   */
+  abortRetry: () => Promise<void>;
   /** 新建会话。 */
   newSession: () => Promise<void>;
   /** 切换到指定会话文件。 */
@@ -635,6 +641,18 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [refreshStats, runtimeId]);
 
+  const abortRetry = useCallback(async () => {
+    if (runtimeId === "") return;
+    try {
+      await window.runtimeApi.abortRetry(runtimeId);
+      // 本地先摘掉卡片：Pi 的 `auto_retry_end` 可能在下一轮重试时才到，
+      // 这期间不该继续显示「N 秒后重试」。
+      dispatch({ type: "clearRetry" });
+    } catch (error) {
+      reportError(error);
+    }
+  }, [reportError, runtimeId]);
+
   const newSession = useCallback(async () => {
     if (runtimeId === "") return;
     const result = await window.runtimeApi.newSession(runtimeId);
@@ -774,6 +792,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      abortRetry,
       newSession,
       switchSession,
       renameSession,
@@ -808,6 +827,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       followUp,
       clearQueue,
       stop,
+      abortRetry,
       newSession,
       switchSession,
       renameSession,

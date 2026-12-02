@@ -744,6 +744,9 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.ABORT, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abort(),
   );
+  ipcMain.handle(IPC_RUNTIME.ABORT_RETRY, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.abortRetry(),
+  );
   ipcMain.handle(IPC_RUNTIME.CLEAR_QUEUE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.clearQueue(),
   );

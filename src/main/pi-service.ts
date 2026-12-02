@@ -828,6 +828,23 @@ export class PiService {
   }
 
   /**
+   * 取消正在进行的自动重试（docs/rpc-commands.md#abort_retry）。
+   *
+   * 对应 TUI 里「不想等这次重试」的动作：没有这个命令，用户只能 `abort` 整轮。
+   * 没有重试在进行时调用它是安全的（Pi 返回成功，幂等）。
+   *
+   * **只覆盖助手回合的重试**：实测 Pi 1.7.0 的 `abort_retry` 只 abort 回合重试的
+   * sleep 控制器，压缩 / 分支摘要的重试走另一条通路（`summarization_retry_*`），
+   * 因此界面对那类重试不显示这个按钮（见 `lib/retry.ts` 的 `canCancelRetry`）。
+   *
+   * 取消成功时 Pi 会发一条 `auto_retry_end {success:false, finalError:"Retry cancelled"}`；
+   * 那是**预期结果**，界面不能把它当错误显示（`chat-state` 用「用户已取消」标记吸收）。
+   */
+  async abortRetry(): Promise<void> {
+    await this.request("abort_retry");
+  }
+
+  /**
    * 丢弃排队中的引导与跟进消息。
    *
    * 返回的文本让输入框能恢复用户已输入的内容，

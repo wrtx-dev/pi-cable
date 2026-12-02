@@ -10,6 +10,7 @@ import { ArrowDown, Sparkles, Terminal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
 import { RetryCard } from "@renderer/components/RetryCard";
+import { canCancelRetry } from "@renderer/lib/retry";
 import { MessageItem } from "@renderer/components/MessageItem";
 import type { ChatEntry, RetryState, ToolRun } from "@renderer/lib/chat-state";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -80,6 +81,7 @@ export function ChatView({
   compacting,
   loading,
   retry = null,
+  onCancelRetry,
   compact = false,
 }: {
   entries: ChatEntry[];
@@ -93,6 +95,8 @@ export function ChatView({
   loading: boolean;
   /** 正在进行的自动重试；无重试时为 null（在消息流末尾显示一张卡片）。 */
   retry?: RetryState | null;
+  /** 取消自动重试（`abort_retry`，§7.13）；不传则重试卡片不显示按钮。 */
+  onCancelRetry?: () => void;
   /**
    * 是否允许对话区被压到 0 高。
    *
@@ -203,7 +207,12 @@ export function ChatView({
             {compacting || retry ? (
               <div className="mx-auto w-full max-w-[46rem] shrink-0 px-6 pb-4">
                 {compacting ? <CompactionRunningCard /> : null}
-                {retry ? <RetryCard retry={retry} /> : null}
+                {retry ? (
+                  <RetryCard
+                    retry={retry}
+                    onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
+                  />
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -228,7 +237,12 @@ export function ChatView({
             {/* 压缩进行中：在消息流末尾给一张卡片，用户能看见它什么时候结束。 */}
             {compacting ? <CompactionRunningCard /> : null}
             {/* 重试卡片跟在压缩卡片之后：两者都表示「这一轮还没真正结束」。 */}
-            {retry ? <RetryCard retry={retry} /> : null}
+            {retry ? (
+                  <RetryCard
+                    retry={retry}
+                    onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
+                  />
+                ) : null}
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}

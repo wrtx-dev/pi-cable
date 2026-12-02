@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact` 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试 已完成） |
 
 ## 2. 验收记录
 
@@ -1698,6 +1698,30 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 10 | 低 | 文档漂移：TODO P7 过期行、AGENTS §6.3 的 compact 入口 | 已修（顺带删掉同为过期的「命令面板」行） |
 | 11 | 低 | 内联 `<textarea>` 而非 shadcn `Textarea` | 已改用 `Textarea` + 边框容器（与输入区同一形态），压缩中与确认按钮一起禁用 |
 | 12 | 低 | `data-compact-instructions` 无自动化使用 | 保留：它是 CDP 回归脚本的语言无关锚点（与 `data-ext-ui` / `data-composer-palette` 同一约定），已在注释里写明 |
+
+**M57-4 取消自动重试（`abort_retry`）**
+
+实现：`PiService.abortRetry()` + 通道 `runtime:abort-retry` + 控制器 `abortRetry()`；
+重试卡片增加「取消重试」按钮；`chat-state` 新增 `clearRetry`（只摘卡片，不改 `streaming`）。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| redux 语义 | `chat-state.test.ts`：`clearRetry` 只清 retry、保持 streaming；无重试时返回同一对象（空操作） | 通过 |
+| 真进程幂等 | `pi-command-parity.smoke.test.ts`：空闲时 `abort_retry` 返回成功（按钮在任何时候点都安全） | 通过 |
+| 界面链路（假 pi 推送重试事件） | 隔离 dev 实例（`PI_GUI_PI_PATH` 指向假 pi，握手后推 `auto_retry_start`）：卡片显示「请求失败，正在自动重试 / 27s 后重试 · 第 6/3 次 / 原因：529 overloaded / 取消重试」；点按钮后卡片消失、假 pi 日志出现 `cmd:abort_retry`（截图 `/tmp/pc-ui/retry-card.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 28 文件 / 191 例全绿 | 通过 |
+
+**M57-4 评审记录（子代理 review：1 高 / 2 中 / 4 低，全部已修）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 压缩 / 分支摘要的重试卡片也显示了「取消重试」，但 Pi 的 `abort_retry` 只中止回合重试 → 取消后卡片又冒回来（假装成功） | 新增 `lib/retry.ts` 的 `canCancelRetry`（只有 `kind === "turn"`），ChatView 据此决定是否传回调；补单测；§7.9.1 / §7.13 / §6.3 文案标注「只覆盖回合重试」 |
+| 2 | 中 | 取消后 Pi 发 `auto_retry_end {success:false, finalError:"Retry cancelled"}`，界面弹红色英文横幅 | `chat-state` 增加 `retryCancelled` 标记（`clearRetry` 置位、`agent_start` / `markStopped` / `auto_retry_end` 清除），该事件不再写 `lastError`；补两例（取消后无横幅 / 无人取消仍保留错误） |
+| 3 | 中 | 按钮嵌在 `role="status"` 活区里，倒计时每秒让读屏器重读整张卡片；取消后焦点落 body | live region 收到纯文本行（标题 / 倒计时 / 原因），按钮行在活区外；取消前把焦点还给输入框（CDP 实测 `focused: TEXTAREA`） |
+| 4 | 低 | `abort()` 的 JSDoc 被挪成了孤儿注释 | 已移回 |
+| 5 | 低 | 文档三处漂移（§6.3/§7.13 未注明回合限定、§8 命令清单缺 `abortRetry`、§7.9.1「本地立即摘卡片」措辞） | 已同步 |
+| 6 | 低 | `abortRetry` 失败分支无测试 | 不修（记录理由）：失败路径就是把错误交给既有的 `reportError` 横幅，与其它 RPC 包装一致；没有额外分支可测 |
+| 7 | 低 | 按钮缺 `data-*` 自动化锚点 | 加 `data-retry-cancel`（按文案点击在切语言后失效） |
 
 ## 3. 已知问题
 

@@ -567,6 +567,12 @@ export function App(): JSX.Element {
                 workspace={workspace}
                 streaming={chat.streaming}
                 retry={chat.retry}
+                onCancelRetry={() => {
+                  // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
+                  // （仓库里所有「操作后消失」的控件都做这件事）。
+                  document.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+                  void controller.abortRetry();
+                }}
                 compact={Boolean(extUi.drawer)}
               />
 

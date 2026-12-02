@@ -297,6 +297,7 @@ pi --mode rpc
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
+| `abort_retry` | 取消正在进行的**助手回合**重试（不含压缩 / 摘要重试） | 重试卡片「取消重试」（§7.9.1、§7.13） |
 
 - `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
   而处理函数常年在等用户回答扩展对话框 —— 因此该命令的超时单独放宽到 30 分钟，
@@ -849,7 +850,17 @@ interface SystemPromptView {
 | 助手回合 | `auto_retry_start` / `auto_retry_end` | 消息流末尾一张卡片（**只放消息流**：状态栏太靠边，用户反馈看不到） |
 | 压缩 / 分支摘要 | `summarization_retry_scheduled` / `_attempt_start` / `_finished` | 同一张卡片，标题按来源区分（「压缩失败，正在重试」/「分支摘要失败，正在重试」） |
 
-- 卡片内容：标题、`N 秒后重试 · 第 i/m 次`、失败原因（提供方原文）、「可以按 Esc 中止」。
+- 卡片内容：标题、`N 秒后重试 · 第 i/m 次`、失败原因（提供方原文）、「可以按 Esc 中止」，
+  以及一个「取消重试」按钮（`abort_retry`）。
+  - **为什么需要这个按钮**：Esc 走的是 `abort`，会中止整轮对话；只想放弃这次重试时
+    语义过重。`abort_retry` 只取消等待，`streaming` 保持不变，Pi 之后自己收尾。
+  - 点下后本地立即摘掉卡片（不等 Pi 的 `auto_retry_end`），否则会继续显示倒计时。
+  - **只对助手回合的重试显示**（`lib/retry.ts` 的 `canCancelRetry`）：实测 Pi 1.7.0 的
+    `abort_retry` 只中止回合重试，压缩 / 分支摘要的重试走另一条通路 —— 对后者显示按钮
+    会「假装取消成功」，卡片随后又冒回来。
+  - Pi 取消后会发 `auto_retry_end {success:false, finalError:"Retry cancelled"}`；
+    这是预期结果，`chat-state` 用「用户已取消」标记吸收它，**不能**变成红色错误横幅。
+  - 取消后焦点还给输入框（卡片立即卸载，否则焦点落到 `body`）。
 - **倒计时由客户端算**：协议只给 `delayMs`，`chat-state` 在事件到达时记 `startedAt`，
   `lib/retry.ts` 负责换算（向上取整到秒，到点夹到 0）。不要用一次性 `setTimeout` 做状态，
   它会和真实的下一轮错位。
@@ -1212,7 +1223,7 @@ busy = streaming                                   // 正在生成
 | `/export` | `export_html` | — | 待实现 |
 | `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
-| 取消自动重试 | `abort_retry` | 重试卡片 | 待实现 |
+| 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
 | 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level` | 快捷键 | 待实现 |
 | `!command`（bash 模式） | `bash`、`abort_bash` | — | 待实现 |
 
@@ -1252,9 +1263,9 @@ busy = streaming                                   // 正在生成
 - 初始化：`start()` → `get_state` + `get_messages` + `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
-- 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `newSession` / `switchSession` /
-  `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt` /
-  `readLastReply`（§7.13 的应用动作）。
+- 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
+  `switchSession` / `renameSession` / `setModel` / `setThinkingLevel` / `restart` /
+  `getSessionStats` / `getSystemPrompt` / `readLastReply`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
   避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 
