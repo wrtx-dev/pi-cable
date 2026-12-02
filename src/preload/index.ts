@@ -133,6 +133,8 @@ const runtimeApi: RuntimeApi = {
   getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
   getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),
   getMessages: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MESSAGES, runtimeId),
+  getLastAssistantText: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LAST_ASSISTANT_TEXT, runtimeId),
   prompt: (runtimeId: string, message: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.PROMPT, runtimeId, message),
   steer: (runtimeId: string, message: string) =>

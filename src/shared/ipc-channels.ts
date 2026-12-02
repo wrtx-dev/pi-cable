@@ -80,6 +80,8 @@ export const IPC_RUNTIME = {
   CLEAR_QUEUE: "runtime:clear-queue",
   GET_STATE: "runtime:get-state",
   GET_MESSAGES: "runtime:get-messages",
+  /** 读取最后一条助手消息的纯文本（斜杠动作「复制最后回复」用）。 */
+  LAST_ASSISTANT_TEXT: "runtime:last-assistant-text",
   NEW_SESSION: "runtime:new-session",
   SWITCH_SESSION: "runtime:switch-session",
   SET_SESSION_NAME: "runtime:set-session-name",

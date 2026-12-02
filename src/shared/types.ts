@@ -732,6 +732,14 @@ export interface RuntimeApi {
   getStatus(runtimeId: string): Promise<TransportStatus>;
   getState(runtimeId: string): Promise<SessionState>;
   getMessages(runtimeId: string): Promise<AgentMessage[]>;
+  /**
+   * 读取最后一条助手消息的纯文本（`get_last_assistant_text`）。
+   *
+   * 供斜杠动作「复制最后回复」用：只取文本，工具调用与思考块不算。
+   *
+   * @returns 文本；没有可用文本时为 null。
+   */
+  getLastAssistantText(runtimeId: string): Promise<string | null>;
   prompt(runtimeId: string, message: string): Promise<PromptDisposition>;
   steer(runtimeId: string, message: string): Promise<QueuedDisposition>;
   followUp(runtimeId: string, message: string): Promise<QueuedDisposition>;

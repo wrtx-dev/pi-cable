@@ -756,6 +756,9 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.GET_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getMessages(),
   );
+  ipcMain.handle(IPC_RUNTIME.LAST_ASSISTANT_TEXT, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.getLastAssistantText(),
+  );
   ipcMain.handle(IPC_RUNTIME.NEW_SESSION, async (_event, runtimeId: string) => {
     const result = await requireRuntime(runtimeId).service.newSession();
     // `null` 才是「清空」：传 `undefined` 在 update 里表示「不改这个字段」，

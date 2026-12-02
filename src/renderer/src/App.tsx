@@ -6,10 +6,11 @@
  * 这样切回时滚动位置、流式状态、输入框内容都还在（§7.6）。
  */
 
-import { AlertTriangle, Terminal, X } from "lucide-react";
+import { AlertTriangle, Check, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
+import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
@@ -164,6 +165,32 @@ export function App(): JSX.Element {
   /** 选择项目时的错误文本（路径非法、不可写等）。 */
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  /**
+   * 操作成功的轻提示（复制、导出这类「做完了但没有后续界面」的动作）。
+   *
+   * **单独用一个右上角浮层，不占据错误横幅的位置**：横幅一次只显示一条，
+   * 早先把提示塞进同一个位置，会让「先报错、再成功」的第二次操作看不到任何反馈
+   * （旧错误遮住了提示，4 秒后提示静默过期）。
+   *
+   * `seq` 用于「重复触发同一句提示」：只比较字符串的话 React 认为没变化，
+   * effect 不会重跑，倒计时也不会重置（C2 实测会表现为第二次点击没反应）。
+   */
+  const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null);
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  /**
+   * 显示一条一次性成功提示（4 秒后自动消失）。
+   *
+   * @param text 已翻译好的文案。
+   */
+  const showNotice = useCallback((text: string) => {
+    setNotice((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }));
+  }, []);
+
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
@@ -205,6 +232,30 @@ export function App(): JSX.Element {
   }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
 
   /**
+   * 复制最后一条助手回复（斜杠动作「复制最后回复」，对应 TUI 的 `/copy`）。
+   *
+   * 文本由 Pi 侧的 `get_last_assistant_text` 给出（它自己跳过无文本的回合），
+   * 这里只负责写剪贴板并给一条轻提示；没有可复制内容时走错误横幅。
+   */
+  const copyLastReply = useCallback(async () => {
+    const text = await controller.readLastReply();
+    if (!text) {
+      setActionError(t("error.noLastReply"));
+      return;
+    }
+    try {
+      // 剪贴板写入发生在一次 IPC 往返之后：Electron 会把这里算作「用户手势的延续」，
+      // 但被拒时（NotAllowedError）仍然要能看见原因，不能静默。
+      await navigator.clipboard.writeText(text);
+      setActionError(null);
+      showNotice(t("notice.copiedReply"));
+    } catch {
+      // 浏览器原文是英文且以内部接口名开头（§18.3）：换成可读文案。
+      setActionError(t("error.clipboardFailed"));
+    }
+  }, [controller, showNotice, t]);
+
+  /**
    * 处理斜杠面板里的「应用动作」。
    *
    * Pi 的内置 TUI 命令在 RPC 下不可执行，但其中几个我们本来就有对应能力，
@@ -213,14 +264,30 @@ export function App(): JSX.Element {
    * @param id 动作标识。
    */
   const runAppAction = useCallback(
-    (id: "compact" | "newSession" | "renameSession") => {
-      if (id === "compact") setCompactingOpen(true);
-      else if (id === "newSession") {
-        if (workspace) void runtimes.ensure({ workspace });
+    (id: AppActionId) => {
+      // 用 switch 而不是 if/else 链：新增动作时若漏了分支，`default` 里的
+      // `satisfies never` 会直接编译失败，而不是默默掉进最后一个分支（曾把
+      // 「未实现的动作」变成「弹重命名框」）。
+      switch (id) {
+        case "compact":
+          setCompactingOpen(true);
+          return;
+        case "copy":
+          void copyLastReply();
+          return;
+        case "newSession":
+          if (workspace) void runtimes.ensure({ workspace });
+          return;
+        case "renameSession":
+          setRenaming(true);
+          return;
+        default: {
+          const exhaustive: never = id;
+          void exhaustive;
+        }
       }
-      else setRenaming(true);
     },
-    [controller, runtimes, workspace],
+    [copyLastReply, runtimes, workspace],
   );
 
   /**
@@ -438,6 +505,25 @@ export function App(): JSX.Element {
               >
                 <X className="size-3.5" />
               </button>
+            </div>
+          ) : null}
+
+          {/* 成功提示：右上角浮层，不占横幅位置（否则旧错误会把它遮住）。 */}
+          {notice ? (
+            <div
+              key={notice.seq}
+              className={cn(
+                "pointer-events-none fixed right-4 top-12 z-40 flex w-72 items-start gap-2",
+                "rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg",
+              )}
+              role="status"
+              aria-live="polite"
+              data-app-notice=""
+            >
+              <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <span className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words">
+                {notice.text}
+              </span>
             </div>
           ) : null}
 

@@ -83,6 +83,15 @@ export interface PiAgentController {
   commands: PiCommandInfo[];
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
+  /**
+   * 读取最后一条助手回复的纯文本（斜杠动作「复制最后回复」）。
+   *
+   * 走 RPC `get_last_assistant_text`（docs/rpc-commands.md），
+   * 由 Pi 判断哪些回合算「有文本」，界面不自己从消息数组里挑。
+   *
+   * @returns 文本；没有可用文本时为 null。
+   */
+  readLastReply: () => Promise<string | null>;
   /** 手动压缩上下文，返回压缩前后的估算。 */
   compact: () => Promise<CompactSummary | null>;
   send: (text: string) => Promise<void>;
@@ -555,6 +564,25 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   }, [reportError, runtimeId]);
 
   /**
+   * 读取最后一条助手回复的纯文本。
+   *
+   * 出错时不抛给界面，只写错误横幅：复制失败不应该阻断任何操作。
+   * 没有活动运行时（`runtimeId === ""`）同样返回 null —— 这是有意的降级：
+   * 调用方只需要知道「没有内容可复制」，不需要区分「没会话」与「没回复」。
+   *
+   * @returns 文本；没有可复制内容或读取失败时为 null。
+   */
+  const readLastReply = useCallback(async () => {
+    if (runtimeId === "") return null;
+    try {
+      return await window.runtimeApi.getLastAssistantText(runtimeId);
+    } catch (error) {
+      reportError(error);
+      return null;
+    }
+  }, [reportError, runtimeId]);
+
+  /**
    * 手动压缩上下文（`compact`）。
    *
    * 压缩期间 Pi 会发 `compaction_start` / `compaction_end`，
@@ -728,6 +756,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      readLastReply,
       compact,
       tokensPerSecond: throughput.tokensPerSecond,
       booting,
@@ -761,6 +790,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      readLastReply,
       compact,
       throughput.tokensPerSecond,
       booting,

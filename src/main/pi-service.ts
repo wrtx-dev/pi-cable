@@ -862,6 +862,30 @@ export class PiService {
     return truncateForDisplay(data?.messages ?? []);
   }
 
+  /**
+   * 读取最后一条助手消息的纯文本（docs/rpc-commands.md#get_last_assistant_text）。
+   *
+   * 对应 TUI 的 `/copy`：只取文本内容，工具调用与思考块不算，「中止 / 失败 / 只调工具」
+   * 的回合会被 Pi 自己跳过。界面用它实现「复制最后回复」，比让渲染层
+   * 从消息数组里自己挑最后一条更可靠 —— 后者要重复判断「哪些回合没有文本」。
+   *
+   * **刻意不做裁剪**（与 `getMessages` 的展示裁剪不同）：这条命令的用途就是复制全文，
+   * 截断会让用户拿到残缺内容。超长文本由 IPC 结构化克隆与剪贴板承担，
+   * 实测一段两万字的回复走完整条链路没有可感知延迟。
+   *
+   * 实测形状（pi 1.7.0）：新会话返回 `data: {}`，即字段被**省略**而不是 `text: null`；
+   * 文档写的是 null，两种都必须接受。
+   *
+   * @returns 文本；没有可用文本（新会话、上一轮无输出）时为 null。
+   */
+  async getLastAssistantText(): Promise<string | null> {
+    const data = await this.request<{ text?: unknown }>("get_last_assistant_text");
+    const text = typeof data?.text === "string" ? data.text : "";
+    // 协议允许 `text: null`；空字符串同样视为「没有内容」，
+    // 否则界面会复制出一段空文本而毫无反馈。
+    return text.trim() === "" ? null : text;
+  }
+
   // -------------------------------------------------------------------------
   // 会话（docs/rpc-commands.md#new_session 及其后）
   // -------------------------------------------------------------------------

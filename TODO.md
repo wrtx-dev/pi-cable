@@ -4,7 +4,25 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-02（M56 多会话专项评审：10 项修复入档，界面侧待人工过一遍）
+> 最后更新：2026-12-02（M57 进行中：用 RPC 复刻 TUI 命令，逐条实现）
+
+## P0 — M57 用 RPC 复刻 TUI 命令（进行中）
+
+映射见 `AGENTS.md` §7.13。每条都是「实现 → 单测 + 真进程冒烟 → 界面验证 → 评审 → 提交」的同一套流程。
+
+| 项 | 状态 |
+|---|---|
+| `/copy`：复制最后回复 | 已完成（`PROGRESS.md` M57-1） |
+| `/session`：会话信息 | 待做 |
+| `/compact [instructions]` | 待做 |
+| 取消自动重试（`abort_retry`） | 待做 |
+| 模型 / 思考等级循环（`cycle_model` / `cycle_thinking_level`） | 待做 |
+| `/export`（`export_html`） | 待做 |
+| `/tree`（只读树 + 从节点 fork） | 待做 |
+| `/fork` | 待做 |
+| `/clone` | 待做 |
+| `/reload` | 待做 |
+| `!command`（`bash` / `abort_bash`） | 待做 |
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 

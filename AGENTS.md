@@ -187,6 +187,8 @@ pi-agent-gui/
 │  │  ├─ pi-transport.ts     # PiTransport 接口 + LocalProcessTransport
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
 │  │  ├─ probe.ts            # `pi --version` 预检
+│  │  ├─ testing/
+│  │  │  └─ fake-transport.ts # 测试用假传输层：按脚本回放 RPC 记录（不 spawn）
 │  │  └─ session-index.ts    # 会话目录流式扫描
 │  ├─ preload/
 │  │  └─ index.ts       # contextBridge 暴露 window.piApi / window.windowApi
@@ -292,6 +294,7 @@ pi --mode rpc
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9） |
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
+| `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `compact` | 手动压缩上下文 | ctx 浮层「压缩上下文」（§7.9） |
 
 - `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
@@ -351,7 +354,7 @@ pi --mode rpc
 - **输入框补全**（`ComposerPalette`）：
   - `/` 在**文本开头**触发命令面板：候选来自 RPC `get_commands`（扩展命令 / prompt 模板 / 技能），
     末尾再附上「应用动作」——Pi 的内置 TUI 命令（`/settings`、`/hotkeys`…）在 RPC 下不可执行，
-    与其列出来点了没反应，不如给出我们真能做的：压缩上下文 / 新建会话 / 重命名会话。
+    与其列出来点了没反应，不如给出我们真能做的（清单与映射见 §7.13）。
     选中命令插入 `/name `，由用户补参数后回车发送（Pi 侧负责展开 skill 与模板）。
   - `@` 在行首或空白之后触发文件面板：候选是主进程列举的 workspace 文件
     （跳过 `node_modules`/`.git`/`dist` 等与二进制扩展名），选中插入 `@相对路径`；
@@ -1182,6 +1185,51 @@ busy = streaming                                   // 正在生成
   （不是列表第一个）；若重启后 `health().cwd` 与它不同，则**不恢复原会话**，开新会话
   （§7.8：否则会把 Pi 的工作目录退回旧值）。
 
+### 7.13 用 RPC 复刻的 TUI 命令
+
+**为什么单列一节**：Pi 的内置 TUI 命令（§ `docs/slash-commands.md`）在 RPC 模式下**不可通过
+`prompt` 执行**，也**不出现在 `get_commands` 里**（协议明确：它们只在交互模式生效）。
+但它们背后的能力大多有对应的 RPC 命令，所以 GUI 的职责是「自己实现同一件事」，
+并把入口放进 `/` 面板的**应用动作**（§7.1）——用户不必记两套不同的操作方式。
+
+**判定口径**：只复刻**能用 RPC 完成**的命令。需要读写 Pi 配置文件（`/trust`、`/scoped-models`）、
+调用交互式 CLI（`/login`、`/mcp login`）、或依赖 Pi 服务端（`/share`、`/bug`、`/changelog`）的，
+不算「RPC 可复刻」，各自走设置页 / 复制命令 / 不做。
+
+**映射与实现状态**
+
+| TUI 命令 | RPC | 入口 | 状态 |
+|---|---|---|---|
+| `/copy` | `get_last_assistant_text` | `/` 面板「复制最后回复」 | 已实现 |
+| `/compact [instructions]` | `compact`（含 `customInstructions`） | 状态栏「压缩」+ `/` 面板「压缩上下文」 | 仅无指令形式 |
+| `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 标题栏 | 已实现（早于本节） |
+| `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
+| `/session` | `get_session_stats` + `get_state` | — | 待实现 |
+| `/export` | `export_html` | — | 待实现 |
+| `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
+| `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
+| 取消自动重试 | `abort_retry` | 重试卡片 | 待实现 |
+| 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level` | 快捷键 | 待实现 |
+| `!command`（bash 模式） | `bash`、`abort_bash` | — | 待实现 |
+
+**做不了的部分（协议层缺失，不是没做）**
+
+| 能力 | 缺什么 | 后果 |
+|---|---|---|
+| `/tree` 的分支导航 | 没有「移动 leaf / 切分支」的 RPC（只有 `get_tree` 读取） | 只能展示树 + 从某条消息 fork，不能原地切换分支 |
+| `/login`、`/logout` | 没有 RPC；`pi auth login` 需要交互式终端 | 设置页只提供「复制命令」，用户在终端里执行 |
+| `/share`、`/bug` | 无 RPC，且是 Pi 服务端行为 | 不做 |
+
+**共同约束**
+
+- 所有动作都走 `runtimeApi`（带 `runtimeId`），后台会话的动作不会打到前台（§7.12）。
+- 会改变会话文件的操作（`fork` / `clone` / 新建）必须同步运行时的**会话键**与
+  `manager.update(sessionFile)`，否则 `ensure` 会复用到「其实是另一个会话」的进程。
+- 动作的成功反馈用**一次性轻提示**（顶部横幅，4 秒后自动消失），失败走同一个位置的
+  错误横幅（错误优先）；不弹模态、不写日志了事。
+- 新增动作必须同时补：`zhCN` / `enUS` 两份文案、单元测试（纯逻辑）、
+  以及用真实 `pi` 子进程验证协议形状的冒烟用例（`pi-command-parity.smoke.test.ts`）。
+
 ## 8. 状态管理（Renderer）
 
 两个 hook，职责互不重叠：
@@ -1201,7 +1249,8 @@ busy = streaming                                   // 正在生成
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `newSession` / `switchSession` /
-  `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt`。
+  `renameSession` / `setModel` / `setThinkingLevel` / `restart` / `getSessionStats` / `getSystemPrompt` /
+  `readLastReply`（§7.13 的应用动作）。
   `send` 只负责「未在生成」的 `prompt`；生成中由 `steer` / `followUp` 分派，
   避免一条路径里塞两种语义（曾经就是「生成中一律 followUp」，用户无法选）。
 

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-02（M56：多会话并行专项评审 —— 竞态、泄漏与切会话成本）
+最后更新：2026-12-02（M57：用 RPC 复刻 TUI 命令，逐条实现与回归）
 
 ---
 
@@ -60,6 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy` 已完成） |
 
 ## 2. 验收记录
 
@@ -1594,6 +1595,45 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 中英文案 | 切 en-US：状态栏显示「Cache 56%」，title 为 `Session hit rate: 5.9k cached / 10.5k prompt tokens` | 通过 |
 | 类型检查与构建 | `npm run typecheck` 零错误；`npm run build` 成功 | 通过 |
 | dev 通道 | `electron-vite dev --remoteDebuggingPort 9223` 跑两轮真实对话：状态栏显示「缓存 96%」，浮层「缓存命中率 96%（命中 10.1k / 提示 10.5k）」「本轮命中率 97%」 | 通过 |
+
+### M57 用 RPC 复刻 TUI 命令（§7.13）
+
+逐条实现「可以用 RPC 完成」的内置 TUI 命令，每条单独验证与提交。
+映射与「做不到的部分」见 `AGENTS.md` §7.13。
+
+**M57-1 `/copy`（复制最后回复）**
+
+实现：`PiService.getLastAssistantText()` → `get_last_assistant_text`；
+新增 IPC 通道 `runtime:last-assistant-text`、`runtimeApi.getLastAssistantText`、
+控制器 `readLastReply()`、`/` 面板应用动作「复制最后回复」与一次性提示横幅。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 命令确实可用（协议形状） | `pi-command-parity.smoke.test.ts`（本机 `pi 1.7.0` 真实子进程 + `RecordingTransport` 观察原始帧）：`success: true`、`data` 是对象、`text` 要么缺席要么 `string \| null` | 通过（316ms） |
+| 实测形状与文档的差异 | 真实帧为 `{"data":{}}` —— 空会话时 Pi **省略** `text` 字段（文档写的是 `text: null`）；归一化两种都接受，已写入 `getLastAssistantText` 的 JSDoc | 通过（记录） |
+| 归一化分支 | `pi-service.last-reply.test.ts`（假传输层 6 例）：正常文本 / `text: null` / 缺字段 / 空串与纯空白 / 非字符串 / 原始换行保留 / `success: false` 抛出上游错误 | 通过 |
+| `/` 面板动作清单与过滤 | `composer-palette.test.ts`（7 例）：动作顺序、命令／动作一起被查询过滤、中英均可匹配、文案键在两份字典里都存在、目录与文件类型 | 通过 |
+| `/` 面板出现该动作 | dev 通道（CDP）：输入 `/` 后读到 4 个应用动作（压缩上下文 / 复制最后回复 / 新建会话 / 重命名会话） | 通过 |
+| 正常路径（真实回复 → 剪贴板） | dev 通道（CDP）：发「请只回复两个字：收到」→ 助手回「收到」→ 点「复制最后回复」→ `navigator.clipboard.readText()` 得到 `收到`、右上角提示「已复制最后一条回复。」、无错误横幅（截图 `/tmp/pc-ui/copy-success.png`） | 通过 |
+| 空会话路径 | dev 通道（CDP）：空会话点动作 → 面板关闭、输入框清空、错误横幅「这个会话还没有可复制的助手回复。」（截图 `/tmp/pc-ui/copy-action.png`） | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 26 文件 / 160 例全绿 | 通过 |
+| 生产构建 | `npm run package` | 产物可打包；**启动**未验证（本机 AMFI 拦截未签名 Electron，见 §3 已知问题） |
+
+**M57-1 评审记录（子代理 review，结论：无高危，9 项已修 / 2 项记「不修」）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | 中 | 成功提示与错误横幅抢同一位置，旧错误会遮住新的成功提示 | 提示改为右上角独立浮层，不再与横幅共用槽位 |
+| 2 | 中 | 正常路径（剪贴板写入 + 成功提示）从未验证 | 已用真实模型一轮验证（见上表） |
+| 3 | 中 | 单测把 `/tmp` 当工作目录，Windows 上必然失败 | 改 `mkdtemp(tmpdir())` 并在 `afterAll` 清理 |
+| 4 | 中 | 冒烟只断言归一化结果，字段改名也能通过 | 新增 `RecordingTransport`，断言原始响应帧 |
+| 5 | 低 | `success: false` 分支无用例 | 补一例（`rejects.toThrow`） |
+| 6 | 低 | 候选构造无纯逻辑单测 | 抽到 `lib/composer-palette.ts` 并补 7 例 |
+| 7 | 低 | `runAppAction` 的 `else` 兜底会把新动作变成「重命名」 | 改 `switch` + `satisfies never` 穷尽检查 |
+| 8 | 低 | 剪贴板失败直接显示浏览器英文原文 | 改为 `error.clipboardFailed`（中英各一条） |
+| 9 | 低 | 同一条提示重复触发不重置倒计时 | `notice` 改为 `{ text, seq }`，按 `seq` 重启计时 |
+| 10 | 低 | 两份冒烟测试的 `hasPi()`／临时目录样板重复 | 不修：仅两处、语义不同（一个验证进程管理、一个验证命令形状），抽公共层反而增加间接 |
+| 11 | 低 | `AGENTS.md` §6.3 缺新命令、`readLastReply` 缺 `@returns`、`FakeTransport` 注释理由写错 | 已修 |
 
 ## 3. 已知问题
 

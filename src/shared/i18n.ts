@@ -118,6 +118,7 @@ const zhCN = {
   "palette.hint": "↑↓ 选择 · Tab/Enter 确认 · Esc 关闭",
   "palette.appAction": "应用动作（本机执行）",
   "palette.actionCompact": "压缩上下文",
+  "palette.actionCopy": "复制最后回复",
   "palette.actionNew": "新建会话",
   "palette.actionRename": "重命名会话",
   "composer.hintQueued": "排队中的消息在本轮结束前不会生效",
@@ -380,6 +381,11 @@ const zhCN = {
   "error.compactionFailed": "上下文压缩失败，详情见 stderr 诊断。",
   "error.nothingToCompact": "当前会话还短，暂时不需要压缩。",
   "error.retryFailed": "自动重试失败。",
+  "error.noLastReply": "这个会话还没有可复制的助手回复。",
+  "error.clipboardFailed": "复制失败：系统没允许写入剪贴板。",
+
+  // ---- 操作成功提示（一次性，自动消失）----
+  "notice.copiedReply": "已复制最后一条回复。",
 
   "health.title": "找不到可用的 Pi",
   "health.fallback": "无法执行 pi 命令。",
@@ -707,6 +713,7 @@ const enUS: Record<MessageKey, string> = {
   "palette.hint": "↑↓ choose · Tab/Enter insert · Esc close",
   "palette.appAction": "App action (runs locally)",
   "palette.actionCompact": "Compact context",
+  "palette.actionCopy": "Copy last reply",
   "palette.actionNew": "New session",
   "palette.actionRename": "Rename session",
   "composer.hintQueued": "Queued messages take effect after this turn",
@@ -962,6 +969,10 @@ const enUS: Record<MessageKey, string> = {
   "error.compactionFailed": "Context compaction failed — see the stderr diagnostics.",
   "error.nothingToCompact": "This session is still short — nothing to compact yet.",
   "error.retryFailed": "Automatic retry failed.",
+  "error.noLastReply": "This session has no assistant reply to copy yet.",
+  "error.clipboardFailed": "Copy failed: the system blocked clipboard access.",
+
+  "notice.copiedReply": "Copied the last reply.",
 
   "health.title": "No working Pi found",
   "health.fallback": "Could not run the pi command.",
