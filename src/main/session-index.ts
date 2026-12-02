@@ -16,7 +16,7 @@
  */
 
 import type { Dirent } from "node:fs";
-import { type FileHandle, open, readdir, stat } from "node:fs/promises";
+import { type FileHandle, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionSummary } from "../shared/types";
@@ -64,6 +64,16 @@ interface ParsedSessionFile {
 export class SessionIndex {
   /** 会话根目录。 */
   private readonly rootDir: string;
+
+  /**
+   * cwd 的物理路径缓存。
+   *
+   * Pi 在会话 header 里写的是 `getcwd()`（已解析符号链接），而用户配置 /
+   * `lastWorkspace` 里可能是软链路径（macOS 的 `/tmp` → `/private/tmp`）。
+   * 侧边栏按**字符串**用 cwd 分组，不归一就会多出一个空组、当前分组也不高亮。
+   * 这里统一成 realpath；目录已不存在时原样保留（不让整条会话消失）。
+   */
+  private readonly cwdCache = new Map<string, string>();
 
   /** 解析结果缓存，键为文件路径。 */
   private readonly cache = new Map<
@@ -182,6 +192,24 @@ export class SessionIndex {
    * @param filePath 会话文件的绝对路径。
    * @returns 会话摘要；文件损坏或缺少有效 header 时返回 null。
    */
+  /**
+   * 把会话的 cwd 统一成物理路径（缓存结果，避免每次刷新都 realpath 一遍）。
+   *
+   * @param parsed 解析结果（含 header.cwd）。
+   * @returns 字段被就地替换后的同一对象（便于展开合并）。
+   */
+  private async canonical(parsed: ParsedSessionFile): Promise<ParsedSessionFile> {
+    if (parsed.cwd === "") return parsed;
+    const hit = this.cwdCache.get(parsed.cwd);
+    if (hit) return { ...parsed, cwd: hit };
+    const real = await realpath(parsed.cwd).catch(() => parsed.cwd);
+    // 缓存只按「不同 cwd 数量」增长（远小于会话数）；超限就整体清空，不做 LRU。
+    if (this.cwdCache.size > 1024) this.cwdCache.clear();
+    this.cwdCache.set(parsed.cwd, real);
+    // 返回副本：缓存里保留**原始** cwd，软链改向时还能重新解析。
+    return { ...parsed, cwd: real };
+  }
+
   private async readSummary(filePath: string): Promise<SessionSummary | null> {
     let fileStat;
     try {
@@ -196,7 +224,7 @@ export class SessionIndex {
 
     const cached = this.cache.get(filePath);
     if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
-      return { path: filePath, size: fileStat.size, updatedAt, ...cached.parsed };
+      return { path: filePath, size: fileStat.size, updatedAt, ...(await this.canonical(cached.parsed)) };
     }
 
     let handle: FileHandle | null = null;
@@ -206,7 +234,7 @@ export class SessionIndex {
       if (!parsed) return null;
 
       this.cache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
-      return { path: filePath, size: fileStat.size, updatedAt, ...parsed };
+      return { path: filePath, size: fileStat.size, updatedAt, ...(await this.canonical(parsed)) };
     } catch {
       return null;
     } finally {

@@ -418,18 +418,6 @@ export class PiService {
   }
 
   /**
-   * 记录运行态 workspace 已变更（用于 `switch_session` 切到其他项目的场景）。
-   *
-   * 这类切换不会重启子进程，Pi 自己换了 cwd；主进程必须同步记录，
-   * 否则 `health()` 仍会报旧目录，重启后也会回到错误项目。
-   *
-   * @param cwd 新的工作目录绝对路径。
-   */
-  noteWorkspace(cwd: string): void {
-    this.activeWorkspace = { path: normalize(resolvePath(cwd)), source: "last" };
-  }
-
-  /**
    * 重启子进程，让后端类配置生效（§7.6）。
    *
    * @returns 重启后的初始快照。
@@ -437,27 +425,6 @@ export class PiService {
   async restart(): Promise<StartResult> {
     await this.stop();
     return this.start();
-  }
-
-  /**
-   * 在指定工作目录启动并新建会话（§7.10）。
-   *
-   * 为什么必须重启：Pi 的 RPC 没有 `set_cwd`，会话的 cwd 在子进程启动时确定，
-   * `new_session` 只会在当前 cwd 里创建会话。因此切换 workspace 的代价就是一次重启。
-   *
-   * @param cwd 已校验的绝对路径（渲染层须先经 `workspaceApi.resolve`）。
-   * @returns 新会话的初始快照。
-   * @throws 目录非法或子进程启动失败时抛出。
-   */
-  async startInWorkspace(cwd: string): Promise<StartResult> {
-    const isDirectory = await stat(cwd).then(
-      (info) => info.isDirectory(),
-      () => false,
-    );
-    if (!isDirectory) throw new Error(tm("main.cwdMissing", { path: cwd }));
-
-    await this.stop();
-    return this.start({ cwd });
   }
 
   /**

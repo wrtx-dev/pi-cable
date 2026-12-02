@@ -716,6 +716,20 @@ export interface RuntimeTarget {
   workspace: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
+  /**
+   * 目录不存在时是否创建（默认 true）。
+   *
+   * 「在历史工作区新建会话」传 false：项目被删除/改名时应给可读错误，
+   * 而不是静默重建一个空目录（§7.10）。
+   */
+  createDirectory?: boolean;
+  /**
+   * 「再开一个新会话」的去重令牌（可选）。
+   *
+   * 同一 workspace 的多个新会话需要各自唯一：否则会复用还没落盘的那个运行时，
+   * 表现为「点了新建但什么都没发生」。
+   */
+  freshKey?: string;
 }
 
 /**
@@ -942,11 +956,6 @@ export interface WorkspaceResolution {
   source: WorkspaceSource;
 }
 
-/** workspace 路径校验结果。 */
-export type WorkspaceResolveResult =
-  | { ok: true; /** 规范化后的绝对路径 */ path: string }
-  | { ok: false; /** 可直接展示给用户的中文原因 */ error: string };
-
 /**
  * 工作区桥（`window.workspaceApi`）。
  *
@@ -956,11 +965,6 @@ export type WorkspaceResolveResult =
 export interface WorkspaceApi {
   /** 打开系统目录选择器（含「新建文件夹」），用户取消时返回 null。 */
   pick(): Promise<string | null>;
-  /**
-   * 校验并准备一个目录：必须绝对路径；不存在则创建；必须可写。
-   * @param path 用户输入的路径。
-   */
-  resolve(path: string): Promise<WorkspaceResolveResult>;
 }
 
 // ---------------------------------------------------------------------------

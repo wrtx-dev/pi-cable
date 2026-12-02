@@ -37,6 +37,14 @@ interface RuntimeEntry {
   workspace: string;
   /** 当前加载的会话文件；新建未落盘时为 undefined。 */
   sessionFile?: string;
+  /**
+   * 「再开一个新会话」的去重令牌（未落盘时用于区分同 workspace 的多个新会话）。
+   *
+   * 必须跟着条目走：`reindex()` 会按当前状态重算会话键，
+   * 少了它就会把 `<ws>#new#<token>` 退回成 `<ws>#new`，
+   * 再点一次「新建会话」就变成复用旧进程（点了没反应）。
+   */
+  freshKey?: string;
   /** 底层服务：一对一持有子进程。 */
   service: PiService;
   /** 是否在生成中（由状态事件维护）。 */
@@ -57,6 +65,15 @@ export interface EnsureRuntimeOptions {
   workspace: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
+  /**
+   * 「再开一个新会话」的去重令牌。
+   *
+   * 没有它时，同一 workspace 的新会话共用一个 `<workspace>#new` 键，
+   * 再点一次「新建会话」会**复用**那个还没发过消息的运行时，
+   * 用户看到的是「点了没反应」。带上唯一令牌后每个新会话各自一个键；
+   * 会话落盘后 `update()` 会把键改写成会话文件路径。
+   */
+  freshKey?: string;
 }
 
 /**
@@ -135,14 +152,17 @@ export class RuntimeManager {
    */
   private static keyOf(options: EnsureRuntimeOptions): string {
     const workspace = normalize(resolve(options.workspace));
-    return options.sessionFile ? normalize(resolve(options.sessionFile)) : `${workspace}#new`;
+    if (options.sessionFile) return normalize(resolve(options.sessionFile));
+    return options.freshKey
+      ? `${workspace}#new#${options.freshKey}`
+      : `${workspace}#new`;
   }
 
   /**
    * 重建某个运行时的会话键。
    *
    * 一个运行时在任一时刻只应对应**一个**键：有会话文件时是文件路径，
-   * 没有（新建未落盘）时是 `<workspace>#new`。早期版本只增不删，
+   * 没有（新建未落盘）时是 `<workspace>#new`（`freshKey` 存在时带上令牌）。早期版本只增不删，
    * 于是新建会话拿到文件后 `#new` 仍指向它、切换会话后旧路径也仍指向它 ——
    * 再 `ensure` 就会复用到「其实是另一个会话」的进程（实测能把消息发错会话）。
    *
@@ -151,7 +171,11 @@ export class RuntimeManager {
   private reindex(entry: RuntimeEntry): void {
     for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
     this.byKey.set(
-      RuntimeManager.keyOf({ workspace: entry.workspace, sessionFile: entry.sessionFile }),
+      RuntimeManager.keyOf({
+        workspace: entry.workspace,
+        sessionFile: entry.sessionFile,
+        freshKey: entry.freshKey,
+      }),
       entry.id,
     );
   }
@@ -248,6 +272,7 @@ export class RuntimeManager {
       id: `rt-${this.nextId++}`,
       workspace,
       sessionFile: options.sessionFile,
+      freshKey: options.freshKey,
       service,
       streaming: false,
       busy: false,

@@ -1,25 +1,14 @@
 /**
  * 侧边栏：会话列表与新建（AGENTS.md §7.7）。
  *
- * 列表按 workspace 分组：当前 workspace 置顶并自动展开，
- * 其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
+ * 列表按 workspace 分组：组间始终按最近活动排序（当前 workspace 不置顶），
+ * 当前 workspace 自动展开，其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
  */
 
-import { ChevronDown, FolderPlus, FolderTree, History, Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { FolderPlus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
 import { Button } from "@renderer/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@renderer/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -31,17 +20,23 @@ import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
 import type { SessionState, SessionSummary } from "@shared/types";
 
-/** 折叠状态在 localStorage 中的键名（纯 UI 偏好，不属于业务配置）。 */
-const COLLAPSE_KEY = "pi-gui-workspace-collapsed";
+/**
+ * 「已展开」集合在 localStorage 中的键名（纯 UI 偏好，不属于业务配置）。
+ *
+ * 存「展开」而不是「折叠」：§7.7 要求**其余分组默认折叠**，
+ * 若存折叠集合，没交互过的分组会因为集合为空而全部展开（首屏铺满）。
+ * 换新键名也避免把旧版本存的折叠列表误读成展开列表。
+ */
+const EXPANDED_KEY = "pi-gui-workspace-expanded";
 
 /**
- * 读取已保存的折叠集合。
+ * 读取已保存的展开集合。
  *
- * @returns 已折叠的 workspace 路径集合；损坏时返回空集。
+ * @returns 已展开的 workspace 路径集合；损坏时返回空集。
  */
-function readCollapsed(): Set<string> {
+function readExpanded(): Set<string> {
   try {
-    const raw = localStorage.getItem(COLLAPSE_KEY);
+    const raw = localStorage.getItem(EXPANDED_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     return new Set(Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : []);
   } catch {
@@ -56,11 +51,10 @@ function readCollapsed(): Set<string> {
  * @param props.session 当前会话状态。
  * @param props.workspace 当前 workspace 绝对路径。
  * @param props.homeDir 家目录，用于分组名缩写与消歧。
- * @param props.onNew 在当前项目新建会话。
+ * @param props.onNewWorkspace 打开「新建工作区」对话框（选目录 → 切过去 → 新会话）。
  * @param props.onSwitch 切换会话。
  * @param props.onRename 重命名当前会话。
- * @param props.onPickWorkspace 打开目录选择器，在选定目录新建会话（§7.10）。
- * @param props.onNewInWorkspace 在指定历史项目新建会话（§7.10）。
+ * @param props.onNewInWorkspace 在指定工作区新建会话（组标题右侧的 + 按钮，§7.7）。
  * @param props.busy 正在切换 workspace 时禁用入口。
  */
 export function Sidebar({
@@ -68,10 +62,9 @@ export function Sidebar({
   session,
   workspace,
   homeDir,
-  onNew,
+  onNewWorkspace,
   onSwitch,
   onRename,
-  onPickWorkspace,
   onNewInWorkspace,
   running,
   onCloseRuntime,
@@ -81,10 +74,9 @@ export function Sidebar({
   session: SessionState | null;
   workspace: string | undefined;
   homeDir: string | undefined;
-  onNew: () => Promise<void>;
+  onNewWorkspace: () => void;
   onSwitch: (path: string) => Promise<void>;
   onRename: (name: string) => Promise<boolean>;
-  onPickWorkspace: () => Promise<void>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
   running: Set<string>;
@@ -95,46 +87,60 @@ export function Sidebar({
   const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState("");
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed());
+  const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded());
 
-  // 折叠状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
+  // 展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
   useEffect(() => {
-    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
-  }, [collapsed]);
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
+    } catch {
+      // 配额 / 禁用存储时不要冒到 ErrorBoundary：折叠偏好丢掉不影响功能。
+    }
+  }, [expanded]);
 
   const currentSessionFile = session?.sessionFile;
+  /** 是否有活动运行时：没有时输入框已禁用，相关占位/强调不该再出现。 */
+  const hasActiveRuntime = session !== null;
+
+  /**
+   * 滚动容器与「当前 workspace 分组」的 DOM 锚点。
+   *
+   * 空工作区（刚新建、还没有会话）按活动时间排序天然落在最后；列表一长，
+   * 用户切过去后视觉上毫无变化（看起来像「点了没反应」）。这里把它滚进视野。
+   */
+  const listRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(
     () => groupByWorkspace(sessions, currentSessionFile, homeDir, workspace),
     [sessions, currentSessionFile, homeDir, workspace],
   );
 
-  /** 「在其他项目新建」的候选：排除当前 workspace，避免选到自己。 */
-  const workspaceGroups = useMemo(
-    () => groups.filter((group) => group.fullPath !== "" && group.fullPath !== workspace),
-    [groups, workspace],
-  );
+  // 当前 workspace 变化（新建工作区 / 切会话）后，把它的分组滚进可视区。
+  useEffect(() => {
+    const node = listRef.current?.querySelector<HTMLElement>("[data-current-workspace]");
+    node?.scrollIntoView({ block: "nearest" });
+  }, [workspace, groups.length]);
 
   /**
    * 判断某组是否展开。
    *
-   * 当前 workspace 强制展开：否则用户切到别的组时，
-   * 自己正在工作的项目会消失，很容易迷路。
+   * 当前 workspace 强制展开（否则用户切到别的组时自己的项目会消失）；
+   * 其余分组**默认折叠**，只有用户手动展开过的才展开（§7.7）。
    *
    * @param key 分组键。
    * @param isCurrent 该组是否包含当前会话。
    * @returns 是否展开。
    */
   const isOpen = (key: string, isCurrent: boolean): boolean =>
-    isCurrent ? true : !collapsed.has(key);
+    isCurrent ? true : expanded.has(key);
 
   /**
-   * 切换分组折叠。
+   * 切换分组展开状态。
    *
    * @param key 分组键。
    */
   const toggleGroup = (key: string): void => {
-    setCollapsed((previous) => {
+    setExpanded((previous) => {
       const next = new Set(previous);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -162,75 +168,21 @@ export function Sidebar({
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-background">
       <div className="px-3 py-2">
-        {/*
-          「新建会话」必须展开菜单而不是直接开会话（§7.10）：
-          否则用户永远不会发现「在其他项目新建」与「新建项目文件夹」两条路。
-        */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full justify-between"
-              disabled={busy}
-            >
-              <span className="flex items-center gap-2">
-                <Plus className="size-3.5" />
-                {t("sidebar.newSession")}
-              </span>
-              <ChevronDown className="size-3.5 opacity-60" />
-            </Button>
-          </DropdownMenuTrigger>
-
-          <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel>{t("sidebar.newSessionInCurrent")}</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => void onNew()}>
-              <FolderTree className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">
-                {workspace ? workspace.split("/").pop() || workspace : t("sidebar.noProjects")}
-              </span>
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            {/* 其他项目：按 workspace 去重后列出，排除当前项目 */}
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger disabled={workspaceGroups.length === 0}>
-                <History className="size-3.5 shrink-0" />
-                {t("sidebar.newSessionInOther")}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
-                {workspaceGroups.length === 0 ? (
-                  <div className="px-2 py-1.5 text-2xs text-muted-foreground">
-                    {t("sidebar.noOtherProjects")}
-                  </div>
-                ) : (
-                  workspaceGroups.map((group) => (
-                    <DropdownMenuItem
-                      key={group.key}
-                      onSelect={() => void onNewInWorkspace(group.fullPath)}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs">{group.label}</span>
-                        <span className="block truncate font-mono text-2xs text-muted-foreground">
-                          {group.fullPath}
-                        </span>
-                      </span>
-                    </DropdownMenuItem>
-                  ))
-                )}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-
-            <DropdownMenuItem onSelect={() => void onPickWorkspace()}>
-              <FolderPlus className="size-3.5 shrink-0" />
-              {t("sidebar.newSessionInNewFolder")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* 单一动作：新建工作区（选目录 → 切过去 → 新会话）。
+            历史工作区里的「新建会话」在各自组标题的 + 按钮上（§7.7）。 */}
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full justify-start gap-2"
+          onClick={onNewWorkspace}
+          disabled={busy}
+        >
+          <FolderPlus className="size-3.5" />
+          {t("sidebar.newWorkspace")}
+        </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {groups.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
             {t("sidebar.emptyTitle")}
@@ -239,21 +191,24 @@ export function Sidebar({
           </p>
         ) : (
           <div className="space-y-0.5">
-            {/* 尚未落盘的新会话：挂在当前 workspace 组上方，避免用户以为没新建成功。 */}
-            {!currentSessionFile && workspace ? (
-              <div className="flex items-center gap-2 rounded-md bg-accent/60 py-1.5 pl-6 pr-2 text-xs">
-                <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
-                <span className="truncate">{t("sidebar.newSessionBadge")}</span>
-              </div>
-            ) : null}
-
             {groups.map((group) => (
               <WorkspaceGroup
                 key={group.key}
                 group={group}
+                // 供「滚进可视区」定位：只在当前分组上打标记。
+                currentAnchor={group.isCurrent}
                 open={isOpen(group.key, group.isCurrent)}
                 currentSessionFile={currentSessionFile}
-                onToggle={() => toggleGroup(group.key)}
+                // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
+                // 记录，切走后该组莫名折叠。
+                onToggle={() => {
+                  if (group.isCurrent) return;
+                  toggleGroup(group.key);
+                }}
+                onNewSession={() => void onNewInWorkspace(group.fullPath)}
+                busy={busy}
+                // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
+                newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
                 onSelectSession={(path) => void onSwitch(path)}
                 onRenameCurrent={openRename}
                 onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}

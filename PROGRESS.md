@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-02（M58：按 §0 红线移除侵入 Pi 的功能）
+最后更新：2026-12-03（M59：侧边栏「新建工作区」与分组 + 按钮）
 
 ---
 
@@ -60,6 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
+| M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 
@@ -2058,6 +2059,39 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 绝对路径未归一化 | `resolveSessionDir` 对绝对路径也 `resolve()`：`/a/sessions/` 与 `/a/sessions` 视为同一值 | 通过 |
 | 入参校验 | `IPC_SKILLS.INSTALL/REMOVE`、`IPC_MCP.LOGIN/LOGOUT` 拒绝非字符串 / 空串 / 以 `-` 开头（会被 Pi 当选项） | 通过 |
 | 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 313 例全绿 | 通过 |
+
+### M59 侧边栏「新建工作区」（§7.7、§7.10）
+
+**实现**
+
+- 顶部单按钮「新建工作区」→ `NewWorkspaceDialog`（系统目录选择器 + 手输路径，支持 `~/`）；
+  提交后由主进程 `prepareWorkspace` 校验/创建目录，再 `runtimeApi.ensure({ workspace })`
+  起一个以该目录为 cwd 的新运行时（= 新会话）。
+- 每个 workspace 分组标题右侧新增 `+`（tooltip「在此工作区新建会话」）；
+  与折叠按钮是兄弟节点（避免嵌套 `<button>`）；未知 workspace 不渲染该入口；`busy` 时禁用。
+- 顶部原有的下拉菜单（新建会话 / 在其他项目新建 / 新建项目文件夹）整体移除。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 顶部按钮改名并实现新建工作区 | dev 通道（CDP + 假 pi）：按钮文案「新建工作区」；对话框标题/说明/输入框/按钮齐全；手输 `/tmp/pc-ui/proj3/workspace-a` → 对话框关闭、`runtimeApi.list()` 出现该 workspace 的运行时、标题栏显示 `workspace-a` | 通过 |
+| 历史工作区 + 按钮 | 同一实例：分组标题右侧出现 `aria-label="在此工作区新建会话"` 的按钮；点击后 `runtimeApi.list()` 切到该 workspace、标题栏随之更新 | 通过 |
+| 失败路径 | 输入相对路径 `relative/path` → 对话框保持打开，`role="alert"` 显示主进程的「请填写绝对路径（以 / 开头）」；取消可关闭 | 通过 |
+| 新工作区可见 | 空 workspace 由 `groupByWorkspace` 补一个 `isCurrent` 空组（排在最后），侧边栏把它滚入视野（`data-current-workspace` + `scrollIntoView`）；单测覆盖「空组存在 / 未落盘高亮 / 空串不造组」 | 通过（单测） |
+| 回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 317 例全绿 | 通过 |
+
+**评审记录（两轮）**
+
+| 轮次 | 主要发现 | 处理 |
+|---|---|---|
+| 1 | 新建的 workspace 没有会话时侧边栏看不到（与 §7.10 验收 3 冲突）；对话框创建中可被 Esc/遮罩关闭导致「以为取消但已切换」；`pick`/`onCreate` 失败静默；`ensure` 失败只给「详情见横幅」；未知 workspace 的 + 被禁用而非隐藏；组标题用原生 `title` | 补空组 + 占位进组；`creatingRef` 竞态守卫；`readableIpcError` 兜底；`ensure` 改为判别式结果并直接回显；隐藏 +；Tooltip；`App.workspace` 优先 active runtime；支持 `~` |
+| 2 | `createWorkspace` 漏改旧签名（失败也返回成功）；Tooltip 包裹导致 `flex-1` 失效；未知分组 Tooltip 露出内部哨兵；创建中无法退出（焦点陷阱）；空组排最后且不可见；切换帧可能双组高亮 | 改用 `result.ok`；给 Tooltip 传 `className` 控制布局；兜底文案本地化；允许随时关闭（请求继续，成功后照常切换）；列表 `scrollIntoView`；`workspaceMatches` 只在无会话文件时生效 |
+| 2（低） | `sidebar.newWorkspaceFailed` 变成死键；`~/` 支持未写进提示；`~` 单测在家目录留残留 | 删键；提示改为「支持绝对路径与 ~/…」；单测用唯一名字 + finally 清理 |
+| 3 | 补的空组恒 `isCurrent`（切换帧双高亮）；当前组点击标题仍写折叠状态；workspace 未 realpath（`/tmp` vs `/private/tmp` 多出空组）；历史工作区的 `+` 会静默重建已删除目录；无运行时时仍显示「新会话」占位 | 空组的 `isCurrent` 与常规组同条件；点击当前组不改折叠；`prepareWorkspace` 返回 realpath；`RuntimeTarget.createDirectory=false`（`+` 传 false，目录缺失给可读错误且不重建）；占位加 `hasActiveRuntime`。dev 通道已验证：创建后运行时 workspace 为 `/private/tmp/…`；对已删除目录点 `+` 弹出「工作目录不存在…」且未创建目录 |
+| 4 | 非当前分组默认**展开**（与 §7.7 相反，46 条会话首屏全铺开）；`config.backend.cwd` 指向不存在的目录时被 boot 的 `ensure` 静默 `mkdir`（绕过「必须报错」）；同 workspace 已有未落盘会话时，`+` 复用旧运行时（点了没反应） | 折叠状态改存「已展开」集合（新键 `pi-gui-workspace-expanded`）→ 默认折叠；boot / 打开历史会话 / 重启 Pi 一律 `createDirectory:false`；`RuntimeTarget.freshKey` + 运行时条目记住 `freshKey`（`reindex` 不再丢键），`+` 每次真开新运行时。dev 已验证：默认只有当前组展开；连点两次 `+` 得到 `rt-3` → `rt-4`；`config.cwd` 写成不存在的目录时界面只显示「工作目录不存在…」且目录未被创建 |
+| 4（低） | 会话 cwd 未归一，软链路径会多出一个空且不 current 的组；`workspace:resolve` 无调用方；`pi-service` 的 `startInWorkspace` / `noteWorkspace` 是死代码；`⋯` 菜单项与 §7.7 不符 | `SessionIndex` 把 cwd 归一为 realpath（带缓存，新增 4 例单测）；删除 `workspace:resolve` 链路与两个死方法；补文档。另修「当前会话文件不在列表里时整组不高亮」（`session-groups` 用 `fileListed` 判断，新增 2 例单测） |
+| 4（收尾） | `/reload` 未透传 `freshKey`（未落盘会话重载后可能复用到另一个会话的进程）；新增会话动作缺少在途守卫（连按一次起一个进程）；`canonical` 就地改写缓存对象；`localStorage.setItem` 未 try/catch | 重载传 `freshKey`；动作套 `newSessionRef`；`canonical` 返回副本；写入 catch。新增 2 例单测（令牌往返、缓存命中后仍为 realpath） |
 
 ## 3. 已知问题
 

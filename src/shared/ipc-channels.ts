@@ -246,8 +246,6 @@ export const IPC_INSPECT = {
 export const IPC_WORKSPACE = {
   /** 打开系统目录选择器。 */
   PICK: "workspace:pick",
-  /** 校验并准备一个目录（不存在则创建）。 */
-  RESOLVE: "workspace:resolve",
   /** 列出当前 workspace 内的文件与目录（`@` 补全）。 */
   LIST_FILES: "workspace:list-files",
 } as const;

@@ -63,7 +63,6 @@ import type {
   WindowApi,
   WindowState,
   WorkspaceApi,
-  WorkspaceResolveResult,
 } from "../shared/types";
 
 /**
@@ -281,8 +280,6 @@ const mcpApi: McpApi = {
  */
 const workspaceApi: WorkspaceApi = {
   pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
-  resolve: (path: string): Promise<WorkspaceResolveResult> =>
-    ipcRenderer.invoke(IPC_WORKSPACE.RESOLVE, path),
 };
 
 /**

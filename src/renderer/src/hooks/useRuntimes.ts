@@ -12,6 +12,9 @@ import { readableIpcError } from "@renderer/lib/pi-errors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HealthReport, RuntimeInfo, RuntimeTarget } from "@shared/types";
 
+/** `ensure` 的结果：成功带 id，失败带可读原因。 */
+export type EnsureResult = { ok: true; id: string } | { ok: false; error: string };
+
 /** 对外暴露的运行时控制器。 */
 export interface RuntimesController {
   /** 全部正在运行的会话（按创建顺序）。 */
@@ -26,8 +29,13 @@ export interface RuntimesController {
   switching: boolean;
   /** 最近一次失败原因（可读文本）。 */
   error: string | null;
-  /** 确保某个会话有进程在跑，并切过去；失败返回 null。 */
-  ensure: (target: RuntimeTarget) => Promise<string | null>;
+  /**
+   * 确保某个会话有进程在跑，并切过去。
+   *
+   * 返回判别式结果：成功带运行时 id，失败带可读原因（同时写入错误横幅）。
+   * 调用方需要就地展示失败原因时（例如「新建工作区」对话框）直接用 `error`。
+   */
+  ensure: (target: RuntimeTarget) => Promise<EnsureResult>;
   /** 切到已有运行时。 */
   activate: (runtimeId: string) => void;
   /**
@@ -150,12 +158,19 @@ export function useRuntimes(): RuntimesController {
 
       const end = beginSwitching();
       try {
-        const created = await window.runtimeApi.ensure({ workspace: report.workspace.path });
+        // 不创建目录：`config.cwd` 填错时必须报「工作目录不存在」（§7.10），
+        // 静默 mkdir 会让 agent 在拼错的空目录里工作。
+        const created = await window.runtimeApi.ensure({
+          workspace: report.workspace.path,
+          createDirectory: false,
+        });
         if (cancelled) return;
         upsert(created.info);
         activate(created.info.id);
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+        // 统一去掉 IPC 包装（`Error invoking remote method '…': Error: …`），
+        // 否则用户看到的是调用栈外的技术噪声而不是「工作目录不存在」。
+        if (!cancelled) setError(readableIpcError(cause));
       } finally {
         end();
       }
@@ -188,17 +203,18 @@ export function useRuntimes(): RuntimesController {
   );
 
   const ensure = useCallback(
-    async (target: RuntimeTarget): Promise<string | null> => {
+    async (target: RuntimeTarget): Promise<EnsureResult> => {
       const end = beginSwitching();
       setError(null);
       try {
         const created = await window.runtimeApi.ensure(target);
         upsert(created.info);
         activate(created.info.id);
-        return created.info.id;
+        return { ok: true, id: created.info.id };
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        return null;
+        const message = readableIpcError(cause);
+        setError(message);
+        return { ok: false, error: message };
       } finally {
         end();
         void window.piApi.health().then(setHealth).catch(() => undefined);
@@ -258,7 +274,12 @@ export function useRuntimes(): RuntimesController {
       const report = await window.piApi.health().catch(() => null);
       setHealth(report);
       const sameWorkspace = !report?.cwd || report.cwd === workspace;
-      await ensure({ workspace, sessionFile: sameWorkspace ? sessionFile : undefined });
+      await ensure({
+        workspace,
+        sessionFile: sameWorkspace ? sessionFile : undefined,
+        // 重启前的工作目录可能已被删除：报错而不是悄悄重建。
+        createDirectory: false,
+      });
     } finally {
       end();
     }

@@ -87,3 +87,61 @@ describe("groupByWorkspace", () => {
     expect(groups[0].sessions.map((s) => s.path)).toEqual(["/new", "/old"]);
   });
 });
+
+
+describe("当前 workspace 还没有会话时补空组（§7.10 验收 3）", () => {
+  it("activeWorkspace 没有任何会话时，仍会生成一个 isCurrent 的空组", () => {
+    const groups = groupByWorkspace(
+      [session({ path: "/a", cwd: "/work/alpha" })],
+      undefined,
+      "/Users/someone",
+      "/work/new-place",
+    );
+
+    const created = groups.find((group) => group.key === "/work/new-place");
+    expect(created).toBeDefined();
+    expect(created?.sessions).toEqual([]);
+    expect(created?.isCurrent).toBe(true);
+    expect(groups[groups.length - 1]?.key).toBe("/work/new-place");
+  });
+
+  it("新会话未落盘时（currentSessionFile 为空）当前 workspace 组仍高亮", () => {
+    const groups = groupByWorkspace(
+      [session({ path: "/a", cwd: "/work/alpha" })],
+      undefined,
+      "/Users/someone",
+      "/work/alpha",
+    );
+    expect(groups.find((group) => group.key === "/work/alpha")?.isCurrent).toBe(true);
+  });
+
+  it("activeWorkspace 为空字符串时不会造出未知分组", () => {
+    const groups = groupByWorkspace([], undefined, "/Users/someone", "");
+    expect(groups).toEqual([]);
+  });
+});
+
+describe("当前会话文件不在列表里（自定义会话目录 / 未落盘）", () => {
+  it("用 activeWorkspace 兜底标记当前组，不会整组不高亮", () => {
+    const groups = groupByWorkspace(
+      [session({ path: "/a", cwd: "/work/alpha" })],
+      "/elsewhere/s.jsonl",
+      "/Users/someone",
+      "/work/alpha",
+    );
+    expect(groups.find((group) => group.key === "/work/alpha")?.isCurrent).toBe(true);
+  });
+
+  it("当前会话文件命中时只高亮它所在的组（切换帧不双高亮）", () => {
+    const groups = groupByWorkspace(
+      [
+        session({ path: "/a", cwd: "/work/alpha" }),
+        session({ path: "/b", cwd: "/work/beta" }),
+      ],
+      "/a",
+      "/Users/someone",
+      "/work/beta",
+    );
+    expect(groups.filter((group) => group.isCurrent).map((group) => group.key)).toEqual(["/work/alpha"]);
+  });
+});
