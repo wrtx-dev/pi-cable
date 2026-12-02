@@ -167,7 +167,8 @@ pi-agent-gui/
 │  └─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
 ├─ .vite/                 # Forge 的 Vite 插件产物（已 gitignore）
 ├─ docs/
-│  └─ screenshots/       # README 用的界面截图（chat / extension-ui / confirm / settings）
+│  ├─ screenshots/       # README 用的界面截图（chat / extension-ui / confirm / settings）
+│  └─ pi-embedded-changes.md # 对 Pi 配置/工具/运行时的嵌入型更改清单（审核用）
 ├─ scripts/
 │  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题（仅 Linux 生效）
 │  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
