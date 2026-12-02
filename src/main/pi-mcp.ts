@@ -36,7 +36,8 @@ function projectMcpPath(workspace: string): string {
  * @returns 间接引用返回 true。
  */
 function isIndirectValue(value: string): boolean {
-  return /\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/.test(value) || value.startsWith("!");
+  // 必须**整串**是间接引用：`sk-live$abc` 之类含明文的串不能被当成可回显值。
+  return /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/u.test(value.trim()) || value.trim().startsWith("!");
 }
 
 /**

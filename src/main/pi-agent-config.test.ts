@@ -7,15 +7,44 @@
  * 这里只测纯路径判断；三个入口是否调用它由 `redline.test.ts` 的源码扫描保证。
  */
 
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkWritableTarget, isInsideAgentDir } from "./pi-agent-config";
+import { checkWritableTarget, checkWritableTargetReal, isInsideAgentDir } from "./pi-agent-config";
 
 /** 固定的 agent 目录（通过环境变量注入，避免依赖真实 HOME）。 */
 const AGENT = "/tmp/pi-cable-test-agent";
 
 afterEach(() => {
   delete process.env.PI_GUI_AGENT_DIR;
+});
+
+describe("checkWritableTargetReal", () => {
+  it("符号链接指回配置目录时同样拒绝", async () => {
+    useAgentDir();
+    const dir = await mkdtemp(join(tmpdir(), "pi-cable-guard-"));
+    try {
+      // 目标必须真实存在，否则 realpath 失败会回退到字面路径（那是正确行为）。
+      await mkdir(AGENT, { recursive: true });
+      const link = join(dir, "link-to-agent");
+      await symlink(AGENT, link);
+      await expect(checkWritableTargetReal(join(link, "settings.json"))).resolves.toBeTruthy();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await rm(AGENT, { recursive: true, force: true });
+    }
+  });
+
+  it("普通路径与非符号链接目录放行", async () => {
+    useAgentDir();
+    const dir = await mkdtemp(join(tmpdir(), "pi-cable-guard-ok-"));
+    try {
+      await expect(checkWritableTargetReal(join(dir, "out.html"))).resolves.toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /**
@@ -61,9 +90,16 @@ describe("checkWritableTarget", () => {
     }
   });
 
-  it("豁免 Pi 自己的 sessions 目录（与默认行为等价）", () => {
+  it("Pi 自己的 sessions 目录只对 `--session-dir` 豁免", () => {
     useAgentDir();
-    expect(checkWritableTarget(join(AGENT, "sessions"))).toBeNull();
-    expect(checkWritableTarget(join(AGENT, "sessions", "--proj--"))).toBeNull();
+    // workspace / 导出目标不传这个选项：在配置目录里建目录或写文件仍然违规。
+    expect(checkWritableTarget(join(AGENT, "sessions"))).not.toBeNull();
+    expect(checkWritableTarget(join(AGENT, "sessions", "--proj--"))).not.toBeNull();
+
+    const allow = { allowDefaultSessions: true };
+    expect(checkWritableTarget(join(AGENT, "sessions"), allow)).toBeNull();
+    expect(checkWritableTarget(join(AGENT, "sessions", "--proj--"), allow)).toBeNull();
+    // 豁免不能扩散到 sessions 之外的配置目录路径。
+    expect(checkWritableTarget(join(AGENT, "settings.json"), allow)).not.toBeNull();
   });
 });

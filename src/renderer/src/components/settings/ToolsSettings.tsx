@@ -6,10 +6,10 @@
  * 应用不读写 `settings.json`（§0 红线）。
  *
  * 原先这一页还包含「工具集」与「上下文与成本」两块，它们直接写 Pi 的
- * `settings.json`，已按红线移除（见 `TODO.md` 的 M58 记录）。
+ * `settings.json`，已按红线移除（见 `PROGRESS.md` 的 M58 记录）。
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SettingRow,
   SettingsGroup,
@@ -25,6 +25,8 @@ import type { PiRuntimeSettings } from "@shared/types";
  */
 export function ToolsSettings(): JSX.Element {
   const { t } = useSettings();
+  /** 加载去重：连点重试 / 多次挂载不并发请求。 */
+  const loadingRef = useRef(false);
   const [runtime, setRuntime] = useState<PiRuntimeSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,10 +34,16 @@ export function ToolsSettings(): JSX.Element {
    * 读取运行时设置（来自 `get_state`，不读配置文件）。
    */
   const load = useCallback(async (): Promise<void> => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    // 清掉上一次的错误：否则重试成功后会同时显示内容与旧错误。
+    setError(null);
     try {
       setRuntime(await window.piSettingsApi.getRuntime());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      loadingRef.current = false;
     }
   }, []);
 

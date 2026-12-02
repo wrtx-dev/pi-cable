@@ -56,7 +56,8 @@ import { tm } from "./i18n";
 import { createToolUpdateThrottle } from "./stream-throttle";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
-import { checkWritableTarget } from "./pi-agent-config";
+import { checkWritableTargetReal } from "./pi-agent-config";
+import { resolveSessionDir } from "./session-dir";
 import { resolveInitialWorkspace } from "./workspace";
 import { normalize, resolve as resolvePath } from "node:path";
 import type { SessionIndex } from "./session-index";
@@ -250,19 +251,6 @@ export class PiService {
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = (await this.appendPromptArgs()).slice();
 
-    // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
-    // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
-    const sessionDir = process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
-    if (sessionDir) {
-      // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录。
-      const guard = checkWritableTarget(sessionDir);
-      if (guard) {
-        this.setStatus({ phase: "error", message: guard });
-        throw new Error(guard);
-      }
-      extraArgs.push("--session-dir", sessionDir);
-    }
-
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；
     // 2. 否则走统一决议（config.cwd → lastWorkspace → 进程 cwd）。
@@ -272,6 +260,35 @@ export class PiService {
     const resolved = resolveInitialWorkspace(settings);
     const effectiveCwd = override || resolved.path || undefined;
     const target: Target = { kind: "local", cwd: effectiveCwd };
+
+    // §0.1 第 3 条：workspace 不能是 Pi 的配置目录（否则 Pi 与 bash 工具会在里面写东西）。
+    // 注意这里是**用户可能手填**的 `config.cwd`，与渲染层传来的 workspace 走同一套校验。
+    if (effectiveCwd !== undefined) {
+      const cwdGuard = await checkWritableTargetReal(effectiveCwd);
+      if (cwdGuard) {
+        this.setStatus({ phase: "error", message: cwdGuard });
+        throw new Error(cwdGuard);
+      }
+    }
+
+    // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
+    // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
+    const configuredSessionDir =
+      process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
+    if (configuredSessionDir) {
+      // **必须先绝对化再检查、并且把同一个字符串传给 Pi**：相对路径在应用进程
+      // 与 Pi 子进程（cwd = workspace）里会解析成不同目录，否则守卫会判错基准。
+      const sessionDir = resolveSessionDir(configuredSessionDir, effectiveCwd) ?? configuredSessionDir;
+
+      // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录
+      //（唯一豁免：Pi 自己的 `<agentDir>/sessions`）。
+      const guard = await checkWritableTargetReal(sessionDir, { allowDefaultSessions: true });
+      if (guard) {
+        this.setStatus({ phase: "error", message: guard });
+        throw new Error(guard);
+      }
+      extraArgs.push("--session-dir", sessionDir);
+    }
 
     // 先校验工作目录：`spawn` 在 cwd 不存在时同样报 ENOENT，
     // 若不预检会被误判成「找不到 pi」，把用户引向错误方向。

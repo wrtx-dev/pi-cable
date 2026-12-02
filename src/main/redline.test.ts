@@ -53,7 +53,7 @@ async function readSources(dir = MAIN_DIR): Promise<Map<string, string>> {
  * 不匹配（Pi 的会话扫描是只读的）。
  */
 const WRITE_CALL =
-  /\b(writeFile|appendFile|copyFile|cp|rename|chmod|chown|mkdir|rmdir|rm|unlink|truncate|writev|createWriteStream|writeFileSync|appendFileSync|copyFileSync|renameSync|chmodSync|mkdirSync|rmSync|rmdirSync|unlinkSync|truncateSync)\s*\(|\bopen\s*\([^)]*,\s*["'`](?:[wa]|r\+)/u;
+  /\b(writeFile|appendFile|copyFile|cp|rename|chmod|chown|mkdir|rmdir|rm|unlink|truncate|writev|createWriteStream|writeFileSync|appendFileSync|copyFileSync|cpSync|renameSync|chmodSync|mkdirSync|rmSync|rmdirSync|unlinkSync|truncateSync|symlink|symlinkSync|link|linkSync|mkdtemp|mkdtempSync)\s*\(|\bopen(Sync)?\s*\([^)]*,\s*["'`](?:[wa]|r\+)/u;
 
 /** 会访问 Pi 配置目录的模块：这些文件里**不允许**出现任何写调用。 */
 const PI_CONFIG_MODULES = ["pi-agent-config.ts", "pi-skills.ts", "pi-mcp.ts", "pi-runtime-settings.ts"];
@@ -70,7 +70,8 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
   it("覆盖了所有预期的源文件（防止改名后守卫空转）", async () => {
     const sources = await readSources();
     for (const name of PI_CONFIG_MODULES) {
-      expect(sources.has(name), `缺少受保护模块 ${name}（改名了？同步更新本测试）`).toBe(true);
+      const hits = [...sources.keys()].filter((key) => key.split("/").pop() === name);
+      expect(hits.length, `缺少受保护模块 ${name}（改名了？同步更新本测试）`).toBe(1);
     }
     // 至少要扫到主进程的主要模块，避免路径算错导致「零文件、零违规」。
     expect(sources.size).toBeGreaterThan(15);
@@ -103,10 +104,52 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
 
   it("三个写入目标入口都调用了配置目录守卫（§0.2 第 1 条例外）", async () => {
     const sources = await readSources();
+    /** 去掉注释与空行，避免「注释里写了函数名」就算通过。 */
+    const code = (name: string): string =>
+      (sources.get(name) ?? "")
+        .replace(/\/\*[\s\S]*?\*\//gu, "")
+        .replace(/^\s*\/\/.*$/gmu, "");
+
     // `--session-dir`、workspace（会被 mkdir）、导出目标：都必须先过守卫。
-    expect(sources.get("pi-service.ts")).toContain("checkWritableTarget(");
-    expect(sources.get("workspace.ts")).toContain("checkWritableTarget(");
-    expect(sources.get("index.ts")).toContain("checkWritableTargetReal(");
+    expect(code("pi-service.ts")).toMatch(/checkWritableTargetReal\(\s*sessionDir/u);
+    expect(code("pi-service.ts")).toContain("allowDefaultSessions: true");
+    // 相对 sessionDir 必须先按 workspace 绝对化，否则守卫与 Pi 的基准不一致。
+    expect(code("pi-service.ts")).toContain("resolveSessionDir(");
+    expect(code("workspace.ts")).toMatch(/checkWritableTargetReal\(target\)/u);
+    expect(code("index.ts")).toMatch(/checkWritableTargetReal\(target\)/u);
+  });
+
+  it("`node:fs` 的具名 import 不允许别名（否则写调用扫描会被绕过）", async () => {
+    const sources = await readSources();
+    const offenders: string[] = [];
+    for (const [name, text] of sources) {
+      for (const match of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']node:fs(?:\/promises)?["']/gu)) {
+        if (/\bas\b/u.test(match[1] ?? "")) offenders.push(name);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("`node:child_process` 只允许出现在白名单模块", async () => {
+    const sources = await readSources();
+    const allowed = new Set(["probe.ts", "pi-cli.ts", "pi-transport.ts", "system-actions.ts"]);
+    const offenders = [...sources]
+      .filter(([name]) => !allowed.has(name))
+      .filter(([, text]) => /from\s*["']node:child_process["']/u.test(text))
+      .map(([name]) => name);
+    expect(offenders).toEqual([]);
+  });
+
+  it("shared / preload 不碰文件系统与子进程", async () => {
+    const roots = [join(REPO_ROOT, "src", "shared"), join(REPO_ROOT, "src", "preload")];
+    const offenders: string[] = [];
+    for (const root of roots) {
+      for (const [name, text] of await readSources(root)) {
+        if (/from\s*["']node:(fs|child_process)["']/u.test(text)) offenders.push(name);
+        if (text.includes("runtime:import") || text.includes("importSession")) offenders.push(name);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 
   it("不再存在导入会话的通道与模块（/import 会写 Pi 的会话目录）", async () => {

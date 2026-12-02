@@ -599,6 +599,7 @@ const zhCN = {
   "settings.mcp.login": "登录",
   "settings.mcp.logout": "登出",
   "settings.mcp.loggingIn": "正在等待浏览器完成登录…",
+  "settings.mcp.loggingOut": "正在登出…",
   "settings.mcp.cancelLogin": "取消",
 
   "settings.runtime.persistedHint": "引导 / 跟进 / 自动压缩由 Pi 自己写进它的 settings.json；自动重试不持久，重启 Pi 后回到默认（开）。",
@@ -1185,6 +1186,7 @@ const enUS: Record<MessageKey, string> = {
   "settings.mcp.login": "Sign in",
   "settings.mcp.logout": "Sign out",
   "settings.mcp.loggingIn": "Waiting for the browser to finish signing in…",
+  "settings.mcp.loggingOut": "Signing out…",
   "settings.mcp.cancelLogin": "Cancel",
 
   "settings.runtime.persistedHint": "Pi persists steering / follow-up / auto-compaction into its own settings.json; auto-retry is not persisted and returns to its default (on).",

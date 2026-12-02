@@ -84,20 +84,27 @@ export function isInsideAgentDir(path: string): boolean {
  * 拒绝把**写入目标**指进 Pi 的配置目录（§0.2 第 1 条的例外）。
  *
  * 三个入口共用：`--session-dir`、workspace（会被 mkdir）、导出目标。
- * 唯一的豁免是 Pi 自己的默认会话目录 `<agentDir>/sessions`：不配置 `--session-dir`
- * 时 Pi 本来就写那里，显式配成同一路径与默认行为等价。
+ *
+ * `--session-dir` 单独允许 Pi 自己的默认会话目录 `<agentDir>/sessions`：不配置时
+ * Pi 本来就写那里，显式配成同一路径与默认行为等价。**其它两个入口不享受这个豁免** ——
+ * 在配置目录里建 workspace 目录、或把导出文件写进会话目录，都是本应用在写 Pi 的目录。
  *
  * @param path 目标路径（绝对路径）。
+ * @param options.allowDefaultSessions 仅 `--session-dir` 传 true。
  * @returns 可读错误；允许时返回 null。
  */
-export function checkWritableTarget(path: string): string | null {
+export function checkWritableTarget(
+  path: string,
+  options: { allowDefaultSessions?: boolean } = {},
+): string | null {
   const target = resolve(path);
   if (!isInsideAgentDir(target)) return null;
 
-  const defaultSessions = resolve(agentDir(), "sessions");
-  if (target === defaultSessions) return null;
-  // `<agentDir>/sessions/<子目录>`（Pi 自定义 sessionDir 的常见写法）同样视为等价。
-  if (target.startsWith(`${defaultSessions}${sep}`)) return null;
+  if (options.allowDefaultSessions === true) {
+    const defaultSessions = resolve(agentDir(), "sessions");
+    if (target === defaultSessions) return null;
+    if (target.startsWith(`${defaultSessions}${sep}`)) return null;
+  }
 
   return tm("main.writeTargetInsideAgentDir", { path: target });
 }
@@ -110,14 +117,33 @@ export function checkWritableTarget(path: string): string | null {
  * @param path 目标路径（绝对路径）。
  * @returns 可读错误；允许时返回 null。
  */
-export async function checkWritableTargetReal(path: string): Promise<string | null> {
-  const direct = checkWritableTarget(path);
+export async function checkWritableTargetReal(
+  path: string,
+  options: { allowDefaultSessions?: boolean } = {},
+): Promise<string | null> {
+  const direct = checkWritableTarget(path, options);
   if (direct) return direct;
 
+  // 符号链接可能把目标指回配置目录：解析真实路径后再判一次。
   const real = await realpath(path).catch(async () => {
     // 文件可能还不存在：解析父目录的真实路径，再拼回末段。
     const parent = await realpath(dirname(path)).catch(() => null);
     return parent ? join(parent, basename(path)) : path;
   });
-  return checkWritableTarget(real);
+  const directReal = checkWritableTarget(real, options);
+  if (directReal) return directReal;
+
+  // 目标与 agent 目录都可能是符号链接（macOS 的 `/tmp -> /private/tmp`）：
+  // 再把 agent 目录也解析成真实路径比一次，否则前缀比较会漏。
+  const root = resolve(agentDir());
+  const realRoot = await realpath(root).catch(() => null);
+  if (realRoot === null) return null;
+  const realTarget = resolve(real);
+  const inside =
+    realTarget === realRoot ||
+    realTarget.startsWith(`${realRoot}${sep}`) ||
+    (options.allowDefaultSessions === true &&
+      (realTarget === join(realRoot, "sessions") ||
+        realTarget.startsWith(`${join(realRoot, "sessions")}${sep}`)));
+  return inside ? tm("main.writeTargetInsideAgentDir", { path: realTarget }) : null;
 }

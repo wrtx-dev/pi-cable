@@ -51,8 +51,9 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 
 1. **任何 `pi` 命令行参数**：`--mode rpc`、`-e <ext>`、`--append-system-prompt <file>`、
    `--session-dir <dir>`、`--tools …` 等。**通过命令行参数附加/注入的内容不算改动 Pi**。
-   - 唯一例外：参数指定的**写入目标**本身落在 Pi 的配置目录里（例如把 `--session-dir`
-     指到 `<agentDir>`，让 Pi 往配置目录里写会话）。
+   - 唯一例外：参数指定的**写入目标**本身落在 Pi 的配置目录里。代码层面
+     `checkWritableTarget()` 只给 `--session-dir` 豁免 Pi 自己的 `<agentDir>/sessions`
+     （不配置时 Pi 本来就写那里）；**workspace 与导出目标不享受该豁免**（§0.1 第 3 条）。
 2. **RPC 命令**：`prompt` / `steer` / `follow_up` / `abort` / `get_*` / `set_model` /
    `set_thinking_level` / `compact` / `bash` / `fork` / `clone` / `switch_session` /
    `set_session_name` 等。Pi 因此写**会话文件**属于它的正常运行行为，不算应用改配置。
@@ -79,8 +80,11 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 ### 0.4 已知违规
 
 截至 2026-12-02，**没有未处理的违规**：写 `settings.json` / `models.json` / `mcp.json`
-的功能与 `/import` 均已移除（见 `PROGRESS.md` M58），并由 `src/main/redline.test.ts`
-作为源码级守卫（禁止写入口、限制 `pi` 子命令白名单）。
+的功能与 `/import` 均已移除（见 `PROGRESS.md` M58）。
+`src/main/redline.test.ts` 是**源码级启发式守卫**：扫描 `src/main`（并检查 `shared` / `preload`
+不碰 fs / child_process），拦截写调用、`pi` 子命令白名单、`node:child_process` 白名单、
+fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是**完备的沙箱 ——
+别名拼接、动态构造等刻意规避仍可能漏过，需要在代码评审里把关。
 
 新增功能若需要越线，按 §0.5 的流程处理：先在 `TODO.md` 记一条，再改本节。
 > 历史记录（已移除）：`settings.json` 镜像、`models.json` Provider、Skills 开关、
@@ -265,9 +269,17 @@ pi-agent-gui/
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
 │  │  ├─ pi-runtime-settings.ts # 运行时四开关的视图归一化（只读 get_state）
 │  │  ├─ pi-agent-config.ts  # 只读：定位/解析 Pi 的配置文件（§0 红线，不写）
+│  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
+│  │  ├─ pi-mcp.ts           # MCP 只读清单 / 探测 / 登录登出（§20.2）
+│  │  ├─ pi-skills.ts        # 技能只读发现 + 安装/卸载（§20.1）
+│  │  ├─ session-dir.ts      # 会话目录绝对化（`--session-dir` 的守卫基准）
+│  │  ├─ export-path.ts / export-session.ts # 导出的默认名与写文件分流
+│  │  ├─ workspace.ts        # 启动 workspace 决议与校验（§7.10）
+│  │  ├─ redline.test.ts     # 红线守卫：源码扫描（§0）
 │  │  ├─ probe.ts            # `pi --version` 预检
 │  │  ├─ testing/
-│  │  │  └─ fake-transport.ts # 测试用假传输层：按脚本回放 RPC 记录（不 spawn）
+│  │  │  ├─ fake-transport.ts # 测试用假传输层：按脚本回放 RPC 记录（不 spawn）
+│  │  │  └─ recording-transport.ts # 观察真实子进程的原始帧（冒烟用）
 │  │  └─ session-index.ts    # 会话目录流式扫描
 │  ├─ preload/
 │  │  └─ index.ts       # contextBridge 暴露 window.piApi / window.windowApi

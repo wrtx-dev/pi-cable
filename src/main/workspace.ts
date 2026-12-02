@@ -16,7 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, normalize, resolve as resolvePath, sep } from "node:path";
 import type { AppSettings, WorkspaceResolution } from "../shared/types";
 import { tm } from "./i18n";
-import { checkWritableTarget } from "./pi-agent-config";
+import { checkWritableTargetReal } from "./pi-agent-config";
 
 /**
  * 判断某个路径是否**不像**用户的工作目录。
@@ -134,8 +134,8 @@ export async function prepareWorkspace(
 
   const target = normalize(resolvePath(raw));
 
-  // §0.1 第 3 条：不能在 Pi 的配置目录里建目录 / 开会话。
-  const guard = checkWritableTarget(target);
+  // §0.1 第 3 条：不能在 Pi 的配置目录里建目录 / 开会话（含符号链接指向那里）。
+  const guard = await checkWritableTargetReal(target);
   if (guard) return { ok: false, error: guard };
 
   // 命中「不像工作目录」的位置时给出提示，但**不阻止**：

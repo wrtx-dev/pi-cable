@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-02（M57 完成：可用 RPC 复刻的 TUI 命令已全部实现）
+> 最后更新：2026-12-02（M58 完成：红线违规功能已移除，守卫测试入档）
 
 ## P0 — 落实「不侵入 Pi」红线（AGENTS.md §0）
 
@@ -52,7 +52,7 @@
 | 死代码 8 类 + 开 `noUnusedLocals` | `imageStore.clear`、`PiService.noteWorkspace/restart/startInWorkspace/listSessions`、`finalThroughput`（`usePiAgent` 内联重算了一份）、`parentDirectory`、`IPC_EXT_UI`、`PiAgentController.newSession/switchSession`、单运行时 `SYSTEM_PROMPT` 通道都无调用方 |
 | 「重置本页」定夺 | `configApi.reset` 与 `ConfigStore.reset` 都在，但没有任何 UI 调用；§7.6 曾承诺设置页底部操作栏。要么补回入口，要么删掉这条遗道 |
 | `$TERMINAL` 绝对路径被丢弃 | `system-actions.ts:195-200` 只取 basename 查 PATH，绝对路径与带参数的写法都被忽略（§7.8） |
-| 5 个模块缺单测 | `system-prompt.ts`（段重放）、`config-store.ts`（normalize/merge）、`display-payload.ts`、`throughput.ts`、`pi-settings.ts` |
+| 5 个模块缺单测 | `system-prompt.ts`（段重放）、`config-store.ts`（normalize/merge）、`display-payload.ts`、`throughput.ts`、`pi-runtime-settings.ts` |
 | 无 lint / format 门禁 | 无 eslint / prettier；`noUnusedLocals: false` 使上两类问题能长期存在 |
 
 ## P2 — 多语言收尾

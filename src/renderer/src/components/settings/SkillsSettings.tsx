@@ -9,7 +9,7 @@
  */
 
 import { Download, Loader2, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsGroup } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
@@ -22,6 +22,8 @@ import type { PiSkillsView } from "@shared/types";
  */
 export function SkillsSettings(): JSX.Element {
   const { t } = useSettings();
+  /** 加载去重：连点重试 / 多次挂载不并发请求。 */
+  const loadingRef = useRef(false);
 
   const [view, setView] = useState<PiSkillsView | null>(null);
   /** 安装 / 卸载后需要重启 Pi 才能发现新技能。 */
@@ -37,10 +39,16 @@ export function SkillsSettings(): JSX.Element {
    * 载入技能总览。
    */
   const load = useCallback(async (): Promise<void> => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    // 清掉上一次的错误：否则重试成功后会同时显示内容与旧错误。
+    setError(null);
     try {
       setView(await window.skillsApi.get());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      loadingRef.current = false;
     }
   }, []);
 

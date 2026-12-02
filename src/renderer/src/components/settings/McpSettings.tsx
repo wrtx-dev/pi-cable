@@ -12,7 +12,7 @@
  */
 
 import { AlertTriangle, Loader2, Plug, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsGroup } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -24,6 +24,8 @@ import type { PiMcpProbeResult, PiMcpView } from "@shared/types";
  */
 export function McpSettings(): JSX.Element {
   const { t } = useSettings();
+  /** 加载去重：连点重试 / 多次挂载不并发请求。 */
+  const loadingRef = useRef(false);
 
   const [view, setView] = useState<PiMcpView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,18 +33,29 @@ export function McpSettings(): JSX.Element {
   /** 探测状态：结果 + 进行中标记。 */
   const [probe, setProbe] = useState<PiMcpProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
-  /** 登录状态：正在登录的 server 名。 */
-  const [loggingIn, setLoggingIn] = useState<string | null>(null);
+  /**
+   * 正在进行的 OAuth 动作。
+   *
+   * 登录与登出必须分开：登出不打开浏览器，显示「等待浏览器登录…」会误导；
+   * 登出也没有可取消的 signal，不能给「取消」按钮。
+   */
+  const [oauth, setOauth] = useState<{ kind: "login" | "logout"; name: string } | null>(null);
   const [loginOutput, setLoginOutput] = useState<string | null>(null);
 
   /**
    * 载入 server 列表（只读，不连接）。
    */
   const load = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    // 清掉上一次的错误：否则重试成功后会同时显示内容与旧错误。
+    setError(null);
     try {
       setView(await window.mcpApi.get());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      loadingRef.current = false;
     }
   }, []);
 
@@ -86,7 +99,7 @@ export function McpSettings(): JSX.Element {
    * @param name server 名。
    */
   const login = async (name: string): Promise<void> => {
-    setLoggingIn(name);
+    setOauth({ kind: "login", name });
     setLoginOutput(null);
     setError(null);
     try {
@@ -97,7 +110,7 @@ export function McpSettings(): JSX.Element {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      setLoggingIn(null);
+      setOauth(null);
     }
   };
 
@@ -109,7 +122,7 @@ export function McpSettings(): JSX.Element {
    * @param name server 名。
    */
   const logout = async (name: string): Promise<void> => {
-    setLoggingIn(name);
+    setOauth({ kind: "logout", name });
     setLoginOutput(null);
     setError(null);
     try {
@@ -119,16 +132,16 @@ export function McpSettings(): JSX.Element {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      setLoggingIn(null);
+      setOauth(null);
     }
   };
 
   /**
-   * 取消登录。
+   * 取消登录（只对登录有效；登出没有可取消的 signal）。
    */
   const cancelLogin = async (): Promise<void> => {
     await window.mcpApi.cancelLogin();
-    setLoggingIn(null);
+    setOauth(null);
   };
 
   /** 把探测结果按名字索引，渲染时查表。 */
@@ -256,22 +269,27 @@ export function McpSettings(): JSX.Element {
                 {/* OAuth 相关：只在 HTTP server 上出现 */}
                 {server.transport === "http" ? (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5">
-                    {loggingIn === server.name ? (
+                    {oauth?.name === server.name ? (
                       <>
                         <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                           <Loader2 className="size-3 animate-spin" />
-                          {t("settings.mcp.loggingIn")}
+                          {oauth.kind === "login"
+                            ? t("settings.mcp.loggingIn")
+                            : t("settings.mcp.loggingOut")}
                         </span>
-                        <Button size="sm" variant="ghost" onClick={() => void cancelLogin()}>
-                          {t("settings.mcp.cancelLogin")}
-                        </Button>
+                        {/* 只有登录能真正取消（登出没有 signal） */}
+                        {oauth.kind === "login" ? (
+                          <Button size="sm" variant="ghost" onClick={() => void cancelLogin()}>
+                            {t("settings.mcp.cancelLogin")}
+                          </Button>
+                        ) : null}
                       </>
                     ) : (
                       <>
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={loggingIn !== null}
+                          disabled={oauth !== null}
                           onClick={() => void login(server.name)}
                         >
                           {t("settings.mcp.login")}
@@ -279,7 +297,7 @@ export function McpSettings(): JSX.Element {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={loggingIn !== null}
+                          disabled={oauth !== null}
                           onClick={() => void logout(server.name)}
                         >
                           {t("settings.mcp.logout")}

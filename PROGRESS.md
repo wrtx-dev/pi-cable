@@ -1986,11 +1986,26 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 需求 | 验证方式 | 结果 |
 |---|---|---|
-| 源码级守卫 | 新增 `src/main/redline.test.ts`（5 例）：全仓无 `writePreserving`；`pi-agent-config/pi-skills/pi-mcp/pi-runtime-settings` 四个模块无写调用；写调用只允许出现在 `config-store/system-prompt/export-session/workspace`；无 `runtime:import` / `import-session.ts`；`runPi` 子命令仅白名单（install/remove/mcp list\|login\|logout） | 通过（11ms） |
+| 源码级守卫 | 新增 `src/main/redline.test.ts`：见 M58-5 的最终形态（11 例） | 通过 |
 | 与现有测试合跑 | `npx vitest run src/main/redline.test.ts` + 全量 `npm test` | 通过（38 文件 / 278 例） |
 
-**M58 收尾**：`pi-agent-config.ts` 已收缩为只读模块（65 行，仅 `agentDir` / `settingsFilePath` /
-`readConfigFile` 与解析结果类型）；写入入口、备份、临时文件清理全部删除。
+**M58 收尾**：`pi-agent-config.ts` 已收缩为只读模块（`agentDir` / `settingsFilePath` /
+`readConfigFile` + `isInsideAgentDir` / `checkWritableTarget(Real)` 守卫）；写入入口、备份、
+临时文件清理全部删除。
+
+**M58-5 第二轮评审修复（守卫补齐 + 写入目标守卫 + 设置页错误态）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 守卫不可被常见写法绕过 | `redline.test.ts` 11 例：同步 API / `cp` / `cpSync` / 写模式 `open` / `symlink` / `link` / `mkdtemp`；禁止 `node:fs` 具名 import 别名；`node:child_process` 仅 4 个白名单模块；`shared` / `preload` 不碰 fs 与 `runtime:import`；`runPi` / `execFile` 只接受白名单字面量；受保护模块按 basename 精确命中 | 通过 |
+| 写入目标不能指进 Pi 配置目录 | `pi-agent-config.test.ts` 8 例：前缀比较（`agent-other` 不误判）、符号链接（`/tmp` 真实路径）识别、`sessions` 豁免仅限 `--session-dir`；`session-dir.test.ts` 4 例：相对路径按 workspace 绝对化 | 通过 |
+| 三个入口真正拦截 | 代码：`pi-service.start`（workspace + sessionDir，`allowDefaultSessions` 仅后者）、`workspace.prepareWorkspace`、导出 handler 均调用 realpath 版守卫；守卫测试断言调用点（剥注释后） | 通过 |
+| 设置页错误态 | 三页首次加载失败时显示原因 + 重试（此前永久停在「正在读取…」）；`load()` 成功清旧错误 + 在途去重 | 通过（代码 + CDP 正常态截图；失败态未造） |
+| MCP 登录/登出分离 | 登出显示「正在登出…」且无「取消」（登出没有 signal）；登录/登出共用忙态但文案分开 | 通过（typecheck） |
+| 密钥判定修正 | `isIndirectValue` 全串锚定（`sk-live$abc` 不再被当间接值回显）；`hasSecret` 只数非空明文 | 通过 |
+| 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 301 例全绿 | 通过 |
+
+
 
 ## 3. 已知问题
 
