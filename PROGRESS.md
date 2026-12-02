@@ -168,7 +168,7 @@
 | Provider 新增 | 写 `ollama`（baseUrl + 模型 id），重启后 `get_available_models` 出现 `qwen2.5-coder:7b` | 通过 |
 | 明文密钥不回显 | 写入 `sk-plaintext-…` 后 `getProviders()` 返回 `apiKey: null`、`hasSecret: true` | 通过 |
 | 间接密钥可回显 | `$OLLAMA_KEY` 原样回显；未定义环境变量时 Pi 不加载该 provider 的模型（符合预期） | 通过 |
-| agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | 通过（此前会误写真实文件，已修） |
+| agent 目录一致性 | 设置 `PI_GUI_AGENT_DIR` 后 Pi 子进程也收到 `--agent-dir`，真实 `~/.pi/agent/settings.json` 不再被改动 | **已作废（2026-12-02 更正）**：Pi 1.7.0 不支持 `--agent-dir`，该断言不成立；`PI_GUI_AGENT_DIR` 只影响本应用的读写，见 `AGENTS.md` §19.1 |
 | Provider 输入校验 | 非法名称 / 非 http(s) baseUrl / 空模型列表分别返回中文错误 | 通过 |
 
 ### M8 Skills 与 MCP（§20）
@@ -1971,6 +1971,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
+| **不侵入 Pi（红线）** | 2026-12-02 确立并裁定：应用只做前端，**不修改 Pi 的代码 / 配置文件 / 配置目录**；允许 CLI 参数（`-e`、`--append-system-prompt`、`--session-dir` 等）与 RPC 命令。裁定结果：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout` **允许**；`/import` 写 Pi 会话目录**禁止**。现存 5 处写盘实现（§19.2 二三层、§19.4 skills 开关、§20.2 mcp.json、`/import`）登记在 `TODO.md` P0，冻结待移除 | 规范见 `AGENTS.md` §0；证据与风险见 `docs/pi-embedded-changes.md` |
 | Provider 设置页隐藏 | 设置页导航只剩 7 类（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP）。`ProviderSettings.tsx`、主进程 `models.json` 读写与 IPC 全部保留，`SettingsView.tsx` 的 `SHOW_PROVIDER_SETTINGS = false` 控制是否显示 | 用户要求先隐藏，等 Provider 的写入层次与作用域定稿再放出来（TODO P4） |
 
 ### 代码审查发现（2026-12-01，M46，**未修复**）

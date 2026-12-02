@@ -6,6 +6,23 @@
 >
 > 最后更新：2026-12-02（M57 完成：可用 RPC 复刻的 TUI 命令已全部实现）
 
+## P0 — 落实「不侵入 Pi」红线（AGENTS.md §0）
+
+红线（2026-12-02 确立）：应用不修改 Pi 的**代码 / 配置文件 / 配置目录**；只允许 CLI 参数
+（如 `-e`、`--append-system-prompt`、`--session-dir`）与 RPC 命令。
+**灰区已裁定**：RPC setter（Pi 自己写 settings.json）与 `pi install/remove`、`pi mcp login/logout`
+**允许**；`/import` 写 Pi 会话目录**禁止**。
+本轮不改代码，先把现存违规登记在册；移除前不得新增入口、不得扩展写入范围。
+
+| 项 | 现状 | 建议方案 / 验收 |
+|---|---|---|
+| 移除 `settings.json` 写入（§19.2 第二层） | `pi-settings.ts` 写 `defaultTools` / `compaction.*` / `enabledModels` / `notices.*` | 删除写入路径与「工具集 / 上下文」页的保存；工具清单改为**只读展示** `getSystemPrompt().tools`。验收：grep 无 `writePreserving(settingsFilePath…)` |
+| 移除 `models.json` 写入（§19.2 第三层 / Provider 页） | `pi-settings.ts` 写 `providers`（含明文 apiKey） | 删除 `saveProvider` / `removeProvider` 与 Provider 页；自定义 provider 引导用户改配置文件。验收：grep 无 `modelsFilePath()` 写入 |
+| 移除 Skills 写盘（§19.4 / §20.1） | `pi-skills.ts` 写 `enableSkillCommands` / `skills` | 技能页改为**只读列表**（名称/描述/来源）+ 复制命令；`pi install/remove` 按钮**保留**（§0.2 第 5 条） |
+| 移除 MCP 写盘（§20.2） | `pi-mcp.ts` 写 `mcp.json` | MCP 页改为只读（server、scope、密钥键名）；`pi mcp login/logout` 与 `pi mcp list` 探测**保留**（§0.2 第 5 条） |
+| 改造或移除 `/import`（§7.13） | `import-session.ts` 把文件复制进 `<agentDir>/sessions` | 方案 A：复制到应用自管目录，启动时用 `--session-dir` 指向它；方案 B：移除导入。验收：不动 `<agentDir>` 下任何文件 |
+| 统一「是否落盘」文案 | `i18n.ts:567` / `pi-settings.ts:376` 说「不写入配置文件」，`i18n.ts:704` 说「Pi 会写」 | 统一为「由 Pi 自己写进它的 settings.json」（§0.3 裁定） |
+
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
 | 项 | 说明 | 验证方式 |

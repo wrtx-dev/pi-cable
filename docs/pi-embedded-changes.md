@@ -9,6 +9,17 @@
 > 证据约定：每条都给出 `文件:行号`，行号对应提交 `7038e3d`。代码是唯一真源；
 > 若本文与 `AGENTS.md` 冲突，本文在「不一致清单」里点名。
 >
+> **红线条目（2026-12-02 裁定后）**：`AGENTS.md` §0 已确立「不侵入 Pi」红线 ——
+> 应用**不得修改 Pi 的代码 / 配置文件 / 配置目录**，只允许 CLI 参数（如 `-e`、
+> `--append-system-prompt`、`--session-dir`）与 RPC 命令。按裁定：
+> - **违规（待移除/改造）**：§1–§4 的全部配置文件写入（`settings.json` / `models.json` /
+>   `mcp.json`），以及 §11 例外里的 `/import`（复制进 `<agentDir>/sessions`）。
+> - **允许**：§5 启动参数、§6 的只读与内存型 RPC、**§6 的四个 RPC setter**（落盘方是 Pi，
+>   `AGENTS.md` §0.2 第 6 条）、**§10 的 `pi install/remove` 与 `pi mcp login/logout`**
+>   （用户显式触发，`AGENTS.md` §0.2 第 5 条）。
+>
+> 本文继续保留，作为移除前的现状证据与风险清单；对应待办见 `TODO.md` P0。
+
 > 检索基线：`grep -rn "writeFile\|rename\|copyFile" src/main` 全仓只有
 > `pi-agent-config.ts`（Pi 配置）、`config-store.ts`（应用配置）、`system-prompt.ts`（userData）、
 > `import-session.ts` / `export-session.ts` / `index.ts`（会话文件）四处写入点。

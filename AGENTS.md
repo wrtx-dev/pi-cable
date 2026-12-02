@@ -5,6 +5,9 @@
 > **产品名：Pi Cable**（缆线 —— 一端是你，一端是 Pi，中间这段是给信号走的路）。
 > 仓库与目录名沿用 `pi-agent-gui`，应用名、窗口标题、`productName` 一律用 `Pi Cable`。
 >
+> **红线（先读）**：**§0 不侵入 Pi** —— 不修改 Pi 的代码、配置文件与配置目录；
+> 只允许命令行参数、RPC 命令，以及 §0.2 列明的两项授权例外。与其它章节冲突时以 §0 为准。
+>
 > 三处流程性要求容易被忽略，开工前请务必确认：
 > **§14 进度追踪**（先读 `PROGRESS.md`，动手前把条目标为「进行中」）、
 > **§15 提交规范**（提交信息一律中文，含验证方式）、
@@ -20,6 +23,80 @@
 > - 顺序：先确认需求写在本文件里，再改代码；不允许「代码先行、文档后补」地长期漂移。
 > - 例外只有一类：纯粹的重构与缺陷修复，不改变任何可观察行为（此时在提交正文里说明「无需求变更」）。
 > - 代码与本文件冲突时**以本文件为准**：要么改回代码，要么先更新本文件再按新规范实现。
+
+## 0. 红线：不侵入 Pi coding agent（强制）
+
+> **本节优先级最高。与其它任何章节冲突时，以本节为准；代码与本节冲突时，要么改回代码，
+> 要么先改本节（见 §0.5）。**
+
+Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配置目录）是**只读的外部依赖**，
+应用不得修改它。需要改变 Pi 的行为时，只能使用 Pi 自己提供的接口：**命令行参数**与 **RPC 命令**。
+
+### 0.1 禁止（红线）
+
+1. **不改 Pi 的代码**：不 fork、不 patch，不修改 `node_modules` 里的 Pi 包，不向 Pi 的安装目录
+   （`~/.pi/agent/install/**`、全局 npm 包目录、`~/.pi/agent/bin/**`）写任何文件。
+2. **不写 / 不删 / 不改 Pi 的配置文件**：`<agentDir>/settings.json`、`models.json`、`mcp.json`、
+   `trust.json`、`auth.json`、`models-store.json` 及同类文件**一律只读**。
+   （写方是 Pi 的两种情形见 §0.2 第 5、6 条：`pi install/remove`、`pi mcp login/logout` 与
+   四个 RPC setter —— 应用不碰文件，但 Pi 会因此写它自己的配置。）
+3. **不在 Pi 的配置目录里创建或修改任何文件**：`agentDir` 默认为 `~/.pi/agent`
+   （Pi 自己可用 `PI_CODING_AGENT_DIR` 换目录）——包括「顺手」写下的备份、临时文件、符号链接。
+4. **不借其它工具直接改 Pi 配置**：不调用 `pi config …` 这类「代用户改设置」的子命令。
+   > 与 §0.2 的两项**授权例外**区分（2026-12-02 裁定）：
+   > `pi install` / `pi remove` / `pi mcp login|logout`、以及会让 Pi 自己写 `settings.json` 的
+   > RPC setter **是允许的** —— 写方是 Pi，动作由用户显式触发或是 Pi 的公开运行时能力。
+
+### 0.2 允许（不属于侵入）
+
+1. **任何 `pi` 命令行参数**：`--mode rpc`、`-e <ext>`、`--append-system-prompt <file>`、
+   `--session-dir <dir>`、`--tools …` 等。**通过命令行参数附加/注入的内容不算改动 Pi**。
+   - 唯一例外：参数指定的**写入目标**本身落在 Pi 的配置目录里（例如把 `--session-dir`
+     指到 `<agentDir>`，让 Pi 往配置目录里写会话）。
+2. **RPC 命令**：`prompt` / `steer` / `follow_up` / `abort` / `get_*` / `set_model` /
+   `set_thinking_level` / `compact` / `bash` / `fork` / `clone` / `switch_session` /
+   `set_session_name` 等。Pi 因此写**会话文件**属于它的正常运行行为，不算应用改配置。
+3. **只读访问 Pi**：扫描会话列表、读 `pi --version`、读 Pi 的配置文件**用于展示**
+   （例如「当前生效的工具名」「Pi 侧的默认模型」）、读 Pi 的日志。
+4. **应用自己的持久化**：一律写在 Electron `userData`（`config.json`、
+   `system-prompt-append.md` 等），不落到 Pi 的目录里。
+5. **`pi` 的包与凭据子命令**（2026-12-02 裁定允许）：`pi install` / `pi remove` /
+   `pi mcp login` / `pi mcp logout`。它们由用户显式点击触发，写入方是 **Pi 自己**
+   （`packages` / 凭据存储），应用不碰这些文件。
+6. **会由 Pi 自己持久化的 RPC setter**（2026-12-02 裁定允许）：`set_steering_mode` /
+   `set_follow_up_mode` / `set_auto_compaction` / `set_auto_retry`。落盘方是 Pi，
+   属于它的公开运行时能力；应用不写 `settings.json`。
+   - 但应用**仍不得**直接写这些同名键（避免与 Pi 互相覆盖，见 §19.2 的「实测纠正」）。
+
+### 0.3 灰区裁定（2026-12-02，已定）
+
+| 行为 | 裁定 | 落地要求 |
+|---|---|---|
+| RPC setter 让 Pi 自己写 `settings.json`（`steeringMode` / `followUpMode` / `compaction.enabled` / `retry.enabled`） | **允许**（§0.2 第 6 条） | 应用不写同名键；文案统一为「由 Pi 写进它自己的 settings.json」 |
+| `pi install` / `pi remove` / `pi mcp login` / `pi mcp logout` | **允许**（§0.2 第 5 条） | 只在用户显式点击时执行；不自动、不批量、不随页面加载触发 |
+| `/import` 把用户选中的 `.jsonl` **复制进** Pi 的会话目录 | **禁止** | 改造成「复制到应用自管目录 + `--session-dir` 指向该目录」，或移除导入功能（见 §0.4、`TODO.md` P0） |
+
+### 0.4 已知违规（本轮不改代码，先记录）
+
+按本节口径，以下**现有实现**落在红线内，必须在 `TODO.md` P0 里有移除/改造计划；
+在移除前**不得新增入口、不得扩展参数**，并在对应章节标注「与 §0 冲突，已冻结」：
+
+| 位置 | 违规内容 |
+|---|---|
+| §19.2 第二层（`pi-settings.ts`） | 写 `settings.json` 的 `defaultTools` / `compaction.*` / `enabledModels` / `notices.*` |
+| §19.2 第三层（`pi-settings.ts`） | 写 `models.json` 的 `providers`（含明文 `apiKey`） |
+| §19.4（`pi-skills.ts`） | 写 `settings.json` 的 `enableSkillCommands` / `skills` |
+| §20.2（`pi-mcp.ts`） | 写 `mcp.json`（用户级与项目级） |
+| §7.13（`import-session.ts` / `index.ts`） | `/import` 把会话文件复制进 `<agentDir>/sessions`（写 Pi 的目录） |
+
+完整证据见 `docs/pi-embedded-changes.md`（写入点、键名、校验与风险）。
+
+### 0.5 冲突处理流程
+
+1. 发现实现落在 §0.1 → **先停下**，在 `TODO.md` P0 记一条（含违规位置与建议方案）。
+2. 需要新增能力时，优先找「不改 Pi」的实现路径：CLI 参数 → RPC 命令 → 应用自己的存储。
+3. 三条路都不通时，**先把理由写进本文件**（含为何必须越线、有无退路），再动代码。
+4. 不允许「代码先越线、文档后补」，也不允许把越线包装成「只是读一下再写回」。
 
 ## 1. 项目概述
 
@@ -48,6 +125,8 @@
 - **无边框窗口 + 自绘标题栏**（拖拽、窗口控制、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单）。
 - **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类（Provider 面板暂隐藏，§19.5），
   持久化到主进程配置文件；主页面（状态栏）保留主题快捷切换。
+  - **例外（与 §0 冲突，已冻结）**：工具 / 技能 / MCP 三页（以及隐藏的 Provider 页）读写的是 Pi 自己的
+    配置文件，属 §0.4 的已知违规；不新增入口、不扩展参数，待移除（`TODO.md` P0）。
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
 - **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
@@ -61,7 +140,8 @@
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
-- 图片输入、语音、MCP 配置 UI、扩展商店。
+- 图片输入、语音、扩展商店。
+- **修改 Pi 自身设置 / Provider / 技能 / MCP 的界面**（与 §0 红线冲突；现有实现在 §0.4 列名，待移除）。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
 
@@ -582,6 +662,10 @@ Windows / Linux:
 - 所有窗口操作只作用于 `BrowserWindow.fromWebContents(event.sender)`，**不接受渲染层传入的窗口 id**。
 
 ### 7.6 设置页（整页覆盖式）
+
+> **与 §0 冲突，已冻结**：工具 / 技能 / MCP 三页（及隐藏的 Provider 页）编辑的是 Pi 自己的
+> 配置文件（`settings.json` / `mcp.json` / `models.json`），违反「不侵入 Pi」红线。
+> 冻结期内不新增设置项、不扩展写入范围；移除计划见 `TODO.md` P0 与 §19 / §20 的冻结说明。
 
 - 入口：标题栏齿轮按钮；退出：左上「← 返回」或 `Esc`。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
@@ -1239,7 +1323,7 @@ busy = streaming                                   // 正在生成
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
 | `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
-| `/import <path>` | 无单条命令：**复制**进会话目录 + `switch_session` | `/` 面板「导入会话」 | 已实现 |
+| `/import <path>` | 无单条命令：**复制**进会话目录 + `switch_session` | `/` 面板「导入会话」 | 已实现，但**与 §0 冲突**（写 Pi 的会话目录）→ 按 §0.3 裁定需改造或移除 |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
@@ -1421,7 +1505,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
-- MCP / 扩展 / 技能管理 UI。
+- MCP / 扩展 / 技能管理 UI（**只能只读**：写盘归 Pi，应用不得改配置 —— 见 §0）。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
   目前只补全命令名本身，参数由用户手写。
 - 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。
@@ -1827,15 +1911,25 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 
 ## 19. Pi 自身的设置与 Provider 管理
 
+> **与 §0 冲突，已冻结（不得新增功能）**：本章的**第二层（`settings.json` 镜像）**与
+> **第三层（`models.json` 的 `providers`）**由应用**直接写 Pi 的配置文件**，违反 §0.1；
+> 现有代码按 `TODO.md` P0 移除或改造，移除前**不新增键、不新增入口**。
+>
+> **第一层（运行时四开关）不属违规**：2026-12-02 裁定为「Pi 自己落盘」（§0.2 第 6 条），
+> 保留；但应用仍不得直接写这些同名键。
+
 ### 19.1 为什么需要这一层
 
 此前设置页只覆盖应用自身（主题、字号、`pi` 路径…）与少量 Pi 运行时状态（模型、思考等级）。
 Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 GUI 里完成「加一个 provider」这类常规操作。
 
-**根本约束**：Pi 的 RPC **没有**读写自身配置的命令。
-`set_model` / `set_steering_mode` 等只改运行时状态，不落盘。
-因此凡是要持久化的 Pi 设置，只能**直接读写 Pi 的配置文件**：
+**根本约束**：Pi 的 RPC **没有**「写自身配置」的命令（`set_model` / `set_thinking_level`
+只改运行时状态），因此「在 GUI 里持久化 Pi 的设置」以前只能**直接写 Pi 的配置文件**：
 `<agentDir>/settings.json` 与 `<agentDir>/models.json`。
+
+> **按 §0 红线，这条路已被禁止**：应用不得写 Pi 的配置文件。本章因此冻结 ——
+> 现在保留的是「只读展示 + 记录证据」，写入部分待移除；运行时四开关属 §0.2 的授权例外
+> （由 Pi 自己落盘），不受影响。
 
 - `agentDir` 默认 `~/.pi/agent`，可用 `PI_GUI_AGENT_DIR` 覆盖（测试与多配置目录场景）。
 - **`PI_GUI_AGENT_DIR` 只影响本应用的文件读写，无法影响 Pi 子进程**：
@@ -1852,8 +1946,8 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 | 层 | 内容 | 落盘 | 生效 |
 |---|---|---|---|
 | 一 · 运行时 | `steeringMode`、`followUpMode`、自动压缩、自动重试 | **是（由 Pi 自己写）** | 立即（RPC setter） |
-| 二 · settings.json 镜像 | `defaultTools`、`compaction.*`、`enabledModels`、`notices.*` | 是 | 重启 Pi 后 |
-| 三 · Provider | `models.json` 的 `providers`（含 `apiKey`） | 是 | 重启 Pi 后（Pi 打开 `/model` 也会重载） |
+| 二 · settings.json 镜像 | `defaultTools`、`compaction.*`、`enabledModels`、`notices.*` | 是（应用直接写，**与 §0 冲突，冻结待移除**） | 重启 Pi 后 |
+| 三 · Provider | `models.json` 的 `providers`（含 `apiKey`） | 是（应用直接写，**与 §0 冲突，冻结待移除**） | 重启 Pi 后（Pi 打开 `/model` 也会重载） |
 
 > 实测纠正：最初以为第一层「不落盘」，实测发现 Pi 会把这些值**自己**写进
 > `<agentDir>/settings.json`（`steeringMode` / `retry.enabled` / `compaction.enabled`）。
@@ -1881,13 +1975,16 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 ### 19.4 工具集（`defaultTools`）
 
 - **展示**：当前生效的工具来自 `getSystemPrompt().tools`（重放后的真实清单，含扩展注册的工具），而不是读配置猜。
-- **修改**：写入 `defaultTools`，使用 Pi 的增量语法 —— `+name` 增加、`-name` 移除、裸名字替换默认集。
+- **修改（与 §0 冲突，已冻结）**：写入 `defaultTools`，使用 Pi 的增量语法 —— `+name` 增加、`-name` 移除、裸名字替换默认集。
   - GUI 采用**显式全量**写法：把用户勾选的结果与 Pi 内置默认集（`read/bash/edit/write`）比较，
     生成 `["read","bash",...]` 或 `["-write"]` 形式，**不依赖隐式合并**，避免"PI 升级后默认集变化"导致行为漂移。
   - 始终保留至少一个文件读工具（`read`）与 `bash` 的开关提示：禁用后 agent 基本无法工作，UI 需二次确认。
 - **分组**：内置工具（read/bash/edit/write 等）与扩展工具分开列；扩展工具不可写进 `defaultTools`（由扩展加载决定），只读展示。
 
 ### 19.5 Provider 管理（第三层）
+
+> **与 §0 冲突，已冻结**：本节的实现会写 `<agentDir>/models.json`。即使面板当前隐藏
+> （`SHOW_PROVIDER_SETTINGS = false`），代码路径也在，按 `TODO.md` P0 移除。
 
 > **实现状态（2026-11-29）：界面暂时隐藏。**
 > 代码（`settings/ProviderSettings.tsx`）、主进程读写能力与 IPC 全部保留，
@@ -1936,16 +2033,26 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 5. 保存 `settings.json` 后文件权限为 `600`。
 6. 明文 apiKey 保存后界面上看不到明文，只有「已设置」。
 7. 第一层的四个开关改动后无需重启即生效（`get_state` 反映 `autoCompactionEnabled` 等）。
-8. `PI_GUI_AGENT_DIR` 设置时，Pi 子进程也使用同一目录（`--agent-dir`），
-   且写入该目录的 provider 在重启后出现在 `get_available_models` 里。
+8. ~~`PI_GUI_AGENT_DIR` 设置时，Pi 子进程也使用同一目录（`--agent-dir`）~~ ——
+   **该验收已作废**：实测 Pi 1.7.0 不支持 `--agent-dir`（见 §19.1 与 `pi-cli.ts` 注释），
+   `PI_GUI_AGENT_DIR` 只影响本应用读写哪份配置。随 §19 二三层一起移除。
 
 > 实现状态：§19 三层均已实现，验收项 1–8 全部通过（见 `PROGRESS.md` M7）。
 > 已知 Pi 限制：`get_state` **不回报自动重试开关**，主进程用本地镜像补偿（§19.2 第一层）。
 
 ## 20. Skills 与 MCP
 
-与 §19 同源：Pi 的 RPC 没有管理技能与 MCP 的命令，因此仍然**读写配置文件**
-（`<agentDir>/settings.json`、`<agentDir>/mcp.json`）。
+> **部分与 §0 冲突，已冻结（不得新增功能）**：
+> - **违规**：Skills 总开关与逐项禁用（写 `settings.json` 的 `enableSkillCommands` / `skills`）、
+>   MCP 的新增 / 编辑 / 开关 / exposure / 删除（写 `mcp.json`）。按 `TODO.md` P0 移除或改造。
+> - **允许**：`pi install` / `pi remove` / `pi mcp login` / `pi mcp logout`（§0.2 第 5 条，
+>   用户显式触发、写入方是 Pi），以及只读的列表与 `pi mcp list` 探测。
+>
+> 保留本章是为了记录现状与证据；冻结期内不新增写盘入口、不扩展写入范围。
+
+与 §19 同源：Pi 的 RPC 没有管理技能与 MCP 的命令，此前的做法是**读写配置文件**
+（`<agentDir>/settings.json`、`<agentDir>/mcp.json`）——**按 §0 红线已禁止**，
+写盘部分冻结待移除；安装与 OAuth 仍允许通过 CLI 子命令执行（§0.2 第 5 条）。
 区别在于 MCP 还需要**真的连接**才能知道状态，故引入"显式探测"与"CLI 调用"。
 
 ### 20.1 Skills（技能）
@@ -1957,15 +2064,14 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 `name` / `description` / `disable-model-invocation`。不依赖 `get_commands`：
 后者只含注册成命令的技能，`enableSkillCommands: false` 时列表会空掉。
 
-**可写项**（都落在 `settings.json`）：
+**操作与红线的关系**（2026-12-02 裁定）：
 
-| 操作 | 写入 |
-|---|---|
-| 总开关（是否注册 `/skill:name`） | `enableSkillCommands: boolean` |
-| 逐个禁用 | 向 `skills` 追加 `-<绝对路径>`（Pi 的精确排除语法） |
-| 重新启用 | 从 `skills` 移除对应 `-<path>` 条目 |
-| 安装 | 调 `pi install <source>`（npm: / git / 本地路径），**不自己改 `packages`** |
-| 卸载 | 调 `pi remove <source>` |
+| 操作 | 写入 / 动作 | 红线 |
+|---|---|---|
+| 总开关（是否注册 `/skill:name`） | 写 `settings.json` 的 `enableSkillCommands` | **违规，冻结待移除** |
+| 逐个禁用 / 重新启用 | 写 `settings.json` 的 `skills`（追加或移除 `-<绝对路径>`） | **违规，冻结待移除** |
+| 安装 | 调 `pi install <source>`（npm: / git / 本地路径） | 允许（§0.2 第 5 条） |
+| 卸载 | 调 `pi remove <source>` | 允许（§0.2 第 5 条） |
 
 - **不自己实现安装**：包解析、依赖、`packages` 字段维护都是 Pi 的职责，
   自己写会与 `pi install` 的产物不一致。
@@ -1980,11 +2086,11 @@ Pi 本体有 40+ 个设置项与三套 provider 配置方式，用户无法在 G
 | 操作 | 实现 |
 |---|---|
 | 只读总览 | 解析两个 `mcp.json`，合并显示并标注 scope（user / project） |
-| 启用 / 禁用 | 写该 server 定义所在文件的 `enabled` |
-| 修改 exposure | 写同一文件的 `exposure`（`direct` / `codemode` / `deferred` 等 Pi 支持值） |
-| 新增 / 编辑 / 删除 | 写 `mcpServers[name]`，保留其它字段 |
-| 连接探测 | spawn `pi mcp list --json`，解析每个 server 的 state / tools / error |
-| OAuth 登录 / 登出 | spawn `pi mcp login <server>` / `pi mcp logout <server>` |
+| 启用 / 禁用 | 写该 server 定义所在文件的 `enabled` —— **违规，冻结待移除** |
+| 修改 exposure | 写同一文件的 `exposure` —— **违规，冻结待移除** |
+| 新增 / 编辑 / 删除 | 写 `mcpServers[name]` —— **违规，冻结待移除** |
+| 连接探测 | spawn `pi mcp list --json`，解析 state / tools / error —— 允许（只读 + 用户显式触发） |
+| OAuth 登录 / 登出 | spawn `pi mcp login <server>` / `pi mcp logout <server>` —— 允许（§0.2 第 5 条） |
 
 **密钥处理**（与 §19.5 一致）：
 
