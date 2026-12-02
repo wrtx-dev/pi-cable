@@ -74,21 +74,17 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 |---|---|---|
 | RPC setter 让 Pi 自己写 `settings.json`（`steeringMode` / `followUpMode` / `compaction.enabled` / `retry.enabled`） | **允许**（§0.2 第 6 条） | 应用不写同名键；文案统一为「由 Pi 写进它自己的 settings.json」 |
 | `pi install` / `pi remove` / `pi mcp login` / `pi mcp logout` | **允许**（§0.2 第 5 条） | 只在用户显式点击时执行；不自动、不批量、不随页面加载触发 |
-| `/import` 把用户选中的 `.jsonl` **复制进** Pi 的会话目录 | **禁止** | 改造成「复制到应用自管目录 + `--session-dir` 指向该目录」，或移除导入功能（见 §0.4、`TODO.md` P0） |
+| `/import` 把用户选中的 `.jsonl` **复制进** Pi 的会话目录 | **禁止** | 已移除（2026-12-02，见 `PROGRESS.md` M58）；不实现导入，需要时用 `pi --session <path>` 或 Pi 自己的 `/import` |
 
-### 0.4 已知违规（只剩待改造的 `/import`）
+### 0.4 已知违规
 
-按本节口径，以下**现有实现**仍落在红线内，必须在 `TODO.md` P0 里有改造/移除计划；
-在改造前**不得新增入口、不得扩展参数**，并在对应章节标注「与 §0 冲突」：
+截至 2026-12-02，**没有未处理的违规**：写 `settings.json` / `models.json` / `mcp.json`
+的功能与 `/import` 均已移除（见 `PROGRESS.md` M58），并由 `src/main/redline.test.ts`
+作为源码级守卫（禁止写入口、限制 `pi` 子命令白名单）。
 
-| 位置 | 违规内容 |
-|---|---|
-| §7.13（`import-session.ts` / `index.ts`） | `/import` 把会话文件复制进 `<agentDir>/sessions`（写 Pi 的目录） |
-
-> 2026-12-02：`settings.json` 镜像、`models.json` Provider、Skills 开关、MCP 增删改
-> 已按本节移除（见 `PROGRESS.md` M58），不再列入。
-
-完整证据见 `docs/pi-embedded-changes.md`（写入点、键名、校验与风险）。
+新增功能若需要越线，按 §0.5 的流程处理：先在 `TODO.md` 记一条，再改本节。
+> 历史记录（已移除）：`settings.json` 镜像、`models.json` Provider、Skills 开关、
+> MCP 增删改、`/import`。证据与当时的风险分析见 `docs/pi-embedded-changes.md`。
 
 ### 0.5 冲突处理流程
 
@@ -140,7 +136,7 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
-- 图片输入、语音、扩展商店（安装扩展 = 写 Pi 的 `packages`，属 §0.1，不做）。
+- 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **修改 Pi 自身设置 / Provider / 技能 / MCP 的界面**（与 §0 红线冲突；现有实现在 §0.4 列名，待移除）。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
@@ -1329,7 +1325,6 @@ busy = streaming                                   // 正在生成
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
 | `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
-| `/import <path>` | 无单条命令：**复制**进会话目录 + `switch_session` | `/` 面板「导入会话」 | 已实现，但**与 §0 冲突**（写 Pi 的会话目录）→ 按 §0.3 裁定需改造或移除 |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
@@ -1345,6 +1340,7 @@ busy = streaming                                   // 正在生成
 | `/tree` 的分支导航 | 没有「移动 leaf / 切分支」的 RPC（只有 `get_tree` 读取） | 只能展示树 + 从某条消息 fork，不能原地切换分支 |
 | `/login`、`/logout` | 没有 RPC；`pi auth login` 需要交互式终端 | 设置页只提供「复制命令」，用户在终端里执行 |
 | `/share`、`/bug` | 无 RPC，且是 Pi 服务端行为 | 不做 |
+| `/import` | 无 RPC；可行路径都要写 Pi 的会话目录（§0.1） | 不做（原实现已按 §0 移除，见 `PROGRESS.md` M58） |
 
 **共同约束**
 
@@ -1364,12 +1360,6 @@ busy = streaming                                   // 正在生成
 - 分叉 / 复制得到的会话**在发出第一条消息之前没有落盘文件**（`get_state().sessionFile`
   已是新路径，但磁盘上没有它，实测 `stat` ENOENT）。侧边栏因此暂时列不出这条会话，
   这与「新建未落盘会话」是同一形态，不是缺陷。
-- **导入必须复制**：`/import` 不接受直接 `switch_session` 到外部路径 —— 那会让之后的
-  对话写回用户的原始会话文件。落点文件名带时间戳保证唯一（同名覆盖等于删掉别人的会话），
-  超过 64MB、非会话文件、读不到 / 写不进、切换被扩展否决都要能给出可读原因，
-  且切换失败时删掉刚复制进来的文件（不在侧边栏留一条打不开的会话）。
-- 导入文件里的 `cwd` 可能来自另一台机器：只有真实存在的目录才会被采纳为 workspace，
-  否则保持当前值（不写 `lastWorkspace`）。
 - `fork` / `clone` 要求当前会话**已落盘**：新建后还没发过消息的会话会被 Pi 拒绝
   （`has not been saved yet`），界面把它映射成「先发一条消息」的提示。
 - 动作的成功反馈用**一次性轻提示**（顶部横幅，4 秒后自动消失），失败走同一个位置的
@@ -1511,7 +1501,9 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
-- MCP / 扩展 / 技能管理 UI（**只能只读**：写盘归 Pi，应用不得改配置 —— 见 §0）。
+- MCP / 扩展 / 技能的**只读**查看 UI（列表 + 探测 + 登录登出）；
+  **任何「在界面里直接写 Pi 配置」的管理功能一律不实现**（§0.1）。
+  通过允许的 `pi install` / `pi mcp login` 完成的安装与登录不算违规（§0.2 第 5 条）。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
   目前只补全命令名本身，参数由用户手写。
 - 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。

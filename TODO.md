@@ -80,8 +80,8 @@
 
 | 项 | 说明 |
 |---|---|
-| OAuth 的替代方案 | 目前只给 `pi auth login` 命令；若将来 Pi 提供 RPC，可改为 GUI 内流程 |
-| Provider 页形态待定 | 界面当前隐藏（`SHOW_PROVIDER_SETTINGS = false`）。待定问题：写用户级还是项目级、是否支持「只为某个项目生效」、apiKey 是否允许明文写入。定稿后改回 `true` 并补验收 |
+| OAuth 的替代方案 | 目前只给 `pi auth login` 命令。**不实现** GUI 内直接 spawn `pi auth login`（会写 Pi 的 `auth.json`，§0.1）；只有 Pi 提供 RPC 才可考虑 |
+| Provider 页 | **不实现**（踩 §0 红线：写 `models.json`）。Provider 页与 `saveProvider` / `removeProvider` 已随 M58 移除；自定义 provider 由用户在 Pi 侧配置 |
 
 ## P5 — 体验与性能
 

@@ -11,7 +11,7 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
-import { rm, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   BrowserWindow,
@@ -19,7 +19,6 @@ import {
   dialog,
   ipcMain,
   type IpcMainInvokeEvent,
-  type OpenDialogOptions,
 } from "electron";
 import {
   IPC,
@@ -45,7 +44,6 @@ import type {
 } from "../shared/types";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { defaultExportName } from "./export-path";
-import { performImport } from "./import-session";
 import { performExport } from "./export-session";
 import { createEventCoalescer, type EventCoalescer } from "./event-coalescer";
 import { installApplicationMenu } from "./menu";
@@ -809,54 +807,6 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getTree(),
   );
-  ipcMain.handle(IPC_RUNTIME.IMPORT, async (event, runtimeId: string) => {
-    const entry = requireRuntime(runtimeId);
-    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const options: OpenDialogOptions = {
-      title: tm("main.importTitle"),
-      filters: [{ name: "JSONL", extensions: ["jsonl"] }],
-      properties: ["openFile"],
-    };
-    const picked = await (parent
-      ? dialog.showOpenDialog(parent, options)
-      : dialog.showOpenDialog(options));
-    if (picked.canceled || picked.filePaths.length === 0) {
-      return { ok: false, cancelled: true };
-    }
-
-    // 校验、唯一落点、建目录与复制都在 `performImport`（可单测，见 import-session.ts）。
-    const plan = await performImport(
-      { sessionRoot: sessionIndex!.getRootDir() },
-      picked.filePaths[0] as string,
-    );
-    if (!plan.ok) return plan;
-
-    const switched = await entry.service.switchSession(plan.target);
-    if (switched.cancelled) {
-      // 切换被扩展否决：把刚复制进来的文件删掉，别在侧边栏留下一条打不开的会话。
-      await rm(plan.target, { force: true }).catch(() => undefined);
-      return { ok: false, error: tm("main.importCancelled") };
-    }
-
-    // 到这里已经**提交**（运行时指向新会话）。之后的副作用失败不能再回报失败，
-    // 否则界面会停在旧会话上而运行时已经是新的（二者错位）。
-    manager.update(runtimeId, { sessionFile: plan.target });
-    try {
-      // 会话记录里的 cwd 可能是别的机器上的路径：只接受真实存在的目录，
-      // 否则状态栏的 workspace、终端与文件管理器动作都会指向幻影目录。
-      const cwd = plan.cwd;
-      const valid = cwd !== "" && (await stat(cwd).then((info) => info.isDirectory(), () => false));
-      if (valid) {
-        manager.moveTo(runtimeId, cwd);
-        await store.setLastWorkspace(cwd);
-      }
-    } catch {
-      // 忽略：会话已经切过去了，workspace 保持原值也能用。
-    }
-    const info = manager.info(runtimeId);
-    if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
-    return { ok: true, path: plan.target };
-  });
   ipcMain.handle(
     IPC_RUNTIME.SET_SESSION_NAME,
     async (_event, runtimeId: string, name: string) => {

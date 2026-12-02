@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 进行中（settings/models、skills、mcp 已移除） |
+| M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 
 ## 2. 验收记录
@@ -1973,6 +1973,24 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | MCP 页只读 | `McpSettings.tsx` 只留「列表 + 探测 + 登录/登出」；`enabled` 改为只读徽标；删表单、开关、编辑、删除、新增按钮 | 通过（typecheck） |
 | i18n 收尾 | 删除表单/开关类键（`settings.mcp.add/edit/remove/enabled/exposure*/name*/transport*/command*/args*/url/env/headers/description*/scope*/timeout*/toolExposure*/secretKeep/needsRestart/state/logTail`）与 `main.mcp*Invalid`；新增 `enabledOn/enabledOff/secretSet/disabled` | 通过（39 文件 / 290 例全绿） |
 | 文档同步 | §0.4 只剩 `/import`；§20 整章改为「只读 + 允许的 CLI」，验收标准随之重写；§2.3 扩展商店标注不实现 | 通过 |
+
+**M58-3 移除 `/import`（写 Pi 的会话目录）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 功能整块移除 | 删 `import-session.ts`（含 `performImport` / `parseSessionHeader` / `importFileName`）、`runtime:import` 通道、preload 方法、`ImportResult`、控制器 `importSession`、`/` 面板动作、App 分支、i18n 键 | 通过 |
+| 测试同步 | 删 `import-session.test.ts`（11 例）；冒烟里的 `/import` 用例删除；`composer-palette.test.ts` 去掉 `import` 期望 | 通过（38 文件 / 278 例全绿） |
+| 文档 | §7.13 删该行、在「做不了的部分」表里写明「不做（会写 Pi 会话目录）」；删「导入必须复制」等约束；§0.3/§0.4 更新 | 通过 |
+
+**M58-4 红线守卫测试**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 源码级守卫 | 新增 `src/main/redline.test.ts`（5 例）：全仓无 `writePreserving`；`pi-agent-config/pi-skills/pi-mcp/pi-runtime-settings` 四个模块无写调用；写调用只允许出现在 `config-store/system-prompt/export-session/workspace`；无 `runtime:import` / `import-session.ts`；`runPi` 子命令仅白名单（install/remove/mcp list\|login\|logout） | 通过（11ms） |
+| 与现有测试合跑 | `npx vitest run src/main/redline.test.ts` + 全量 `npm test` | 通过（38 文件 / 278 例） |
+
+**M58 收尾**：`pi-agent-config.ts` 已收缩为只读模块（65 行，仅 `agentDir` / `settingsFilePath` /
+`readConfigFile` 与解析结果类型）；写入入口、备份、临时文件清理全部删除。
 
 ## 3. 已知问题
 

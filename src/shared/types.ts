@@ -818,13 +818,6 @@ export interface RuntimeApi {
    * @returns 成功（写入路径）/ 用户取消 / 失败（可读原因）。
    */
   exportSession(runtimeId: string): Promise<ExportResult>;
-  /**
-   * 导入外部会话文件（TUI `/import <path>`）。
-   *
-   * 文件选择在主进程弹出；选中的会话会被**复制**进会话目录（不就地打开，
-   * 以免之后的对话写回原文件）。
-   */
-  importSession(runtimeId: string): Promise<ImportResult>;
   respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
   getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;
 
@@ -1084,12 +1077,6 @@ export interface ForkTarget {
   /** 消息文本（可能为空）。 */
   text: string;
 }
-
-/** 导入会话的结果。 */
-export type ImportResult =
-  | { ok: true; path: string }
-  | { ok: false; cancelled: true }
-  | { ok: false; cancelled?: false; error: string };
 
 /** 导出会话的结果（区分成功 / 用户取消 / 失败）。 */
 export type ExportResult =
