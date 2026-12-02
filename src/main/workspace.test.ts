@@ -58,7 +58,7 @@ describe("resolveInitialWorkspace", () => {
     );
   });
 
-  it("进程 cwd 落在 /tmp 时返回 none（引导页）", () => {
+  it("进程 cwd 落在 /tmp 时返回 none（欢迎页）", () => {
     // 用真实 tmpdir 验证「不像工作目录」的判定（ESM 下不能用 require）。
     expect(resolveInitialWorkspace(settingsWith({}), tmpdir()).source).toBe("none");
   });

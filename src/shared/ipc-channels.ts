@@ -11,44 +11,16 @@
  * 每个通道对应主进程中注册的一个处理函数，
  * 以及 `window.piApi` 上一个带类型的包装方法。
  */
+/**
+ * 全局通道（与会话无关）。
+ *
+ * 会话级命令一律走 `IPC_RUNTIME`（见下）：`piApi` 只保留健康检查、会话列表扫描、
+ * 配置、窗口、目录选择这些**没有 runtimeId** 的能力。早期那些「单个子进程」
+ * 时代的通道（`pi:start` / `pi:stop` / `pi:new-session` …）已随多运行时（§7.12）
+ * 全部删除，不要再加回来。
+ */
 export const IPC = {
-  /** 启动 Pi 子进程（或绑定到已有进程），返回首屏快照。 */
-  START: "pi:start",
-  /** 停止子进程并释放所有监听。 */
-  STOP: "pi:stop",
-  /** 重启子进程（让后端类配置生效）。 */
-  RESTART: "pi:restart",
-  /** 在指定 workspace 重启子进程并新建会话（§7.10）。 */
-  START_IN_WORKSPACE: "pi:start-in-workspace",
-  /** 发送用户消息，返回该消息的处置结果（disposition）。 */
-  PROMPT: "pi:prompt",
-  /** 在当前运行中插入一条引导（steering）消息。 */
-  STEER: "pi:steer",
-  /** 在当前运行结束后追加一条跟进（follow-up）消息。 */
-  FOLLOW_UP: "pi:follow-up",
-  /** 中止当前运行。 */
-  ABORT: "pi:abort",
-  /** 清空排队中的引导/跟进消息并返回其文本。 */
-  CLEAR_QUEUE: "pi:clear-queue",
-  /** 读取当前会话状态（模型、思考等级、流式标志等）。 */
-  GET_STATE: "pi:get-state",
-  /** 读取当前分支上的全部消息。 */
-  GET_MESSAGES: "pi:get-messages",
-  /** 开始一个全新会话。 */
-  NEW_SESSION: "pi:new-session",
-  /** 切换到另一个已持久化的会话文件。 */
-  SWITCH_SESSION: "pi:switch-session",
-  /** 重命名当前会话。 */
-  SET_SESSION_NAME: "pi:set-session-name",
-  /** 列出已配置的模型。 */
-  GET_MODELS: "pi:get-models",
-  /** 按 provider 与 id 选择模型。 */
-  SET_MODEL: "pi:set-model",
-  /** 列出当前模型支持的思考等级。 */
-  GET_THINKING_LEVELS: "pi:get-thinking-levels",
-  /** 设置当前思考等级。 */
-  SET_THINKING_LEVEL: "pi:set-thinking-level",
-  /** 列出磁盘上已持久化的会话。 */
+  /** 列出磁盘上已持久化的会话（全局扫描，与运行时无关）。 */
   LIST_SESSIONS: "pi:list-sessions",
   /** 在展示界面之前探测 `pi` 可执行文件是否可用。 */
   HEALTH: "pi:health",
@@ -240,8 +212,8 @@ export const IPC_INSPECT = {
 /**
  * 工作区相关通道（AGENTS.md §7.10）。
  *
- * 路径选择与校验全在主进程：渲染层只能请求「让用户选」或「校验这个路径」，
- * 不能绕过绝对路径与可写性检查。
+ * 路径选择与校验全在主进程：渲染层只能请求「让用户选目录」，
+ * 校验与创建发生在 `runtime:ensure` → `prepareWorkspace`，无法绕过绝对路径与可写性检查。
  */
 export const IPC_WORKSPACE = {
   /** 打开系统目录选择器。 */

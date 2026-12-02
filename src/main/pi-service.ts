@@ -1171,7 +1171,7 @@ export class PiService {
     const sessionDir = this.sessionIndex.getRootDir();
     // 与 start() 保持同一套解析规则，否则界面显示的目录可能与实际运行目录不一致。
     const cwd = settings.backend.cwd.trim() || process.cwd();
-    // workspace 决议（§7.10）：path 为 null 时界面进入选择项目引导页。
+    // workspace 决议（§7.10）：path 为 null 时界面显示启动欢迎页（§7.10.1）。
     // 与 start() / 快捷动作共用 resolveWorkspace()，避免三处各自推导出现漂移。
     const workspace = this.resolveWorkspace();
 

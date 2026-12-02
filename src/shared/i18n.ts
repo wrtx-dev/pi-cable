@@ -289,15 +289,15 @@ const zhCN = {
   "prompt.section.skills": "技能",
   "prompt.section.cwd": "工作目录",
 
-  // ---- 选择项目引导页 ----
-  "guide.title": "先选一个项目",
-  "guide.desc":
-    "Pi Cable 需要知道在哪个目录工作。会话、文件读写与命令执行都发生在这个目录里，所以第一次使用要指定一次。",
-  "guide.pick": "选择项目文件夹…",
-  "guide.manual": "手动输入路径",
-  "guide.confirm": "确定",
-  "guide.recent": "最近的项目",
-  "guide.manualPlaceholder": "/home/you/projects/my-app",
+  // ---- 启动欢迎页（§7.10）----
+  "welcome.title": "开始与 Pi 协作",
+  "welcome.desc": "载入上次的工作，或在一个新目录里从头开始。",
+  "welcome.loadLast": "载入上次会话",
+  "welcome.noHistory": "还没有历史会话",
+  "welcome.historyFailed": "历史会话读取失败",
+  "welcome.historyLoading": "正在读取历史会话…",
+  "welcome.newWorkspace": "从新工作区开始",
+  "welcome.newWorkspaceDesc": "选一个目录（不存在会创建），在它里面开一个新会话",
 
   // ---- 设置页 ----
   "settings.nav.appearance": "外观",
@@ -342,7 +342,7 @@ const zhCN = {
   "settings.backend.terminal": "打开终端时使用",
   "settings.backend.terminalDesc": "标题栏「打开终端」用的程序；空表示自动（$TERMINAL → 已知终端）。支持带参数与绝对路径，macOS 可填 .app 路径。",
   "settings.backend.terminalPlaceholder": "如 ghostty / kitty -1 / /Applications/Ghostty.app",
-  "settings.backend.cwdDesc": "agent 读写文件的根目录。留空表示应用启动时的目录。",
+  "settings.backend.cwdDesc": "默认工作目录：会预填到「新建工作区」对话框，并作为状态栏的路径兜底。启动不会自动在那里开会话（留空表示应用启动时的目录）。",
   "settings.backend.cwdPlaceholder": "留空使用启动目录",
   "settings.backend.save": "保存",
   "settings.backend.probe": "检测",
@@ -883,14 +883,14 @@ const enUS: Record<MessageKey, string> = {
   "prompt.section.skills": "Skills",
   "prompt.section.cwd": "Working directory",
 
-  "guide.title": "Pick a project first",
-  "guide.desc":
-    "Pi Cable needs to know which directory to work in. Sessions, file access and command execution all happen there, so this is a one-time setup.",
-  "guide.pick": "Choose project folder…",
-  "guide.manual": "Enter a path manually",
-  "guide.confirm": "OK",
-  "guide.recent": "Recent projects",
-  "guide.manualPlaceholder": "/home/you/projects/my-app",
+  "welcome.title": "Get to work with Pi",
+  "welcome.desc": "Pick up where you left off, or start fresh in a new folder.",
+  "welcome.loadLast": "Load last session",
+  "welcome.noHistory": "No past sessions yet",
+  "welcome.historyFailed": "Could not read past sessions",
+  "welcome.historyLoading": "Reading past sessions…",
+  "welcome.newWorkspace": "Start from a new workspace",
+  "welcome.newWorkspaceDesc": "Pick a folder (created if missing) and start a new session in it",
 
   "settings.nav.appearance": "Appearance",
   "settings.nav.appearanceHint": "Theme · size · language",
@@ -931,7 +931,7 @@ const enUS: Record<MessageKey, string> = {
   "settings.backend.sessionDirDesc": "Empty = ~/.pi/agent/sessions. Used to list past sessions.",
   "settings.backend.sessionDirPlaceholder": "Empty = default directory",
   "settings.backend.cwd": "Working directory",
-  "settings.backend.cwdDesc": "Root for the agent's file access. Empty = the app's launch directory.",
+  "settings.backend.cwdDesc": "Default working folder: pre-filled in the \"New workspace\" dialog and used as the path fallback in the status bar. Startup no longer opens a session there automatically (empty = the app's launch directory).",
   "settings.backend.terminal": "Open terminal with",
   "settings.backend.terminalDesc": "Program used by the title-bar \"Open terminal\" action. Empty means auto ($TERMINAL, then known terminals). Accepts arguments and absolute paths; on macOS you can point at a .app.",
   "settings.backend.terminalPlaceholder": "e.g. ghostty / kitty -1 / /Applications/Ghostty.app",

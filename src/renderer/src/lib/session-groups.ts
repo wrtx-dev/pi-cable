@@ -75,6 +75,23 @@ function sortTime(session: SessionSummary): string {
 }
 
 /**
+ * 取「上次活动过」的会话（`updatedAt` 优先，缺失回退 `timestamp`）。
+ *
+ * 欢迎页的「载入上次会话」用它：`SessionIndex.list()` 是按**创建时间**排序的，
+ * 直接取第一条会拿到「最早创建的会话」，而用户想继续的是最近写过的那条。
+ *
+ * @param sessions 全部会话。
+ * @returns 最近活动的一条；空列表返回 undefined。
+ */
+export function pickLatestSession(sessions: SessionSummary[]): SessionSummary | undefined {
+  let latest: SessionSummary | undefined;
+  for (const session of sessions) {
+    if (!latest || sortTime(session) > sortTime(latest)) latest = session;
+  }
+  return latest;
+}
+
+/**
  * 把会话按 workspace 分组并排序。
  *
  * 排序规则（§7.7）：

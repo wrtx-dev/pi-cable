@@ -403,6 +403,13 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       setSession(null);
       setStatus({ phase: "idle" });
       setThroughput(idleThroughput);
+      // 统计与选择器也要清：欢迎页（或「结束运行」后的空态）不该继续挂着
+      // 刚关掉那个会话的 ctx 占用 / 缓存命中 / 累计 tokens，也不该留着它的模型列表。
+      setStats(null);
+      setModels([]);
+      setThinkingLevels([]);
+      setCommands([]);
+      setFiles([]);
       turnStartedAtRef.current = null;
       return;
     }

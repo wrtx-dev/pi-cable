@@ -31,17 +31,21 @@ export type CreateWorkspaceResult = { ok: true } | { ok: false; error: string };
  * @param props.onOpenChange 开关变化。
  * @param props.busy 主进程正在切换 / 启动运行时（禁用提交）。
  * @param props.onCreate 创建并切换（由 `App` 实现：校验路径 → ensure → 新会话）。
+ * @param props.initialPath 打开时预填的路径（取设置页的后端「工作目录」；
+ *   留空则清空）。设置项不再参与启动自动开会话（§7.10.1），预填是它仍然可见的方式之一。
  */
 export function NewWorkspaceDialog({
   open,
   onOpenChange,
   busy,
   onCreate,
+  initialPath = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   busy: boolean;
   onCreate: (path: string) => Promise<CreateWorkspaceResult>;
+  initialPath?: string;
 }): JSX.Element {
   const { t } = useSettings();
   /** 用户输入 / 选择器返回的路径。 */
@@ -57,19 +61,22 @@ export function NewWorkspaceDialog({
   const creatingRef = useRef(0);
   const [creating, setCreating] = useState(false);
 
-  // 每次打开都清空：上一次的路径不该悄悄沿用到下一次。
+  // 每次打开都重置为预填值（默认空）：上一次手输的路径不该悄悄沿用到下一次。
   // 注意不要重置 `creating` —— 在途请求仍要占用状态（见 creatingRef 的注释）。
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setPath("");
-    setError(null);
+    // 只在「打开」的那一次重置：`initialPath` 会随 `config:changed` 变化（改主题也会广播），
+    // 若把它放进依赖，用户正输入的路径会被悄悄清掉。
+    if (open && !wasOpenRef.current) {
+      setPath(initialPath);
+      setError(null);
+    }
+    wasOpenRef.current = open;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：只在 open 翻转时取一次
   }, [open]);
 
-  /** 是否还有创建请求在途（只用于转圈与禁用提交）。 */
-  const pendingCreate = creatingRef.current > 0;
-
   /**
-   * 打开系统目录选择器（含「新建文件夹」，与 §7.10 的引导页一致）。
+   * 打开系统目录选择器（含「新建文件夹」，§7.10 的逃生口：Wayland 下可能不可用）。
    */
   const pickDirectory = async (): Promise<void> => {
     setError(null);

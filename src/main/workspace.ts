@@ -71,7 +71,7 @@ function isExistingDirectory(path: string): boolean {
  *
  * 顺序：配置里显式固定的 cwd → 上次使用的 workspace（用户选过，直接信任）→
  * 进程 cwd（仅当像工作目录）。
- * 三者都不可用时返回 `source: "none"`，由界面进入选择项目引导页。
+ * 三者都不可用时返回 `source: "none"`，由界面显示启动欢迎页（§7.10.1）。
  *
  * 两类候选的校验规则不同，不能合并：
  * - `config.cwd` 是用户显式填的值，不存在的报错必须由 `start()` 抛给用户
@@ -96,12 +96,12 @@ export function resolveInitialWorkspace(
   // 用户完全可能真的在 /tmp/xxx 或家目录下的某个目录工作，
   // 那条规则只用来排除「进程碰巧所在的目录」。
   // 但**必须**校验它还在：项目目录被删后，若继续信任就会在 start() 里
-  // 撞上「工作目录不存在」，而此时界面既没有引导页也没有可操作提示。
+  // 撞上「工作目录不存在」，而此时界面既没有欢迎页也没有可操作提示。
   const last = settings.backend.lastWorkspace.trim();
   if (last !== "") {
     const candidate = normalize(resolvePath(last));
     if (isExistingDirectory(candidate)) return { path: candidate, source: "last" };
-    // 目录已消失：跳过该候选，继续按后续规则决议（进程 cwd 或引导页）。
+    // 目录已消失：跳过该候选，继续按后续规则决议（进程 cwd；都没有则候选为空）。
     // 不在这里清理配置字段：决议函数保持无副作用，值留给下次成功切换时覆盖。
   }
 

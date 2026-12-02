@@ -23,10 +23,10 @@ export interface RuntimesController {
   activeId: string | null;
   /** 预检结果（`pi` 是否可用、解析出的 workspace）。 */
   health: HealthReport | null;
-  /** 是否需要用户先选一个项目（§7.10）：没有运行时且没有可信 workspace。 */
-  needsWorkspace: boolean;
   /** 是否正在切换/创建运行时（期间禁用输入）。 */
   switching: boolean;
+  /** 首屏探测是否已完成（health + 已有运行时列表都拿到）。 */
+  booted: boolean;
   /** 最近一次失败原因（可读文本）。 */
   error: string | null;
   /**
@@ -67,8 +67,14 @@ export function useRuntimes(): RuntimesController {
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthReport | null>(null);
-  const [needsWorkspace, setNeedsWorkspace] = useState(false);
   const [switching, setSwitching] = useState(false);
+  /**
+   * 首屏探测是否已完成。
+   *
+   * `activeId === null` 在 boot 完成之前也成立：不等这个标记就渲染欢迎页，
+   * 渲染层重载时会先闪一帧欢迎页（主进程里其实还有活着的运行时）。
+   */
+  const [booted, setBooted] = useState(false);
   /**
    * 正在进行的「切换 / 创建」次数。
    *
@@ -108,7 +114,6 @@ export function useRuntimes(): RuntimesController {
    */
   const activate = useCallback((runtimeId: string) => {
     setActiveId(runtimeId);
-    setNeedsWorkspace(false);
     // 主进程据此决定「当前 workspace」（终端 / 技能 / MCP 的作用范围）。
     void window.runtimeApi.setActive(runtimeId);
   }, []);
@@ -130,57 +135,38 @@ export function useRuntimes(): RuntimesController {
     };
   }, []);
 
-  // 首屏：读健康状态与已有运行时；没有就按 workspace 决议开一个。
+  /**
+   * 首屏：只读健康状态与已有运行时，**不自动开会话**（§7.10）。
+   *
+   * 启动时静默载入「上次的会话」会让用户以为自己昨天没收尾的那轮还在跑，
+   * 也会在一个他没选过的项目里开进程。现在由欢迎页给出两个显式入口：
+   * 「载入上次会话」与「从新工作区开始」。
+   *
+   * 主进程里已经活着的运行时（例如渲染层重载、dev HMR）仍然直接接上。
+   */
   useEffect(() => {
     let cancelled = false;
 
     const boot = async (): Promise<void> => {
-      const report = await window.piApi.health().catch(() => null);
+      const [report, existing] = await Promise.all([
+        window.piApi.health().catch(() => null),
+        window.runtimeApi.list().catch(() => []),
+      ]);
       if (cancelled) return;
       setHealth(report);
-
-      const existing = await window.runtimeApi.list().catch(() => []);
-      if (cancelled) return;
 
       if (existing.length > 0) {
         setRuntimes(existing);
         activate(existing[0].id);
-        return;
       }
-
-      if (!report || !report.ok) return;
-
-      // §7.10：没有可信工作目录时不自动开会话，先让用户选项目。
-      if (report.workspace.path === null) {
-        setNeedsWorkspace(true);
-        return;
-      }
-
-      const end = beginSwitching();
-      try {
-        // 不创建目录：`config.cwd` 填错时必须报「工作目录不存在」（§7.10），
-        // 静默 mkdir 会让 agent 在拼错的空目录里工作。
-        const created = await window.runtimeApi.ensure({
-          workspace: report.workspace.path,
-          createDirectory: false,
-        });
-        if (cancelled) return;
-        upsert(created.info);
-        activate(created.info.id);
-      } catch (cause) {
-        // 统一去掉 IPC 包装（`Error invoking remote method '…': Error: …`），
-        // 否则用户看到的是调用栈外的技术噪声而不是「工作目录不存在」。
-        if (!cancelled) setError(readableIpcError(cause));
-      } finally {
-        end();
-      }
+      setBooted(true);
     };
 
     void boot();
     return () => {
       cancelled = true;
     };
-  }, [activate, beginSwitching, upsert]);
+  }, [activate, upsert]);
 
   // 运行时列表变化（新建 / 更名 / 生成状态 / 关闭）。
   useEffect(
@@ -254,7 +240,9 @@ export function useRuntimes(): RuntimesController {
   const restartAll = useCallback(async () => {
     // 以**当前活动**运行时为准（不是列表第一个）：重启后要回到用户正在看的那个项目。
     const active = runtimes.find((item) => item.id === activeRef.current) ?? runtimes[0];
-    const workspace = active?.workspace ?? health?.cwd;
+    // 不用 `health.cwd` 兜底：那是配置里「上次用过的目录」，在欢迎页上点「保存并重启」
+    // 不应顺手在那里开一个新会话（§7.10.1：启动不替用户决定在哪工作）。
+    const workspace = active?.workspace;
     const sessionFile = active?.sessionFile;
 
     // 重启期间必须给反馈：停进程 + 重建可能要几秒，不发 switching 的话
@@ -267,7 +255,11 @@ export function useRuntimes(): RuntimesController {
       );
       setRuntimes([]);
       setActiveId(null);
-      if (!workspace) return;
+      if (!workspace) {
+        // 本来就没有运行时（欢迎页上改后端设置）：只刷新预检结果，不新建会话。
+        setHealth(await window.piApi.health().catch(() => null));
+        return;
+      }
 
       // §7.8：只有 workspace 没变时才恢复原会话；改过 cwd 就保持全新会话，
       // 否则切回旧会话会把 Pi 的工作目录退回旧值，抵消用户的改动。
@@ -322,8 +314,8 @@ export function useRuntimes(): RuntimesController {
     runtimes,
     activeId,
     health,
-    needsWorkspace,
     switching,
+    booted,
     error,
     ensure,
     activate,

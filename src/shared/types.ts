@@ -649,8 +649,10 @@ export interface HealthReport {
    */
   homeDir: string;
   /**
-   * 启动时的 workspace 决议结果（§7.10）。
-   * `path` 为 null 表示没有任何可信的工作目录，界面应进入选择项目引导页。
+   * workspace 决议结果（§7.10）：配置 / 上次使用 / 进程目录里第一个像工作目录的值。
+   *
+   * 只作为**候选**（状态栏路径兜底、终端/folder 动作的兜底）；启动**不**据此自动开会话，
+   * 而是显示欢迎页让用户自己选（§7.10.1）。`path` 为 null 表示没有可信候选。
    */
   workspace: WorkspaceResolution;
   /** `ok` 为 false 时的原因说明。 */

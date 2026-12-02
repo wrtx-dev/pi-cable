@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByWorkspace } from "./session-groups";
+import { groupByWorkspace, pickLatestSession } from "./session-groups";
 import type { SessionSummary } from "@shared/types";
 
 const session = (over: Partial<SessionSummary>): SessionSummary => ({
@@ -143,5 +143,27 @@ describe("当前会话文件不在列表里（自定义会话目录 / 未落盘�
       "/work/beta",
     );
     expect(groups.filter((group) => group.isCurrent).map((group) => group.key)).toEqual(["/work/alpha"]);
+  });
+});
+
+describe("pickLatestSession（欢迎页的「上次会话」）", () => {
+  it("按 updatedAt 取最近活动的一条，而不是列表第一条", () => {
+    const picked = pickLatestSession([
+      session({ path: "/old-first", timestamp: "2026-03-01T00:00:00.000Z", updatedAt: "2026-03-01T00:00:00.000Z" }),
+      session({ path: "/recent", timestamp: "2026-01-01T00:00:00.000Z", updatedAt: "2026-03-05T00:00:00.000Z" }),
+    ]);
+    expect(picked?.path).toBe("/recent");
+  });
+
+  it("缺少 updatedAt 时回退到创建时间", () => {
+    const picked = pickLatestSession([
+      session({ path: "/a", timestamp: "2026-01-01T00:00:00.000Z" }),
+      session({ path: "/b", timestamp: "2026-02-01T00:00:00.000Z" }),
+    ]);
+    expect(picked?.path).toBe("/b");
+  });
+
+  it("空列表返回 undefined", () => {
+    expect(pickLatestSession([])).toBeUndefined();
   });
 });
