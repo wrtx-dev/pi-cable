@@ -89,8 +89,12 @@ export const IPC_RUNTIME = {
   SET_SESSION_NAME: "runtime:set-session-name",
   GET_MODELS: "runtime:get-models",
   SET_MODEL: "runtime:set-model",
+  /** 切到下一个模型（TUI Ctrl+P）。 */
+  CYCLE_MODEL: "runtime:cycle-model",
   GET_THINKING_LEVELS: "runtime:get-thinking-levels",
   SET_THINKING_LEVEL: "runtime:set-thinking-level",
+  /** 切到下一个思考等级（TUI Shift+Tab）。 */
+  CYCLE_THINKING_LEVEL: "runtime:cycle-thinking-level",
   SESSION_STATS: "runtime:session-stats",
   COMMANDS: "runtime:commands",
   LIST_FILES: "runtime:list-files",

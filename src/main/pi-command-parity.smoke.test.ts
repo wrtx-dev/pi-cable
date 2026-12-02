@@ -9,7 +9,8 @@
  * - `get_last_assistant_text`（`/copy`）；
  * - `get_state` + `get_session_stats`（`/session`）；
  * - `compact` + `customInstructions`（`/compact [instructions]`）；
- * - `abort_retry`（取消自动重试）。
+ * - `abort_retry`（取消自动重试）；
+ * - `cycle_model` / `cycle_thinking_level`（模型与思考等级循环）。
  *
  * 断言的是**原始响应帧**（经 `RecordingTransport` 观察），而不只是归一化后的返回值 ——
  * 后者会把「字段改名」也折成合法结果（`null`），等于没验证协议形状。
@@ -186,6 +187,45 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
         const frame = recorder.responseFor("abort_retry");
         expect(frame).toBeDefined();
         expect(frame?.success).toBe(true);
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
+
+  it(
+    "模型 / 思考等级循环：单模型时 cycle_model 返回 null，cycle_thinking_level 给出等级",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        const levels = await service.getThinkingLevels();
+        const cycled = await service.cycleThinkingLevel();
+
+        if (levels.length > 1) {
+          // 多等级：必须真的换到另一个等级。
+          expect(typeof cycled).toBe("string");
+          expect(levels).toContain(cycled as string);
+        } else {
+          // 只有 off：协议返回 null data。
+          expect(cycled).toBeNull();
+        }
+
+        const levelFrame = recorder.responseFor("cycle_thinking_level");
+        expect(levelFrame?.success).toBe(true);
+
+        // 本机只有一个模型时协议给 `data: null`；多模型时给完整模型对象。
+        const model = await service.cycleModel();
+        const modelFrame = recorder.responseFor("cycle_model");
+        expect(modelFrame?.success).toBe(true);
+        if (model === null) {
+          expect(modelFrame?.data ?? null).toBeNull();
+        } else {
+          expect(typeof model.provider).toBe("string");
+          expect(typeof model.id).toBe("string");
+          const data = modelFrame?.data as Record<string, unknown>;
+          expect(data).toHaveProperty("model");
+        }
       } finally {
         await service.stop();
       }

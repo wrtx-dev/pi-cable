@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
 import { isAlreadyProcessing } from "@renderer/lib/pi-errors";
 import type {
   HealthReport,
@@ -48,6 +49,19 @@ declare global {
     runtimeApi: import("@shared/types").RuntimeApi;
   }
 }
+
+/** 循环切换的方向。 */
+export type CycleDirection = "forward" | "backward";
+
+/** 模型循环的结果（把「没有可切换项」与「出错」分开）。 */
+export type CycleModelResult =
+  | { status: "ok"; model: { provider: string; id: string; name?: string } }
+  | { status: "unavailable" | "error" | "no-runtime" | "busy" };
+
+/** 思考等级循环的结果。 */
+export type CycleLevelResult =
+  | { status: "ok"; level: string }
+  | { status: "unavailable" | "error" | "no-runtime" | "busy" };
 
 /** hook 对外暴露的完整接口。 */
 export interface PiAgentController {
@@ -124,6 +138,25 @@ export interface PiAgentController {
   setModel: (provider: string, modelId: string) => Promise<void>;
   /** 切换思考等级。 */
   setThinkingLevel: (level: string) => Promise<void>;
+  /**
+   * 循环切换模型（TUI Ctrl+P / Shift+Ctrl+P）。
+   *
+   * 正向交给 RPC `cycle_model`（顺序由 Pi 决定，含 scoped models）；
+   * 反向没有对应 RPC，用「可用列表的前一项」+ `set_model` 实现。
+   *
+   * @param direction 方向。
+   * @returns 判别式结果：切换成功（含展示名）/ 没有可切换项 / 出错。
+   *   把「没有可切换项」与「出错」分开，界面才不会在请求失败时
+   *   同时显示错误横幅与「没有其它可用模型」。
+   */
+  cycleModel: (direction: CycleDirection) => Promise<CycleModelResult>;
+  /**
+   * 循环切换思考等级（TUI Shift+Tab / Shift+Ctrl+Tab）。
+   *
+   * @param direction 方向。
+   * @returns 判别式结果：新等级 / 没有其它等级 / 出错。
+   */
+  cycleThinkingLevel: (direction: CycleDirection) => Promise<CycleLevelResult>;
   /** 重新扫描会话列表。 */
   refreshSessions: () => Promise<void>;
   /** 重新读取会话统计（切换会话、压缩后）。 */
@@ -196,6 +229,14 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
   const [stderrTail, setStderrTail] = useState("");
+
+  /**
+   * 是否有循环切换在途。
+   *
+   * 长按快捷键会按系统重复率连续触发；在途时直接忽略，
+   * 否则多个 `get_state` 的响应会互相覆盖，界面停在中途某个模型上。
+   */
+  const cyclingRef = useRef(false);
 
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
   const sessionRef = useRef<SessionState | null>(null);
@@ -748,7 +789,94 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     [reportError, runtimeId],
   );
 
-    const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
+  /**
+   * 循环切换模型。
+   *
+   * 正向走 RPC（Pi 决定顺序，含 scoped models）；反向在可用列表里取前一项再 `set_model`。
+   * 两种方向都从 `get_state` 取权威结果，并刷新思考等级 —— `cycle_model` 会顺手
+   * 调整思考等级（不同模型支持的范围不同）。
+   *
+   * 说明：反向切换不看 scoped models（RPC 没有暴露 scope 列表），
+   * 只有正向严格遵循 Pi 的循环顺序。
+   */
+  const cycleModel = useCallback(
+    async (direction: CycleDirection): Promise<CycleModelResult> => {
+      if (runtimeId === "") return { status: "no-runtime" };
+      // 长按会按系统重复率连发；一次只处理一个循环，避免多个响应互相覆盖。
+      if (cyclingRef.current) return { status: "busy" };
+      cyclingRef.current = true;
+      try {
+        if (direction === "forward") {
+          const cycled = await window.runtimeApi.cycleModel(runtimeId);
+          if (!cycled) return { status: "unavailable" };
+        } else {
+          const [available, currentState] = await Promise.all([
+            window.runtimeApi.getModels(runtimeId),
+            window.runtimeApi.getState(runtimeId),
+          ]);
+          const target = pickPreviousModel(available, currentState.model);
+          if (!target) return { status: "unavailable" };
+          await window.runtimeApi.setModel(runtimeId, target.provider, target.id);
+        }
+
+        // 状态以 Pi 为准（cycle_model 可能同时改思考等级）。
+        const state = await window.runtimeApi.getState(runtimeId);
+        setSession(state);
+        setThinkingLevels(await window.runtimeApi.getThinkingLevels(runtimeId));
+
+        const model = state.model;
+        if (!model) return { status: "unavailable" };
+        return { status: "ok", model: { provider: model.provider, id: model.id, name: model.name } };
+      } catch (error) {
+        reportError(error);
+        return { status: "error" };
+      } finally {
+        cyclingRef.current = false;
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  /**
+   * 循环切换思考等级。
+   *
+   * 正向走 RPC（`cycle_thinking_level`）；反向在等级列表里取前一项再 `set_thinking_level`。
+   * 反向必须重新读一次状态：连续按键时闭包里的 `session` 还是旧值，
+   * 直接用它计算会「原地不动」（同一个等级被重复设置）。
+   */
+  const cycleThinking = useCallback(
+    async (direction: CycleDirection): Promise<CycleLevelResult> => {
+      if (runtimeId === "") return { status: "no-runtime" };
+      if (cyclingRef.current) return { status: "busy" };
+      cyclingRef.current = true;
+      try {
+        if (direction === "forward") {
+          const level = await window.runtimeApi.cycleThinkingLevel(runtimeId);
+          if (level === null) return { status: "unavailable" };
+          setSession((previous) => (previous ? { ...previous, thinkingLevel: level } : previous));
+          return { status: "ok", level };
+        }
+
+        const [levels, state] = await Promise.all([
+          window.runtimeApi.getThinkingLevels(runtimeId),
+          window.runtimeApi.getState(runtimeId),
+        ]);
+        const target = pickPreviousValue(levels, state.thinkingLevel);
+        if (!target) return { status: "unavailable" };
+        await window.runtimeApi.setThinkingLevel(runtimeId, target);
+        setSession((previous) => (previous ? { ...previous, thinkingLevel: target } : previous));
+        return { status: "ok", level: target };
+      } catch (error) {
+        reportError(error);
+        return { status: "error" };
+      } finally {
+        cyclingRef.current = false;
+      }
+    },
+    [reportError, runtimeId],
+  );
+
+  const clearError = useCallback(() => dispatch({ type: "clearError" }), []);
 
   const getToolRun = useCallback(
     (toolCallId: string) => chat.toolRuns[toolCallId],
@@ -798,6 +926,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       renameSession,
       setModel,
       setThinkingLevel,
+      cycleModel,
+      cycleThinkingLevel: cycleThinking,
       refreshSessions,
       
       refreshStats,
@@ -833,6 +963,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       renameSession,
       setModel,
       setThinkingLevel,
+      cycleModel,
+      cycleThinking,
       refreshSessions,
       refreshStats,
       clearError,

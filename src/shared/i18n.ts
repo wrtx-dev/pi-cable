@@ -392,6 +392,10 @@ const zhCN = {
 
   // ---- 操作成功提示（一次性，自动消失）----
   "notice.copiedReply": "已复制最后一条回复。",
+  "notice.model": "已切换到 {model}。",
+  "notice.noOtherModels": "没有其它可切换的模型。",
+  "notice.thinkingLevel": "思考等级：{level}。",
+  "notice.noThinkingLevels": "当前模型没有其它思考等级。",
 
   // ---- 会话信息（§7.13，对齐 TUI /session）----
   "sessionInfo.title": "会话信息",
@@ -1021,6 +1025,10 @@ const enUS: Record<MessageKey, string> = {
   "error.clipboardFailed": "Copy failed: the system blocked clipboard access.",
 
   "notice.copiedReply": "Copied the last reply.",
+  "notice.model": "Switched to {model}.",
+  "notice.noOtherModels": "No other model to switch to.",
+  "notice.thinkingLevel": "Thinking level: {level}.",
+  "notice.noThinkingLevels": "This model has no other thinking level.",
 
   "sessionInfo.title": "Session info",
   "sessionInfo.desc": "Identity, message counts and usage.",

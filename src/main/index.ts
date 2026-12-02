@@ -816,6 +816,12 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.GET_MODELS, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getModels(),
   );
+  ipcMain.handle(IPC_RUNTIME.CYCLE_MODEL, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.cycleModel(),
+  );
+  ipcMain.handle(IPC_RUNTIME.CYCLE_THINKING_LEVEL, (_event, runtimeId: string) =>
+    requireRuntime(runtimeId).service.cycleThinkingLevel(),
+  );
   ipcMain.handle(
     IPC_RUNTIME.SET_MODEL,
     (_event, runtimeId: string, provider: string, modelId: string) =>

@@ -151,6 +151,9 @@ const runtimeApi: RuntimeApi = {
   setSessionName: (runtimeId: string, name: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_SESSION_NAME, runtimeId, name),
   getModels: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MODELS, runtimeId),
+  cycleModel: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CYCLE_MODEL, runtimeId),
+  cycleThinkingLevel: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.CYCLE_THINKING_LEVEL, runtimeId),
   setModel: (runtimeId: string, provider: string, modelId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_MODEL, runtimeId, provider, modelId),
   getThinkingLevels: (runtimeId: string) =>

@@ -352,6 +352,9 @@ export function ExtensionUiDrawer({
       )}
       onKeyDown={handleKeyDown}
       role="group"
+      // 模态标记：有扩展在等回答时，全局快捷键（Ctrl+P / Shift+Tab）必须让位，
+      // 否则用户按 Tab 想移动焦点却被切了思考等级。
+      data-modal="extension-drawer"
       // `data-ext-ui` 是不随语言变化的锚点：自动化与未来的快捷键都靠它定位，
       // 用 aria-label 定位会在切语言后失效（实测踩过）。
       data-ext-ui="drawer"

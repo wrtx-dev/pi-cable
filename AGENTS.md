@@ -290,14 +290,15 @@ pi --mode rpc
 | `new_session` | 新建会话 | Sidebar 新建 |
 | `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
-| `get_available_models` / `set_model` | 模型列表与切换 | StatusBar |
-| `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | StatusBar |
+| `get_available_models` / `set_model` | 模型列表与切换 | 输入框选择器（§7.1）+ 循环快捷键（§7.13） |
+| `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | 输入框选择器 + 循环快捷键（§7.13） |
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusBar（§7.9）+ 会话信息弹窗（§7.13） |
 | `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `compact`（可带 `customInstructions`） | 手动压缩上下文 / 自定义压缩指令 | 状态栏「压缩」+ `/` 面板「压缩上下文」（§7.9、§7.13） |
 | `abort_retry` | 取消正在进行的**助手回合**重试（不含压缩 / 摘要重试） | 重试卡片「取消重试」（§7.9.1、§7.13） |
+| `cycle_model` / `cycle_thinking_level` | 循环切换模型 / 思考等级 | 快捷键（§7.13） |
 
 - `prompt` 的**响应**在扩展命令（`/mycommand`）下要等处理函数结束才发出，
   而处理函数常年在等用户回答扩展对话框 —— 因此该命令的超时单独放宽到 30 分钟，
@@ -352,7 +353,11 @@ pi --mode rpc
 - Sidebar 可折叠（默认展开，宽度 ~240px）；折叠与标题栏按钮双向同步。
 - Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
 - 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
-- 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成。
+- 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成；
+  `Ctrl/Cmd+P` 下一个模型、`Shift+Ctrl/Cmd+P` 上一个模型、`Shift+Tab` 循环思考等级
+  （`Shift+Ctrl/Cmd+Tab` 反向）。`Shift+Tab` **只在输入框内生效**，其它位置保留平台的反向焦点导航；
+循环键在**模态（对话框 / 扩展提问抽屉）打开或设置页时不生效**，且已被内层消费的按键（如补全面板的
+Tab）不再重复消费。
 - **输入框补全**（`ComposerPalette`）：
   - `/` 在**文本开头**触发命令面板：候选来自 RPC `get_commands`（扩展命令 / prompt 模板 / 技能），
     末尾再附上「应用动作」——Pi 的内置 TUI 命令（`/settings`、`/hotkeys`…）在 RPC 下不可执行，
@@ -1224,7 +1229,7 @@ busy = streaming                                   // 正在生成
 | `/fork`、`/clone`、`/tree` | `get_fork_messages` + `fork`、`clone`、`get_tree` | — | 待实现 |
 | `/reload` | 无单条命令：`stop()` → `start()` 会重读扩展 / 技能 / 模板 / 设置 | — | 待实现 |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
-| 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level` | 快捷键 | 待实现 |
+| 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level`（反向无 RPC：取列表前一项 + `set_model` / `set_thinking_level`） | 快捷键 `Ctrl/Cmd+P`、`Shift+Ctrl/Cmd+P`、`Shift+Tab`、`Shift+Ctrl/Cmd+Tab` | 已实现 |
 | `!command`（bash 模式） | `bash`、`abort_bash` | — | 待实现 |
 
 **做不了的部分（协议层缺失，不是没做）**
@@ -1238,6 +1243,13 @@ busy = streaming                                   // 正在生成
 **共同约束**
 
 - 所有动作都走 `runtimeApi`（带 `runtimeId`），后台会话的动作不会打到前台（§7.12）。
+- **反向循环是唯一一处「前端自己算顺序」**：RPC 的 `cycle_model` / `cycle_thinking_level`
+  只支持正向（core 支持 `direction`，RPC 层未透传），因此反向取 `get_available_models` /
+  `get_available_thinking_levels` 的前一项。这带来一个已知差异：**正向遵循 scoped models，
+  反向不遵循**（scope 列表没有暴露给客户端）。上游 RPC 支持 `direction` 后，这套前端下标
+  逻辑应整体删除。
+- 循环类动作要带**在途去重**（控制器里的 `cyclingRef`）：长按快捷键会按系统重复率连发，
+  多个 `get_state` 响应互相覆盖会让界面停在中途某个模型上。
 - 会改变会话文件的操作（`fork` / `clone` / 新建）必须同步运行时的**会话键**与
   `manager.update(sessionFile)`，否则 `ensure` 会复用到「其实是另一个会话」的进程。
 - 动作的成功反馈用**一次性轻提示**（顶部横幅，4 秒后自动消失），失败走同一个位置的

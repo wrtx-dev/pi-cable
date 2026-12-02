@@ -980,6 +980,42 @@ export class PiService {
   }
 
   /**
+   * 切到下一个可用模型（docs/rpc-commands.md#cycle_model）。
+   *
+   * 顺序由 Pi 决定（会考虑 scoped models），界面不自己猜。
+   * 同时会返回切换后的思考等级：不同模型支持的范围不同，Pi 会顺手调整。
+   *
+   * @returns 新模型与思考等级；只有一个模型时（协议返回 null data）为 null。
+   */
+  async cycleModel(): Promise<{ provider: string; id: string; thinkingLevel?: string } | null> {
+    const data = await this.request<{
+      model?: { provider?: unknown; id?: unknown };
+      thinkingLevel?: unknown;
+    } | null>("cycle_model");
+
+    const provider = typeof data?.model?.provider === "string" ? data.model.provider : "";
+    const id = typeof data?.model?.id === "string" ? data.model.id : "";
+    if (provider === "" || id === "") return null;
+
+    return {
+      provider,
+      id,
+      thinkingLevel:
+        typeof data?.thinkingLevel === "string" ? data.thinkingLevel : undefined,
+    };
+  }
+
+  /**
+   * 循环到下一个思考等级（docs/rpc-commands.md#cycle_thinking_level）。
+   *
+   * @returns 新等级；模型不支持思考时（协议返回 null data）为 null。
+   */
+  async cycleThinkingLevel(): Promise<string | null> {
+    const data = await this.request<{ level?: unknown } | null>("cycle_thinking_level");
+    return typeof data?.level === "string" ? data.level : null;
+  }
+
+  /**
    * 设置当前思考等级。
    * @param level 来自 `getThinkingLevels()` 的等级值。
    */

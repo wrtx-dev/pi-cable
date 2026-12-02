@@ -509,6 +509,8 @@ export function Composer({
           <div className="px-2 pt-1.5">
             <Textarea
               ref={textareaRef}
+              // 语言无关锚点：快捷键据此判断「焦点在输入框内」，自动化也靠它定位。
+              data-composer-input=""
               value={value}
               onChange={(event) => {
                 setValue(event.target.value);

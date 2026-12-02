@@ -756,8 +756,20 @@ export interface RuntimeApi {
   setSessionName(runtimeId: string, name: string): Promise<void>;
   getModels(runtimeId: string): Promise<ModelInfo[]>;
   setModel(runtimeId: string, provider: string, modelId: string): Promise<void>;
+  /**
+   * 切到下一个可用模型（RPC `cycle_model`）。
+   *
+   * @returns 新模型与（可能被 Pi 调整过的）思考等级；只有一个模型时为 null。
+   */
+  cycleModel(runtimeId: string): Promise<{ provider: string; id: string; thinkingLevel?: string } | null>;
   getThinkingLevels(runtimeId: string): Promise<string[]>;
   setThinkingLevel(runtimeId: string, level: string): Promise<void>;
+  /**
+   * 循环到下一个思考等级（RPC `cycle_thinking_level`）。
+   *
+   * @returns 新等级；模型不支持思考时为 null。
+   */
+  cycleThinkingLevel(runtimeId: string): Promise<string | null>;
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
   listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;

@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试 已完成） |
+| M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13），以「应用动作」入 `/` 面板；每条带单测 + 真进程冒烟 + 界面验证 | 进行中（`/copy`、`/session`、`/compact`、取消重试、模型/思考循环 已完成） |
 
 ## 2. 验收记录
 
@@ -1722,6 +1722,38 @@ M54 只处理了工具快照；文本增量本身虽然「总量不大」（2000
 | 5 | 低 | 文档三处漂移（§6.3/§7.13 未注明回合限定、§8 命令清单缺 `abortRetry`、§7.9.1「本地立即摘卡片」措辞） | 已同步 |
 | 6 | 低 | `abortRetry` 失败分支无测试 | 不修（记录理由）：失败路径就是把错误交给既有的 `reportError` 横幅，与其它 RPC 包装一致；没有额外分支可测 |
 | 7 | 低 | 按钮缺 `data-*` 自动化锚点 | 加 `data-retry-cancel`（按文案点击在切语言后失效） |
+
+**M57-5 模型 / 思考等级循环（Ctrl+P、Shift+Ctrl+P、Shift+Tab）**
+
+实现：`PiService.cycleModel()` / `cycleThinkingLevel()`（RPC 正向）+ 控制器
+`cycleModel` / `cycleThinkingLevel`（反向用可用列表前一项 + `set_model` / `set_thinking_level`）；
+App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 + 输入框选择器同步反映。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 下标运算边界 | `cycle.test.ts`（9 例）：正反向首尾相接、无当前项（-1）、空列表、越界、provider+id 双匹配、未知等级 | 通过 |
+| 归一化 | `pi-service.cycle.test.ts`（6 例，假传输层）：正常模型、`data: null`（只有一个模型 / 不支持思考）、字段缺失不构造半个模型 | 通过 |
+| 真进程 | `pi-command-parity.smoke.test.ts`：真 pi 上 `cycle_thinking_level` 返回等级或在单等级时为 null、`cycle_model` 的单模型 `data: null` 分支，两者 `success: true` | 通过 |
+| 快捷键链路 | 隔离 dev 实例 + 假 pi（两个模型 / 两个等级，CDP 派发真实按键）：Ctrl+P → `cycle_model` → 选择器变 `Fake B`/`高`、提示「已切换到 fake-b。」；Shift+Ctrl+P → `set_model` → 回到 `Fake A`；Shift+Tab → `cycle_thinking_level` → 提示「思考等级：low。」（截图 `/tmp/pc-ui/cycle-keys.png`） | 通过 |
+| 全量回归（评审后） | `npm run typecheck` 零错误；`npm test` 30 文件 / 211 例全绿 | 通过 |
+
+**M57-5 评审记录（子代理 review：2 高 / 6 中 / 6 低，除 1 项外全部已修）**
+
+| # | 严重度 | 问题 | 处理 |
+|---|---|---|---|
+| 1 | **高** | 全局 `Shift+Tab` 吞掉平台的反向焦点导航；补全面板已消费的 Tab 还会再触发一次思考切换 | 监听器开头 `if (event.defaultPrevented) return`；`Shift+Tab` 限定在输入框内（`data-composer-input` 锚点）；对话框/抽屉用 `[role="dialog"], [data-modal]` 判定（抽屉新增 `data-modal`） |
+| 2 | **高** | 只有一个模型时反向会 `set_model` 同一个模型并谎报「已切换」 | 抽出 `pickPreviousModel`（`length <= 1` 或目标与当前相同 → null），补 3 例；等级同理 `pickPreviousValue` |
+| 3 | 中 | 模态判定漏了扩展提问抽屉 | 抽屉加 `data-modal="extension-drawer"`，判定改为 `[role="dialog"], [data-modal]` |
+| 4 | 中 | 反向循环不遵循 scoped models（正向遵循） | 记「不修」并写入文档：scope 列表未暴露给客户端；**已在 §7.13 共同约束里写明差异与删除条件**（上游支持 `direction` 后整体删除） |
+| 5 | 中 | 出错与「没有可切换项」共用一个 `null`，RPC 失败时会同时显示错误横幅与「没有其它模型」 | 控制器改为判别式结果（`ok` / `unavailable` / `error` / `no-runtime` / `busy`），提示只对 `unavailable` 显示 |
+| 6 | 中 | 反向思考等级读闭包里的旧 `session`，连按会原地不动 | 改为 `getThinkingLevels` + `getState` 并发取权威值再算 |
+| 7 | 中 | 长按快捷键连发 RPC，响应互相覆盖 | `event.repeat` 提前返回 + 控制器 `cyclingRef` 在途去重 |
+| 8 | 中 | 依赖 `controller` 让 keydown 监听器在流式期间每帧重建 | 改用 `cycleRef` 持有最新控制器，依赖收窄到 `[activeId, showNotice, t, view]` |
+| 9 | 低 | 提示用 `id` 而非展示名 | 结果带上 `name`（来自 `get_state.model`），提示优先显示名称 |
+| 10 | 低 | `nextIndex` 是死代码；`previousIndex` 越界会返回越界下标 | 删除 `nextIndex`；越界按末项处理并补用例 |
+| 11 | 低 | 文案与 TUI 语义不符（不支持思考也说「只有一个等级」）、键位文档漏 `Shift+Ctrl+Tab` | 文案改为「没有其它思考等级 / 没有其它可切换的模型」；§7.1 与 §7.13 补全键位 |
+| 12 | 低 | 反向路径与键盘分发无自动化覆盖 | 反向选择抽成纯函数并补 7 例；键盘分发用 CDP 合成事件覆盖 5 种情形（含「焦点不在输入框」与「补全面板打开」） |
+| 13 | 低 | `pi-service.cycle.test.ts` 未覆盖部分字段缺失 | 已覆盖整体缺失；`provider: ""` 等组合由同一分支处理（`provider === "" || id === ""`），补测收益低，记录不补 |
 
 ## 3. 已知问题
 

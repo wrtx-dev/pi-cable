@@ -7,7 +7,7 @@
  */
 
 import { AlertTriangle, Check, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import type { AppActionId } from "@renderer/lib/composer-palette";
@@ -233,6 +233,74 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (runtimes.runtimes.length > 0) void controller.refreshSessions();
   }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
+
+  /**
+   * 循环切换模型 / 思考等级的快捷键（AGENTS.md §7.13，对齐 TUI）。
+   *
+   * TUI 的绑定是 `Ctrl+P`（下一个模型）、`Shift+Ctrl+P`（上一个）、`Shift+Tab`（思考等级）。
+   * 这里沿用同一套语义：
+   * - 有模态（对话框 / 扩展提问抽屉）打开时完全不抢键：那里面 Tab 是焦点导航；
+   * - 设置页也不抢；
+   * - `Shift+Tab` 只在**输入框内**生效：在侧边栏或选择器上它是标准的反向焦点移动，
+   *   抢掉会破坏平台约定（实测这条最容易误伤）。
+   */
+  const cycleRef = useRef(controller);
+  cycleRef.current = controller;
+
+  useEffect(() => {
+    /** 键盘处理：只关心这三个组合，其余一律放行。 */
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (view !== "chat") return;
+      // 已被更内层（补全面板 / 扩展抽屉）处理过的按键不再重复消费。
+      if (event.defaultPrevented) return;
+      // 任何模态打开时不抢键：对话框里的 Tab 是焦点导航。
+      if (document.querySelector('[role="dialog"], [data-modal]')) return;
+      // 没有运行中的会话时切换没有意义（也没有可路由的 runtimeId）。
+      if (!runtimes.activeId) return;
+      // 长按会按系统重复率连发；这里只响应第一次按下。
+      if (event.repeat) return;
+
+      const withModifier = event.ctrlKey || event.metaKey;
+      const inComposer =
+        event.target instanceof HTMLElement && Boolean(event.target.closest("[data-composer-input]"));
+
+      /** 把结果翻译成一条轻提示（出错已经由控制器写进错误横幅）。 */
+      const notifyModel = (result: Awaited<ReturnType<typeof controller.cycleModel>>): void => {
+        if (result.status === "ok") {
+          showNotice(t("notice.model", { model: result.model.name ?? result.model.id }));
+        } else if (result.status === "unavailable") {
+          showNotice(t("notice.noOtherModels"));
+        }
+      };
+
+      /** 思考等级版本的提示。 */
+      const notifyLevel = (result: Awaited<ReturnType<typeof controller.cycleThinkingLevel>>): void => {
+        if (result.status === "ok") showNotice(t("notice.thinkingLevel", { level: result.level }));
+        else if (result.status === "unavailable") showNotice(t("notice.noThinkingLevels"));
+      };
+
+      if (event.key === "Tab" && event.shiftKey && inComposer) {
+        // Shift+Tab 是 TUI 的「循环思考等级」；再叠 Ctrl/Cmd 表示反向。
+        // 只在输入框内生效：其它位置的 Shift+Tab 属于焦点导航。
+        event.preventDefault();
+        void cycleRef.current
+          .cycleThinkingLevel(withModifier ? "backward" : "forward")
+          .then(notifyLevel);
+        return;
+      }
+
+      if (withModifier && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        void cycleRef.current
+          .cycleModel(event.shiftKey ? "backward" : "forward")
+          .then(notifyModel);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // 控制器通过 ref 读取最新值：把它放进依赖会让监听器在流式期间每帧重建。
+  }, [runtimes.activeId, showNotice, t, view]);
 
   /**
    * 复制最后一条助手回复（斜杠动作「复制最后回复」，对应 TUI 的 `/copy`）。
