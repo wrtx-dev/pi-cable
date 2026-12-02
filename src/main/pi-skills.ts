@@ -237,12 +237,14 @@ export async function readSkills(workspace: string | undefined): Promise<PiSkill
 export async function installSkill(
   source: string,
   workspace: string | undefined,
+  piPath = "",
 ): Promise<{ output: string; view: PiSkillsView }> {
   const trimmed = source.trim();
   if (trimmed === "") throw new Error(tm("main.skillSourceRequired"));
 
   const result = await runPi(["install", trimmed], {
     cwd: workspace,
+    piPath: piPath.trim() || undefined,
     // 安装要拉包，给足时间但仍要有上限。
     timeoutMs: 180_000,
   });
@@ -267,8 +269,13 @@ export async function installSkill(
 export async function removeSkill(
   source: string,
   workspace: string | undefined,
+  piPath = "",
 ): Promise<{ output: string; view: PiSkillsView }> {
-  const result = await runPi(["remove", source.trim()], { cwd: workspace, timeoutMs: 60_000 });
+  const result = await runPi(["remove", source.trim()], {
+    cwd: workspace,
+    piPath: piPath.trim() || undefined,
+    timeoutMs: 60_000,
+  });
 
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   if (result.code !== 0) {

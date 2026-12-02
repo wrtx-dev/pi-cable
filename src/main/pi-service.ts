@@ -273,8 +273,10 @@ export class PiService {
 
     // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
     // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
-    const configuredSessionDir =
-      process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
+    // 只读 `settings.backend.sessionDir`：主进程的 `settingsView` 已把环境变量并入、
+    // 并在 bootstrap 时解析成绝对路径。这里若再读 env，相对路径会按运行时 workspace
+    // 重新解析，与列表扫描的目录分叉（正是要消除的缺陷）。
+    const configuredSessionDir = settings.backend.sessionDir.trim();
     if (configuredSessionDir) {
       // **必须先绝对化再检查、并且把同一个字符串传给 Pi**：相对路径在应用进程
       // 与 Pi 子进程（cwd = workspace）里会解析成不同目录，否则守卫会判错基准。

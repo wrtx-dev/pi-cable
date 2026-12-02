@@ -385,10 +385,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_SKILLS.GET, () => readSkills(workspaceOf()));
   ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
-    installSkill(source, workspaceOf()),
+    installSkill(source, workspaceOf(), resolveBackend(store.current()).piPath),
   );
   ipcMain.handle(IPC_SKILLS.REMOVE, (_event, source: string) =>
-    removeSkill(source, workspaceOf()),
+    removeSkill(source, workspaceOf(), resolveBackend(store.current()).piPath),
   );
 
   // ---- MCP（§20.2）----
@@ -409,7 +409,7 @@ function registerIpcHandlers(): void {
     if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     mcpBusy = true;
     try {
-      const piPath = store.current().backend.piPath.trim();
+      const piPath = resolveBackend(store.current()).piPath.trim();
       // 同步求值也放在 try 内：任一处抛出都不会把忙态永久占住。
       return probeMcp(workspaceOf(), piPath, 30_000).finally(() => {
         mcpBusy = false;
@@ -426,7 +426,7 @@ function registerIpcHandlers(): void {
     try {
       return await loginMcp(
         workspaceOf(),
-        store.current().backend.piPath.trim(),
+        resolveBackend(store.current()).piPath.trim(),
         name,
         loginAbort.signal,
       );
@@ -444,7 +444,7 @@ function registerIpcHandlers(): void {
     if (loginAbort || mcpBusy) throw new Error(tm("main.mcpLoginBusy"));
     mcpBusy = true;
     try {
-      return await logoutMcp(workspaceOf(), store.current().backend.piPath.trim(), name);
+      return await logoutMcp(workspaceOf(), resolveBackend(store.current()).piPath.trim(), name);
     } finally {
       mcpBusy = false;
     }
@@ -1020,7 +1020,14 @@ async function bootstrap(): Promise<void> {
     // 的半生效状态；会话目录的改动按 §7.6 需要重启应用才生效。
     return {
       ...current,
-      backend: { ...current.backend, sessionDir: absoluteSessionDir ?? "" },
+      backend: {
+        ...current.backend,
+        // `piPath` 走统一的 env 解析：否则配置了非空 piPath 时 `PI_GUI_PI_PATH`
+        // 会被静默忽略（设置页却显示「已被环境变量覆盖」）。
+        piPath: resolveBackend(current).piPath,
+        // 会话目录钉住启动时的解析结果（空即空）：改动需重启应用，见 §7.6。
+        sessionDir: absoluteSessionDir ?? "",
+      },
     };
   };
 

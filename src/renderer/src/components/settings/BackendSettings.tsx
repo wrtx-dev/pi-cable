@@ -37,6 +37,13 @@ export function BackendSettings({
   const [restarting, setRestarting] = useState(false);
   /** 保存后提示需要重启。 */
   const [needsRestart, setNeedsRestart] = useState(false);
+  /**
+   * 本次保存是否改了会话目录。
+   *
+   * 会话目录由主进程在启动时解析一次（列表扫描器与 `--session-dir` 同源），
+   * 「保存并重启 Pi」不会让它生效 —— 必须提示「退出并重新打开应用」。
+   */
+  const [sessionDirChanged, setSessionDirChanged] = useState(false);
   /** 「检测」按钮的结果。 */
   const [probe, setProbe] = useState<HealthReport | null>(null);
   const [probing, setProbing] = useState(false);
@@ -79,9 +86,11 @@ export function BackendSettings({
     setSaving(true);
     setError(null);
     try {
+      const previousSessionDir = settings.backend.sessionDir;
       await update({ backend: draft });
       setDirty(false);
       setNeedsRestart(true);
+      setSessionDirChanged(previousSessionDir !== draft.sessionDir);
     } catch (caught) {
       setError(readableIpcError(caught));
     } finally {
@@ -114,6 +123,9 @@ export function BackendSettings({
       // 这里不需要再单独刷新（早前那个空回调就是「以为要做、其实没人做」的残留）。
       await onRestartPi();
       setNeedsRestart(false);
+      // 重启 Pi 只能让 piPath / cwd 生效；会话目录仍需重启应用。
+      setSessionDirChanged(settings.backend.sessionDir !== "");
+      setSessionDirChanged(false);
       setProbe(await window.piApi.health());
     } catch (caught) {
       setError(readableIpcError(caught));
@@ -206,6 +218,15 @@ export function BackendSettings({
       </div>
 
       {/* 提示区：需要重启 / 检测结果 / 错误 */}
+      {sessionDirChanged ? (
+        <p
+          className="mt-2 text-2xs leading-relaxed text-amber-600 dark:text-amber-500"
+          data-session-dir-changed=""
+        >
+          {t("settings.backend.sessionDirNeedsAppRestart")}
+        </p>
+      ) : null}
+
       {needsRestart ? (
         <p className="mt-2 text-2xs leading-relaxed text-amber-600 dark:text-amber-500">
           {t("settings.backend.needsRestart")}

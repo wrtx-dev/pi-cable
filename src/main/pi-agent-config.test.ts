@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { checkWritableTarget, checkWritableTargetReal, isInsideAgentDir } from "./pi-agent-config";
+import { checkWritableTarget, checkWritableTargetReal } from "./pi-agent-config";
 
 /**
  * 本次测试的 agent 目录。
@@ -86,23 +86,18 @@ function useAgentDir(): void {
   process.env.PI_CODING_AGENT_DIR = AGENT;
 }
 
-describe("isInsideAgentDir", () => {
+describe("isInsideAgentDir（通过 checkWritableTarget 观察）", () => {
   it("目录自身与子路径都算在内", () => {
     useAgentDir();
-    expect(isInsideAgentDir(AGENT)).toBe(true);
-    expect(isInsideAgentDir(join(AGENT, "settings.json"))).toBe(true);
-    expect(isInsideAgentDir(join(AGENT, "sessions", "x.jsonl"))).toBe(true);
+    expect(checkWritableTarget(AGENT)).toBeTruthy();
+    expect(checkWritableTarget(join(AGENT, "settings.json"))).toBeTruthy();
+    expect(checkWritableTarget(join(AGENT, "sessions", "x.jsonl"))).toBeTruthy();
   });
 
   it("前缀相同但不是子路径的目录不算（`agent-other`）", () => {
     useAgentDir();
-    expect(isInsideAgentDir("/tmp/pi-cable-test-agent-other")).toBe(false);
-    expect(isInsideAgentDir("/tmp")).toBe(false);
-  });
-
-  it("相对路径按 cwd 解析后判断", () => {
-    useAgentDir();
-    expect(isInsideAgentDir(".")).toBe(false);
+    expect(checkWritableTarget(`${AGENT}-other`)).toBeNull();
+    expect(checkWritableTarget("/tmp")).toBeNull();
   });
 });
 
@@ -149,6 +144,27 @@ describe("双根（本应用覆盖目录 ≠ Pi 真实目录）", () => {
       // 本应用覆盖目录的 sessions：**不**豁免（Pi 不会写那里）。
       expect(checkWritableTarget(join(AGENT, "sessions"), { allowDefaultSessions: true })).toBeTruthy();
     } finally {
+      await rm(realPi, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("realpath 版的双根豁免", () => {
+  it("只有 Pi 真实根的 sessions 被豁免", async () => {
+    process.env.PI_GUI_AGENT_DIR = AGENT;
+    const realPi = await mkdtemp(join(tmpdir(), "pi-cable-real-pi-"));
+    process.env.PI_CODING_AGENT_DIR = realPi;
+    try {
+      await mkdir(join(AGENT, "sessions"), { recursive: true });
+      await mkdir(join(realPi, "sessions"), { recursive: true });
+      const allow = { allowDefaultSessions: true };
+
+      await expect(checkWritableTargetReal(join(realPi, "sessions"), allow)).resolves.toBeNull();
+      await expect(checkWritableTargetReal(join(realPi, "settings.json"), allow)).resolves.toBeTruthy();
+      // 本应用覆盖目录不是 Pi 的写入目标：其 sessions 不享受豁免。
+      await expect(checkWritableTargetReal(join(AGENT, "sessions"), allow)).resolves.toBeTruthy();
+    } finally {
+      await rm(join(AGENT, "sessions"), { recursive: true, force: true });
       await rm(realPi, { recursive: true, force: true });
     }
   });

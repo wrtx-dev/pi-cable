@@ -100,22 +100,6 @@ export function agentDirs(): string[] {
 }
 
 /**
- * 判断某个路径是否落在 Pi 的配置目录里（§0.1 第 3 条）。
- *
- * 用「路径前缀 + 分隔符」比较，避免 `/x/agent-other` 被误判成 `/x/agent` 的子路径。
- * 调用方应传入**已规范化**的绝对路径。
- *
- * @param path 目标路径（绝对路径）。
- * @returns 在任一 agent 目录内（含目录本身）返回 true。
- */
-export function isInsideAgentDir(path: string): boolean {
-  const target = resolve(path);
-  return agentDirs().some(
-    (root) => target === root || target.startsWith(`${root}${sep}`),
-  );
-}
-
-/**
  * 拒绝把**写入目标**指进 Pi 的配置目录（§0.2 第 1 条的例外）。
  *
  * 三个入口共用：`--session-dir`、workspace（会被 mkdir）、导出目标。
@@ -187,14 +171,18 @@ export async function checkWritableTargetReal(
   // 目标与 agent 目录都可能是符号链接（macOS 的 `/tmp -> /private/tmp`）：
   // 再把 agent 目录也解析成真实路径比一次，否则前缀比较会漏。
   const realTarget = resolve(real);
+  // Pi 真实根的 realpath：豁免只对它的 `sessions` 生效（与同步版语义一致）。
+  const realPiRoot = await realpath(piRealAgentDir()).catch(() => piRealAgentDir());
+
   for (const root of agentDirs()) {
     const realRoot = await realpath(root).catch(() => null);
     if (realRoot === null) continue;
 
     const sessions = join(realRoot, "sessions");
-    // 豁免必须参与取反：`--session-dir` 指向 Pi 自己的 sessions 目录应与默认行为等价。
+    // 豁免必须参与取反：`--session-dir` 指向 **Pi 自己** 的 sessions 目录应与默认行为等价。
     const exempt =
       options.allowDefaultSessions === true &&
+      realRoot === realPiRoot &&
       (realTarget === sessions || realTarget.startsWith(`${sessions}${sep}`));
     const inside = realTarget === realRoot || realTarget.startsWith(`${realRoot}${sep}`);
     if (inside && !exempt) return tm("main.writeTargetInsideAgentDir", { path: realTarget });

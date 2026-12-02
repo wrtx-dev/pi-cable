@@ -345,6 +345,7 @@ const zhCN = {
   "settings.backend.save": "保存",
   "settings.backend.probe": "检测",
   "settings.backend.saveAndRestart": "保存并重启 Pi",
+  "settings.backend.sessionDirNeedsAppRestart": "会话目录的改动需要退出并重新打开应用（列表扫描器在启动时构造）。",
   "settings.backend.needsRestart": "配置已保存。改动将在重启 Pi 后生效 —— 重启会中断当前对话。",
   "settings.backend.overridden": "已被环境变量 {envVar} 覆盖，此处的设置不生效",
 
@@ -935,6 +936,8 @@ const enUS: Record<MessageKey, string> = {
   "settings.backend.saveAndRestart": "Save and restart Pi",
   "settings.backend.needsRestart":
     "Saved. Changes take effect after restarting Pi — restarting interrupts the current conversation.",
+  "settings.backend.sessionDirNeedsAppRestart":
+    "Changing the session directory requires quitting and reopening the app (the index is built at startup).",
   "settings.backend.overridden": "Overridden by {envVar}; this value is ignored",
 
   "settings.model.group": "Default model",
