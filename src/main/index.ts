@@ -62,23 +62,8 @@ import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
-import {
-  loginMcp,
-  logoutMcp,
-  probeMcp,
-  readMcp,
-  readMcpLogTail,
-  removeMcpServer,
-  saveMcpServer,
-  updateMcpServer,
-} from "./pi-mcp";
-import {
-  installSkill,
-  readSkills,
-  removeSkill,
-  setSkillCommandsEnabled,
-  setSkillEnabled,
-} from "./pi-skills";
+import { loginMcp, logoutMcp, probeMcp, readMcp, readMcpLogTail } from "./pi-mcp";
+import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
 import { attachWindowState } from "./window-controls";
 
@@ -398,16 +383,6 @@ function registerIpcHandlers(): void {
   const workspaceOf = (): string | undefined => currentWorkspace();
 
   ipcMain.handle(IPC_SKILLS.GET, () => readSkills(workspaceOf()));
-  ipcMain.handle(IPC_SKILLS.SET_COMMANDS, (_event, enabled: boolean) =>
-    setSkillCommandsEnabled(enabled, workspaceOf()),
-  );
-  ipcMain.handle(IPC_SKILLS.SET_ENABLED, (_event, path: string, enabled: boolean) => {
-    // 这个值会原样写进 settings.json 的 skills 数组，必须按「不信任渲染层」校验（§10）。
-    if (typeof path !== "string" || !isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
-      throw new Error(tm("main.skillPathInvalid"));
-    }
-    return setSkillEnabled(path, enabled, workspaceOf());
-  });
   ipcMain.handle(IPC_SKILLS.INSTALL, (_event, source: string) =>
     installSkill(source, workspaceOf()),
   );
@@ -425,16 +400,6 @@ function registerIpcHandlers(): void {
   let loginAbort: AbortController | null = null;
 
   ipcMain.handle(IPC_MCP.GET, () => readMcp(workspaceOf()));
-  ipcMain.handle(IPC_MCP.SAVE, (_event, input: Parameters<typeof saveMcpServer>[0]) =>
-    saveMcpServer(input, workspaceOf()),
-  );
-  ipcMain.handle(
-    IPC_MCP.UPDATE,
-    (_event, name: string, patch: { enabled?: boolean; exposure?: string }) =>
-      updateMcpServer(workspaceOf(), name, patch),
-  );
-  ipcMain.handle(IPC_MCP.REMOVE, (_event, name: string) => removeMcpServer(workspaceOf(), name));
-
   // 探测会真的连接服务器：只由用户点击触发，带 30s 超时。
   ipcMain.handle(IPC_MCP.PROBE, () => {
     const piPath = store.current().backend.piPath.trim();

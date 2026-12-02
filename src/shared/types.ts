@@ -1303,22 +1303,14 @@ export interface PiSkillEntry {
   origin: string;
   /** 技能是否声明「只能通过 /skill:name 调用」。 */
   commandOnly: boolean;
-  /** 当前是否启用（未被 `-path` 排除）。 */
+  /** 当前是否启用（Pi 的 `settings.skills` 未用 `-path` 排除；只读展示）。 */
   enabled: boolean;
 }
 
-/** 技能总览。 */
+/** 技能总览（只读：§0 红线，应用不写 `settings.json`）。 */
 export interface PiSkillsView {
   /** 发现的技能列表。 */
   skills: PiSkillEntry[];
-  /** 是否把技能注册为 `/skill:name` 命令。 */
-  enableSkillCommands: boolean;
-  /** settings.json 路径。 */
-  settingsPath: string;
-  /** settings.json 里显式配置的 skills 条目（供排障）。 */
-  configured: string[];
-  /** 配置文件损坏信息。 */
-  corrupt?: { path: string; error: string };
 }
 
 /** 一个 MCP server（已脱敏）。 */
@@ -1369,42 +1361,6 @@ export interface PiMcpView {
   corrupt?: { path: string; error: string };
 }
 
-/** 新增 / 编辑 MCP server 的输入。 */
-export interface PiMcpServerInput {
-  /** server 名；仅字母、数字、下划线与连字符。 */
-  name: string;
-  /** 传输类型。 */
-  transport: "stdio" | "http";
-  /** stdio 可执行文件。 */
-  command: string;
-  /** stdio 参数。 */
-  args: string[];
-  /** http 地址。 */
-  url: string;
-  /**
-   * stdio 的 env，`KEY=VALUE` 多行文本。
-   * `undefined` 表示保持原样（用于编辑时不覆盖已有密钥）。
-   */
-  env?: string;
-  /** http 的 headers，`KEY=VALUE` 多行文本。`undefined` 表示保持原样。 */
-  headers?: string;
-  /** 描述。 */
-  description?: string;
-  /** 服务器级暴露方式；空字符串表示不设置。 */
-  exposure?: string;
-  /** 工具级暴露方式；空字符串表示不设置。 */
-  toolExposure?: string;
-  /** 单次请求超时（秒）；undefined 表示不设置。 */
-  timeout?: number;
-  /**
-   * 写入哪个文件。新增默认 `user`；编辑时沿用条目原有 scope，
-   * 避免把项目级条目复制到用户级（§20.2）。
-   */
-  scope: "user" | "project";
-  /** 是否启用。 */
-  enabled: boolean;
-}
-
 /** 一个 server 的探测结果。 */
 export interface PiMcpProbeEntry {
   /** server 名。 */
@@ -1427,13 +1383,9 @@ export interface PiMcpProbeResult {
 
 /** Skills 与 MCP 的桥（`window.piPiApi`… 实际命名 `window.skillsApi` / `window.mcpApi`）。 */
 export interface SkillsApi {
-  /** 读取技能总览。 */
+  /** 读取技能总览（只读）。 */
   get(): Promise<PiSkillsView>;
-  /** 开关「注册为 /skill:name」。 */
-  setCommandsEnabled(enabled: boolean): Promise<PiSkillsView>;
-  /** 启用 / 禁用单个技能。 */
-  setEnabled(path: string, enabled: boolean): Promise<PiSkillsView>;
-  /** 安装（调 `pi install`）。 */
+  /** 安装（调 `pi install`；写方是 Pi，§0.2 第 5 条）。 */
   install(source: string): Promise<{ output: string; view: PiSkillsView }>;
   /** 卸载（调 `pi remove`）。 */
   remove(source: string): Promise<{ output: string; view: PiSkillsView }>;
@@ -1443,12 +1395,6 @@ export interface SkillsApi {
 export interface McpApi {
   /** 读取 server 列表。 */
   get(): Promise<PiMcpView>;
-  /** 新增或更新 server。 */
-  save(input: PiMcpServerInput): Promise<PiMcpView>;
-  /** 切换 enabled / exposure。 */
-  update(name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView>;
-  /** 删除 server。 */
-  remove(name: string): Promise<PiMcpView>;
   /** 探测连接状态（会真的连接）。 */
   probe(): Promise<PiMcpProbeResult>;
   /** 触发 OAuth 登录；返回取消函数。 */

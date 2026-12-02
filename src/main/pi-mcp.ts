@@ -13,10 +13,9 @@ import { join } from "node:path";
 import type {
   PiMcpProbeResult,
   PiMcpServerEntry,
-  PiMcpServerInput,
   PiMcpView,
 } from "../shared/types";
-import { agentDir, readConfigFile, writePreserving } from "./pi-agent-config";
+import { agentDir, readConfigFile } from "./pi-agent-config";
 import { runPi } from "./pi-cli";
 import { tm } from "./i18n";
 
@@ -162,181 +161,6 @@ export async function readMcp(workspace: string | undefined): Promise<PiMcpView>
 }
 
 /**
- * 校验 server 输入。
- *
- * @param input 表单输入。
- * @returns 错误文案；合法时返回 null。
- */
-function validateServerInput(input: PiMcpServerInput): string | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(input.name)) return tm("main.mcpNameInvalid");
-  if (input.transport === "stdio" && input.command.trim() === "") {
-    return tm("main.mcpCommandRequired");
-  }
-  if (input.transport === "http" && !/^https?:\/\/.+/.test(input.url.trim())) {
-    return tm("main.mcpUrlInvalid");
-  }
-  return null;
-}
-
-/**
- * 把 `KEY=VALUE` 行解析成对象。
- *
- * 值里允许出现 `=`（例如 base64），只按第一个 `=` 分割。
- *
- * @param text 多行文本。
- * @returns 键值对象。
- */
-function parseKeyValueLines(text: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "") continue;
-    const eq = trimmed.indexOf("=");
-    if (eq === -1) continue;
-    result[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
-  }
-  return result;
-}
-
-/**
- * 新增或更新一个 server（写用户级 mcp.json）。
- *
- * 更新时保留未在表单中出现的字段（`oauth`、`toolExposure` 等）。
- *
- * @param input 表单输入。
- * @param workspace 当前工作目录。
- * @returns 更新后的 MCP 视图。
- */
-export async function saveMcpServer(
-  input: PiMcpServerInput,
-  workspace: string | undefined,
-): Promise<PiMcpView> {
-  const error = validateServerInput(input);
-  if (error) throw new Error(error);
-
-  // 写回条目原来所在的文件：项目级条目不能被悄悄搬到用户级（§20.2）。
-  const targetPath =
-    input.scope === "project" && workspace ? projectMcpPath(workspace) : userMcpPath();
-
-  await writePreserving(targetPath, (current) => {
-    const servers = { ...((current.mcpServers ?? {}) as Record<string, unknown>) };
-    const existing = (servers[input.name] ?? {}) as Record<string, unknown>;
-
-    // 切换传输类型时清掉另一种传输的字段，避免出现「既有 command 又有 url」的怪状态。
-    const next: Record<string, unknown> =
-      input.transport === "stdio"
-        ? { ...existing, command: input.command.trim(), args: input.args }
-        : { ...existing, url: input.url.trim() };
-
-    if (input.transport === "stdio") {
-      delete next.url;
-      delete next.headers;
-    } else {
-      delete next.command;
-      delete next.args;
-      delete next.env;
-    }
-
-    // env / headers：显式提交时整体替换；未提交（undefined）时保持原样。
-    if (input.env !== undefined && input.transport === "stdio") {
-      const env = parseKeyValueLines(input.env);
-      if (Object.keys(env).length > 0) next.env = env;
-      else delete next.env;
-    }
-    if (input.headers !== undefined && input.transport === "http") {
-      const headers = parseKeyValueLines(input.headers);
-      if (Object.keys(headers).length > 0) next.headers = headers;
-      else delete next.headers;
-    }
-
-    if (input.description !== undefined) {
-      if (input.description.trim() === "") delete next.description;
-      else next.description = input.description.trim();
-    }
-    if (input.exposure !== undefined) {
-      if (input.exposure === "") delete next.exposure;
-      else next.exposure = input.exposure;
-    }
-    if (input.toolExposure !== undefined) {
-      if (input.toolExposure === "") delete next.toolExposure;
-      else next.toolExposure = input.toolExposure;
-    }
-    if (input.timeout !== undefined) {
-      if (input.timeout <= 0) delete next.timeout;
-      else next.timeout = Math.round(input.timeout);
-    }
-    next.enabled = input.enabled;
-
-    servers[input.name] = next;
-    return { ...current, mcpServers: servers };
-  });
-
-  return readMcp(workspace);
-}
-
-/**
- * 切换 enabled 或修改 exposure。
- *
- * @param workspace 当前工作目录。
- * @param name server 名。
- * @param patch 变更项。
- * @returns 更新后的 MCP 视图。
- */
-export async function updateMcpServer(
-  workspace: string | undefined,
-  name: string,
-  patch: { enabled?: boolean; exposure?: string },
-): Promise<PiMcpView> {
-  // 先确定该 server 定义在哪个文件：改动必须写回定义所在的文件，
-  // 否则会产生一个「只改了某个字段」的项目覆盖条目（Pi 的语义）。
-  const view = await readMcp(workspace);
-  const entry = view.servers.find((item) => item.name === name);
-  if (!entry) throw new Error(tm("main.mcpServerMissing", { name }));
-
-  const targetPath =
-    entry.scope === "project" && view.projectPath ? view.projectPath : view.userPath;
-
-  await writePreserving(targetPath, (current) => {
-    const servers = { ...((current.mcpServers ?? {}) as Record<string, unknown>) };
-    const existing = { ...((servers[name] ?? {}) as Record<string, unknown>) };
-    if (patch.enabled !== undefined) existing.enabled = patch.enabled;
-    if (patch.exposure !== undefined) {
-      if (patch.exposure === "") delete existing.exposure;
-      else existing.exposure = patch.exposure;
-    }
-    servers[name] = existing;
-    return { ...current, mcpServers: servers };
-  });
-
-  return readMcp(workspace);
-}
-
-/**
- * 删除一个 server。
- *
- * @param workspace 当前工作目录。
- * @param name server 名。
- * @returns 更新后的 MCP 视图。
- */
-export async function removeMcpServer(
-  workspace: string | undefined,
-  name: string,
-): Promise<PiMcpView> {
-  const view = await readMcp(workspace);
-  const entry = view.servers.find((item) => item.name === name);
-  const targetPath =
-    entry?.scope === "project" && view.projectPath ? view.projectPath : view.userPath;
-
-  await writePreserving(targetPath, (current) => {
-    const servers = { ...((current.mcpServers ?? {}) as Record<string, unknown>) };
-    delete servers[name];
-    return { ...current, mcpServers: servers };
-  });
-
-  return readMcp(workspace);
-}
-
-/**
  * 探测所有 server 的连接状态（`pi mcp list --json`）。
  *
  * **会真的连接**每个启用的 server，因此只能由用户显式触发。
@@ -447,18 +271,6 @@ export async function logoutMcp(
 
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   return { ok: result.code === 0, output: output || tm("main.cliNoOutput") };
-}
-
-/**
- * 判断 mcp.json 是否存在（供界面区分「空态」与「文件缺失」）。
- *
- * @returns 存在返回 true。
- */
-export async function userMcpExists(): Promise<boolean> {
-  return stat(userMcpPath()).then(
-    () => true,
-    () => false,
-  );
 }
 
 /**

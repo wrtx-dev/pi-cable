@@ -76,16 +76,17 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 | `pi install` / `pi remove` / `pi mcp login` / `pi mcp logout` | **允许**（§0.2 第 5 条） | 只在用户显式点击时执行；不自动、不批量、不随页面加载触发 |
 | `/import` 把用户选中的 `.jsonl` **复制进** Pi 的会话目录 | **禁止** | 改造成「复制到应用自管目录 + `--session-dir` 指向该目录」，或移除导入功能（见 §0.4、`TODO.md` P0） |
 
-### 0.4 已知违规（本轮不改代码，先记录）
+### 0.4 已知违规（只剩待改造的 `/import`）
 
-按本节口径，以下**现有实现**落在红线内，必须在 `TODO.md` P0 里有移除/改造计划；
-在移除前**不得新增入口、不得扩展参数**，并在对应章节标注「与 §0 冲突，已冻结」：
+按本节口径，以下**现有实现**仍落在红线内，必须在 `TODO.md` P0 里有改造/移除计划；
+在改造前**不得新增入口、不得扩展参数**，并在对应章节标注「与 §0 冲突」：
 
 | 位置 | 违规内容 |
 |---|---|
-| §20.1（`pi-skills.ts`） | 写 `settings.json` 的 `enableSkillCommands` / `skills` |
-| §20.2（`pi-mcp.ts`） | 写 `mcp.json`（用户级与项目级） |
 | §7.13（`import-session.ts` / `index.ts`） | `/import` 把会话文件复制进 `<agentDir>/sessions`（写 Pi 的目录） |
+
+> 2026-12-02：`settings.json` 镜像、`models.json` Provider、Skills 开关、MCP 增删改
+> 已按本节移除（见 `PROGRESS.md` M58），不再列入。
 
 完整证据见 `docs/pi-embedded-changes.md`（写入点、键名、校验与风险）。
 
@@ -139,7 +140,7 @@ Pi Cable 只是 `pi` 的**前端**。`pi` 本身（代码、配置文件、配�
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
-- 图片输入、语音、扩展商店。
+- 图片输入、语音、扩展商店（安装扩展 = 写 Pi 的 `packages`，属 §0.1，不做）。
 - **修改 Pi 自身设置 / Provider / 技能 / MCP 的界面**（与 §0 红线冲突；现有实现在 §0.4 列名，待移除）。
 - 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
   `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
@@ -1951,95 +1952,62 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 > 移除对应 `TODO`/里程碑记录见 `PROGRESS.md` M58。**不要**把「恢复方式」写回来：
 > 任何「界面写 Pi 配置」的设计都属 §0.1，需先改 §0 才能讨论。
 
-## 20. Skills 与 MCP
+## 20. Skills 与 MCP（只读 + 允许的 CLI）
 
-> **部分与 §0 冲突，已冻结（不得新增功能）**：
-> - **违规**：Skills 总开关与逐项禁用（写 `settings.json` 的 `enableSkillCommands` / `skills`）、
->   MCP 的新增 / 编辑 / 开关 / exposure / 删除（写 `mcp.json`）。按 `TODO.md` P0 移除或改造。
-> - **允许**：`pi install` / `pi remove` / `pi mcp login` / `pi mcp logout`（§0.2 第 5 条，
->   用户显式触发、写入方是 Pi），以及只读的列表与 `pi mcp list` 探测。
->
-> 保留本章是为了记录现状与证据；冻结期内不新增写盘入口、不扩展写入范围。
+> **本章已按 §0 红线收缩**：应用**不写** `settings.json` / `mcp.json`。
+> 技能与 MCP 的页面只做「只读清单 + 允许的 CLI 动作」，配置由用户在 Pi 侧维护。
 
-与 §19 同源：Pi 的 RPC 没有管理技能与 MCP 的命令，此前的做法是**读写配置文件**
-（`<agentDir>/settings.json`、`<agentDir>/mcp.json`）——**按 §0 红线已禁止**，
-写盘部分冻结待移除；安装与 OAuth 仍允许通过 CLI 子命令执行（§0.2 第 5 条）。
-区别在于 MCP 还需要**真的连接**才能知道状态，故引入"显式探测"与"CLI 调用"。
-
-### 20.1 Skills（技能）
+### 20.1 Skills（只读清单 + 安装/卸载）
 
 **发现位置**（Pi 文档 `docs/skills.md`）：用户/项目 skills 目录，加上 Agent Skills 约定的
-`~/.agents/skills/` 与 `.agents/skills/`；`settings.skills` 里还可以显式列出文件或目录。
+`~/.agents/skills/` 与 `.agents/skills/`；`settings.skills` 里显式列出的文件/目录也会被纳入。
 
-**界面数据来源**：直接扫描上述目录，解析 `SKILL.md` 的 frontmatter，取
-`name` / `description` / `disable-model-invocation`。不依赖 `get_commands`：
-后者只含注册成命令的技能，`enableSkillCommands: false` 时列表会空掉。
+**界面数据来源**：扫描上述目录并解析 `SKILL.md` 的 frontmatter（`name` / `description` /
+`disable-model-invocation`）。不依赖 `get_commands`：后者只含注册成命令的技能。
 
-**操作与红线的关系**（2026-12-02 裁定）：
-
-| 操作 | 写入 / 动作 | 红线 |
+| 操作 | 实现 | 红线 |
 |---|---|---|
-| 总开关（是否注册 `/skill:name`） | 写 `settings.json` 的 `enableSkillCommands` | **违规，冻结待移除** |
-| 逐个禁用 / 重新启用 | 写 `settings.json` 的 `skills`（追加或移除 `-<绝对路径>`） | **违规，冻结待移除** |
-| 安装 | 调 `pi install <source>`（npm: / git / 本地路径） | 允许（§0.2 第 5 条） |
-| 卸载 | 调 `pi remove <source>` | 允许（§0.2 第 5 条） |
+| 列表（名称 / 描述 / 作用域 / 是否被 Pi 排除 / 路径） | 只读扫描（含读 `settings.skills` 判断 `-path` 排除） | 允许（只读） |
+| 安装 | `pi install <source>`（npm: / git / 本地路径） | 允许（§0.2 第 5 条，写 `packages` 的是 Pi） |
+| 卸载 | `pi remove <source>` | 允许（同上） |
+| 启用 / 禁用、`enableSkillCommands` 总开关 | **已移除** | 违规（写 `settings.json`），不实现 |
 
-- **不自己实现安装**：包解析、依赖、`packages` 字段维护都是 Pi 的职责，
-  自己写会与 `pi install` 的产物不一致。
+- **不自己实现安装**：包解析、依赖、`packages` 字段维护都是 Pi 的职责。
 - 扫描是只读的，可以随页面加载自动执行；安装/卸载会产生外部网络请求，必须由用户显式点击。
-- 技能的 `SKILL.md` 不解析成富文本，只展示 frontmatter 的 name/description 与路径。
+- 「已禁用」标记只反映 Pi 配置里的排除项，界面**不可改**。
 
-### 20.2 MCP（服务器）
+### 20.2 MCP（只读清单 + 探测 / 登录）
 
 **配置文件**：用户级 `<agentDir>/mcp.json`，项目级 `<workspace>/.pi/mcp.json`（需 project trust）。
-格式为通用 `mcpServers` 对象，字段见 `docs/mcp.md`。
 
-| 操作 | 实现 |
-|---|---|
-| 只读总览 | 解析两个 `mcp.json`，合并显示并标注 scope（user / project） |
-| 启用 / 禁用 | 写该 server 定义所在文件的 `enabled` —— **违规，冻结待移除** |
-| 修改 exposure | 写同一文件的 `exposure` —— **违规，冻结待移除** |
-| 新增 / 编辑 / 删除 | 写 `mcpServers[name]` —— **违规，冻结待移除** |
-| 连接探测 | spawn `pi mcp list --json`，解析 state / tools / error —— 允许（只读 + 用户显式触发） |
-| OAuth 登录 / 登出 | spawn `pi mcp login <server>` / `pi mcp logout <server>` —— 允许（§0.2 第 5 条） |
+| 操作 | 实现 | 红线 |
+|---|---|---|
+| 列表（scope / transport / 密钥键名 / enabled / exposure 等） | 只读解析两个文件并合并 | 允许（只读；密钥值永不回显） |
+| 连接探测 | `pi mcp list --json` | 允许（只读语义 + 用户显式触发） |
+| OAuth 登录 / 登出 | `pi mcp login|logout <server>` | 允许（§0.2 第 5 条，写凭据的是 Pi） |
+| 新增 / 编辑 / 删除 / 开关 / 改 exposure | **已移除** | 违规（写 `mcp.json`），不实现 |
 
 **密钥处理**：
 
 - `env` 与 `headers` 的**值**从不回显；界面只显示键名与「已设置」。
-- `${ENV}` 与 `!command` 这类间接值是允许回显的（不含密钥本体）。
-- 编辑表单里，值留空表示「保持原样」，显式清除需要一个单独的开关。
-- 明文值写入前必须确认（与 Provider 的 apiKey 同一规则）。
+- `${ENV}` 与 `!command` 这类间接值可以只读回显（不含密钥本体）。
 
 **探测与登录的边界**：
 
-- `pi mcp list` 会**真的启动 npx 子进程 / 发 HTTP 请求**。因此：
-  - **不随页面加载自动探测**，必须是用户点击「检测连接」；
-  - 设置超时（默认 30s），超时后杀掉子进程并报「探测超时」；
-  - 探测期间禁用该按钮，避免并发拉起多份 npx。
-- `pi mcp login` 会打开浏览器等待回调（默认 300s）。GUI 内触发时：
-  - 显示「正在等待浏览器完成登录…」，提供取消；
-  - 完成后重新探测一次该 server（登录成功后通常需要重连）；
-  - 超时或用户取消都杀掉子进程，不留下孤儿进程。
-- 这两个动作都会**产生外部副作用**，因此写入 `stderr/stdout` 尾部到界面，便于排障。
+- `pi mcp list` 会**真的启动 npx 子进程 / 发 HTTP 请求**：不随页面加载自动探测，
+  必须是用户点击；超时（默认 30s）后杀掉子进程并报「探测超时」；探测期间禁用按钮。
+- `pi mcp login` 会打开浏览器等待回调（默认 300s）：显示「正在等待浏览器完成登录…」并提供取消；
+  完成后重新探测一次；超时或取消都杀掉子进程，不留孤儿进程。
+- 两者都会产生外部副作用，因此把 `stderr/stdout` 尾部展示在界面上便于排障。
 
-### 20.2.1 项目级条目的写入位置
-
-- 编辑一个已存在的 server 时，**必须写回它所在的文件**（用户级或项目级），
-  不能把项目级条目复制到用户级 —— 否则一条「只在某个项目里启用」的配置会变成全局生效。
-- 新建时由界面显式选择 scope，默认用户级。
-- 实现注意：`writePreserving` 要按**目标文件的父目录**建目录。
-  早期版本写死 `mkdir(agentDir())`，写项目级 `.pi/mcp.json` 时直接 ENOENT（实测踩过）。
-
-### 20.3 CLI 调用规范
+### 20.3 CLI 调用规范（仍然有效）
 
 - 统一走 `pi-cli.ts` 的 `runPi(args, options)`：
   - 可执行文件来自设置（§7.6）；
   - **不给子命令加 `--agent-dir`**：实测 Pi 1.7.0 的 `install` / `remove` /
-    `mcp list` / `mcp login` 全部把它判为未知选项（尽管文档写「Works with subcommands too」）。
-    因此子命令只能操作**真实** agent 目录，`PI_GUI_AGENT_DIR` 仅影响
-    本应用的文件读写与 RPC 主会话 —— 这是测试时唯一能隔离的部分，必须记住；
-  - `spawn` 而非 `exec`，参数以数组传递，不拼 shell；
-  - 一律带超时，超时后 `SIGKILL`；
+    `mcp list` / `mcp login` 全部把它判为未知选项；因此子命令只能操作**真实** agent 目录，
+    `PI_GUI_AGENT_DIR` 只影响本应用的文件读写；
+  - `spawn` 而非 `exec`，参数以数组传递，不拼 shell；一律带超时，超时后 `SIGKILL`；
   - 返回 `{ code, stdout, stderr }`，由调用方决定如何展示。
 - **不在 GUI 里复刻 Pi 的子命令逻辑**：`install` / `remove` / `mcp list` / `mcp login`
   一律调官方 CLI，保证契约一致。
@@ -2048,22 +2016,20 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 
 | 改动 | 生效 |
 |---|---|
-| `enableSkillCommands`、`skills` 排除、`mcp.json` 任意字段 | 重启 Pi 后 |
-| MCP 连接探测、登录 | 立即（不影响运行中的会话） |
-
-界面在写入后统一提示「已保存，重启 Pi 后生效」，复用 §7.6 的按钮。
+| `pi install` / `pi remove`（技能与包的增减） | 重启 Pi 后 |
+| MCP 配置文件的变化（**在 Pi 侧修改**） | 重启 Pi 后 |
+| MCP 连接探测、登录 / 登出 | 立即（不影响运行中的会话） |
 
 ### 20.5 验收标准
 
-1. 技能页列出 `~/.agents/skills` 下的全部技能，含名称、描述、路径与来源标注。
-2. 关闭 `enableSkillCommands` 并重启后，`get_commands` 不再含 `skill:` 前缀条目。
-3. 逐个禁用某技能后，`settings.json` 的 `skills` 出现 `-<绝对路径>`，重启后该技能不在列表标注「已启用」。
-4. 安装一个 `npm:` 来源的技能/包后，`settings.json` 的 `packages` 由 `pi install` 写入（不是本应用写的）。
-5. MCP 页在 `mcp.json` 不存在时显示空态，不报错。
-6. 新增一个 stdio server 后，`mcp.json` 出现对应条目且其它 server 未受影响。
-7. 探测按钮返回每个 server 的 state 与工具数；不点按钮时**不产生任何连接**。
-8. 含明文 `env`/`headers` 值的 server，界面只显示键名，不回显值。
+1. 技能页列出 `~/.agents/skills` 下的技能（名称、描述、路径、作用域）以及「已禁用」只读标记。
+2. 技能页**没有**启用/禁用开关，也没有 `enableSkillCommands` 总开关。
+3. 安装一个 `npm:` 来源后，`settings.json` 的 `packages` 由 `pi install` 写入（不是本应用写的）。
+4. MCP 页在 `mcp.json` 不存在时显示空态，不报错。
+5. MCP 页**没有**新增/编辑/删除/开关/exposure 入口；`enabled` 只读展示。
+6. 探测按钮返回每个 server 的 state 与工具数；不点按钮时**不产生任何连接**。
+7. 含明文 `env`/`headers` 值的 server，界面只显示键名，不回显值。
+8. `pi mcp login` / `logout` 由用户显式点击触发，可取消，超时不留下孤儿进程。
 
-> 实现状态：除「技能安装/卸载的真实网络安装」与「OAuth 完整登录」外均已实现并验证（见 `PROGRESS.md` M8）。
-> 已知限制：`pi` 子命令不接受 `--agent-dir`，因此探测与登录始终针对真实 agent 目录；
-> GUI 内看到的 server 列表（受 `PI_GUI_AGENT_DIR` 影响）与探测结果可能在测试场景下不一致。
+> 实现状态：写盘部分已按 §0 移除（见 `PROGRESS.md` M58）；`pi install` / `pi mcp login`
+> 的真实联网路径仍是未验证项（`TODO.md` P0）。

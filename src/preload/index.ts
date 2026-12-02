@@ -54,7 +54,6 @@ import type {
   SystemPromptView,
   McpApi,
   PiMcpProbeResult,
-  PiMcpServerInput,
   PiMcpView,
   PiRuntimeSettings,
   PiSettingsApi,
@@ -254,10 +253,6 @@ const piSettingsApi: PiSettingsApi = {
  */
 const skillsApi: SkillsApi = {
   get: (): Promise<PiSkillsView> => ipcRenderer.invoke(IPC_SKILLS.GET),
-  setCommandsEnabled: (enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_COMMANDS, enabled),
-  setEnabled: (path: string, enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_ENABLED, path, enabled),
   install: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
     ipcRenderer.invoke(IPC_SKILLS.INSTALL, source),
   remove: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
@@ -271,11 +266,6 @@ const skillsApi: SkillsApi = {
  */
 const mcpApi: McpApi = {
   get: (): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.GET),
-  save: (input: PiMcpServerInput): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.SAVE, input),
-  update: (name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.UPDATE, name, patch),
-  remove: (name: string): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.REMOVE, name),
   probe: (): Promise<PiMcpProbeResult> => ipcRenderer.invoke(IPC_MCP.PROBE),
   login: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGIN, name),

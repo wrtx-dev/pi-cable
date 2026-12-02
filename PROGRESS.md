@@ -60,7 +60,7 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
-| M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 进行中（settings/models 已移除） |
+| M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 进行中（settings/models、skills、mcp 已移除） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 
 ## 2. 验收记录
@@ -1962,6 +1962,17 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 工具页只剩运行时开关 | `ToolsSettings.tsx` 重写：只保留四个 RPC 开关；`SettingsView` 去掉 Provider 面板与 `SHOW_PROVIDER_SETTINGS` | 通过（typecheck 零错误） |
 | i18n 收尾 | 删除 `settings.tools.*`（保留 `corrupt`）/ `settings.context.*` / `settings.providers.*` / `settings.nav.providers*` / `main.invalidTokenCount` / `main.provider*` / `main.probeTimeout`；`settings.mcp.secretSet` 替代被删的 `providers.hasSecretShort` | 通过（39 文件 / 290 例全绿） |
 | 文档同步 | §0.4 删掉两行；§19 整章重写为「运行时开关 + 已移除历史」；§2.2/§7.6 分类改为六类并写明只读边界；§7.13 判定口径去掉「走设置页」；§5 目录树更新 | 通过 |
+
+**M58-2 移除 Skills 开关与 MCP 写盘（§19.4 / §20）**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 不再写 `settings.json`（skills） | 删除 `setSkillCommandsEnabled` / `setSkillEnabled`、IPC 两个通道、preload 方法、`PiSkillsView` 的 `enableSkillCommands/settingsPath/configured/corrupt`；`readSkills` 只返回 `{ skills }` | 通过 |
+| 技能页只读 | `SkillsSettings.tsx` 重写：只读列表（含「已禁用（Pi 侧配置）」标记）+ `pi install/remove`；无任何 Toggle | 通过（typecheck） |
+| 不再写 `mcp.json` | 删除 `saveMcpServer` / `updateMcpServer` / `removeMcpServer` / `validateServerInput` / `parseKeyValueLines` / 无调用的 `userMcpExists`；删 IPC 三通道、preload 三个方法、`PiMcpServerInput` | 通过 |
+| MCP 页只读 | `McpSettings.tsx` 只留「列表 + 探测 + 登录/登出」；`enabled` 改为只读徽标；删表单、开关、编辑、删除、新增按钮 | 通过（typecheck） |
+| i18n 收尾 | 删除表单/开关类键（`settings.mcp.add/edit/remove/enabled/exposure*/name*/transport*/command*/args*/url/env/headers/description*/scope*/timeout*/toolExposure*/secretKeep/needsRestart/state/logTail`）与 `main.mcp*Invalid`；新增 `enabledOn/enabledOff/secretSet/disabled` | 通过（39 文件 / 290 例全绿） |
+| 文档同步 | §0.4 只剩 `/import`；§20 整章改为「只读 + 允许的 CLI」，验收标准随之重写；§2.3 扩展商店标注不实现 | 通过 |
 
 ## 3. 已知问题
 

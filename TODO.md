@@ -16,10 +16,8 @@
 
 | 项 | 现状 | 建议方案 / 验收 |
 |---|---|---|
-| 移除 Skills 写盘（§19.4 / §20.1） | `pi-skills.ts` 写 `enableSkillCommands` / `skills` | 技能页改为**只读列表**（名称/描述/来源）+ 复制命令；`pi install/remove` 按钮**保留**（§0.2 第 5 条） |
-| 移除 MCP 写盘（§20.2） | `pi-mcp.ts` 写 `mcp.json` | MCP 页改为只读（server、scope、密钥键名）；`pi mcp login/logout` 与 `pi mcp list` 探测**保留**（§0.2 第 5 条） |
 | 改造或移除 `/import`（§7.13） | `import-session.ts` 把文件复制进 `<agentDir>/sessions` | 方案 A：复制到应用自管目录，启动时用 `--session-dir` 指向它；方案 B：移除导入。验收：不动 `<agentDir>` 下任何文件 |
-| 统一「是否落盘」文案 | `i18n.ts:567` / `pi-settings.ts:376` 说「不写入配置文件」，`i18n.ts:704` 说「Pi 会写」 | 统一为「由 Pi 自己写进它的 settings.json」（§0.3 裁定） |
+| 统一「是否落盘」文案 | `i18n.ts` 的运行时说明已经统一为「由 Pi 自己写进它的 settings.json」 | 已完成 |
 
 ## P0 — 补齐未验证项（AGENTS.md §16 要求）
 
