@@ -1117,12 +1117,23 @@ async function bootstrap(): Promise<void> {
 // 单实例锁：第二个实例直接退出并把已有窗口带到前台，
 // 避免两个 GUI 同时操作同一个会话目录。
 if (!app.requestSingleInstanceLock()) {
+  // dev 下这条几乎总是「用户改了代码想重启，但旧窗口没关」：
+  // 必须明确告诉他是被单实例锁挡住了，否则看起来像「改动没生效」。
+  if (!app.isPackaged) {
+    process.stderr.write(
+      "[pi-cable] 已有实例在运行：本次启动已退出，旧窗口被带到前台。\n" +
+        "           要看新构建请先完全退出（Cmd+Q / 关闭窗口），或继续用 HMR。\n",
+    );
+  }
   app.quit();
 } else {
   app.on("second-instance", () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+      // dev 下顺手刷新一次渲染层：用户重跑 `npm start` 的意图就是「用最新代码」，
+      // 而旧窗口连的是仍活着的同一台 Vite dev server，reload 就能拿到新模块。
+      if (!app.isPackaged) mainWindow.webContents.reload();
     }
   });
 
