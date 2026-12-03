@@ -232,8 +232,15 @@ function ContextRing({ percent }: { percent: number | null }): JSX.Element {
  */
 export function ContextUsage({
   stats,
+  variant = "full",
 }: {
   stats: SessionStats | null;
+  /**
+   * `full` 显示 `tokens/window`（历史用法）；
+   * `percent` 只显示占比（状态卡用）—— 三格并排时 `531.7k/1M` 太长，
+   * 视觉上比另外两项重一截，占比才是这一格真正要回答的问题。
+   */
+  variant?: "full" | "percent";
 }): JSX.Element {
   const context = stats?.contextUsage;
   const percent = context?.percent ?? null;
@@ -257,11 +264,15 @@ export function ContextUsage({
     <span className="flex items-center gap-1.5">
       <ContextRing percent={percent} />
       <span className={cn("font-mono tabular-nums", tone)}>
-        {context === undefined
-          ? "—"
-          : context.tokens === null
-            ? `—/${formatCompactShort(context.contextWindow)}`
-            : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
+        {variant === "percent"
+          ? percent === null
+            ? "—"
+            : `${Math.round(percent)}%`
+          : context === undefined
+            ? "—"
+            : context.tokens === null
+              ? `—/${formatCompactShort(context.contextWindow)}`
+              : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
       </span>
     </span>
   );
