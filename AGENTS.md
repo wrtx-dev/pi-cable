@@ -232,8 +232,15 @@ interface PiTransport {
 }
 ```
 
-- `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; user?: string; cwd?: string; ... }`。SSH 变体**本轮只预留类型，不实现**。
-- 本轮只实现 `LocalProcessTransport`：`spawn("pi", ["--mode","rpc", ...])`，复用官方启动器。
+- `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; cwd?: string }`。
+- **M63 起实现 `SshTransport`**（此前只有类型预留）：
+  - 主机来源：**系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，应用不存任何凭据）。
+    `ssh <alias> pi --mode rpc`，端口 / 用户 / 私钥 / ProxyJump 全部交给系统 ssh。
+  - 首个可用主机：`thinkpad`。
+  - **帧协议零改动**：stdin/stdout 直接透传，`PiService` 与 §6.2 的分帧逻辑不区分本地/远程。
+  - 前提校验：`ssh -o BatchMode=yes <alias> pi --version`，失败给出可读原因
+    （密钥未配置 / 远端无 `pi` / 主机不可达）。
+- 本轮同时实现 `LocalProcessTransport`（已有）。
 - 未来 `SshTransport`：`spawn("ssh", [host, "pi", "--mode","rpc", ...])`，stdin/stdout 直接透传。**核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
 - 连接管理、远程目标列表、SSH 鉴权（key / ssh-agent）由后续 UI 承载；本轮仅在 `PiApi` / 类型层预留 `Target`，不暴露到界面。
 
@@ -851,7 +858,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 **机器分区**
 
-- 数据来源：本机一台 + 已配置的远程目标（本轮**只预留形态**，传输层见 §4.2）。
+- 数据来源：本机一台 + **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，§4.2）。
+  不做主机增删改，也不在应用里存凭据 —— 用户沿用自己已有的 ssh 配置。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
 - 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
@@ -1742,7 +1750,8 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 ## 12. 未来扩展（本轮不做）
 
-- SSH 远程控制远程机器的 `pi`：`PiTransport` 接口已预留（§4.2），后续实现 `SshTransport` + 远程目标管理 UI。
+- SSH 远程控制远程机器的 `pi`：**已开工（M63，分支 `feat/ssh-remote`）**。主机列表来自系统
+  `~/.ssh/config`，界面侧就是已有的机器分区（§7.7）；连接管理 / 凭据不在应用内实现。
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
