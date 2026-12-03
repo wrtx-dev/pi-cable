@@ -513,7 +513,7 @@ export function Composer({
           )}
         >
           {/* 输入行：占满整宽，文字不再被控件挤窄。 */}
-          <div className="px-2 pt-1.5">
+          <div className="px-5 pt-4">
             <Textarea
               ref={textareaRef}
               // 语言无关锚点：快捷键据此判断「焦点在输入框内」，自动化也靠它定位。
@@ -536,13 +536,15 @@ export function Composer({
               }
               rows={1}
               disabled={disabled}
-              className="max-h-[200px] min-h-[28px] px-1.5 py-0.5"
+              className="max-h-[200px] min-h-[28px] px-0.5 py-0.5"
             />
           </div>
 
           {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。
               与输入行之间一条极细线：把「写什么」和「用什么写」分开，读起来有层次。 */}
-          <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border/60 px-2 pb-1.5 pt-1">
+          {/* 元信息行：与原型 composer-a 对齐 —— **不再画内部分隔线**，
+              靠 8px 留白与字号差分层；左右内边距与文字区一致（20px 级）。 */}
+          <div className="flex min-w-0 items-center gap-1 px-5 pb-3.5 pt-2">
             {toolbar}
 
             {streaming ? (

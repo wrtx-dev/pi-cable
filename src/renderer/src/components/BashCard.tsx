@@ -59,8 +59,9 @@ export function BashCard({
   return (
     <div
       className={cn(
-        "my-1.5 rounded-lg border px-3 py-1.5",
-        failed ? "border-destructive/40 bg-destructive/5" : "border-border bg-muted/40",
+        "my-1.5 rounded-lg px-3 py-1.5",
+        // 无边框（§7.2）：失败态用左侧 2px 竖条 + 淡红底表达，不再画一圈红框。
+        failed ? "border-l-2 border-l-destructive bg-destructive/5" : "bg-muted/40",
       )}
       data-bash-card=""
     >
@@ -76,7 +77,7 @@ export function BashCard({
           <button
             type="button"
             onClick={onAbort}
-            className="shrink-0 rounded border border-border/70 px-1.5 text-2xs transition-colors hover:bg-accent"
+            className="shrink-0 rounded bg-foreground/5 px-1.5 text-2xs transition-colors hover:bg-accent"
             title={t("bash.abortHint")}
             data-bash-abort=""
           >

@@ -57,7 +57,8 @@ export function RetryCard({
     <div
       className={cn(
         // 黑白主色：用「深色描边 + 淡底 + 等宽数字」表达「这一轮在等你」，不引入彩色。
-        "my-1.5 rounded-lg border border-foreground/20 bg-muted/60 px-3 py-1.5",
+        // 无边框；用左侧 2px 琥珀色竖条传达「正在等待重试」这个状态。
+        "my-1.5 rounded-lg border-l-2 border-l-amber-500 bg-muted/60 px-3 py-1.5",
         "text-foreground",
       )}
       // 外层**不是** live region：卡片里有按钮，而倒计时每秒都在变；
@@ -94,7 +95,7 @@ export function RetryCard({
           <button
             type="button"
             onClick={onCancel}
-            className="flex shrink-0 items-center gap-1 rounded border border-border/70 px-1.5 py-0.5 text-2xs text-foreground/80 transition-colors hover:bg-accent"
+            className="flex shrink-0 items-center gap-1 rounded bg-foreground/5 px-1.5 py-0.5 text-2xs text-foreground/80 transition-colors hover:bg-accent"
             title={t("retry.cancelHint")}
             // 语言无关锚点：CDP 回归脚本靠它定位（按文案点击在切语言后就失效了）。
             data-retry-cancel=""

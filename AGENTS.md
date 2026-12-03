@@ -517,7 +517,8 @@ Tab）不再重复消费。
     原因写入 stderr 诊断。
   - 面板：`↑↓` 选择、`Tab`/`Enter` 确认、`Esc` 关闭（只关面板，不中止生成）；
     无匹配时面板不出现（含应用动作也要一起过滤）。
-- **输入区的结构**：一个边框容器装两行 —— **上一行写字**（整宽 textarea），
+- **输入区的结构**：一个边框容器装两行（内边距 20px 级，与原型 `composer-a.svg` 对齐：
+  文字区 `px-5 pt-4`、元信息行 `px-5 pb-3.5`，**两行之间不画内部分隔线**，靠留白分层）—— **上一行写字**（整宽 textarea），
   **下一行是元信息 / 动作行**：左侧模型、思考等级（生成中再加「引导 / 跟进」胶囊），
   右侧发送（生成中为「追加 + 停止」）。这样文字永远占满整宽，控件不挤压输入。
 - **输入区的视觉状态**（`Composer.tsx`，按状态给反馈，不让用户猜）：
@@ -573,10 +574,9 @@ Tab）不再重复消费。
 - 状态卡在浅色下比 canvas 再深一阶（`--canvas-sunken`），深色下反向提亮一阶 —— 它是「canvas 上的一块下沉面板」。
 - **边框只给三类元素**：`Composer`（唯一带边框 + 阴影的抬升元素）、浮层（dialog / popover / dropdown / tooltip）、
   以及主区顶行下方的那一条分割线。工具卡与 diff 一律用明度差，不再画边框。
-  - **例外（已认账）**：消息流里**彼此紧邻**的小块仍保留一条弱边 ——
-    代码块（`Markdown`，`border-border`）、思考块（`/70`）、压缩卡片与 `!command` 卡片（满档）、
-    重试卡片（`border-foreground/20`）。它们在同一屏里密集堆叠，只靠 4% 明度差不足以分层；
-    新增这类小块时也从这三档里取，不引入新的边框色。
+  - 消息流里的小块同理**一律无边框**：思考块、`!command` 卡片、压缩卡片、重试卡片都只用
+    `bg-muted/*` 的明度差；错误 / 等待这类状态改用**左侧 2px 竖条**（红 / 琥珀）表达，
+    不再画一整圈边框。代码块内嵌仍用 `--code-bg` 底色。
 - 工具卡片：`bg-muted/40` 圆角无边框；错误态只加左侧 2px `destructive` 竖条。
 - diff：自带一层 `--code-bg` 底、无边框；文件头靠更深一档的底色区分，不画线。
 - 深色：近黑底、低饱和、高对比代码块；浅色：白底、低饱和、大量留白。
@@ -1722,6 +1722,9 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
     找不到注册的 handler（实测重启前后 PID 不变）。当前做法：改完 main 在 Forge 交互界面按 `r`
     重启，或中止后重跑 `npm start`。这属于上游限制，不是本项目可以修的。
   - 因为 main 需要重启，main 进程仍必须能干净退出（`§6` 生命周期：stdin EOF + SIGTERM）。
+  - **dev 下不加单实例锁**（`app.isPackaged` 为 false 时跳过 `requestSingleInstanceLock`）：
+    开发时几乎总留着一个旧窗口，加了锁就会「`npm start` 起不来、看到的永远是旧构建」。
+    打包版仍然加锁。
 - 产物布局（`@electron-forge/plugin-vite` 约定，**不要手改**）：
   `.vite/build/main.cjs`、`.vite/build/preload.cjs`、`.vite/renderer/main_window/index.html`；
   打包后的 app 里这些路径不变，因此主进程用相对 `__dirname` 定位 preload 与 index.html。

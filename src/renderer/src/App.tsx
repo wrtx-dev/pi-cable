@@ -41,6 +41,7 @@ import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
@@ -363,17 +364,10 @@ export function App(): JSX.Element {
     [sidebarCollapsed],
   );
 
-  /**
-   * 当前平台（由主进程推送）。
-   *
-   * 品牌行要给 macOS 红绿灯让位，主区顶行要为 Windows/Linux 自绘窗口按钮，
-   * 两边都需要它；未知时按非 macOS 处理。
-   */
-  const [platform, setPlatform] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    const unsubscribe = window.windowApi.onState((state) => setPlatform(state.platform));
-    return unsubscribe;
-  }, []);
+  // 品牌行要给 macOS 红绿灯让位、主区顶行要避开红绿灯并放窗口按钮，
+  // 都依赖平台；hook 内部已处理「先订阅 + 拉首帧」（见 useWindowState 的注释）。
+  const windowState = useWindowState();
+  const platform = windowState?.platform;
   /** 会话信息弹窗（斜杠面板的「会话信息」动作，对齐 TUI `/session`）。 */
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   /** 正在结束运行的会话文件（先确认再中止）。 */

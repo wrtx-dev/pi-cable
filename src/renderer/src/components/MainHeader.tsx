@@ -14,8 +14,9 @@
  */
 
 import { ArrowLeft, Braces, FolderOpen, PanelLeftClose, PanelLeftOpen, Settings, Terminal } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 import { Tooltip } from "@renderer/components/ui/tooltip";
+import { useWindowState } from "@renderer/hooks/useWindowState";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { WindowState } from "@shared/types";
@@ -183,21 +184,7 @@ export function MainHeader({
   onOpenFolder: () => void;
 }): JSX.Element {
   const { t } = useSettings();
-  const [windowState, setWindowState] = useState<WindowState | null>(null);
-
-  // 先订阅变化，再主动拉一次当前状态补齐首帧。
-  //
-  // `did-finish-load` 的推送发生在 React 挂载之前，监听器还没注册，那条消息会被丢掉；
-  // 丢掉后 `platform` 一直是 undefined → `isMac` 为 false → 折叠侧栏时
-  // 「让开红绿灯」的 `pl-[92px]` 不生效，按钮就压在红绿灯上，直到一次 focus/blur
-  // 才恢复（用户报的「时好时坏」）。子代理复核确认了这个时序。
-  useEffect(() => {
-    const unsubscribe = window.windowApi.onState(setWindowState);
-    void window.windowApi.getState().then((state) => {
-      if (state) setWindowState(state);
-    });
-    return unsubscribe;
-  }, []);
+  const windowState = useWindowState();
 
   // `windowState` 到位前不猜平台：未知时两边都不画，否则 macOS 首帧会闪出一排 `─ □ ✕`。
   const platform = windowState?.platform;

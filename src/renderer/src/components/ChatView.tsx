@@ -36,7 +36,7 @@ function EmptyState({
   const { t } = useSettings();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-      <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-card">
+      <div className="flex size-11 items-center justify-center rounded-xl bg-muted/60">
         <Sparkles className="size-5 text-muted-foreground" />
       </div>
 
@@ -49,7 +49,7 @@ function EmptyState({
 
       {/* 展示当前工作目录，让用户确认 agent 的操作范围。 */}
       {workspace ? (
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1">
+        <div className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1">
           <Terminal className="size-3 shrink-0 text-muted-foreground" />
           <code className="max-w-sm truncate font-mono text-2xs text-muted-foreground">
             {tilde(workspace, undefined)}
@@ -241,7 +241,7 @@ export function ChatView({
               <button
                 type="button"
                 onClick={loadEarlier}
-                className="mx-auto flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="mx-auto flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 {t("chat.loadEarlier", { n: Math.min(PAGE_SIZE, hidden) })}
               </button>
@@ -278,7 +278,7 @@ export function ChatView({
       {/* 载入历史会话：顶部一条轻提示，内容保持可见（不卸载对话区）。 */}
       {loading ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
-          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
+          <span className="flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-2xs text-muted-foreground">
             <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
             {t("chat.loadingSession")}
           </span>
@@ -295,7 +295,7 @@ export function ChatView({
           }}
           className={cn(
             "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5",
-            "rounded-full border border-border bg-card px-3 py-1.5 text-xs shadow-lg",
+            "rounded-full bg-card px-3 py-1.5 text-xs shadow-lg",
             "transition-colors hover:bg-accent",
           )}
         >

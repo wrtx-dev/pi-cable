@@ -1123,7 +1123,12 @@ async function bootstrap(): Promise<void> {
 
 // 单实例锁：第二个实例直接退出并把已有窗口带到前台，
 // 避免两个 GUI 同时操作同一个会话目录。
-if (!app.requestSingleInstanceLock()) {
+//
+// **dev 下故意不加锁**：开发时几乎总会留着一个旧窗口，加了锁就变成
+// 「npm start 起不来、看到的永远是旧构建」——这个坑反复出现过两次。
+// 打包版保持加锁（普通用户不该同时开两个实例操作同一批会话）。
+const singleInstance = app.isPackaged;
+if (singleInstance && !app.requestSingleInstanceLock()) {
   // dev 下这条几乎总是「用户改了代码想重启，但旧窗口没关」：
   // 必须明确告诉他是被单实例锁挡住了，否则看起来像「改动没生效」。
   if (!app.isPackaged) {
