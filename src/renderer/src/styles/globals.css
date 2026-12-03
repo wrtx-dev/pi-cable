@@ -277,11 +277,20 @@
     @apply mt-2.5;
   }
 
+  /* 行内加粗从浏览器默认的 700 收到 600：正文本身是 450，
+     600 已经足够形成"重读"对比，再粗就整段成了黑块。 */
+  .message-prose strong,
+  .message-prose b {
+    font-weight: 600;
+  }
+
   .message-prose h1,
   .message-prose h2,
   .message-prose h3,
   .message-prose h4 {
-    @apply font-semibold;
+    /* 标题靠「字号 + 留白」分层，不再叠 600：消息里标题出现频率不低，
+       全用半粗会把正文的强调也一起吃掉（用户反馈「粗体太多」）。 */
+    @apply font-medium;
     letter-spacing: -0.01em;
     line-height: 1.35;
   }

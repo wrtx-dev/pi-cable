@@ -59,7 +59,7 @@ export function defaultSettings(): AppSettings {
       theme: "system",
       // 语言同样默认跟随系统（§18）。
       language: "system",
-      fontSize: 15,
+      fontSize: 14,
       codeFontSize: 13,
     },
     backend: {
