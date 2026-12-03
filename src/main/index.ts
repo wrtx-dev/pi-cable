@@ -66,7 +66,7 @@ import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
-import { attachWindowState } from "./window-controls";
+import { attachWindowState, readState } from "./window-controls";
 
 /**
  * 窗口最小尺寸（AGENTS.md §7.5 有推导表）。
@@ -336,6 +336,13 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_WINDOW.CLOSE, (event) => {
     targetWindow(event)?.close();
+  });
+
+  // 首帧补齐：`did-finish-load` 的 push 发生在 React effect 订阅之前，会被丢掉
+  // （macOS 上表现为「折叠后按钮压在红绿灯上」）。渲染层挂载时主动拉一次。
+  ipcMain.handle(IPC_WINDOW.GET_STATE, (event) => {
+    const window = targetWindow(event);
+    return window ? readState(window) : null;
   });
 
   // ---- 工作区选择与校验（§7.10）----

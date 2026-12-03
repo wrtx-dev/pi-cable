@@ -223,7 +223,7 @@ const configApi: ConfigApi = {
 /**
  * 窗口控制桥：`window.windowApi`。
  *
- * 只暴露三个动作与一个状态订阅，不暴露任何窗口标识参数（§7.5、§10）。
+ * 只暴露三个动作、一个状态订阅与一个状态查询，不暴露任何窗口标识参数（§7.5、§10）。
  */
 const windowApi: WindowApi = {
   minimize: (): Promise<void> => ipcRenderer.invoke(IPC_WINDOW.MINIMIZE),
@@ -231,6 +231,7 @@ const windowApi: WindowApi = {
   close: (): Promise<void> => ipcRenderer.invoke(IPC_WINDOW.CLOSE),
   onState: (listener: (state: WindowState) => void): (() => void) =>
     subscribe<WindowState>(IPC_PUSH.WINDOW_STATE, listener),
+  getState: (): Promise<WindowState | null> => ipcRenderer.invoke(IPC_WINDOW.GET_STATE),
 };
 
 /**

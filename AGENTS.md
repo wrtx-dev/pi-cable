@@ -738,7 +738,14 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 品牌尺寸比正文大两档：**图标 28px、名称 18px / 600**（`.t-display`）。
 - **拖拽**：左栏顶部与主区顶行都声明 `-webkit-app-region: drag`；所有可交互元素 `no-drag`。
 - **双击**：双击顶区空白处切换最大化 / 还原（Electron 在 Linux 不自动提供，必须显式实现）。
-- **主区顶行左侧只有收起 / 展开侧栏按钮**（与 Sidebar 双向同步）；
+- **主区顶行左侧只有收起 / 展开侧栏按钮**（与 Sidebar 双向同步）。macOS 上**没有左栏时**
+  （折叠 / 启动中 / 错误页）顶行加 `pl-[92px]` 让开系统红绿灯（灯组右缘 ≈67px）；
+  Windows/Linux 不需要。
+- **窗口状态必须首帧主动拉取**：`window:state` 是推送，`did-finish-load` 那次推送早于
+  React 挂载、会被丢掉；只订阅不拉取的话 `platform` 一直是 `unknown`，上面那条
+  `pl-[92px]`（依赖 `isMac`）就不生效，折叠后按钮会压在红绿灯上，直到一次
+  focus/blur 才恢复。因此 `MainHeader` 挂载时先 `onState` 订阅、再 `getState()` 补齐。
+
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
 - 顶行**不显示会话名也不显示 workspace 名**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现。
@@ -1668,7 +1675,7 @@ busy = streaming                                   // 正在生成
   | `window.piApi` | 全局能力：健康检查、`pi --version` 探测、会话列表扫描、System Prompt（按活动运行时）、被裁剪图片按需取回、附加指令读写 |
   | `window.runtimeApi` | 会话级命令（全部带 `runtimeId`）：prompt / steer / abort / 消息 / 统计 / 压缩 / 扩展 UI 应答，以及 `onEvent` / `onStatus` / `onStderr` / `onRuntime` / `onExtensionUi` 订阅 |
   | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
-  | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅（§7.5） |
+  | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
   | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8） |
   | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
   | `window.piSettingsApi` | Pi 自身设置 / Provider / 运行时开关（§19） |

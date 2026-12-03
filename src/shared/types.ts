@@ -904,10 +904,20 @@ export interface WindowApi {
   /** 关闭当前窗口（macOS 上不退出应用）。 */
   close(): Promise<void>;
   /**
-   * 订阅窗口状态变化。订阅时立即回放当前状态，避免首帧图标错误。
+   * 订阅窗口状态**变化**。
+   *
+   * 注意：订阅本身不回放当前状态（`did-finish-load` 的推送可能早于 React 挂载，
+   * 会被丢掉）。首帧请先 `getState()` 补齐，再订阅变化。
+   *
    * @returns 取消订阅函数。
    */
   onState(listener: (state: WindowState) => void): () => void;
+  /**
+   * 读取当前窗口状态（首帧补齐）。
+   *
+   * @returns 当前状态；窗口不可用时为 null。
+   */
+  getState(): Promise<WindowState | null>;
 }
 
 /** 窗口运行时状态，用于切换最大化图标与平台适配。 */

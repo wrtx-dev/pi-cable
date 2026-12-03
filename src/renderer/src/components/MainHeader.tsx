@@ -185,8 +185,19 @@ export function MainHeader({
   const { t } = useSettings();
   const [windowState, setWindowState] = useState<WindowState | null>(null);
 
-  // 订阅窗口状态：首帧会立即回放，因此不需要额外的初始请求。
-  useEffect(() => window.windowApi.onState(setWindowState), []);
+  // 先订阅变化，再主动拉一次当前状态补齐首帧。
+  //
+  // `did-finish-load` 的推送发生在 React 挂载之前，监听器还没注册，那条消息会被丢掉；
+  // 丢掉后 `platform` 一直是 undefined → `isMac` 为 false → 折叠侧栏时
+  // 「让开红绿灯」的 `pl-[92px]` 不生效，按钮就压在红绿灯上，直到一次 focus/blur
+  // 才恢复（用户报的「时好时坏」）。子代理复核确认了这个时序。
+  useEffect(() => {
+    const unsubscribe = window.windowApi.onState(setWindowState);
+    void window.windowApi.getState().then((state) => {
+      if (state) setWindowState(state);
+    });
+    return unsubscribe;
+  }, []);
 
   // `windowState` 到位前不猜平台：未知时两边都不画，否则 macOS 首帧会闪出一排 `─ □ ✕`。
   const platform = windowState?.platform;
@@ -220,7 +231,7 @@ export function MainHeader({
         // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线。
         !minimal && "border-b border-border",
         // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
-        // 第一个按钮正好压在系统红绿灯上 —— 这里让出 78px（评审发现）。
+        // 第一个按钮正好压在系统红绿灯上 —— 这里让出 92px（灯组右缘 ≈ 67px）。
         isMac && !hasLeftColumn && "pl-[92px]",
       )}
       onDoubleClick={handleDoubleClick}
