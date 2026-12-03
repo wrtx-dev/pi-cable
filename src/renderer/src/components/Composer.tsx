@@ -500,10 +500,16 @@ export function Composer({
         <div
           className={cn(
             // 一个边框容器装两行：上面写字，下面左元信息 / 右动作（§7.1）。
-            "shrink-0 rounded-xl border border-border bg-card shadow-sm",
+            //
+            // 「浮起白卡」（原型 composer-a）：它是全窗唯一带**边框 + 阴影**的元素，
+            // 靠阴影而不是线来告诉用户「这里可以打字」。之前的 `shadow-sm` 太弱，
+            // 白卡和白底之间几乎没有明度差，一眼看下去找不到落点。
+            "shrink-0 rounded-[14px] border border-border bg-card",
+            "shadow-[0_2px_6px_rgba(24,20,16,0.08)]",
             "transition-[border-color,box-shadow] duration-150",
-            // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
-            "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
+            // 聚焦：描边加深 + 3px 外圈光晕 + 阴影上浮，三件事同时发生（只换边框色不够）。
+            "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15",
+            "focus-within:shadow-[0_4px_14px_rgba(24,20,16,0.16)]",
           )}
         >
           {/* 输入行：占满整宽，文字不再被控件挤窄。 */}

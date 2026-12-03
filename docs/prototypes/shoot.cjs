@@ -21,9 +21,13 @@ app.whenReady().then(async () => {
     return;
   }
   fs.mkdirSync(OUT, { recursive: true });
+  // 按 SVG 根元素的 width/height 决定窗口尺寸，方便不同尺寸的原型。
+  const head = fs.readFileSync(src, "utf8").slice(0, 400);
+  const w = Number(/width="(\d+)"/.exec(head)?.[1] ?? 1180);
+  const h = Number(/height="(\d+)"/.exec(head)?.[1] ?? 820);
   const win = new BrowserWindow({
-    width: 1180,
-    height: 820,
+    width: w,
+    height: h,
     show: false,
     frame: false,
     backgroundColor: "#ffffff",
