@@ -2050,6 +2050,7 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 | 位置 | 资源 |
 |---|---|
 | Linux 窗口图标 | `resources/icons/icon-256.png`（`BrowserWindow.icon`） |
+| 渲染层品牌标记（`BrandBar` / 欢迎页大标） | **直接引用 `resources/icon.svg`**：`import iconUrl from "../../../../resources/icon.svg?url"`。Vite 会把 2.7KB 的矢量图内联成 data URL（< 4KB 阈值），产物里不额外生成文件，也不存在路径解析问题。**不在组件里手绘复制品**：早期版本用了一版简化内联 SVG，与真图标不一致（已改） |
 | 打包 | `productName: "Pi Cable"` + `packagerConfig.icon = resources/icons/icon`（darwin 用 `icon.icns`、win32 用 `icon.ico`、linux 用 `icon.png`） |
 | 桌面入口（未来） | `.desktop` 的 `Icon=` 与 `StartupWMClass=` 需与 `productName` 对齐 |
 

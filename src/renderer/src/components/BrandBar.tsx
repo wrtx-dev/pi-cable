@@ -6,39 +6,33 @@
  *
  * 整行都是拖拽区：无边框窗口必须始终有一块可拖动窗口的地方，
  * 而左栏顶部是唯一不会被列表滚动带走的稳定区域。
+ *
+ * 图标**直接引用 `resources/icon.svg`**（§17.4：矢量源只有一份，
+ * 组件里不再手绘复制品）；欢迎页的 56px 大标也复用同一个组件。
  */
+
+import iconUrl from "../../../../resources/icon.svg?url";
 
 /** macOS 红绿灯占用的宽度（含左侧内边距），与主进程 `trafficLightPosition` 对应。 */
 const MAC_TRAFFIC_LIGHT_WIDTH = 76;
 
 /**
- * 应用标记（内联 SVG）。
+ * 应用标记。
  *
- * 与 `resources/icon.svg` 同构但做了 16px 级简化：暗板 + 暖白插头 + 几字缆线，
- * 小尺寸下不再画网格与套环（§17.2 的退化规则）。
- * 欢迎页用 56px 大标，品牌行用 24px（`size` 参数）。
- *
- * @param props.size 渲染尺寸（px）。
+ * @param props.size 渲染尺寸（px）；品牌行 24、欢迎页 56。
  */
 export function AppMark({ size = 24 }: { size?: number }): JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-      <defs>
-        <linearGradient id="pi-cable-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#1C2129" />
-          <stop offset="1" stopColor="#0B0E12" />
-        </linearGradient>
-      </defs>
-      <rect width="24" height="24" rx="6" fill="url(#pi-cable-mark)" />
-      <rect x="4" y="13" width="8" height="8" rx="2" fill="#E9E4D8" />
-      <path
-        d="M8 13 C7 10 9 7 12 6 C15 5 18 7 19 10"
-        stroke="#E9E4D8"
-        strokeWidth="1.8"
-        fill="none"
-        strokeLinecap="round"
-      />
-    </svg>
+    <img
+      src={iconUrl}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      // 图标本身就是圆角方，不要再裁一次；`draggable=false` 避免拖图时把窗口拖走。
+      draggable={false}
+      className="shrink-0 select-none"
+    />
   );
 }
 
