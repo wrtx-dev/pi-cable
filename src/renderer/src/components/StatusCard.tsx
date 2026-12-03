@@ -9,7 +9,7 @@
  * 末行是一条极淡的分隔线 + 单个主题循环按钮。
  */
 
-import { Database, Monitor, Moon, Sun } from "lucide-react";
+import { ArrowUpRight, Database, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
 import { formatCompact } from "@renderer/lib/format";
@@ -89,36 +89,37 @@ function ThemeCycleButton({
 }
 
 /**
- * 状态卡中的一行指标：图标 + 数值（右侧可再挂一个弱色说明）。
+ * 状态卡中的一格指标：图标 + 数值，整格作为悬停说明的命中区。
  *
- * @param props.icon 行首图标。
+ * @param props.icon 行首图标（固定 12px，不抢数值的注意力）。
  * @param props.label 悬停说明。
  * @param props.value 主要数值文本。
- * @param props.hint 数值右侧的弱色说明（如 `命中`）。
  * @param props.dim 无数据时整行退成弱色。
  */
-function MetricRow({
+function Metric({
   icon,
   label,
   value,
-  hint,
   dim,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
-  hint?: string;
   dim?: boolean;
 }): JSX.Element {
   return (
-    <div className="flex items-center gap-2" title={label}>
-      <span className={cn("flex size-4 shrink-0 items-center justify-center", dim && "opacity-50")}>
+    <div className="flex min-w-0 items-center gap-1" title={label}>
+      <span className={cn("flex size-3 shrink-0 items-center justify-center", dim && "opacity-50")}>
         {icon}
       </span>
-      <span className={cn("font-mono text-xs tabular-nums", dim ? "text-muted-foreground/60" : "text-muted-foreground")}>
+      <span
+        className={cn(
+          "min-w-0 truncate font-mono text-2xs tabular-nums",
+          dim ? "text-muted-foreground/60" : "text-muted-foreground",
+        )}
+      >
         {value}
       </span>
-      {hint ? <span className="text-2xs text-muted-foreground/60">{hint}</span> : null}
     </div>
   );
 }
@@ -187,27 +188,33 @@ export function StatusCard({
     : t("status.ctxTitle");
 
   return (
-    <div className="mx-3 mb-3 shrink-0 rounded-[10px] bg-canvas-sunken px-3 py-2.5">
-      {/* 1. 连接态 / 生成中 / 压缩中 */}
-      <div className="flex items-center gap-2">
+    // 紧凑三行：连接态 + 主题同占第一行、吞吐与缓存并排、上下文独占一行。
+    // 原先四行 + 分隔线 + 独立主题行高 ~130px，在 820px 高的窗口里显得又高又空。
+    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-2">
+      {/* 1. 连接态（或生成中 / 压缩中）+ 单键主题循环 */}
+      <div className="flex items-center gap-1.5">
         <span className={cn("size-1.5 shrink-0 rounded-full", headDot)} />
-        <span className="text-xs">{headLabel}</span>
+        <span className="text-2xs">{headLabel}</span>
+        <div className="ml-auto -mr-1 flex items-center">
+          <ThemeCycleButton
+            mode={theme}
+            onChange={(mode) => void update({ appearance: { theme: mode } })}
+          />
+        </div>
       </div>
 
-      {/* 2. 吞吐：样本不足时显示 —，不隐藏整行（避免卡片高度跳动）。 */}
-      <div className="mt-2">
-        <MetricRow
-          icon={<span className="text-xs text-muted-foreground">↑</span>}
+      {/* 2. 三项指标一行：吞吐 · 缓存 · 上下文。
+          原来把 ctx 单独占一行，加上四行 + 分隔线 + 主题行，卡片高 ~130px，
+          在真实窗口里又高又空（已对照截图调整）。 */}
+      <div className="mt-1.5 grid grid-cols-3 items-center gap-x-1.5">
+        <Metric
+          icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
           label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
-          value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond} tok/s`}
+          value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond}`}
           dim={tokensPerSecond === null}
         />
-      </div>
-
-      {/* 3. 缓存命中率（会话累计） */}
-      <div className="mt-1.5">
-        <MetricRow
-          icon={<Database className="size-3.5 text-muted-foreground" />}
+        <Metric
+          icon={<Database className="size-3 text-muted-foreground" />}
           label={
             sessionHit.reported
               ? t("status.cacheTitle", {
@@ -219,17 +226,14 @@ export function StatusCard({
           value={sessionHitText}
           dim={!sessionHit.reported}
         />
-      </div>
-
-      {/* 4. 上下文占用：整行可点，展开明细浮层。 */}
-      <div className="mt-1.5">
+        {/* 上下文占用：整格可点，展开明细浮层。 */}
         <UsagePopover
           stats={stats}
           turnHit={turnHit}
           trigger={
             <button
               type="button"
-              className="flex w-full items-center gap-2 rounded px-0.5 py-0.5 text-left transition-colors hover:bg-accent/60"
+              className="-mx-1 flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
               title={contextTitle}
             >
               <ContextUsage stats={stats} />
@@ -238,9 +242,9 @@ export function StatusCard({
         />
       </div>
 
-      {/* 5. 扩展 setStatus：有才占行（§7.11）。 */}
+      {/* 4. 扩展 setStatus：有才占行（§7.11）。 */}
       {extensionStatuses.length > 0 ? (
-        <div className="mt-1.5 space-y-0.5">
+        <div className="mt-1 space-y-0.5">
           {extensionStatuses.map((item) => (
             <div
               key={item.key}
@@ -252,14 +256,6 @@ export function StatusCard({
           ))}
         </div>
       ) : null}
-
-      {/* 主题循环：极淡分隔线 + 单个图标按钮（无文字）。 */}
-      <div className="mt-2 border-t border-border/40 pt-1.5">
-        <ThemeCycleButton
-          mode={theme}
-          onChange={(mode) => void update({ appearance: { theme: mode } })}
-        />
-      </div>
     </div>
   );
 }
