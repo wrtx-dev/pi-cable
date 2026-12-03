@@ -51,6 +51,9 @@ import type { SessionSummary } from "@shared/types";
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
 
+/** 侧栏折叠偏好（纯 UI，存 localStorage）。 */
+const SIDEBAR_COLLAPSED_KEY = "pi-gui-sidebar-collapsed";
+
 /**
  * 预检失败界面。
  *
@@ -188,7 +191,28 @@ export function App(): JSX.Element {
   // 上次活动过的会话：列表按创建时间排序，不能直接用第一条（§7.10.1）。
   const lastSession = useMemo(() => pickLatestSession(welcomeSessions), [welcomeSessions]);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  /**
+   * 侧栏折叠状态。
+   *
+   * 持久化到 localStorage（纯 UI 偏好，§9.2 允许）：dev 下每次 HMR / 重载
+   * 都会重置组件状态，不持久化时用户会觉得「折叠按钮时好时坏」——
+   * 点了收起、我这边一存盘它就自己弹回来了。
+   */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? "1" : "0");
+    } catch {
+      // 存储不可用时静默：折叠偏好丢掉不影响功能。
+    }
+  }, [sidebarCollapsed]);
   const [promptOpen, setPromptOpen] = useState(false);
   const [appendPromptPath, setAppendPromptPath] = useState<string | null>(null);
   // 附加指令路径只在需要展示时读取一次。

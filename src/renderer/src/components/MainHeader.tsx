@@ -215,6 +215,8 @@ export function MainHeader({
       // drag 只作用于这一层；子元素默认继承，因此交互控件必须显式 no-drag。
       className={cn(
         "drag-region relative z-20 flex h-11 shrink-0 select-none items-center bg-background px-2",
+        // 让位量也走过渡：否则侧栏收起时按钮会瞬移到 0，点击目标在动画期间跑掉。
+        "transition-[padding] duration-200 ease-out",
         // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线。
         !minimal && "border-b border-border",
         // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
