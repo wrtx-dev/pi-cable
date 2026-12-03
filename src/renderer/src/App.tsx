@@ -871,8 +871,13 @@ export function App(): JSX.Element {
 
         {/* 内容列：顶行 + （对话 | 设置）两选一。 */}
         <div className="flex min-w-0 flex-1 flex-col bg-background">
-          {/* 主区顶行：左侧只放收起/展开，右侧四个工具图标（§7.5）。 */}
-          <MainHeader
+          {/* 主区顶行：左侧只放收起/展开，右侧四个工具图标（§7.5）。
+              欢迎页**不放任何工具、也不画分割线**（§7.10.1）：
+              那里没有任何运行时可操作，留一条纯拖拽区就够了。 */}
+          {showWelcome ? (
+            <div className="drag-region h-10 shrink-0" />
+          ) : (
+            <MainHeader
             view={view}
             sidebarCollapsed={sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
@@ -883,6 +888,7 @@ export function App(): JSX.Element {
             onOpenTerminal={() => void openTerminal()}
             onOpenFolder={() => void openFolder()}
           />
+          )}
 
         <main
           className={cn("flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
