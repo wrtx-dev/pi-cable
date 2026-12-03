@@ -199,7 +199,7 @@ export function MainHeader({
   return (
     <header
       // drag 只作用于这一层；子元素默认继承，因此交互控件必须显式 no-drag。
-      className="drag-region relative z-20 flex h-11 shrink-0 select-none items-center border-b border-border/60 bg-background px-2"
+      className="drag-region relative z-20 flex h-11 shrink-0 select-none items-center border-b border-border bg-background px-2"
       onDoubleClick={handleDoubleClick}
     >
       {/* ---- 左侧：只放收起 / 展开（设置页换成返回） ---- */}
