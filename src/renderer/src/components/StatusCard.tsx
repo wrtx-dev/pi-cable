@@ -206,10 +206,10 @@ export function StatusCard({
         </div>
       </div>
 
-      {/* 2. 三项指标一行：吞吐 · 缓存 · 上下文。
-          原来把 ctx 单独占一行，加上四行 + 分隔线 + 主题行，卡片高 ~130px，
-          在真实窗口里又高又空（已对照截图调整）。 */}
-      <div className="mt-1.5 grid grid-cols-3 items-center gap-x-1.5">
+      {/* 2. 三项指标一行，按 1:1:2 分栏。
+          上下文那一格要放「环 + 747.5k/1M」，1/3 宽会溢出去被裁（实图碰到过），
+          因此它占两栏；吞吐与缓存各占一栏。 */}
+      <div className="mt-1.5 grid grid-cols-4 items-center gap-x-1.5">
         <Metric
           icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
           label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
@@ -229,20 +229,22 @@ export function StatusCard({
           value={sessionHitText}
           dim={!sessionHit.reported}
         />
-        {/* 上下文占用：整格可点，展开明细浮层。 */}
-        <UsagePopover
-          stats={stats}
-          turnHit={turnHit}
-          trigger={
-            <button
-              type="button"
-              className="-mx-1 flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-background/70"
-              title={contextTitle}
-            >
-              <ContextUsage stats={stats} />
-            </button>
-          }
-        />
+        {/* 上下文占用：占两栏（环 + tokens/window），整格可点开明细浮层。 */}
+        <div className="col-span-2 min-w-0">
+          <UsagePopover
+            stats={stats}
+            turnHit={turnHit}
+            trigger={
+              <button
+                type="button"
+                className="-mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-background/70"
+                title={contextTitle}
+              >
+                <ContextUsage stats={stats} />
+              </button>
+            }
+          />
+        </div>
       </div>
 
       {/* 3. 扩展 setStatus：有才占行（§7.11）。 */}

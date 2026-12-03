@@ -219,7 +219,7 @@ export function MainHeader({
         !minimal && "border-b border-border",
         // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
         // 第一个按钮正好压在系统红绿灯上 —— 这里让出 78px（评审发现）。
-        isMac && !hasLeftColumn && "pl-[78px]",
+        isMac && !hasLeftColumn && "pl-[92px]",
       )}
       onDoubleClick={handleDoubleClick}
     >
