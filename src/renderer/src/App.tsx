@@ -1,7 +1,7 @@
 /**
  * 应用外壳（AGENTS.md §7.1）。
  *
- * 结构：TitleBar / （Sidebar + 主区域）/ StatusBar。
+ * 结构：两列 —— 左栏（Sidebar / SettingsNav）+ 内容列（MainHeader + 对话或设置）。
  * 视图在 `chat` 与 `settings` 之间切换，对话区用 `display:none` 隐藏而不卸载，
  * 这样切回时滚动位置、流式状态、输入框内容都还在（§7.6）。
  */
@@ -120,7 +120,7 @@ export function App(): JSX.Element {
   const { switching, booted, error: runtimesError, clearError: clearRuntimesError } = runtimes;
 
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时按「当前运行时的实际 workspace」兜底，
-  // 再用配置的工作目录兜底 —— 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时
+  // 再用配置的工作目录兜底 —— 保证侧栏分组高亮与空态说明不会在「刚开一个新会话」时
   // 显示成上一条会话/配置里的旧目录（§7.10：切换 workspace 后必须立刻反映）。
   const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 运行时的 workspace 由主进程在 ensure / switch_session 时维护，是最新鲜的真值；
@@ -321,8 +321,23 @@ export function App(): JSX.Element {
 
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
-  /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
+  /** 压缩上下文确认框（入口只有 `/` 面板的应用动作，§7.9）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+
+  /**
+   * 侧栏宽度过渡期间内容仍然挂载，因此折叠时必须 `inert`：
+   * 否则 Tab 会进入宽度为 0 的不可见按钮（只写 `aria-hidden` 拦不住焦点）。
+   *
+   * 用 callback ref 而不是 `ref + useEffect`：侧栏是条件渲染的，
+   * 「折叠 → 进设置页 → 返回」会让节点重新挂载，此时 `sidebarCollapsed`
+   * 没变、effect 不会重跑，新节点就没有 `inert`（评审第二轮发现）。
+   */
+  const setSidebarRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      node?.toggleAttribute("inert", sidebarCollapsed);
+    },
+    [sidebarCollapsed],
+  );
 
   /**
    * 当前平台（由主进程推送）。
@@ -733,6 +748,7 @@ export function App(): JSX.Element {
         <MainHeader
           view="chat"
           sidebarCollapsed={false}
+          hasLeftColumn={false}
           hasWorkspace={false}
           onToggleSidebar={() => undefined}
           onOpenSettings={() => undefined}
@@ -758,6 +774,7 @@ export function App(): JSX.Element {
         <MainHeader
           view="chat"
           sidebarCollapsed={false}
+          hasLeftColumn={false}
           hasWorkspace={false}
           onToggleSidebar={() => undefined}
           onOpenSettings={() => setView("settings")}
@@ -800,8 +817,20 @@ export function App(): JSX.Element {
               ? t("error.exitedBanner")
               : null;
 
-  /** 空会话：没有任何消息、也不在流式中（§7.1.1 输入框居中）。 */
-  const emptyChat = !showWelcome && chat.entries.length === 0 && !chat.streaming;
+  /**
+   * 空会话：没有任何消息、不在流式中，**也没有任何临时卡片**。
+   *
+   * 后三个条件是评审补的：空会话里同样可能出现自动重试卡片、压缩卡片、
+   * `!command` 执行卡片（§7.9.1 / §7.13），那些时刻必须让 `ChatView` 正常渲染，
+   * 否则「第一轮就失败」时界面完全没有反馈。
+   */
+  const emptyChat =
+    !showWelcome &&
+    chat.entries.length === 0 &&
+    !chat.streaming &&
+    chat.retry === null &&
+    !chat.compacting &&
+    bash === null;
 
   /** 空态说明里的 workspace 短名（取路径末段，不引入额外依赖）。 */
   const workspaceBase = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
@@ -816,6 +845,7 @@ export function App(): JSX.Element {
         <SettingsNav platform={platform} active={settingsSection} onChange={setSettingsSection} />
       ) : (
         <div
+          ref={setSidebarRef}
           className={cn(
             // `flex` 必须写：只加宽度过渡会让 `<aside>` 退回内容高度，
             // 侧栏底部的状态卡就会被顶到列表下面（实图碰到过）。
@@ -875,11 +905,26 @@ export function App(): JSX.Element {
               欢迎页**不放任何工具、也不画分割线**（§7.10.1）：
               那里没有任何运行时可操作，留一条纯拖拽区就够了。 */}
           {showWelcome ? (
-            <div className="drag-region h-10 shrink-0" />
+            // 欢迎页：无工具、无分割线，只保留窗口按钮（Windows/Linux 无边框窗口
+            // 没有系统按钮，缺了就无法最小化/关闭 —— 评审发现的硬伤）。
+            <MainHeader
+              minimal
+              view="chat"
+              hasLeftColumn={false}
+              sidebarCollapsed={false}
+              hasWorkspace={false}
+              onToggleSidebar={() => undefined}
+              onOpenSettings={() => setView("settings")}
+              onBackToChat={() => setView("chat")}
+              onInspectPrompt={() => undefined}
+              onOpenTerminal={() => undefined}
+              onOpenFolder={() => undefined}
+            />
           ) : (
             <MainHeader
             view={view}
             sidebarCollapsed={sidebarCollapsed}
+            hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
             onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
             onOpenSettings={() => setView("settings")}
@@ -952,7 +997,6 @@ export function App(): JSX.Element {
               error={welcomeError}
               onLoadLast={() => void loadLastSession()}
               onNewWorkspace={() => setNewWorkspaceOpen(true)}
-              platform={platform}
               footer={
                 health?.version
                   ? `pi ${health.version} · ${health.sessionDir}`
@@ -967,7 +1011,13 @@ export function App(): JSX.Element {
             <div
               className={cn(
                 "relative flex min-h-0 flex-1 flex-col",
-                emptyChat && "justify-center",
+                // 只有在没有抽屉、也没有 setWidget 时才居中：否则 880×600 +
+                // 抽屉下限 150 + 两块 widget 会把内容同时顶出上下两侧，且没有滚动兜底。
+                emptyChat &&
+                  !extUi.drawer &&
+                  extUi.widget.above.length === 0 &&
+                  extUi.widget.below.length === 0 &&
+                  "justify-center",
               )}
             >
               {switching ? (
@@ -1069,7 +1119,7 @@ export function App(): JSX.Element {
               />
 
               {/* `setWidget` 的 `belowEditor`：输入框正下方，与上方那块分开渲染。
-                  `pb-1.5` 是给状态栏留的呼吸位，否则文本块会贴着状态栏上沿。 */}
+                  `pb-1.5` 是给窗口底部留的呼吸位，否则文本块会贴着边。 */}
               <div className="flex min-h-0 px-6 pb-1.5">
                 <ExtensionUiWidget
                   lines={extUi.widget.below}

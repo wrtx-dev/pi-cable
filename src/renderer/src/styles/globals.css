@@ -36,7 +36,7 @@
     --muted: 240 5% 96%;
     --muted-foreground: 240 4% 42%;
 
-    --accent: 240 5% 94%;
+    --accent: 40 8% 91%;
     --accent-foreground: 240 6% 16%;
 
     --destructive: 0 72% 51%;
@@ -109,7 +109,9 @@
     --diff-del: 0 55% 18%;
     --diff-del-foreground: 0 60% 80%;
 
-    --code-bg: 240 5% 11%;
+    /* 深色下 `bg-muted/40` 叠在 background 上约等于 11%，代码块若同值就分不出层，
+       因此压到 6%（比主区更暗）：代码区/工具输出/diff 才能自成一层。 */
+    --code-bg: 240 5% 6%;
     --code-comment: 240 4% 50%;
     --code-keyword: 275 55% 72%;
     --code-string: 152 45% 62%;

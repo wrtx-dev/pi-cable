@@ -2,11 +2,13 @@
  * 左栏底部状态卡（AGENTS.md §7.9）。
  *
  * 取代原来的 36px 状态栏：指标住在侧栏底部的一块下沉面板里，
- * 因此**宽度固定**（侧栏 240 − 两侧 12），不再需要「窄窗口隐藏某项」那套断点。
+ * 因此**宽度固定**（侧栏 240 − 两侧 10），不再需要「窄窗口隐藏某项」那套断点。
  * 侧栏折叠时整卡隐藏。
  *
- * 结构：连接态 / 吞吐 / 缓存命中率 / 上下文占用 / 扩展 `setStatus` 文本，
- * 末行是一条极淡的分隔线 + 单个主题循环按钮。
+ * 结构（两行，见 §7.9）：
+ * 1. 连接态（生成中 / 压缩中时替换） + 右侧单键主题循环；
+ * 2. 吞吐 · 缓存命中率 · 上下文占用 三格并排（上下文那格可点开明细浮层）；
+ * 扩展 `setStatus` 文本有则追加一行。
  */
 
 import { ArrowUpRight, Database, Monitor, Moon, Sun } from "lucide-react";
@@ -78,8 +80,9 @@ function ThemeCycleButton({
       <button
         type="button"
         onClick={() => onChange(next)}
+        // 不要 aria-pressed：它是「循环到下一档」的动作按钮，
+        // 不是开关；读屏会把「跟随系统」说成「未按下的切换按钮」（评审发现）。
         aria-label={label}
-        aria-pressed={mode !== "system"}
         className="no-drag flex items-center gap-1.5 rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       >
         <Icon className="size-3.5" />
@@ -188,7 +191,7 @@ export function StatusCard({
     : t("status.ctxTitle");
 
   return (
-    // 紧凑三行：连接态 + 主题同占第一行、吞吐与缓存并排、上下文独占一行。
+    // 紧凑两行：连接态 + 主题同占第一行，三项指标并排第二行。
     // 原先四行 + 分隔线 + 独立主题行高 ~130px，在 820px 高的窗口里显得又高又空。
     <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-2">
       {/* 1. 连接态（或生成中 / 压缩中）+ 单键主题循环 */}
@@ -233,7 +236,7 @@ export function StatusCard({
           trigger={
             <button
               type="button"
-              className="-mx-1 flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
+              className="-mx-1 flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-background/70"
               title={contextTitle}
             >
               <ContextUsage stats={stats} />
@@ -242,7 +245,7 @@ export function StatusCard({
         />
       </div>
 
-      {/* 4. 扩展 setStatus：有才占行（§7.11）。 */}
+      {/* 3. 扩展 setStatus：有才占行（§7.11）。 */}
       {extensionStatuses.length > 0 ? (
         <div className="mt-1 space-y-0.5">
           {extensionStatuses.map((item) => (

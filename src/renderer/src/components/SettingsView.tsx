@@ -15,7 +15,7 @@ import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
 import { InteractionSettings } from "@renderer/components/settings/InteractionSettings";
 import { ModelSettings } from "@renderer/components/settings/ModelSettings";
-import { SETTINGS_SECTIONS, type SettingsPane } from "@renderer/lib/settings-sections";
+import type { SettingsPane } from "@renderer/lib/settings-sections";
 import { useSettings } from "@renderer/hooks/useSettings";
 import type { ModelInfo, SessionState } from "@shared/types";
 
@@ -43,7 +43,6 @@ export function SettingsView({
 }): JSX.Element {
   const { t } = useSettings();
   const active = section;
-  void SETTINGS_SECTIONS;
 
   return (
     <div className="flex min-h-0 flex-1">

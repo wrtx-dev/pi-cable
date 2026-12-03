@@ -6,6 +6,7 @@
  */
 
 import { ChevronRight, Folder, Plus } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { SessionItem } from "@renderer/components/SessionItem";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -63,6 +64,18 @@ export function WorkspaceGroup({
   onCloseRuntime: (path: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
+
+  /**
+   * 折叠后内容仍然挂载（为了高度过渡），因此必须手动 `inert`。
+   *
+   * 只加 `aria-hidden` 不够：里面的按钮依然能用 Tab 聚焦，焦点会落到
+   * 看不见的会话条目上（无障碍缺陷，评审发现）。
+   */
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bodyRef.current?.toggleAttribute("inert", !open);
+  }, [open]);
+
   return (
     <div
       className={cn(
@@ -160,7 +173,13 @@ export function WorkspaceGroup({
               // 原来 22×22 且紧贴折叠区，差 1px 就会误把组收起。
               // **只在 hover / 键盘聚焦时出现**：一组一个 `＋` 会让列表很吵，
               // 而这是低频动作（§7.7）。`focus-visible` 保证键盘用户也能用。
-              className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-[color,opacity] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-0 group-hover:opacity-100 disabled:hover:bg-transparent"
+              // 禁用态不能靠 `disabled:opacity-0` + `group-hover:opacity-100`：
+              // 后者特异性更高，会把禁用的 `+` 悬停时显示成满不透明但点不动的样子。
+              // 这里按 busy 直接算类名（§7.7 要求禁用用 opacity-60，不是整颗消失）。
+              className={cn(
+                "shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-[color,opacity] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                busy ? "group-hover:opacity-60 disabled:hover:bg-transparent" : "group-hover:opacity-100",
+              )}
               data-new-session-in-workspace=""
             >
               <Plus className="size-4" />
@@ -177,7 +196,7 @@ export function WorkspaceGroup({
         style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
         aria-hidden={!open}
       >
-        <div className="min-h-0 overflow-hidden">
+        <div ref={bodyRef} className="min-h-0 overflow-hidden">
         <div className="pb-1">
           {/* 尚未落盘的新会话：放在当前组顶部，避免用户以为没新建成功（§7.7）。 */}
           {newSessionPending ? (

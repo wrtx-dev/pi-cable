@@ -32,7 +32,6 @@ import type { SessionSummary } from "@shared/types";
  * @param props.error 上一次尝试的失败原因（可读文本）。
  * @param props.onLoadLast 载入上次会话。
  * @param props.onNewWorkspace 打开「新建工作区」对话框。
- * @param props.platform 当前平台（品牌行给 macOS 红绿灯让位）。
  * @param props.footer 底部环境信息（pi 版本与会话目录），由 App 传入。
  */
 export function WelcomeView({
@@ -44,7 +43,6 @@ export function WelcomeView({
   error,
   onLoadLast,
   onNewWorkspace,
-  platform,
   footer,
 }: {
   lastSession: SessionSummary | undefined;
@@ -55,7 +53,6 @@ export function WelcomeView({
   error: string | null;
   onLoadLast: () => void;
   onNewWorkspace: () => void;
-  platform: string | undefined;
   footer?: React.ReactNode;
 }): JSX.Element {
   const { t, language } = useSettings();

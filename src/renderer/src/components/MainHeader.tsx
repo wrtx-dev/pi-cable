@@ -1,13 +1,16 @@
 /**
  * 主区顶行（AGENTS.md §7.5）。
  *
- * 44px 高，取代原来的整窗标题栏。分工严格：
+ * 44px 高，取代原来的整窗标题栏。默认分工严格：
  * - 左侧**只**放侧栏收起 / 展开按钮（设置页时换成「返回」）；
  * - 右侧依次是 `打开文件夹` / `打开终端` / `System Prompt` / `设置`，
  *   Windows/Linux 再追加自绘的 `─ □ ✕`（macOS 用左栏顶部的原生红绿灯）。
  *
  * 这一行**不显示会话名，也不显示 workspace 名**：workspace 只体现在侧栏分组标题上，
  * 会话名只在侧栏条目里。顶行越空，品牌与内容才越显眼（§7.1）。
+ *
+ * `minimal` 是欢迎页专用形态：不放任何工具、不画分割线，只保留窗口按钮
+ * （§7.10.1）—— Windows/Linux 是无边框窗口，没有系统按钮，缺了就无法关窗。
  */
 
 import { ArrowLeft, Braces, FolderOpen, PanelLeftClose, PanelLeftOpen, Settings, Terminal } from "lucide-react";
@@ -140,8 +143,10 @@ function IconAction({
 /**
  * 主区顶行。
  *
+ * @param props.minimal 欢迎页形态：不放工具、不画分割线，只留窗口按钮。
  * @param props.view 当前视图，决定左侧按钮是「折叠侧栏」还是「返回对话」。
  * @param props.sidebarCollapsed 侧栏是否已折叠（决定折叠按钮图标与 tooltip 文案）。
+ * @param props.hasLeftColumn 左侧是否存在栏内容；macOS 无左栏时要给红绿灯让位。
  * @param props.hasWorkspace 当前是否有生效的 workspace：决定两个快捷动作是否可用。
  * @param props.onToggleSidebar 切换侧栏折叠。
  * @param props.onBackToChat 从设置页返回对话。
@@ -151,8 +156,10 @@ function IconAction({
  * @param props.onOpenFolder 在文件管理器中打开当前 workspace。
  */
 export function MainHeader({
+  minimal = false,
   view,
   sidebarCollapsed,
+  hasLeftColumn,
   hasWorkspace,
   onToggleSidebar,
   onBackToChat,
@@ -161,8 +168,12 @@ export function MainHeader({
   onOpenTerminal,
   onOpenFolder,
 }: {
+  /** 欢迎页形态：无工具、无分割线，只留窗口按钮。 */
+  minimal?: boolean;
   view: "chat" | "settings";
   sidebarCollapsed: boolean;
+  /** 左侧是否有栏内容（侧栏或设置导航）。macOS 折叠后需要给红绿灯留位。 */
+  hasLeftColumn: boolean;
   hasWorkspace: boolean;
   onToggleSidebar: () => void;
   onBackToChat: () => void;
@@ -189,8 +200,11 @@ export function MainHeader({
    */
   const handleDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (event.target !== event.currentTarget) return;
       if (isMac) return;
+      // 用 `closest('.no-drag')` 判定空白：顶行的中间是一块 flex 占位 div，
+      // 要求「target 就是 header 本身」会让双击中缝失效（评审发现）。
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".no-drag")) return;
       void window.windowApi.toggleMaximize();
     },
     [isMac],
@@ -199,12 +213,19 @@ export function MainHeader({
   return (
     <header
       // drag 只作用于这一层；子元素默认继承，因此交互控件必须显式 no-drag。
-      className="drag-region relative z-20 flex h-11 shrink-0 select-none items-center border-b border-border bg-background px-2"
+      className={cn(
+        "drag-region relative z-20 flex h-11 shrink-0 select-none items-center bg-background px-2",
+        // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线。
+        !minimal && "border-b border-border",
+        // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
+        // 第一个按钮正好压在系统红绿灯上 —— 这里让出 78px（评审发现）。
+        isMac && !hasLeftColumn && "pl-[78px]",
+      )}
       onDoubleClick={handleDoubleClick}
     >
-      {/* ---- 左侧：只放收起 / 展开（设置页换成返回） ---- */}
+      {/* ---- 左侧：只放收起 / 展开（设置页换成返回）；欢迎页什么都不放 ---- */}
       <div className="flex shrink-0 items-center">
-        {view === "settings" ? (
+        {minimal ? null : view === "settings" ? (
           <button
             type="button"
             onClick={onBackToChat}
@@ -234,8 +255,10 @@ export function MainHeader({
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-center">
-        <IconAction
-          label={t("workspace.openFolder")}
+        {minimal ? null : (
+          <>
+            <IconAction
+              label={t("workspace.openFolder")}
           disabled={!hasWorkspace}
           onClick={onOpenFolder}
         >
@@ -254,9 +277,15 @@ export function MainHeader({
           <Braces className="size-4" />
         </IconAction>
 
-        <IconAction label={t("titlebar.settings")} active={view === "settings"} onClick={onOpenSettings}>
-          <Settings className="size-4" />
-        </IconAction>
+            <IconAction
+              label={t("titlebar.settings")}
+              active={view === "settings"}
+              onClick={onOpenSettings}
+            >
+              <Settings className="size-4" />
+            </IconAction>
+          </>
+        )}
 
         {platform && !isMac ? <WindowControls maximized={maximized} /> : null}
       </div>

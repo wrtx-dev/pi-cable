@@ -24,24 +24,20 @@ export const SETTINGS_SECTIONS: Array<{
   labelKey: MessageKey;
   /** 图标。 */
   icon: typeof Palette;
-  /** 一句话说明的文案键。 */
-  hintKey: MessageKey;
 }> = [
   {
     key: "appearance",
     labelKey: "settings.nav.appearance",
     icon: Palette,
-    hintKey: "settings.nav.appearanceHint",
   },
-  { key: "backend", labelKey: "settings.nav.backend", icon: Plug, hintKey: "settings.nav.backendHint" },
-  { key: "model", labelKey: "settings.nav.model", icon: Sparkles, hintKey: "settings.nav.modelHint" },
+  { key: "backend", labelKey: "settings.nav.backend", icon: Plug },
+  { key: "model", labelKey: "settings.nav.model", icon: Sparkles },
   {
     key: "interaction",
     labelKey: "settings.nav.interaction",
     icon: MousePointerClick,
-    hintKey: "settings.nav.interactionHint",
   },
-  { key: "tools", labelKey: "settings.nav.tools", icon: Wrench, hintKey: "settings.nav.toolsHint" },
-  { key: "skills", labelKey: "settings.nav.skills", icon: Puzzle, hintKey: "settings.nav.skillsHint" },
-  { key: "mcp", labelKey: "settings.nav.mcp", icon: Plug, hintKey: "settings.nav.mcpHint" },
+  { key: "tools", labelKey: "settings.nav.tools", icon: Wrench },
+  { key: "skills", labelKey: "settings.nav.skills", icon: Puzzle },
+  { key: "mcp", labelKey: "settings.nav.mcp", icon: Plug },
 ];

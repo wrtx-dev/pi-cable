@@ -41,7 +41,7 @@ export function SettingRow({
           {/* 被环境变量覆盖时如实说明原因，不静默忽略用户输入。 */}
           {overridden ? (
             <p className="mt-1 text-2xs text-amber-600 dark:text-amber-500">
-              已被环境变量 {overridden} 覆盖，此处的设置不生效
+              {t("settings.overriddenByEnv", { name: overridden })}
             </p>
           ) : null}
         </div>

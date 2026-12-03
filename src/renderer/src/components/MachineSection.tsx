@@ -69,7 +69,9 @@ export function MachineSection({
         </span>
       </button>
 
-      {/* 折叠不做位移动画：这里只是条件渲染，由外层容器的 height 过渡负责（§7.2.1）。 */}
+      {/* 折叠是条件渲染、**没有高度过渡**（与工作区分组不同）：
+          机器分区只在多机时出现，目前还没接 SSH，先保持简单；
+          未做项记在 PROGRESS.md 的已知问题里。 */}
       {open ? <div>{children}</div> : null}
     </div>
   );

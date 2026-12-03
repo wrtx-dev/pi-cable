@@ -53,6 +53,12 @@ module.exports = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // 代码块 / diff / 工具输出统一的内嵌底色（`--code-bg`）。
+        // 早先组件里写 `bg-code-bg` 但没在这里注册，Tailwind 静默丢弃，
+        // 代码区底色全部丢失（评审发现）。
+        code: {
+          bg: "hsl(var(--code-bg))",
+        },
         // diff 专用颜色：独立于 shadcn 令牌，因为差异视图需要在
         // 深浅两种主题下都保证可读性（绿=新增、红=删除）。
         diff: {

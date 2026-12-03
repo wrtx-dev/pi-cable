@@ -33,6 +33,31 @@ import type { SessionState, SessionSummary } from "@shared/types";
  */
 const EXPANDED_KEY = "pi-gui-workspace-expanded";
 
+/** 机器分区的「已展开」集合（§7.7）。 */
+const MACHINE_EXPANDED_KEY = "pi-gui-machine-expanded";
+
+/**
+ * 读取机器分区的展开集合，并保证**本机默认展开**。
+ *
+ * 分区只有接入 SSH 后才会出现多台机器；本机必须是展开的那个，
+ * 否则首次出现分区时本机的会话会全部被藏起来（§7.7 分区排序）。
+ *
+ * @returns 已展开的机器键集合（至少含 `local`）。
+ */
+function readMachineExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(MACHINE_EXPANDED_KEY);
+    // 没有存过时才默认展开本机；存过就必须照存值来，
+    // 否则用户折叠本机后一刷新又变展开（评审第二轮发现）。
+    if (raw === null) return new Set<string>(["local"]);
+    const parsed = JSON.parse(raw) as unknown;
+    const stored = Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    return new Set<string>(stored);
+  } catch {
+    return new Set(["local"]);
+  }
+}
+
 /**
  * 读取已保存的展开集合。
  *
@@ -184,7 +209,16 @@ export function Sidebar({
     [groups, t],
   );
   const multiMachine = machines.length > 1;
-  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(new Set());
+  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readMachineExpanded());
+
+  // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
+  useEffect(() => {
+    try {
+      localStorage.setItem(MACHINE_EXPANDED_KEY, JSON.stringify([...expandedMachines]));
+    } catch {
+      // 存储不可用时静默：折叠偏好丢掉不影响功能。
+    }
+  }, [expandedMachines]);
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
