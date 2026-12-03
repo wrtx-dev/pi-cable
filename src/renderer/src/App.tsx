@@ -31,6 +31,7 @@ import {
 import { MainHeader } from "@renderer/components/MainHeader";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
+import { SettingsNav } from "@renderer/components/SettingsNav";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusCard } from "@renderer/components/StatusCard";
@@ -44,6 +45,7 @@ import { describeExportResult } from "@renderer/lib/export-feedback";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
 import { pickLatestSession } from "@renderer/lib/session-groups";
+import type { SettingsPane } from "@renderer/lib/settings-sections";
 import type { SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
@@ -130,6 +132,14 @@ export function App(): JSX.Element {
     (settings?.backend.cwd.trim() || undefined);
 
   const [view, setView] = useState<View>("chat");
+
+  /**
+   * 设置页选中的分类。
+   *
+   * 由 App 持有：左栏导航（`SettingsNav`）与右列表单（`SettingsView`）是并列的
+   * 两个组件，状态必须提升到共同的父级，否则点导航不会换面板（§7.6）。
+   */
+  const [settingsSection, setSettingsSection] = useState<SettingsPane>("appearance");
 
   /**
    * 欢迎页用的会话列表。
@@ -800,9 +810,20 @@ export function App(): JSX.Element {
     // 根容器是**两列**（AGENTS.md §7.1）：左栏 canvas 灰、主区 background 白，
     // 两列都贯穿窗口顶部到底部，分界只靠底色。
     <div className="flex h-full bg-canvas text-foreground">
-      {/* 侧栏：欢迎页与折叠态不渲染（§7.1、§7.10.1）；设置页暂时也隐藏，
-          分类导航仍在 SettingsView 内（已知差异，见 PROGRESS.md）。 */}
-      {sidebarCollapsed || view === "settings" || showWelcome ? null : (
+      {/* 左栏：设置页换成分类导航，其余情况是侧栏（§7.6）。
+          欢迎页不渲染（§7.10.1）；对话态折叠时用宽度过渡收起到 0（§7.2.1）。 */}
+      {showWelcome ? null : view === "settings" ? (
+        <SettingsNav platform={platform} active={settingsSection} onChange={setSettingsSection} />
+      ) : (
+        <div
+          className={cn(
+            // `flex` 必须写：只加宽度过渡会让 `<aside>` 退回内容高度，
+            // 侧栏底部的状态卡就会被顶到列表下面（实图碰到过）。
+            "flex shrink-0 overflow-hidden transition-[width] duration-200 ease-out",
+            sidebarCollapsed ? "w-0" : "w-60",
+          )}
+          aria-hidden={sidebarCollapsed}
+        >
         <Sidebar
             sessions={controller.sessions}
             session={session}
@@ -845,7 +866,8 @@ export function App(): JSX.Element {
               />
             }
           />
-        )}
+        </div>
+      )}
 
         {/* 内容列：顶行 + （对话 | 设置）两选一。 */}
         <div className="flex min-w-0 flex-1 flex-col bg-background">
@@ -924,6 +946,12 @@ export function App(): JSX.Element {
               error={welcomeError}
               onLoadLast={() => void loadLastSession()}
               onNewWorkspace={() => setNewWorkspaceOpen(true)}
+              platform={platform}
+              footer={
+                health?.version
+                  ? `pi ${health.version} · ${health.sessionDir}`
+                  : health?.sessionDir
+              }
             />
           ) : (
             /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。
@@ -1050,6 +1078,7 @@ export function App(): JSX.Element {
         {/* 设置页：整页覆盖右侧区域。 */}
         {view === "settings" ? (
           <SettingsView
+            section={settingsSection}
             models={controller.models}
             thinkingLevels={controller.thinkingLevels}
             session={session}

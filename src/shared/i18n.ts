@@ -300,6 +300,7 @@ const zhCN = {
   "welcome.noHistory": "还没有历史会话",
   "welcome.historyFailed": "历史会话读取失败",
   "welcome.historyLoading": "正在读取历史会话…",
+  "welcome.tagline": "一端是你，一端是 Pi",
   "welcome.newWorkspace": "从新工作区开始",
   "welcome.newWorkspaceDesc": "选一个目录（不存在会创建），在它里面开一个新会话",
 
@@ -897,6 +898,7 @@ const enUS: Record<MessageKey, string> = {
   "welcome.noHistory": "No past sessions yet",
   "welcome.historyFailed": "Could not read past sessions",
   "welcome.historyLoading": "Reading past sessions…",
+  "welcome.tagline": "You on one end, Pi on the other",
   "welcome.newWorkspace": "Start from a new workspace",
   "welcome.newWorkspaceDesc": "Pick a folder (created if missing) and start a new session in it",
 

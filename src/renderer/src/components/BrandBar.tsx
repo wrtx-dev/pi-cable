@@ -12,14 +12,17 @@
 const MAC_TRAFFIC_LIGHT_WIDTH = 76;
 
 /**
- * 应用标记（内联 24px SVG）。
+ * 应用标记（内联 SVG）。
  *
  * 与 `resources/icon.svg` 同构但做了 16px 级简化：暗板 + 暖白插头 + 几字缆线，
  * 小尺寸下不再画网格与套环（§17.2 的退化规则）。
+ * 欢迎页用 56px 大标，品牌行用 24px（`size` 参数）。
+ *
+ * @param props.size 渲染尺寸（px）。
  */
-function AppMark(): JSX.Element {
+export function AppMark({ size = 24 }: { size?: number }): JSX.Element {
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
       <defs>
         <linearGradient id="pi-cable-mark" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#1C2129" />

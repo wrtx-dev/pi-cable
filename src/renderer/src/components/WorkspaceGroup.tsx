@@ -169,7 +169,15 @@ export function WorkspaceGroup({
         )}
       </div>
 
-      {open ? (
+      {/* 展开 / 收起的高度过渡（§7.2.1）：用 `grid-template-rows: 0fr ↔ 1fr`
+          而不是条件渲染 —— 后者会把子树卸载，滚动位置与子组件内的局部状态都会丢；
+          内层必须写 `min-h-0 overflow-hidden`，否则 0fr 那侧内容仍会撑开。 */}
+      <div
+        className="grid transition-[grid-template-rows] duration-150 ease-out"
+        style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+        aria-hidden={!open}
+      >
+        <div className="min-h-0 overflow-hidden">
         <div className="pb-1">
           {/* 尚未落盘的新会话：放在当前组顶部，避免用户以为没新建成功（§7.7）。 */}
           {newSessionPending ? (
@@ -195,7 +203,8 @@ export function WorkspaceGroup({
             />
           ))}
         </div>
-      ) : null}
+        </div>
+      </div>
     </div>
   );
 }
