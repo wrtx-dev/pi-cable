@@ -6,6 +6,7 @@
  */
 
 import { ChevronRight, Folder, Plus } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { SessionItem } from "@renderer/components/SessionItem";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -63,6 +64,18 @@ export function WorkspaceGroup({
   onCloseRuntime: (path: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
+
+  /**
+   * 折叠后内容仍然挂载（为了高度过渡），因此必须手动 `inert`。
+   *
+   * 只加 `aria-hidden` 不够：里面的按钮依然能用 Tab 聚焦，焦点会落到
+   * 看不见的会话条目上（无障碍缺陷，评审发现）。
+   */
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bodyRef.current?.toggleAttribute("inert", !open);
+  }, [open]);
+
   return (
     <div
       className={cn(
@@ -80,7 +93,8 @@ export function WorkspaceGroup({
           也不整块铺底色 —— 收起时那块底色比任何一条会话都显眼，喧宾夺主。 */}
       <div
         className={cn(
-          "relative flex items-center gap-1",
+          // `group`：右侧 `＋` 只在 hover / 键盘聚焦时显示（§7.7）。
+          "group relative flex items-center gap-1",
           // 组级标记走**另一条通道**：更宽（3px）、更淡（/45）、贯穿整行高度，
           // 并且与会话级的竖条**不同列**（会话级内缩 6px，见 SessionItem）。
           // 只靠 1px 粗细差在 1x 屏上分不出来，同列时展开后会连成
@@ -157,7 +171,15 @@ export function WorkspaceGroup({
               aria-label={t("sidebar.newSessionInWorkspace")}
               // `size-4 + p-1` = 24×24 命中区（WCAG 2.2 SC 2.5.8 的下限）：
               // 原来 22×22 且紧贴折叠区，差 1px 就会误把组收起。
-              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 disabled:hover:bg-transparent"
+              // **只在 hover / 键盘聚焦时出现**：一组一个 `＋` 会让列表很吵，
+              // 而这是低频动作（§7.7）。`focus-visible` 保证键盘用户也能用。
+              // 禁用态不能靠 `disabled:opacity-0` + `group-hover:opacity-100`：
+              // 后者特异性更高，会把禁用的 `+` 悬停时显示成满不透明但点不动的样子。
+              // 这里按 busy 直接算类名（§7.7 要求禁用用 opacity-60，不是整颗消失）。
+              className={cn(
+                "shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-[color,opacity] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                busy ? "group-hover:opacity-60 disabled:hover:bg-transparent" : "group-hover:opacity-100",
+              )}
               data-new-session-in-workspace=""
             >
               <Plus className="size-4" />
@@ -166,13 +188,21 @@ export function WorkspaceGroup({
         )}
       </div>
 
-      {open ? (
+      {/* 展开 / 收起的高度过渡（§7.2.1）：用 `grid-template-rows: 0fr ↔ 1fr`
+          而不是条件渲染 —— 后者会把子树卸载，滚动位置与子组件内的局部状态都会丢；
+          内层必须写 `min-h-0 overflow-hidden`，否则 0fr 那侧内容仍会撑开。 */}
+      <div
+        className="grid transition-[grid-template-rows] duration-150 ease-out"
+        style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+        aria-hidden={!open}
+      >
+        <div ref={bodyRef} className="min-h-0 overflow-hidden">
         <div className="pb-1">
           {/* 尚未落盘的新会话：放在当前组顶部，避免用户以为没新建成功（§7.7）。 */}
           {newSessionPending ? (
             // 占位项用 `bg-muted` + 内描边：与选中行的 `bg-accent` 只差 2pp 亮度时
             // 根本看不出区别，而它恰恰是需要被注意的那一条。
-            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs ring-1 ring-border">
+            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs">
               <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
               <span className="truncate">{t("sidebar.newSessionBadge")}</span>
             </div>
@@ -192,7 +222,8 @@ export function WorkspaceGroup({
             />
           ))}
         </div>
-      ) : null}
+        </div>
+      </div>
     </div>
   );
 }

@@ -13,6 +13,7 @@
  */
 
 import { FolderPlus, History, Loader2 } from "lucide-react";
+import { AppMark } from "@renderer/components/BrandBar";
 import { Button } from "@renderer/components/ui/button";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { sessionLabel } from "@renderer/components/SessionItem";
@@ -31,6 +32,7 @@ import type { SessionSummary } from "@shared/types";
  * @param props.error 上一次尝试的失败原因（可读文本）。
  * @param props.onLoadLast 载入上次会话。
  * @param props.onNewWorkspace 打开「新建工作区」对话框。
+ * @param props.footer 底部环境信息（pi 版本与会话目录），由 App 传入。
  */
 export function WelcomeView({
   lastSession,
@@ -41,6 +43,7 @@ export function WelcomeView({
   error,
   onLoadLast,
   onNewWorkspace,
+  footer,
 }: {
   lastSession: SessionSummary | undefined;
   sessionsError?: string | null;
@@ -50,6 +53,7 @@ export function WelcomeView({
   error: string | null;
   onLoadLast: () => void;
   onNewWorkspace: () => void;
+  footer?: React.ReactNode;
 }): JSX.Element {
   const { t, language } = useSettings();
 
@@ -61,13 +65,14 @@ export function WelcomeView({
     : "";
 
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center px-8 py-10">
+    // 欢迎页占满整窗：侧栏与状态卡都不渲染（§7.10.1），品牌只能在这里出现，
+    // 因此用「大标 + 名称 + 一句话」代替左上角的品牌行（截图对照原型后补的）。
+    <div className="relative flex min-h-0 flex-1 items-center justify-center px-8 py-10">
       <div className="w-full max-w-lg" data-welcome="">
-        <div className="mb-7">
-          <h1 className="t-display text-base">{t("welcome.title")}</h1>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            {t("welcome.desc")}
-          </p>
+        <div className="mb-8 flex flex-col items-center text-center">
+          <AppMark size={56} />
+          <h1 className="t-display mt-4 text-lg">Pi Cable</h1>
+          <p className="mt-1.5 text-2xs text-muted-foreground">{t("welcome.tagline")}</p>
         </div>
 
         {/* ① 载入上次会话：默认主入口。禁用时给出原因，不隐藏。 */}
@@ -128,6 +133,13 @@ export function WelcomeView({
           </p>
         ) : null}
       </div>
+
+      {/* 环境信息：pi 版本与会话目录。放在底部居中，不抢两个入口的注意力。 */}
+      {footer ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center font-mono text-2xs text-muted-foreground/70">
+          {footer}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -66,13 +66,14 @@ import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
-import { attachWindowState } from "./window-controls";
+import { attachWindowState, readState } from "./window-controls";
 
 /**
  * 窗口最小尺寸（AGENTS.md §7.5 有推导表）。
  *
- * 宽度由设置页（导航 180 + 表单 640 + 两侧 24）撑起，
- * 高度由标题栏 + 状态栏 + 输入区 + 三条可读消息决定。
+ * 宽度：设置页理想宽 240 + 640 + 48 = 928，表单弹性下限 520（即 240+520+48 = 808），
+ * 故 880 时表单可用 592，仍高于下限 → 880 成立。
+ * 高度：主区顶行 44 + 输入区 110 + 三条可读消息（状态栏已移除）。
  */
 const MIN_WINDOW_SIZE = { width: 880, height: 600 } as const;
 
@@ -335,6 +336,13 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_WINDOW.CLOSE, (event) => {
     targetWindow(event)?.close();
+  });
+
+  // 首帧补齐：`did-finish-load` 的 push 发生在 React effect 订阅之前，会被丢掉
+  // （macOS 上表现为「折叠后按钮压在红绿灯上」）。渲染层挂载时主动拉一次。
+  ipcMain.handle(IPC_WINDOW.GET_STATE, (event) => {
+    const window = targetWindow(event);
+    return window ? readState(window) : null;
   });
 
   // ---- 工作区选择与校验（§7.10）----
@@ -1115,13 +1123,29 @@ async function bootstrap(): Promise<void> {
 
 // 单实例锁：第二个实例直接退出并把已有窗口带到前台，
 // 避免两个 GUI 同时操作同一个会话目录。
-if (!app.requestSingleInstanceLock()) {
+//
+// **dev 下故意不加锁**：开发时几乎总会留着一个旧窗口，加了锁就变成
+// 「npm start 起不来、看到的永远是旧构建」——这个坑反复出现过两次。
+// 打包版保持加锁（普通用户不该同时开两个实例操作同一批会话）。
+const singleInstance = app.isPackaged;
+if (singleInstance && !app.requestSingleInstanceLock()) {
+  // dev 下这条几乎总是「用户改了代码想重启，但旧窗口没关」：
+  // 必须明确告诉他是被单实例锁挡住了，否则看起来像「改动没生效」。
+  if (!app.isPackaged) {
+    process.stderr.write(
+      "[pi-cable] 已有实例在运行：本次启动已退出，旧窗口被带到前台。\n" +
+        "           要看新构建请先完全退出（Cmd+Q / 关闭窗口），或继续用 HMR。\n",
+    );
+  }
   app.quit();
 } else {
   app.on("second-instance", () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+      // dev 下顺手刷新一次渲染层：用户重跑 `npm start` 的意图就是「用最新代码」，
+      // 而旧窗口连的是仍活着的同一台 Vite dev server，reload 就能拿到新模块。
+      if (!app.isPackaged) mainWindow.webContents.reload();
     }
   });
 

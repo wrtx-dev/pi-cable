@@ -168,7 +168,14 @@ export function UsagePopover({
  *
  * @param props.percent 占用百分比（0–100）；null 表示暂无有效用量。
  */
-function ContextRing({ percent }: { percent: number | null }): JSX.Element {
+function ContextRing({
+  percent,
+  small = false,
+}: {
+  percent: number | null;
+  /** 状态卡里与缓存图标同尺寸（12px）；浮层里保持 16px。 */
+  small?: boolean;
+}): JSX.Element {
   const radius = CONTEXT_RING_RADIUS;
   const circumference = ringCircumference(radius);
   const dash = contextRingDash(percent, circumference);
@@ -185,7 +192,7 @@ function ContextRing({ percent }: { percent: number | null }): JSX.Element {
   return (
     <svg
       viewBox="0 0 16 16"
-      className="size-4 shrink-0"
+      className={cn("shrink-0", small ? "size-3" : "size-4")}
       aria-hidden
       data-context-ring={
         percent === null || !Number.isFinite(percent)
@@ -232,8 +239,15 @@ function ContextRing({ percent }: { percent: number | null }): JSX.Element {
  */
 export function ContextUsage({
   stats,
+  variant = "full",
 }: {
   stats: SessionStats | null;
+  /**
+   * `full` 显示 `tokens/window`（历史用法）；
+   * `percent` 只显示占比（状态卡用）—— 三格并排时 `531.7k/1M` 太长，
+   * 视觉上比另外两项重一截，占比才是这一格真正要回答的问题。
+   */
+  variant?: "full" | "percent";
 }): JSX.Element {
   const context = stats?.contextUsage;
   const percent = context?.percent ?? null;
@@ -253,15 +267,23 @@ export function ContextUsage({
 
   const tone = toneClass(percent);
 
+  const compact = variant === "percent";
+
   return (
-    <span className="flex items-center gap-1.5">
-      <ContextRing percent={percent} />
-      <span className={cn("font-mono tabular-nums", tone)}>
-        {context === undefined
-          ? "—"
-          : context.tokens === null
-            ? `—/${formatCompactShort(context.contextWindow)}`
-            : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
+    // percent 变体与状态卡里的其它两格完全同量级：12px 图标 + 11px 等宽数字
+    // （缓存那格是 `size-3` + `text-2xs`，视觉上就协调了）。
+    <span className={cn("flex items-center", compact ? "gap-1" : "gap-1.5")}>
+      <ContextRing percent={percent} small={compact} />
+      <span className={cn("font-mono tabular-nums", compact && "text-2xs", tone)}>
+        {variant === "percent"
+          ? percent === null
+            ? "—"
+            : `${Math.round(percent)}%`
+          : context === undefined
+            ? "—"
+            : context.tokens === null
+              ? `—/${formatCompactShort(context.contextWindow)}`
+              : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
       </span>
     </span>
   );

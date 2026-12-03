@@ -1,12 +1,15 @@
 /**
- * 侧边栏：会话列表与新建（AGENTS.md §7.7）。
+ * 侧边栏：左栏的全部内容（品牌行 / 新建入口 / 机器分区与工作区列表 / 底部状态卡插槽）。
  *
  * 列表按 workspace 分组：组间始终按最近活动排序（当前 workspace 不置顶），
  * 当前 workspace 自动展开，其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
+ * 整列底色是 canvas 灰（§7.2 三层明度），与主区的白只靠明度区分，不画分隔线。
  */
 
-import { FolderPlus } from "lucide-react";
+import { FolderPlus, Server } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BrandBar } from "@renderer/components/BrandBar";
+import { MachineSection } from "@renderer/components/MachineSection";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
 import { Button } from "@renderer/components/ui/button";
 import {
@@ -16,6 +19,7 @@ import {
   DialogTitle,
 } from "@renderer/components/ui/dialog";
 import { Input } from "@renderer/components/ui/input";
+import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
 import type { SessionState, SessionSummary } from "@shared/types";
@@ -28,6 +32,31 @@ import type { SessionState, SessionSummary } from "@shared/types";
  * 换新键名也避免把旧版本存的折叠列表误读成展开列表。
  */
 const EXPANDED_KEY = "pi-gui-workspace-expanded";
+
+/** 机器分区的「已展开」集合（§7.7）。 */
+const MACHINE_EXPANDED_KEY = "pi-gui-machine-expanded";
+
+/**
+ * 读取机器分区的展开集合，并保证**本机默认展开**。
+ *
+ * 分区只有接入 SSH 后才会出现多台机器；本机必须是展开的那个，
+ * 否则首次出现分区时本机的会话会全部被藏起来（§7.7 分区排序）。
+ *
+ * @returns 已展开的机器键集合（至少含 `local`）。
+ */
+function readMachineExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(MACHINE_EXPANDED_KEY);
+    // 没有存过时才默认展开本机；存过就必须照存值来，
+    // 否则用户折叠本机后一刷新又变展开（评审第二轮发现）。
+    if (raw === null) return new Set<string>(["local"]);
+    const parsed = JSON.parse(raw) as unknown;
+    const stored = Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+    return new Set<string>(stored);
+  } catch {
+    return new Set(["local"]);
+  }
+}
 
 /**
  * 读取已保存的展开集合。
@@ -56,6 +85,8 @@ function readExpanded(): Set<string> {
  * @param props.onRename 重命名当前会话。
  * @param props.onNewInWorkspace 在指定工作区新建会话（组标题右侧的 + 按钮，§7.7）。
  * @param props.busy 正在切换 workspace 时禁用入口。
+ * @param props.platform 当前平台，品牌行据此给 macOS 红绿灯让位。
+ * @param props.footer 左栏底部内容（状态卡），由 App 组装后传入。
  */
 export function Sidebar({
   sessions,
@@ -69,6 +100,8 @@ export function Sidebar({
   running,
   onCloseRuntime,
   busy,
+  platform,
+  footer,
 }: {
   sessions: SessionSummary[];
   session: SessionState | null;
@@ -83,6 +116,8 @@ export function Sidebar({
   /** 结束某个会话的运行（先确认再中止）。 */
   onCloseRuntime: (path: string) => void;
   busy: boolean;
+  platform: string | undefined;
+  footer?: React.ReactNode;
 }): JSX.Element {
   const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
@@ -165,24 +200,92 @@ export function Sidebar({
     if (ok) setRenaming(false);
   };
 
+  /**
+   * 当前只有一台机器（本机）。SSH 接入后这里会变成已配置的主机列表（§7.7）。
+   * 单机时**不渲染机器分区行**，列表与以前一样平铺。
+   */
+  const machines = useMemo(
+    () => [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }],
+    [groups, t],
+  );
+  const multiMachine = machines.length > 1;
+  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readMachineExpanded());
+
+  // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
+  useEffect(() => {
+    try {
+      localStorage.setItem(MACHINE_EXPANDED_KEY, JSON.stringify([...expandedMachines]));
+    } catch {
+      // 存储不可用时静默：折叠偏好丢掉不影响功能。
+    }
+  }, [expandedMachines]);
+
+  /**
+   * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
+   *
+   * @param items 待渲染的工作区分组。
+   */
+  const renderGroups = (items: ReturnType<typeof groupByWorkspace>): JSX.Element => (
+    <div>
+      {items.map((group) => (
+        <WorkspaceGroup
+          key={group.key}
+          group={group}
+          // 供「滚进可视区」定位：只在当前分组上打标记。
+          currentAnchor={group.isCurrent}
+          open={isOpen(group.key, group.isCurrent)}
+          currentSessionFile={currentSessionFile}
+          // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
+          // 记录，切走后该组莫名折叠。
+          onToggle={() => {
+            if (group.isCurrent) return;
+            toggleGroup(group.key);
+          }}
+          onNewSession={() => void onNewInWorkspace(group.fullPath)}
+          busy={busy}
+          // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
+          newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
+          onSelectSession={(path) => void onSwitch(path)}
+          onRenameCurrent={openRename}
+          onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
+          running={running}
+          onCloseRuntime={onCloseRuntime}
+        />
+      ))}
+    </div>
+  );
+
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-background">
-      <div className="px-3 py-2">
-        {/* 单一动作：新建工作区（选目录 → 切过去 → 新会话）。
+    // 左栏整列 canvas 灰：与主区的白只靠明度区分，不画 `border-r`（§7.2 三层明度）。
+    <aside className="flex w-60 shrink-0 flex-col bg-canvas">
+      <BrandBar platform={platform} />
+
+      <div className="flex items-center gap-1 px-3 pb-2 pt-1">
+        {/* 单一主入口：新建工作区（选目录 → 切过去 → 新会话）。
             历史工作区里的「新建会话」在各自组标题的 + 按钮上（§7.7）。 */}
         <Button
-          // 幽灵按钮 + 细边：`secondary` 在深色主题下是一块高亮实色，
-          // 比侧边栏里所有内容都显眼（唯一的例外是主按钮，这里不是）；
-          // 但完全无边框时静止态没有任何可点击线索，所以留一条极细的边。
           variant="ghost"
           size="sm"
-          className="w-full justify-start gap-2 border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="min-w-0 flex-1 justify-start gap-2 text-muted-foreground hover:bg-accent hover:text-foreground"
           onClick={onNewWorkspace}
           disabled={busy}
         >
-          <FolderPlus className="size-3.5" />
-          {t("sidebar.newWorkspace")}
+          <FolderPlus className="size-3.5 shrink-0" />
+          <span className="truncate">{t("sidebar.newWorkspace")}</span>
         </Button>
+
+        {/* 连接到远程主机：本轮只定形态（AGENTS.md §4.2 的 SSH 预留），不接后端。 */}
+        <Tooltip label={t("sidebar.connectHost")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            disabled
+            aria-label={t("sidebar.connectHost")}
+          >
+            <Server className="size-3.5" />
+          </Button>
+        </Tooltip>
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
@@ -192,38 +295,37 @@ export function Sidebar({
             <br />
             {t("sidebar.emptyHint")}
           </p>
+        ) : multiMachine ? (
+          <div>
+            {machines.map((machine) => (
+              <MachineSection
+                key={machine.key}
+                label={machine.label}
+                remote={machine.remote}
+                count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
+                open={expandedMachines.has(machine.key)}
+                onToggle={() =>
+                  setExpandedMachines((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(machine.key)) next.delete(machine.key);
+                    else next.add(machine.key);
+                    return next;
+                  })
+                }
+              >
+                {renderGroups(machine.groups)}
+              </MachineSection>
+            ))}
+          </div>
         ) : (
           // 组间距由 WorkspaceGroup 的 `mt-2` 负责：这里再套 `space-y-*`
           // 会以更高特异性覆盖它，把分组留白压回 2px（组又粘成一片）。
-          <div>
-            {groups.map((group) => (
-              <WorkspaceGroup
-                key={group.key}
-                group={group}
-                // 供「滚进可视区」定位：只在当前分组上打标记。
-                currentAnchor={group.isCurrent}
-                open={isOpen(group.key, group.isCurrent)}
-                currentSessionFile={currentSessionFile}
-                // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
-                // 记录，切走后该组莫名折叠。
-                onToggle={() => {
-                  if (group.isCurrent) return;
-                  toggleGroup(group.key);
-                }}
-                onNewSession={() => void onNewInWorkspace(group.fullPath)}
-                busy={busy}
-                // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
-                newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
-                onSelectSession={(path) => void onSwitch(path)}
-                onRenameCurrent={openRename}
-                onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
-                running={running}
-                onCloseRuntime={onCloseRuntime}
-              />
-            ))}
-          </div>
+          renderGroups(groups)
         )}
       </div>
+
+      {/* 左栏底部：状态卡（§7.9）。由 App 组装传入，侧栏只负责位置。 */}
+      {footer}
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent closeLabel={t("common.close")}>

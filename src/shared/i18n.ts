@@ -58,6 +58,8 @@ const zhCN = {
   "sidebar.newWorkspacePick": "选择文件夹…",
   "sidebar.newWorkspaceHint": "支持绝对路径与 ~/…；目录不存在会自动创建",
   "sidebar.newWorkspaceCreate": "创建并开始",
+  "sidebar.localHost": "本机",
+  "sidebar.connectHost": "连接到远程主机（即将支持）",
   "sidebar.newSessionInWorkspace": "在此工作区新建会话",
   "sidebar.rename": "重命名",
   "sidebar.renameTitle": "重命名会话",
@@ -78,6 +80,8 @@ const zhCN = {
 
   // ---- 对话区 ----
   "chat.emptyTitle": "开始与 Pi 协作",
+  "chat.newSessionTitle": "新会话",
+  "chat.newSessionHint": "第一条消息发出后会落到左侧列表",
   "chat.emptyDesc":
     "描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。工具调用与文件差异都会实时展示在对话中。",
   "chat.loadingSession": "正在载入会话…",
@@ -144,15 +148,11 @@ const zhCN = {
   "status.compacting": "压缩中",
   "status.throughputTitleLive": "本轮实时估算",
   "status.throughputTitleFinal": "上一轮平均值（含 Pi 记录的耗时）",
-  "status.cache": "缓存",
   "status.cacheTitle":
     "会话累计命中率：命中 {cached} / 提示 {prompt}（提示 token 含缓存写入）",
   "status.cacheEmpty": "—",
   "status.cacheEmptyTitle": "本轮之前没有缓存用量数据（未命中或提供方不支持缓存）",
   "status.ctxTitleWithUsage": "上下文 {used} / {window}（{percent}）· 点击查看 token 与费用明细",
-  "status.compactTitle": "压缩上下文",
-  "status.compact": "压缩",
-  "status.compactHint": "压缩上下文：把较早的消息汇总成摘要，腾出空间",
   "compact.title": "压缩上下文",
   "compact.desc": "把较早的消息汇总成摘要，腾出上下文空间。",
   "compact.current": "当前占用",
@@ -296,21 +296,19 @@ const zhCN = {
   "welcome.noHistory": "还没有历史会话",
   "welcome.historyFailed": "历史会话读取失败",
   "welcome.historyLoading": "正在读取历史会话…",
+  "welcome.tagline": "一端是你，一端是 Pi",
   "welcome.newWorkspace": "从新工作区开始",
   "welcome.newWorkspaceDesc": "选一个目录（不存在会创建），在它里面开一个新会话",
 
   // ---- 设置页 ----
+  "settings.overriddenByEnv": "已被环境变量 {name} 覆盖，此处的设置不生效",
   "settings.nav.appearance": "外观",
-  "settings.nav.appearanceHint": "主题 · 字号 · 语言",
   "settings.nav.backend": "后端",
-  "settings.nav.backendHint": "Pi 路径与会话目录",
   "settings.nav.model": "模型",
-  "settings.nav.modelHint": "默认模型与附加指令",
   "settings.nav.interaction": "交互",
-  "settings.nav.interactionHint": "发送键与默认展开",
 
   "settings.appearance.themeGroup": "主题",
-  "settings.appearance.themeGroupDesc": "默认跟随系统；状态栏也提供同一开关。",
+  "settings.appearance.themeGroupDesc": "默认跟随系统；左下角状态卡也提供一键循环切换。",
   "settings.appearance.theme": "配色",
   "settings.appearance.themeDesc": "深色适合长时间阅读，浅色适合明亮环境。",
   "settings.appearance.themeLight": "浅色",
@@ -342,7 +340,7 @@ const zhCN = {
   "settings.backend.terminal": "打开终端时使用",
   "settings.backend.terminalDesc": "标题栏「打开终端」用的程序；空表示自动（$TERMINAL → 已知终端）。支持带参数与绝对路径，macOS 可填 .app 路径。",
   "settings.backend.terminalPlaceholder": "如 ghostty / kitty -1 / /Applications/Ghostty.app",
-  "settings.backend.cwdDesc": "默认工作目录：会预填到「新建工作区」对话框，并作为状态栏的路径兜底。启动不会自动在那里开会话（留空表示应用启动时的目录）。",
+  "settings.backend.cwdDesc": "默认工作目录：会预填到「新建工作区」对话框，并作为启动时的候选目录。启动不会自动在那里开会话（留空表示应用启动时的目录）。",
   "settings.backend.cwdPlaceholder": "留空使用启动目录",
   "settings.backend.save": "保存",
   "settings.backend.probe": "检测",
@@ -537,7 +535,6 @@ const zhCN = {
 
   // ---- Pi 自身设置（§19）----
   "settings.nav.tools": "工具",
-  "settings.nav.toolsHint": "运行时开关",
 
   "settings.mcp.corrupt": "无法解析 MCP 配置文件：{path}（{error}）",
   "settings.skills.corrupt": "无法解析 Pi 的 skills 配置：{path}（{error}）；下面的「已禁用」状态不可信。",
@@ -566,9 +563,7 @@ const zhCN = {
   "main.mcpLoginBusy": "已有登录流程在进行中，请先取消它",
 
   "settings.nav.skills": "技能",
-  "settings.nav.skillsHint": "技能列表与安装",
   "settings.nav.mcp": "MCP",
-  "settings.nav.mcpHint": "服务器、连接与登录",
 
   "settings.skills.group": "技能",
   "settings.skills.groupDesc":
@@ -659,6 +654,8 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.newWorkspacePick": "Choose folder…",
   "sidebar.newWorkspaceHint": "Absolute path or ~/…; missing folders are created automatically",
   "sidebar.newWorkspaceCreate": "Create and start",
+  "sidebar.localHost": "This machine",
+  "sidebar.connectHost": "Connect to a remote host (coming soon)",
   "sidebar.newSessionInWorkspace": "New session in this workspace",
   "sidebar.rename": "Rename",
   "sidebar.renameTitle": "Rename session",
@@ -678,6 +675,8 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.newSessionBadge": "New session",
 
   "chat.emptyTitle": "Start working with Pi",
+  "chat.newSessionTitle": "New session",
+  "chat.newSessionHint": "Your first message will show up in the sidebar on the left",
   "chat.emptyDesc":
     "Describe what you want done. Pi reads files, runs commands and proposes changes — tool calls and diffs stream into the conversation.",
   "chat.loadingSession": "Loading session…",
@@ -742,15 +741,11 @@ const enUS: Record<MessageKey, string> = {
   "status.compacting": "Compacting",
   "status.throughputTitleLive": "Live estimate for the current run",
   "status.throughputTitleFinal": "Average of the last run (using Pi's timing)",
-  "status.cache": "Cache",
   "status.cacheTitle":
     "Session hit rate: {cached} cached / {prompt} prompt tokens (prompt includes cache writes)",
   "status.cacheEmpty": "—",
   "status.cacheEmptyTitle": "No cache usage reported yet (all misses, or the provider has no prompt cache)",
   "status.ctxTitleWithUsage": "Context {used} / {window} ({percent}) · click for token and cost details",
-  "status.compactTitle": "Compact context",
-  "status.compact": "Compact",
-  "status.compactHint": "Compact context: summarize earlier messages to free up space",
   "compact.title": "Compact context",
   "compact.desc": "Summarize earlier messages to free up context space.",
   "compact.current": "In use",
@@ -889,20 +884,18 @@ const enUS: Record<MessageKey, string> = {
   "welcome.noHistory": "No past sessions yet",
   "welcome.historyFailed": "Could not read past sessions",
   "welcome.historyLoading": "Reading past sessions…",
+  "welcome.tagline": "You on one end, Pi on the other",
   "welcome.newWorkspace": "Start from a new workspace",
   "welcome.newWorkspaceDesc": "Pick a folder (created if missing) and start a new session in it",
 
+  "settings.overriddenByEnv": "Overridden by the {name} environment variable; this field has no effect",
   "settings.nav.appearance": "Appearance",
-  "settings.nav.appearanceHint": "Theme · size · language",
   "settings.nav.backend": "Backend",
-  "settings.nav.backendHint": "Pi path · session dir",
   "settings.nav.model": "Model",
-  "settings.nav.modelHint": "Defaults · system prompt",
   "settings.nav.interaction": "Interaction",
-  "settings.nav.interactionHint": "Send key · expansion",
 
   "settings.appearance.themeGroup": "Theme",
-  "settings.appearance.themeGroupDesc": "Follows the system by default; the status bar has the same switch.",
+  "settings.appearance.themeGroupDesc": "Follows the system by default; the status card at the bottom-left has a one-click cycle too.",
   "settings.appearance.theme": "Palette",
   "settings.appearance.themeDesc": "Dark suits long sessions, light suits bright rooms.",
   "settings.appearance.themeLight": "Light",
@@ -931,7 +924,7 @@ const enUS: Record<MessageKey, string> = {
   "settings.backend.sessionDirDesc": "Empty = ~/.pi/agent/sessions. Used to list past sessions.",
   "settings.backend.sessionDirPlaceholder": "Empty = default directory",
   "settings.backend.cwd": "Working directory",
-  "settings.backend.cwdDesc": "Default working folder: pre-filled in the \"New workspace\" dialog and used as the path fallback in the status bar. Startup no longer opens a session there automatically (empty = the app's launch directory).",
+  "settings.backend.cwdDesc": "Default working folder: pre-filled in the \"New workspace\" dialog and used as a startup candidate. Startup no longer opens a session there automatically (empty = the app's launch directory).",
   "settings.backend.terminal": "Open terminal with",
   "settings.backend.terminalDesc": "Program used by the title-bar \"Open terminal\" action. Empty means auto ($TERMINAL, then known terminals). Accepts arguments and absolute paths; on macOS you can point at a .app.",
   "settings.backend.terminalPlaceholder": "e.g. ghostty / kitty -1 / /Applications/Ghostty.app",
@@ -1129,7 +1122,6 @@ const enUS: Record<MessageKey, string> = {
 
   // ---- Pi's own settings (§19) ----
   "settings.nav.tools": "Tools",
-  "settings.nav.toolsHint": "Runtime switches",
   "settings.mcp.corrupt": "Cannot parse the MCP config file: {path} ({error})",
   "settings.skills.corrupt": "Cannot parse Pi's skills config: {path} ({error}); the disabled badges below are unreliable.",
 
@@ -1159,9 +1151,7 @@ const enUS: Record<MessageKey, string> = {
   "main.mcpLoginBusy": "Another sign-in is already in progress; cancel it first",
 
   "settings.nav.skills": "Skills",
-  "settings.nav.skillsHint": "List · install",
   "settings.nav.mcp": "MCP",
-  "settings.nav.mcpHint": "Servers · sign-in",
 
   "settings.skills.group": "Skills",
   "settings.skills.groupDesc":

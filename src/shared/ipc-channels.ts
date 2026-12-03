@@ -167,6 +167,8 @@ export const IPC_WINDOW = {
   TOGGLE_MAXIMIZE: "window:toggle-maximize",
   /** 关闭。 */
   CLOSE: "window:close",
+  /** 读取当前窗口状态（首帧补齐用，见 §7.5）。 */
+  GET_STATE: "window:get-state",
 } as const;
 
 /**

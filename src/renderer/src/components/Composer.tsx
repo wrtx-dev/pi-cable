@@ -430,8 +430,9 @@ export function Composer({
     <div
       className={cn(
         "flex shrink-0 flex-col px-6 pb-3 pt-2",
-        // 视口上限：留出标题栏 40 + 状态栏 36 + 对话区最小 96 = 172。
-        // 抽屉开着时再扣掉抽屉的下限 150（对话区此时可压到 0）。
+        // 视口上限：主区顶行 44 + 对话区最小 96 + 呼吸位 36 = 176；
+        // dense（抽屉开着）再让出抽屉下限 150 − 4 → 322；36 是呼吸位，不是栏高
+        // （状态栏已整条移除）。
         // 达到上限时由**补全面板**先收缩（它内部可滚动），输入框与发送按钮保持可见 ——
         // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
         dense ? "max-h-[calc(100dvh-322px)]" : "max-h-[calc(100dvh-176px)]",
@@ -499,14 +500,20 @@ export function Composer({
         <div
           className={cn(
             // 一个边框容器装两行：上面写字，下面左元信息 / 右动作（§7.1）。
-            "shrink-0 rounded-xl border border-border bg-card shadow-sm",
+            //
+            // 「浮起白卡」（原型 composer-a）：它是全窗唯一带**边框 + 阴影**的元素，
+            // 靠阴影而不是线来告诉用户「这里可以打字」。之前的 `shadow-sm` 太弱，
+            // 白卡和白底之间几乎没有明度差，一眼看下去找不到落点。
+            "shrink-0 rounded-[14px] border border-border bg-card",
+            "shadow-[0_2px_6px_rgba(24,20,16,0.08)]",
             "transition-[border-color,box-shadow] duration-150",
-            // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
-            "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
+            // 聚焦：描边加深 + 3px 外圈光晕 + 阴影上浮，三件事同时发生（只换边框色不够）。
+            "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15",
+            "focus-within:shadow-[0_4px_14px_rgba(24,20,16,0.16)]",
           )}
         >
           {/* 输入行：占满整宽，文字不再被控件挤窄。 */}
-          <div className="px-2 pt-1.5">
+          <div className="px-5 pt-4">
             <Textarea
               ref={textareaRef}
               // 语言无关锚点：快捷键据此判断「焦点在输入框内」，自动化也靠它定位。
@@ -529,13 +536,16 @@ export function Composer({
               }
               rows={1}
               disabled={disabled}
-              className="max-h-[200px] min-h-[28px] px-1.5 py-0.5"
+              // 默认就给两行高度：一行高的输入框看起来像搜索框，不像「写任务」的地方。
+              className="max-h-[200px] min-h-[46px] px-0.5 py-0.5 placeholder:font-normal placeholder:text-muted-foreground/60"
             />
           </div>
 
           {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。
               与输入行之间一条极细线：把「写什么」和「用什么写」分开，读起来有层次。 */}
-          <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border/60 px-2 pb-1.5 pt-1">
+          {/* 元信息行：与原型 composer-a 对齐 —— **不再画内部分隔线**，
+              靠 8px 留白与字号差分层；左右内边距与文字区一致（20px 级）。 */}
+          <div className="flex min-w-0 items-center gap-1 px-5 pb-3.5 pt-2">
             {toolbar}
 
             {streaming ? (
