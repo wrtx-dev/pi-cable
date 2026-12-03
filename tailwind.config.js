@@ -19,6 +19,12 @@ module.exports = {
         ring: "hsl(var(--ring))",
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
+        // 三层明度中的画布层（侧栏 / 品牌行）与画布上的下沉面板（状态卡）。
+        // 详见 AGENTS.md §7.2：canvas 恒暗于 background。
+        canvas: {
+          DEFAULT: "hsl(var(--canvas))",
+          sunken: "hsl(var(--canvas-sunken))",
+        },
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",

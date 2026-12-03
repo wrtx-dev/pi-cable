@@ -58,6 +58,8 @@ const zhCN = {
   "sidebar.newWorkspacePick": "选择文件夹…",
   "sidebar.newWorkspaceHint": "支持绝对路径与 ~/…；目录不存在会自动创建",
   "sidebar.newWorkspaceCreate": "创建并开始",
+  "sidebar.localHost": "本机",
+  "sidebar.connectHost": "连接到远程主机（即将支持）",
   "sidebar.newSessionInWorkspace": "在此工作区新建会话",
   "sidebar.rename": "重命名",
   "sidebar.renameTitle": "重命名会话",
@@ -78,6 +80,8 @@ const zhCN = {
 
   // ---- 对话区 ----
   "chat.emptyTitle": "开始与 Pi 协作",
+  "chat.newSessionTitle": "新会话",
+  "chat.newSessionHint": "第一条消息发出后会落到左侧列表",
   "chat.emptyDesc":
     "描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。工具调用与文件差异都会实时展示在对话中。",
   "chat.loadingSession": "正在载入会话…",
@@ -659,6 +663,8 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.newWorkspacePick": "Choose folder…",
   "sidebar.newWorkspaceHint": "Absolute path or ~/…; missing folders are created automatically",
   "sidebar.newWorkspaceCreate": "Create and start",
+  "sidebar.localHost": "This machine",
+  "sidebar.connectHost": "Connect to a remote host (coming soon)",
   "sidebar.newSessionInWorkspace": "New session in this workspace",
   "sidebar.rename": "Rename",
   "sidebar.renameTitle": "Rename session",
@@ -678,6 +684,8 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.newSessionBadge": "New session",
 
   "chat.emptyTitle": "Start working with Pi",
+  "chat.newSessionTitle": "New session",
+  "chat.newSessionHint": "Your first message will show up in the sidebar on the left",
   "chat.emptyDesc":
     "Describe what you want done. Pi reads files, runs commands and proposes changes — tool calls and diffs stream into the conversation.",
   "chat.loadingSession": "Loading session…",

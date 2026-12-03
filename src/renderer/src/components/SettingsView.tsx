@@ -74,7 +74,7 @@ export function SettingsView({
   return (
     <div className="flex min-h-0 flex-1">
       {/* 左侧分类导航 */}
-      <nav className="w-[180px] shrink-0 border-r border-border p-2">
+      <nav className="w-[200px] shrink-0 bg-canvas p-2">
         <ul className="space-y-0.5">
           {SECTIONS.map(({ key, labelKey, icon: Icon, hintKey }) => (
             <li key={key}>
@@ -102,7 +102,7 @@ export function SettingsView({
       </nav>
 
       {/* 右侧表单：内容区最宽 640，窄窗口下弹性收缩到 520。 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 flex-1 overflow-y-auto bg-background px-6 py-5">
         <div className="mx-auto w-full max-w-[640px]">
           {active === "appearance" ? <AppearanceSettings /> : null}
           {active === "backend" ? (

@@ -80,7 +80,8 @@ export function WorkspaceGroup({
           也不整块铺底色 —— 收起时那块底色比任何一条会话都显眼，喧宾夺主。 */}
       <div
         className={cn(
-          "relative flex items-center gap-1",
+          // `group`：右侧 `＋` 只在 hover / 键盘聚焦时显示（§7.7）。
+          "group relative flex items-center gap-1",
           // 组级标记走**另一条通道**：更宽（3px）、更淡（/45）、贯穿整行高度，
           // 并且与会话级的竖条**不同列**（会话级内缩 6px，见 SessionItem）。
           // 只靠 1px 粗细差在 1x 屏上分不出来，同列时展开后会连成
@@ -157,7 +158,9 @@ export function WorkspaceGroup({
               aria-label={t("sidebar.newSessionInWorkspace")}
               // `size-4 + p-1` = 24×24 命中区（WCAG 2.2 SC 2.5.8 的下限）：
               // 原来 22×22 且紧贴折叠区，差 1px 就会误把组收起。
-              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 disabled:hover:bg-transparent"
+              // **只在 hover / 键盘聚焦时出现**：一组一个 `＋` 会让列表很吵，
+              // 而这是低频动作（§7.7）。`focus-visible` 保证键盘用户也能用。
+              className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-[color,opacity] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-0 group-hover:opacity-100 disabled:hover:bg-transparent"
               data-new-session-in-workspace=""
             >
               <Plus className="size-4" />
@@ -172,7 +175,7 @@ export function WorkspaceGroup({
           {newSessionPending ? (
             // 占位项用 `bg-muted` + 内描边：与选中行的 `bg-accent` 只差 2pp 亮度时
             // 根本看不出区别，而它恰恰是需要被注意的那一条。
-            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs ring-1 ring-border">
+            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs">
               <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
               <span className="truncate">{t("sidebar.newSessionBadge")}</span>
             </div>

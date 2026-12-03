@@ -28,14 +28,14 @@ import {
   ExtensionUiToasts,
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
+import { MainHeader } from "@renderer/components/MainHeader";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
-import { StatusBar } from "@renderer/components/StatusBar";
+import { StatusCard } from "@renderer/components/StatusCard";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
 import { WelcomeView } from "@renderer/components/WelcomeView";
-import { TitleBar } from "@renderer/components/TitleBar";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
@@ -313,6 +313,18 @@ export function App(): JSX.Element {
   const [renaming, setRenaming] = useState(false);
   /** 压缩上下文确认框（状态栏按钮与斜杠面板动作都走这里）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+
+  /**
+   * 当前平台（由主进程推送）。
+   *
+   * 品牌行要给 macOS 红绿灯让位，主区顶行要为 Windows/Linux 自绘窗口按钮，
+   * 两边都需要它；未知时按非 macOS 处理。
+   */
+  const [platform, setPlatform] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const unsubscribe = window.windowApi.onState((state) => setPlatform(state.platform));
+    return unsubscribe;
+  }, []);
   /** 会话信息弹窗（斜杠面板的「会话信息」动作，对齐 TUI `/session`）。 */
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   /** 正在结束运行的会话文件（先确认再中止）。 */
@@ -704,16 +716,14 @@ export function App(): JSX.Element {
   }, [lastSession, runtimes]);
 
   // 启动中：给出明确反馈，避免用户误以为界面卡死。
-  // 注意标题栏仍然渲染，保证窗口可拖拽、可关闭（§7.5）。
+  // 注意顶行仍然渲染，保证窗口可拖拽、可关闭（§7.5）。
   if (booting) {
     return (
       <div className="flex h-full flex-col bg-background text-foreground">
-        <TitleBar
+        <MainHeader
           view="chat"
-          sessionName={undefined}
-          workspace={undefined}
           sidebarCollapsed={false}
-          streaming={false}
+          hasWorkspace={false}
           onToggleSidebar={() => undefined}
           onOpenSettings={() => undefined}
           onBackToChat={() => undefined}
@@ -735,12 +745,10 @@ export function App(): JSX.Element {
   if (health && !health.ok) {
     return (
       <div className="flex h-full flex-col bg-background text-foreground">
-        <TitleBar
+        <MainHeader
           view="chat"
-          sessionName={undefined}
-          workspace={undefined}
           sidebarCollapsed={false}
-          streaming={false}
+          hasWorkspace={false}
           onToggleSidebar={() => undefined}
           onOpenSettings={() => setView("settings")}
           onBackToChat={() => setView("chat")}
@@ -782,29 +790,20 @@ export function App(): JSX.Element {
               ? t("error.exitedBanner")
               : null;
 
-  const titleName = session?.sessionName;
+  /** 空会话：没有任何消息、也不在流式中（§7.1.1 输入框居中）。 */
+  const emptyChat = !showWelcome && chat.entries.length === 0 && !chat.streaming;
+
+  /** 空态说明里的 workspace 短名（取路径末段，不引入额外依赖）。 */
+  const workspaceBase = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      <TitleBar
-        view={view}
-        sessionName={titleName}
-        workspace={showWelcome ? undefined : workspace}
-        sidebarCollapsed={sidebarCollapsed}
-        streaming={chat.streaming}
-        onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-        onOpenSettings={() => setView("settings")}
-        onBackToChat={() => setView("chat")}
-        onInspectPrompt={() => setPromptOpen(true)}
-        onOpenTerminal={() => void openTerminal()}
-        onOpenFolder={() => void openFolder()}
-      />
-
-      <div className="flex min-h-0 flex-1">
-        {/* 侧边栏：设置页也保留，用户可边看会话边改设置。 */}
-        {/* 欢迎页占满整窗：此时没有任何运行时，侧边栏也没有可切换的对象。 */}
-        {sidebarCollapsed || view === "settings" || showWelcome ? null : (
-          <Sidebar
+    // 根容器是**两列**（AGENTS.md §7.1）：左栏 canvas 灰、主区 background 白，
+    // 两列都贯穿窗口顶部到底部，分界只靠底色。
+    <div className="flex h-full bg-canvas text-foreground">
+      {/* 侧栏：欢迎页与折叠态不渲染（§7.1、§7.10.1）；设置页暂时也隐藏，
+          分类导航仍在 SettingsView 内（已知差异，见 PROGRESS.md）。 */}
+      {sidebarCollapsed || view === "settings" || showWelcome ? null : (
+        <Sidebar
             sessions={controller.sessions}
             session={session}
             workspace={workspace}
@@ -832,15 +831,39 @@ export function App(): JSX.Element {
             running={runningSessions}
             onCloseRuntime={(path) => setClosingSession(path)}
             busy={switching}
+            platform={platform}
+            // 状态卡由 App 组装：它需要 stats / streaming / 扩展状态，全是会话级数据。
+            footer={
+              <StatusCard
+                stats={controller.stats}
+                status={status}
+                streaming={chat.streaming}
+                compacting={chat.compacting}
+                tokensPerSecond={controller.tokensPerSecond}
+                entries={chat.entries}
+                extensionStatuses={extUi.statuses}
+              />
+            }
           />
         )}
 
-        {/* 对话区：设置页时隐藏而不卸载，保住滚动位置与输入内容。 */}
+        {/* 内容列：顶行 + （对话 | 设置）两选一。 */}
+        <div className="flex min-w-0 flex-1 flex-col bg-background">
+          {/* 主区顶行：左侧只放收起/展开，右侧四个工具图标（§7.5）。 */}
+          <MainHeader
+            view={view}
+            sidebarCollapsed={sidebarCollapsed}
+            hasWorkspace={!showWelcome && Boolean(workspace)}
+            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+            onOpenSettings={() => setView("settings")}
+            onBackToChat={() => setView("chat")}
+            onInspectPrompt={() => setPromptOpen(true)}
+            onOpenTerminal={() => void openTerminal()}
+            onOpenFolder={() => void openFolder()}
+          />
+
         <main
-          className={cn(
-            "flex min-w-0 flex-1 flex-col",
-            view === "settings" && "hidden",
-          )}
+          className={cn("flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
         >
           {errorBanner ? (
             <div
@@ -905,8 +928,14 @@ export function App(): JSX.Element {
           ) : (
             /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。
                切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
-               改为在顶部挂一条轻提示，现有内容保持可见。 */
-            <div className="relative flex min-h-0 flex-1 flex-col">
+               改为在顶部挂一条轻提示，现有内容保持可见。
+               空会话时把整块垂直居中：输入框在上手位置而不是贴在窗口底（§7.1.1）。 */
+            <div
+              className={cn(
+                "relative flex min-h-0 flex-1 flex-col",
+                emptyChat && "justify-center",
+              )}
+            >
               {switching ? (
                 <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
                   <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
@@ -918,6 +947,17 @@ export function App(): JSX.Element {
                 </div>
               ) : null}
 
+              {/* 空会话：标题 + 一行说明居中显示，与居中的输入框成一组。
+                  有消息后立刻让位给消息流（首条消息发出即从居中过渡到底部）。 */}
+              {emptyChat ? (
+                <div className="mb-6 text-center">
+                  <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
+                  <p className="mt-1.5 text-2xs text-muted-foreground">
+                    {workspaceBase ? `${workspaceBase} · ` : ""}
+                    {t("chat.newSessionHint")}
+                  </p>
+                </div>
+              ) : (
               <ChatView
                 entries={chat.entries}
                 compacting={chat.compacting}
@@ -938,6 +978,7 @@ export function App(): JSX.Element {
                 }}
                 compact={Boolean(extUi.drawer)}
               />
+              )}
 
               {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 在输入框上方，`belowEditor` 在下方
                   （协议里两种位置语义不同，不能都堆在上面）。两块都可压缩：窗口矮时先让位。 */}
@@ -1015,23 +1056,7 @@ export function App(): JSX.Element {
             onRestartPi={restartPi}
           />
         ) : null}
-      </div>
-
-      <StatusBar
-        stats={controller.stats}
-        // 欢迎页没有任何运行时：状态栏只该显示「未连接」，不能挂上一个刚被
-        // 关掉的运行时或上次权限里的旧路径。
-        workspace={showWelcome ? undefined : workspace}
-        status={status}
-        streaming={chat.streaming}
-        compacting={chat.compacting}
-        tokensPerSecond={controller.tokensPerSecond}
-        entries={chat.entries}
-        extensionStatuses={extUi.statuses}
-        // 没有运行时可压缩的东西：入口不渲染（而不是点了报错）。
-        onCompactRequest={showWelcome ? undefined : () => setCompactingOpen(true)}
-        homeDir={health?.homeDir}
-      />
+        </div>
 
       <SystemPromptDialog
         open={promptOpen}

@@ -15,6 +15,12 @@
     --background: 0 0% 100%;
     --foreground: 240 10% 12%;
 
+    /* 画布层（AGENTS.md §7.2 三层明度）：侧栏、品牌行所在的一层。
+       恒暗于 surface（--background），两套主题语义一致。 */
+    --canvas: 40 12% 95.5%;
+    /* canvas 上的一块下沉面板（左下状态卡）：浅色再深一阶。 */
+    --canvas-sunken: 40 10% 92.5%;
+
     --card: 0 0% 100%;
     --card-foreground: 240 10% 12%;
 
@@ -66,8 +72,12 @@
 
   .dark {
     /* —— 深色：近黑底、低饱和、高对比 —— */
-    --background: 240 6% 7%;
+    --background: 240 6% 9%;
     --foreground: 240 6% 92%;
+
+    /* 深色下 canvas 更暗；状态卡反向提亮一阶（深色里「下沉」看不清）。 */
+    --canvas: 240 8% 5%;
+    --canvas-sunken: 240 6% 11%;
 
     --card: 240 5% 10%;
     --card-foreground: 240 6% 92%;

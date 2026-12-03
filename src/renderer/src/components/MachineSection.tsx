@@ -1,0 +1,76 @@
+/**
+ * 机器分区（AGENTS.md §7.7）。
+ *
+ * 会话列表的第三层已经够用，但一旦接入远程主机（§4.2 的 `SshTransport` 预留），
+ * 就必须回答「这条会话跑在哪台机器上」。这里用**可折叠的分区标题**承载机器维度：
+ * 机器只占一行，工作区仍然是平的二级条目，240px 宽度下不再多一层缩进。
+ *
+ * 只有一台机器（纯本地）时整个分区**不渲染** —— 由 `Sidebar` 决定。
+ */
+
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { cn } from "@renderer/lib/utils";
+
+/**
+ * 机器分区。
+ *
+ * @param props.label 分区标题：本机显示「本机」，远程显示主机名。
+ * @param props.remote 是否远程主机（决定是否带 `SSH` 标签）。
+ * @param props.count 该机器下的会话总数（收起时也能看出有多少东西被藏起来）。
+ * @param props.open 是否展开。
+ * @param props.onToggle 折叠 / 展开回调。
+ * @param props.children 分区内容（工作区分组）。
+ */
+export function MachineSection({
+  label,
+  remote,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  remote: boolean;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}): JSX.Element {
+  const Chevron = open ? ChevronDown : ChevronRight;
+
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        data-machine-section={label}
+        className={cn(
+          "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors",
+          "hover:bg-accent",
+        )}
+      >
+        <Chevron className="size-3 shrink-0 text-muted-foreground/70" />
+        <span
+          className={cn(
+            "min-w-0 truncate text-2xs font-semibold tracking-[0.06em]",
+            remote ? "font-mono tracking-normal text-muted-foreground" : "text-muted-foreground",
+          )}
+        >
+          {label}
+        </span>
+        {remote ? (
+          <span className="shrink-0 text-[9px] font-medium tracking-[0.1em] text-muted-foreground/60">
+            SSH
+          </span>
+        ) : null}
+        <span className="ml-auto shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/60">
+          {count === 0 ? "" : count}
+        </span>
+      </button>
+
+      {/* 折叠不做位移动画：这里只是条件渲染，由外层容器的 height 过渡负责（§7.2.1）。 */}
+      {open ? <div>{children}</div> : null}
+    </div>
+  );
+}
