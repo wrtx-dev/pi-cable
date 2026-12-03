@@ -536,7 +536,8 @@ export function Composer({
               }
               rows={1}
               disabled={disabled}
-              className="max-h-[200px] min-h-[28px] px-0.5 py-0.5"
+              // 默认就给两行高度：一行高的输入框看起来像搜索框，不像「写任务」的地方。
+              className="max-h-[200px] min-h-[46px] px-0.5 py-0.5 placeholder:font-normal placeholder:text-muted-foreground/60"
             />
           </div>
 

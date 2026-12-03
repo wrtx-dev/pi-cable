@@ -344,7 +344,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
 
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
 
-        <span className="shrink-0 font-mono text-xs font-semibold">{run.toolName}</span>
+        <span className="shrink-0 font-mono text-xs font-medium">{run.toolName}</span>
 
         {/* 摘要单行截断：路径或命令可能很长，折叠态不应换行。 */}
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">

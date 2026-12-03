@@ -105,7 +105,7 @@ export function SessionItem({
           <span
             className={cn(
               "block truncate text-xs leading-snug",
-              active ? "font-semibold text-foreground" : "font-medium text-foreground/90",
+              active ? "font-medium text-foreground" : "text-foreground/90",
             )}
           >
             {sessionLabel(session, t, language)}

@@ -53,7 +53,7 @@ export function MachineSection({
         <Chevron className="size-3 shrink-0 text-muted-foreground/70" />
         <span
           className={cn(
-            "min-w-0 truncate text-2xs font-semibold tracking-[0.06em]",
+            "min-w-0 truncate text-2xs font-medium tracking-[0.06em]",
             remote ? "font-mono tracking-normal text-muted-foreground" : "text-muted-foreground",
           )}
         >
