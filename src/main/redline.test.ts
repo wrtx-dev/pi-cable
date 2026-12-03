@@ -142,7 +142,14 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
 
   it("`node:child_process` 只允许出现在白名单模块", async () => {
     const sources = await readSources();
-    const allowed = new Set(["probe.ts", "pi-cli.ts", "pi-transport.ts", "system-actions.ts"]);
+    // ssh-probe 与 pi-cli 同类：只读探测远端（`ssh <alias> uname`），不写任何文件。
+    const allowed = new Set([
+      "probe.ts",
+      "pi-cli.ts",
+      "pi-transport.ts",
+      "system-actions.ts",
+      "ssh-probe.ts",
+    ]);
     const offenders = [...sources]
       .filter(([name]) => !allowed.has(name))
       .filter(([, text]) => /from\s*["']node:child_process["']/u.test(text))

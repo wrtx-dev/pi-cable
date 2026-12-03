@@ -31,8 +31,8 @@ export type Target =
     }
   | {
       /**
-       * 预留：启动 `ssh <host> pi --mode rpc`，并通过 SSH 通道透传 JSONL。
-       * 本阶段不实现。
+       * 启动 `ssh <host> 'cd … && exec pi --mode rpc …'`，通过 SSH 通道透传 JSONL。
+       * 帧协议与服务层不区分本地 / 远程（§4.2）。
        */
       kind: "ssh";
       /** 主机名或 SSH 配置别名。 */

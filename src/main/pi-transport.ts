@@ -180,12 +180,6 @@ export class LocalProcessTransport implements PiTransport {
    * @throws 传入非本地目标、可执行文件缺失，或进程在启动宽限期内退出时抛出。
    */
   async start(target: Target, options: TransportStartOptions = {}): Promise<void> {
-    if (target.kind !== "local") {
-      // 这里选择明确报错而不是静默降级为本地启动：
-      // 请求 SSH 却得到本地行为，会导致工具在错误的主机上执行。
-      throw new Error(tm("main.unsupportedTarget", { kind: target.kind }));
-    }
-
     if (this.child) {
       throw new Error(tm("main.transportAlreadyStarted"));
     }
@@ -197,17 +191,35 @@ export class LocalProcessTransport implements PiTransport {
     this.writeQueue = [];
     this.draining = false;
 
-    // 可执行文件优先级：显式传入 > 环境变量 > PATH 上的 `pi`。
-    const exe = options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
+    // 本地 / 远程只在「拉起什么进程」上有差别：之后的 stdout 解码、stderr 收集、
+    // 退出与背压处理完全共用（§4.2 的核心约束）。
+    const isSsh = target.kind === "ssh";
+
+    // 本地：显式传入 > 环境变量 > PATH 上的 `pi`。
+    // 远程：可执行文件名固定为 `pi`（远端 PATH 决定位置），本地配置不继承。
+    const exe = isSsh
+      ? "ssh"
+      : options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
 
     // 附加参数紧跟基础参数：顺序对 CLI 解析无影响，
     // 但保持「基础在前」便于阅读进程列表时排查。
-    const args = [...RPC_ARGS, ...(options.extraArgs ?? [])];
+    const args = isSsh
+      ? [
+          // BatchMode 禁止口令交互：没有可用 key 时立即失败，而不是挂在终端等输入。
+          "-o",
+          "BatchMode=yes",
+          target.host,
+          // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
+          // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
+          buildRemoteCommand(["pi", ...RPC_ARGS, ...(options.extraArgs ?? [])], target.cwd),
+        ]
+      : [...RPC_ARGS, ...(options.extraArgs ?? [])];
 
     // 使用 `spawn`（而非 `exec`）保持 stdout 为可流式读取的流，
     // 这是协议持续排空管道的要求。
     const child = spawn(exe, args, {
-      cwd: target.cwd,
+      // ssh 的 cwd 只影响本地端（无实际作用）；远端目录由命令里的 `cd` 决定。
+      cwd: isSsh ? undefined : target.cwd,
       // stderr 同样接管：无人读取的 stderr 管道也会让子进程阻塞。
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
@@ -495,4 +507,32 @@ export class LocalProcessTransport implements PiTransport {
     const info: ExitInfo = { code, signal };
     for (const listener of this.exitListeners) listener(info);
   }
+}
+
+/**
+ * 把一段命令与参数转成可以安全交给远端 shell 的单引号形式。
+ *
+ * 单引号里除单引号本身都是字面量，因此只需处理 `'` → `'\''`。
+ * 这样 `--session-dir "/path with space"` 在远端不会被拆成两个参数。
+ *
+ * @param value 单个参数。
+ * @returns 加好引号的片段。
+ */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * 构造远端命令：`cd <cwd> && exec <pi> <args...>`。
+ *
+ * 用 `exec` 让远端 shell 被 pi 替换掉，这样从本地 `ssh` 发 SIGTERM 时
+ * 信号能直接到 pi 本身（否则会先杀 shell，pi 变成孤儿）。
+ *
+ * @param argv 远端要执行的命令与参数（第一个是命令名）。
+ * @param cwd 远端工作目录；缺省表示用登录目录。
+ * @returns 供 `ssh <host> <command>` 使用的单条命令字符串。
+ */
+function buildRemoteCommand(argv: string[], cwd: string | undefined): string {
+  const command = ["exec", ...argv].map(shellQuote).join(" ");
+  return cwd ? `cd ${shellQuote(cwd)} && ${command}` : command;
 }

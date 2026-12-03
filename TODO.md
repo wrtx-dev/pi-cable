@@ -43,8 +43,9 @@
 
 | 项 | 说明 | 验证方式 |
 |---|---|---|
-| `SshTransport` MVP | `spawn("ssh", [alias, "pi", "--mode", "rpc"])`，复用现有 JSONL 帧与 `PiService`；`Target` 增加 `ssh` 变体 | `ssh thinkpad pi --version` 可用后，在界面里对 `thinkpad` 起一个运行时，发一条 prompt 收到流式回复 |
-| ssh config 主机发现 | 只读解析 `~/.ssh/config` 的 `Host` 行（支持 `Include` 可选），跳过 `*` 通配与 `HostName` 行 | 单测：解析样例得到 `[thinkpad, ser, ...]`；坏文件返回空列表不崩 |
+| ~~`SshTransport` MVP~~ | 已完成：`LocalProcessTransport.start()` 支持 `kind:"ssh"`，远端命令 `cd … && exec pi --mode rpc …`（逐段单引号转义） | 待真机：`ssh thinkpad pi --version` 可用后，在界面里对 `thinkpad` 起运行时并发一条 prompt |
+| ~~ssh config 主机发现~~ | 已完成：`ssh-config.ts` 只读解析 `Host`/`Include`，跳过通配与否定项；6 例单测 | — |
+| ~~远端 OS 探测~~ | 已完成：`ssh-probe.ts` 跑 `uname -s/-m` + `command -v pi`，8s 超时 + `BatchMode=yes`；4 例单测 | 真机：`ssh thinkpad` 探测返回 `Linux`/`x86_64` |
 | 远程新建会话 | `RuntimeTarget` 增加 host 字段；`RuntimeManager` 用 `alias#workspace#new` 作为键 | 在 `build-box`/`thinkpad` 上各开一个会话，两边的命令互不串台 |
 | 远程会话列表（待决策） | 方案 a：ssh 远端列 sessionDir；方案 b：只列本机历史，远程只有「新建」 | 定方案后补验收 |
 
