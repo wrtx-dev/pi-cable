@@ -58,7 +58,7 @@ describe("resolveInitialWorkspace", () => {
     );
   });
 
-  it("进程 cwd 落在 /tmp 时返回 none（引导页）", () => {
+  it("进程 cwd 落在 /tmp 时返回 none（欢迎页）", () => {
     // 用真实 tmpdir 验证「不像工作目录」的判定（ESM 下不能用 require）。
     expect(resolveInitialWorkspace(settingsWith({}), tmpdir()).source).toBe("none");
   });
@@ -127,6 +127,53 @@ describe("prepareWorkspace 的配置目录守卫（§0.1 第 3 条）", () => {
       delete process.env.PI_GUI_AGENT_DIR;
       const { rm } = await import("node:fs/promises");
       await rm(agent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("prepareWorkspace 支持 ~/ 前缀", () => {
+  it("展开 ~/ 家目录后再校验", async () => {
+    const { prepareWorkspace } = await import("./workspace");
+    const { homedir } = await import("node:os");
+    const name = `pi-cable-home-probe-${Date.now()}`;
+    const expected = join(homedir(), name);
+    try {
+      const result = await prepareWorkspace(`~/${name}`);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.path).toBe(expected);
+    } finally {
+      // 断言失败也要清理，避免在家目录留下测试目录。
+      const { rm } = await import("node:fs/promises");
+      await rm(expected, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("prepareWorkspace 的 create 选项与 realpath", () => {
+  it("create:false 时目录缺失直接报错，且不会创建", async () => {
+    const { prepareWorkspace } = await import("./workspace");
+    const target = join(workdir, `missing-${Date.now()}`);
+    const result = await prepareWorkspace(target, { create: false });
+    expect(result.ok).toBe(false);
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("返回的是 realpath（符号链接被解析到物理路径）", async () => {
+    const { prepareWorkspace } = await import("./workspace");
+    const { mkdir, mkdtemp, realpath, rm, symlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const parent = await mkdtemp(join(tmpdir(), "pi-cable-real-"));
+    try {
+      const real = join(parent, "real");
+      const link = join(parent, "link");
+      await mkdir(real, { recursive: true });
+      await symlink(real, link);
+      const result = await prepareWorkspace(link, { create: false });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.path).toBe(await realpath(real));
+    } finally {
+      await rm(parent, { recursive: true, force: true });
     }
   });
 });

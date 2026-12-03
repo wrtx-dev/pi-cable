@@ -11,9 +11,9 @@
  */
 
 import { constants, statSync } from "node:fs";
-import { access, mkdir, stat } from "node:fs/promises";
+import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, normalize, resolve as resolvePath, sep } from "node:path";
+import { isAbsolute, join, normalize, resolve as resolvePath, sep } from "node:path";
 import type { AppSettings, WorkspaceResolution } from "../shared/types";
 import { tm } from "./i18n";
 import { checkWritableTargetReal } from "./pi-agent-config";
@@ -71,7 +71,7 @@ function isExistingDirectory(path: string): boolean {
  *
  * 顺序：配置里显式固定的 cwd → 上次使用的 workspace（用户选过，直接信任）→
  * 进程 cwd（仅当像工作目录）。
- * 三者都不可用时返回 `source: "none"`，由界面进入选择项目引导页。
+ * 三者都不可用时返回 `source: "none"`，由界面显示启动欢迎页（§7.10.1）。
  *
  * 两类候选的校验规则不同，不能合并：
  * - `config.cwd` 是用户显式填的值，不存在的报错必须由 `start()` 抛给用户
@@ -96,12 +96,12 @@ export function resolveInitialWorkspace(
   // 用户完全可能真的在 /tmp/xxx 或家目录下的某个目录工作，
   // 那条规则只用来排除「进程碰巧所在的目录」。
   // 但**必须**校验它还在：项目目录被删后，若继续信任就会在 start() 里
-  // 撞上「工作目录不存在」，而此时界面既没有引导页也没有可操作提示。
+  // 撞上「工作目录不存在」，而此时界面既没有欢迎页也没有可操作提示。
   const last = settings.backend.lastWorkspace.trim();
   if (last !== "") {
     const candidate = normalize(resolvePath(last));
     if (isExistingDirectory(candidate)) return { path: candidate, source: "last" };
-    // 目录已消失：跳过该候选，继续按后续规则决议（进程 cwd 或引导页）。
+    // 目录已消失：跳过该候选，继续按后续规则决议（进程 cwd；都没有则候选为空）。
     // 不在这里清理配置字段：决议函数保持无副作用，值留给下次成功切换时覆盖。
   }
 
@@ -115,18 +115,28 @@ export function resolveInitialWorkspace(
 /**
  * 校验并准备一个目录，供「新建会话」使用。
  *
- * 规则（§7.10 验收标准第 5 条）：必须是绝对路径；不存在则创建（含父级）；
- * 必须最终是一个**可写**目录。任何一步失败都返回中文原因，不抛异常，
- * 以便界面直接展示。
+ * 规则（§7.10 验收标准第 5 条）：必须是绝对路径（支持 `~/` 展开）；
+ * 默认不存在则创建（`create: false` 时要求已存在，用于「在历史工作区新建会话」）；
+ * 必须最终是一个**可写**目录。任何一步失败都返回可读原因，不抛异常，
+ * 以便界面直接展示。返回值是 **realpath**：Pi 的会话 header 写的是物理路径，
+ * 侧边栏按字符串匹配分组，不统一会多出一个空组。
  *
  * @param input 用户输入或目录选择器返回的路径。
- * @returns 成功时给出规范化后的绝对路径。
+ * @param options.create 目录不存在时是否创建（默认 true）。
+ *   「在历史工作区新建会话」要传 false：那个项目可能已经被删除/改名，
+ *   静默重建一个空目录会让 agent 的操作范围落到一个空项目上（§7.10）。
+ * @returns 成功时给出规范化（realpath）后的绝对路径。
  */
 export async function prepareWorkspace(
   input: string,
+  options: { create?: boolean } = {},
 ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
-  const raw = input.trim();
+  let raw = input.trim();
   if (raw === "") return { ok: false, error: tm("main.wsEmptyPath") };
+
+  // 支持 `~/…`：侧边栏处处用 `~` 缩写路径，用户手输时自然会照抄。
+  if (raw === "~" ) raw = homedir();
+  else if (raw.startsWith("~/")) raw = join(homedir(), raw.slice(2));
 
   if (!isAbsolute(raw)) {
     return { ok: false, error: tm("main.wsNotAbsolute") };
@@ -138,17 +148,25 @@ export async function prepareWorkspace(
   const guard = await checkWritableTargetReal(target);
   if (guard) return { ok: false, error: guard };
 
-  // 命中「不像工作目录」的位置时给出提示，但**不阻止**：
-  // 用户可能确实想在家目录下工作，只是需要知道代价。
-  try {
-    await mkdir(target, { recursive: true });
-  } catch (error) {
-    return {
-      ok: false,
-      error: tm("main.wsMkdirFailed", {
-        detail: error instanceof Error ? error.message : String(error),
-      }),
-    };
+  // 命中「不像工作目录」的位置不阻止：用户可能确实想在家目录下工作。
+  if (options.create === false) {
+    // 不创建：目录必须已经存在且是目录（历史工作区被删掉时给可读错误）。
+    const exists = await stat(target).then(
+      (info) => info.isDirectory(),
+      () => false,
+    );
+    if (!exists) return { ok: false, error: tm("main.wsMissing", { path: target }) };
+  } else {
+    try {
+      await mkdir(target, { recursive: true });
+    } catch (error) {
+      return {
+        ok: false,
+        error: tm("main.wsMkdirFailed", {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      };
+    }
   }
 
   try {
@@ -165,7 +183,10 @@ export async function prepareWorkspace(
     return { ok: false, error: tm("main.wsNotWritable") };
   }
 
-  return { ok: true, path: target };
+  // 返回**物理路径**：Pi 在会话 header 里写的是 `getcwd()`（已解析符号链接），
+  // 侧边栏用字符串比较分组 key；`/tmp/x` 与 `/private/tmp/x` 不统一就会多出一个空组。
+  const resolvedPath = await realpath(target).catch(() => target);
+  return { ok: true, path: resolvedPath };
 }
 
 /**

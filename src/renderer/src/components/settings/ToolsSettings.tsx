@@ -66,7 +66,7 @@ export function ToolsSettings(): JSX.Element {
     }
   };
 
-  // 「没有活动运行时」是常态（引导页 / 刚启动）：必须给出原因与重试，
+  // 「没有活动运行时」是常态（欢迎页 / 刚启动）：必须给出原因与重试，
   // 否则页面会永久停在「正在读取…」。
   if (!runtime) {
     if (!error) {

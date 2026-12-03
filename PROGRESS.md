@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-02（M58：按 §0 红线移除侵入 Pi 的功能）
+最后更新：2026-12-03（M61：启动欢迎页）
 
 ---
 
@@ -60,6 +60,9 @@
 | M46 全量代码评审 | 全仓 24k 行逐层评审：5 项需修（1 项写坏 Pi 配置文件）、10 项建议修、4 处文档与实现不符已校正（§7.6、§10） | 已完成（代码待办在 TODO P1） |
 | M47–M55 | 见下方分节（M46 修复、消息时机排查、侧边栏入口收敛、勾选项、终端设置、ctx 圆环、macOS 菜单、RPC/IPC 效率、流式合帧） | 已完成 |
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
+| M61 启动欢迎页 | 启动不自动载入上次会话；无运行时显示欢迎页（载入上次会话 / 从新工作区开始），失败原因就地显示；结束最后一个运行时后回到欢迎页 | 已完成 |
+| M60 分组行视觉 | 组标题去分隔线、计数改纯数字（0 不显示）、当前 workspace 只留 3px 竖条、顶部新建工作区改幽灵按钮+细边 | 已完成 |
+| M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 
@@ -2058,6 +2061,124 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 绝对路径未归一化 | `resolveSessionDir` 对绝对路径也 `resolve()`：`/a/sessions/` 与 `/a/sessions` 视为同一值 | 通过 |
 | 入参校验 | `IPC_SKILLS.INSTALL/REMOVE`、`IPC_MCP.LOGIN/LOGOUT` 拒绝非字符串 / 空串 / 以 `-` 开头（会被 Pi 当选项） | 通过 |
 | 全量回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 313 例全绿 | 通过 |
+
+### M59 侧边栏「新建工作区」（§7.7、§7.10）
+
+**实现**
+
+- 顶部单按钮「新建工作区」→ `NewWorkspaceDialog`（系统目录选择器 + 手输路径，支持 `~/`）；
+  提交后由主进程 `prepareWorkspace` 校验/创建目录，再 `runtimeApi.ensure({ workspace })`
+  起一个以该目录为 cwd 的新运行时（= 新会话）。
+- 每个 workspace 分组标题右侧新增 `+`（tooltip「在此工作区新建会话」）；
+  与折叠按钮是兄弟节点（避免嵌套 `<button>`）；未知 workspace 不渲染该入口；`busy` 时禁用。
+- 顶部原有的下拉菜单（新建会话 / 在其他项目新建 / 新建项目文件夹）整体移除。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 顶部按钮改名并实现新建工作区 | dev 通道（CDP + 假 pi）：按钮文案「新建工作区」；对话框标题/说明/输入框/按钮齐全；手输 `/tmp/pc-ui/proj3/workspace-a` → 对话框关闭、`runtimeApi.list()` 出现该 workspace 的运行时、标题栏显示 `workspace-a` | 通过 |
+| 历史工作区 + 按钮 | 同一实例：分组标题右侧出现 `aria-label="在此工作区新建会话"` 的按钮；点击后 `runtimeApi.list()` 切到该 workspace、标题栏随之更新 | 通过 |
+| 失败路径 | 输入相对路径 `relative/path` → 对话框保持打开，`role="alert"` 显示主进程的「请填写绝对路径（以 / 开头）」；取消可关闭 | 通过 |
+| 新工作区可见 | 空 workspace 由 `groupByWorkspace` 补一个 `isCurrent` 空组（排在最后），侧边栏把它滚入视野（`data-current-workspace` + `scrollIntoView`）；单测覆盖「空组存在 / 未落盘高亮 / 空串不造组」 | 通过（单测） |
+| 回归 | `npm run typecheck` 零错误；`npm test` 41 文件 / 317 例全绿 | 通过 |
+
+**评审记录（两轮）**
+
+| 轮次 | 主要发现 | 处理 |
+|---|---|---|
+| 1 | 新建的 workspace 没有会话时侧边栏看不到（与 §7.10 验收 3 冲突）；对话框创建中可被 Esc/遮罩关闭导致「以为取消但已切换」；`pick`/`onCreate` 失败静默；`ensure` 失败只给「详情见横幅」；未知 workspace 的 + 被禁用而非隐藏；组标题用原生 `title` | 补空组 + 占位进组；`creatingRef` 竞态守卫；`readableIpcError` 兜底；`ensure` 改为判别式结果并直接回显；隐藏 +；Tooltip；`App.workspace` 优先 active runtime；支持 `~` |
+| 2 | `createWorkspace` 漏改旧签名（失败也返回成功）；Tooltip 包裹导致 `flex-1` 失效；未知分组 Tooltip 露出内部哨兵；创建中无法退出（焦点陷阱）；空组排最后且不可见；切换帧可能双组高亮 | 改用 `result.ok`；给 Tooltip 传 `className` 控制布局；兜底文案本地化；允许随时关闭（请求继续，成功后照常切换）；列表 `scrollIntoView`；`workspaceMatches` 只在无会话文件时生效 |
+| 2（低） | `sidebar.newWorkspaceFailed` 变成死键；`~/` 支持未写进提示；`~` 单测在家目录留残留 | 删键；提示改为「支持绝对路径与 ~/…」；单测用唯一名字 + finally 清理 |
+| 3 | 补的空组恒 `isCurrent`（切换帧双高亮）；当前组点击标题仍写折叠状态；workspace 未 realpath（`/tmp` vs `/private/tmp` 多出空组）；历史工作区的 `+` 会静默重建已删除目录；无运行时时仍显示「新会话」占位 | 空组的 `isCurrent` 与常规组同条件；点击当前组不改折叠；`prepareWorkspace` 返回 realpath；`RuntimeTarget.createDirectory=false`（`+` 传 false，目录缺失给可读错误且不重建）；占位加 `hasActiveRuntime`。dev 通道已验证：创建后运行时 workspace 为 `/private/tmp/…`；对已删除目录点 `+` 弹出「工作目录不存在…」且未创建目录 |
+| 4 | 非当前分组默认**展开**（与 §7.7 相反，46 条会话首屏全铺开）；`config.backend.cwd` 指向不存在的目录时被 boot 的 `ensure` 静默 `mkdir`（绕过「必须报错」）；同 workspace 已有未落盘会话时，`+` 复用旧运行时（点了没反应） | 折叠状态改存「已展开」集合（新键 `pi-gui-workspace-expanded`）→ 默认折叠；boot / 打开历史会话 / 重启 Pi 一律 `createDirectory:false`；`RuntimeTarget.freshKey` + 运行时条目记住 `freshKey`（`reindex` 不再丢键），`+` 每次真开新运行时。dev 已验证：默认只有当前组展开；连点两次 `+` 得到 `rt-3` → `rt-4`；`config.cwd` 写成不存在的目录时界面只显示「工作目录不存在…」且目录未被创建 |
+| 4（低） | 会话 cwd 未归一，软链路径会多出一个空且不 current 的组；`workspace:resolve` 无调用方；`pi-service` 的 `startInWorkspace` / `noteWorkspace` 是死代码；`⋯` 菜单项与 §7.7 不符 | `SessionIndex` 把 cwd 归一为 realpath（带缓存，新增 4 例单测）；删除 `workspace:resolve` 链路与两个死方法；补文档。另修「当前会话文件不在列表里时整组不高亮」（`session-groups` 用 `fileListed` 判断，新增 2 例单测） |
+| 4（收尾） | `/reload` 未透传 `freshKey`（未落盘会话重载后可能复用到另一个会话的进程）；新增会话动作缺少在途守卫（连按一次起一个进程）；`canonical` 就地改写缓存对象；`localStorage.setItem` 未 try/catch | 重载传 `freshKey`；动作套 `newSessionRef`；`canonical` 返回副本；写入 catch。新增 2 例单测（令牌往返、缓存命中后仍为 realpath） |
+
+### M60 workspace 分组行的视觉整理（§7.7）
+
+**问题**：收起的历史工作区是一排「圆角容器 + `border-t` 分隔线」，圆角让分隔线两端缺口、
+看起来像表格断了；计数画成带边框的小方块，和右侧 `+` 抢注意力；当前 workspace 整块铺底色，
+收起时比任何一条会话都显眼。
+
+**改动**（`WorkspaceGroup.tsx`、`Sidebar.tsx`）
+
+- 去掉组间分隔线，改为 `mt-2` 留白分组。
+- 计数改成等宽纯数字、偏弱色；`0` 条时不显示。
+- 当前 workspace：左侧 3px 竖条 + 更实字重，不再铺底色；竖条只打在**标题行**上（展开后不划过会话）；当前组不加 hover 底色并带 `aria-current`。
+- 顶部「新建工作区」由 `secondary` 改为幽灵按钮（深色下 `secondary` 是整块高亮实色）。
+- `+` 用略弱的默认色，悬停变前景色。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 收起态不再有断裂分隔线 | dev 通道截图（浅色 / 深色各一张，`/tmp/pc-ui/collapsed-after.png`、`/tmp/pc-ui/groups-light.png`）：组间只剩留白 | 通过 |
+| 计数不喧宾夺主 | 同上截图：计数为纯数字；当前组 0 条会话时不显示数字 | 通过 |
+| 当前 workspace 仍有明确标记 | 同上：左侧竖条 + 加粗名称；展开后竖条不延伸（`groups-expanded.png`） | 通过 |
+| 长 workspace 名不撑破侧边栏 | 新建 `a-very-long-workspace-directory-name-for-testing`：标题按钮 `scrollWidth === clientWidth`，名称以省略号截断，侧边栏无横向滚动 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm test` 42 文件 / 331 例全绿；`npm run package` 成功 | 通过 |
+**评审记录（一轮）**
+
+| 发现 | 处理 |
+|---|---|
+| `Sidebar` 的 `space-y-0.5` 特异性高于组容器的 `mt-2`，组间距实际仍是 2px（去线后组会粘成一片） | 删掉列表容器的 `space-y-*`，由组容器 `mt-2` 负责 |
+| 计数与 `+` 用 `text-muted-foreground/70`，11px/14px 小元素对比度掉到 3.0–4.2:1（低于 AA） | 改回 `text-muted-foreground` 本体 |
+| 顶部按钮注释写「细边」但实现无边框，静止态无可点击线索；焦点环在浅色下也弱 | 补 `border border-border/60`，hover 用 `bg-accent`（不再 `/60`） |
+| 当前组点击标题无效却仍有 hover 底色，且无程序化语义 | 当前组去掉 hover 底色，加 `aria-current` |
+| 组级与会话级竖条同为 2px 且位置一致，分不清标的是 workspace 还是会话 | 组级改 3px、贯穿整行、更淡（`/45`）；会话级竖条内缩 6px（不同列）。曾试过 `-left-1`，但负偏移被滚动容器裁掉（实测竖条直接不见了） |
+| `+` 命中区 22×22 且紧贴折叠区（差 1px 就误收起）；两个裸 `<button>` 无 `focus-visible` | `size-4 p-1` = 24×24；补 `focus-visible:ring-1 focus-visible:ring-ring`；浅色 `--ring` 由 65% 压到 45%（原 2.44:1） |
+| `hover:bg-accent/50` 在白底只有 1.06:1；占位项与选中行只差 2pp；非当前组名称比会话名更弱 | 统一整档 `hover:bg-accent`；占位改 `bg-muted` + `ring-1 ring-border`；非当前组名称改 `foreground/70` |
+| 注释与实现不符（「2px 竖条」「更实的字重」） | 注释与 §7.7 表格一并对齐 |
+| 复检：两级竖条仍同列（只差 1px）；`+` 命中区 22×22；裸 button 无 `focus-visible`；`hover:bg-accent/50` 仅 1.06:1；占位与选中行同色；父级文字比子级更弱 | 已全部修复（见上），并按浅色 / 深色截图复核：`groups-light.png`、`groups-dark.png` |
+
+### M61 启动欢迎页（§7.10.1）
+
+**问题**：启动时 `useRuntimes` 会按 workspace 决议自动 `ensure` 一个运行时并载入上次会话 ——
+用户在一个自己没选过的目录里被直接塞进对话，也看不出「其实还没开始」。
+
+**改动**
+
+- `useRuntimes` 首屏只读健康状态与已有运行时，**不再自动 ensure**；删掉 `needsWorkspace`
+  与 `WorkspacePicker`（以及 14 个 `guide.*` 文案键）。
+- 新增 `WelcomeView`（`data-welcome`）：两个整行按钮「载入上次会话」「从新工作区开始」；
+  没有历史会话时主入口禁用并写「还没有历史会话」（不隐藏）。
+- 「上次会话」按 `updatedAt`（文件 mtime）取，不是列表第一条（列表按创建时间排序）；
+  载入时 `createDirectory:false`，目录被删就显示可读错误。
+- 没有活动运行时（启动 / 结束运行掉最后一个）即显示欢迎页，并隐藏侧边栏。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 启动不自动载入上次会话 | 重启 dev（假 pi）：`data-welcome` 存在、`runtimeApi.list()` 为 0、无 `<aside>` | 通过 |
+| 两个按钮 | 同上：按钮文案为「载入上次会话 / 已删除项目的会话 · /tmp/pc-ui/gone-project · 58 分钟前」与「从新工作区开始 / 选一个目录…」 | 通过 |
+| 载入失败可读 | 点主入口（该目录已删除）：欢迎页下方出现「工作目录不存在：/tmp/pc-ui/gone-project（请重新创建它，或改用「新建工作区」）」 | 通过 |
+| 从新工作区开始 | 点次入口 → 对话框 → 输入 `/tmp/pc-ui/proj4/welcome-test` → 欢迎页消失、侧边栏出现、标题栏 `welcome-test`、运行时 `rt-1` 的 workspace 为该目录 | 通过 |
+| 结束后回到欢迎页 | 通过 CDP 关闭唯一运行时：`data-welcome` 重新出现 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm test` 42 文件 / 331 例全绿；`npm run package` 成功 | 通过 |
+| 预检失败仍可达 | 以 `PI_GUI_PI_PATH=/tmp/pc-ui/definitely-missing-pi` 启动：显示「找不到 pi」安装引导页（而不是欢迎页）—— `App` 改读 `runtimes.health` 后这条路径才成立 | 通过 |
+| 结束后无残留 | 建一个运行时 → 关闭：状态栏从「就绪 · 0/1k · 压缩」变为「未连接 · — · —」，不再有压缩入口 | 通过 |
+
+**评审记录（一轮）**
+
+| 发现 | 处理 |
+|---|---|
+| 欢迎页上 `health` 恒为 null（`usePiAgent` 在无 runtimeId 时直接 return），`pi` 未安装时看不到安装引导；`useRuntimes.health` 无人读 | `App` 改读 `runtimes.health ?? controller.health` |
+| 结束最后一个运行时后 `stats` 残留（ctx / 缓存 / tokens 还挂着上一个会话） | 无运行时分支补 `setStats(null)` + 清空 models / thinkingLevels / commands / files |
+| `config.backend.cwd` 不再参与启动，但文案仍称「启动目录」 | 语义改为「预填新建工作区对话框 + 状态栏兜底」：对话框新增 `initialPath`，i18n 与 §7.6 / §7.10 表格同步 |
+| 历史会话扫描失败被吞，界面误报「还没有历史会话」 | 单独记录 `welcomeSessionsError`，主入口文案改为「历史会话读取失败」并在下方显示原因 |
+| 失败原因同时出现在横幅与按钮下（读屏念两遍） | 欢迎页时 `runtimesError` 不进横幅，只就地显示 |
+| 死常量 `IPC.START/STOP/…/START_IN_WORKSPACE` 等与文档「已删除」矛盾；`HealthReport.workspace` 注释、多处「引导页」注释、App 里两处残留 JSDoc | `IPC` 只保留 `LIST_SESSIONS/HEALTH/PROBE_PATH`；注释与 §8 同步；删残留 JSDoc；`pickLatestSession` 抽到 `session-groups` 并补 3 例单测 |
+
+**评审记录（二轮）**
+
+| 发现 | 处理 |
+|---|---|
+| `NewWorkspaceDialog` 的 `initialPath` 只加了 prop、没有接线（预填实际不生效） | 在调用处传 `settings?.backend.cwd`；重置时机改为**只在 open 翻转时**取一次，避免 `config:changed`（改主题也会广播）清掉用户已输入的路径 |
+| `showWelcome` 缺 boot 门闩：渲染层重载时会先闪一帧欢迎页再跳回会话 | `useRuntimes` 增加 `booted`（`health` 与 `runtimeApi.list()` 并行完成后置真），`showWelcome` 依赖它 |
+| 会话列表还在扫描时就断言「还没有历史会话」 | 增加 `welcomeSessionsLoading`，副标题三态：正在读取 / 没有历史 / 读取失败 |
+| 从欢迎页切设置页再回来会清掉失败原因，而横幅在欢迎页被抑制 → 失败彻底无声 | 只在**进入运行时**时清 `welcomeError`（不在重新进入欢迎页时清） |
 
 ## 3. 已知问题
 

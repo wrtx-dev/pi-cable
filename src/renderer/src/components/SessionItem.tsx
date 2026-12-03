@@ -74,8 +74,10 @@ export function SessionItem({
       className={cn(
         "group/session relative flex items-start rounded-md transition-colors",
         // 当前会话用左侧竖条 + 底色双重标记：只靠底色在深色主题下几乎看不出来。
+        // 竖条内缩 6px：与 workspace 组标题那条（贴左缘、3px、更淡）不同列，
+        // 展开时不会连成一条粗细不匀的线（§7.7）。
         active
-          ? "bg-accent text-accent-foreground before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-full before:bg-foreground/70"
+          ? "bg-accent text-accent-foreground before:absolute before:left-1.5 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-full before:bg-foreground/70"
           : "hover:bg-accent/50",
       )}
     >

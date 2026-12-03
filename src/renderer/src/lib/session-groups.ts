@@ -75,6 +75,23 @@ function sortTime(session: SessionSummary): string {
 }
 
 /**
+ * 取「上次活动过」的会话（`updatedAt` 优先，缺失回退 `timestamp`）。
+ *
+ * 欢迎页的「载入上次会话」用它：`SessionIndex.list()` 是按**创建时间**排序的，
+ * 直接取第一条会拿到「最早创建的会话」，而用户想继续的是最近写过的那条。
+ *
+ * @param sessions 全部会话。
+ * @returns 最近活动的一条；空列表返回 undefined。
+ */
+export function pickLatestSession(sessions: SessionSummary[]): SessionSummary | undefined {
+  let latest: SessionSummary | undefined;
+  for (const session of sessions) {
+    if (!latest || sortTime(session) > sortTime(latest)) latest = session;
+  }
+  return latest;
+}
+
+/**
  * 把会话按 workspace 分组并排序。
  *
  * 排序规则（§7.7）：
@@ -88,7 +105,8 @@ function sortTime(session: SessionSummary): string {
  * @param currentSessionFile 当前会话文件路径，用于标记 `isCurrent`。
  * @param homeDir 家目录，用于路径缩写与 `~` 展示；未知时传 undefined。
  * @param activeWorkspace 当前生效的工作目录。新会话刚创建、尚未出现在列表里时，
- *   用它保证对应分组仍然置顶并展开，否则用户会觉得"我的项目不见了"。
+ *   用它标记对应分组 `isCurrent`（没有会话时按需补一个空组），
+ *   否则用户会觉得"我的项目不见了"；**不改变排序**（组间始终按活动时间）。
  * @returns 分组列表。
  */
 export function groupByWorkspace(
@@ -111,6 +129,17 @@ export function groupByWorkspace(
 
   const groups: WorkspaceGroup[] = [];
 
+  /**
+   * 当前会话文件是否真的出现在列表里。
+   *
+   * 会话目录可被配置到别处（`--session-dir`），刚新建的会话也可能还没落盘，
+   * 此时「文件匹配」永远不成立；若仍要求 `currentSessionFile === undefined`
+   * 才用路径兜底，当前分组就会整组不高亮（看起来像「我不在任何项目里」）。
+   */
+  const fileListed = currentSessionFile
+    ? sessions.some((session) => session.path === currentSessionFile)
+    : false;
+
   for (const [key, bucketSessions] of buckets) {
     // 组内按「最近活动」倒序：刚发过消息的会话排最上面。
     const sorted = [...bucketSessions].sort((a, b) => {
@@ -123,7 +152,10 @@ export function groupByWorkspace(
     const fileMatches = currentSessionFile
       ? sorted.some((session) => session.path === currentSessionFile)
       : false;
-    const workspaceMatches = activeWorkspace !== undefined && key === activeWorkspace;
+    // 只在「当前会话文件不在列表里」时才用 workspace 兜底：否则切换运行时的
+    // 那一帧，旧会话（文件匹配）与新 workspace（路径匹配）会被同时标成当前。
+    const workspaceMatches =
+      activeWorkspace !== undefined && !fileListed && key === activeWorkspace;
 
     groups.push({
       key,
@@ -134,6 +166,27 @@ export function groupByWorkspace(
       latestAt: sorted[0] ? sortTime(sorted[0]) : "",
       isCurrent: fileMatches || workspaceMatches,
     });
+  }
+
+  // 当前生效的 workspace 可能还没有任何会话（刚新建工作区 / 新建会话尚未落盘）：
+  // 此时补一个空组，否则用户切过去后侧边栏里**看不到自己在哪**（§7.10 验收 3）。
+  if (
+    activeWorkspace !== undefined &&
+    activeWorkspace !== "" &&
+    !groups.some((group) => group.key === activeWorkspace)
+  ) {
+    groups.push({
+      key: activeWorkspace,
+      label: displayName(activeWorkspace, homeDir),
+      fullPath: activeWorkspace,
+      sessions: [],
+      // 没有会话就没有活动时间：置空让它排在最后（空项目不该挤在前面）。
+      latestAt: "",
+      // 与 workspaceMatches 同一条件：切换运行时的那一帧旧会话文件还在，
+      // 此时若也标成当前，会和旧组同时高亮（`data-current-workspace` 只能取到第一个）。
+      isCurrent: !fileListed,
+    });
+    disambiguateLabels(groups, homeDir);
   }
 
   // 只按最近活动排序：把「当前」也算进去会让每次切换都重排一遍（用户明确不要）。

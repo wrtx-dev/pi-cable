@@ -63,7 +63,6 @@ import type {
   WindowApi,
   WindowState,
   WorkspaceApi,
-  WorkspaceResolveResult,
 } from "../shared/types";
 
 /**
@@ -276,13 +275,11 @@ const mcpApi: McpApi = {
 /**
  * 工作区桥：`window.workspaceApi`（§7.10）。
  *
- * 只暴露「让用户选」与「校验这个路径」两个动作：
- * 校验逻辑与目录创建都在主进程，渲染层拿不到任意文件系统能力。
+ * 只暴露「让用户选目录」一个动作：路径校验与目录创建都在主进程
+ * （`runtime:ensure` → `prepareWorkspace`），渲染层拿不到任意文件系统能力。
  */
 const workspaceApi: WorkspaceApi = {
   pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
-  resolve: (path: string): Promise<WorkspaceResolveResult> =>
-    ipcRenderer.invoke(IPC_WORKSPACE.RESOLVE, path),
 };
 
 /**

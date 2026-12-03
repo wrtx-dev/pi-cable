@@ -5,8 +5,9 @@
  * 点击标题只切换折叠，不切换会话 —— 用户点标题多半是想收起这一组。
  */
 
-import { ChevronRight, Folder } from "lucide-react";
+import { ChevronRight, Folder, Plus } from "lucide-react";
 import { SessionItem } from "@renderer/components/SessionItem";
+import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { UNKNOWN_WORKSPACE } from "@renderer/lib/session-groups";
 import { cn } from "@renderer/lib/utils";
@@ -19,6 +20,10 @@ import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/sessio
  * @param props.open 是否展开。
  * @param props.currentSessionFile 当前会话文件路径，用于组内高亮。
  * @param props.onToggle 切换折叠。
+ * @param props.onNewSession 在该工作区新建会话（组标题右侧的 +）。
+ * @param props.busy 正在切换 workspace 时禁用入口。
+ * @param props.newSessionPending 当前 workspace 有一条尚未落盘的新会话（组内占位）。
+ * @param props.currentAnchor 是否当前分组（供侧边栏滚动定位）。
  * @param props.onSelectSession 选中会话。
  * @param props.onRenameCurrent 重命名当前会话（只有当前会话可改名）。
  * @param props.onCopyPath 复制会话文件路径。
@@ -28,6 +33,10 @@ export function WorkspaceGroup({
   open,
   currentSessionFile,
   onToggle,
+  onNewSession,
+  busy,
+  newSessionPending,
+  currentAnchor,
   onSelectSession,
   onRenameCurrent,
   onCopyPath,
@@ -38,6 +47,13 @@ export function WorkspaceGroup({
   open: boolean;
   currentSessionFile: string | undefined;
   onToggle: () => void;
+  onNewSession: () => void;
+  /** 正在切换 / 启动运行时：此时不允许再新建，避免并发启动。 */
+  busy: boolean;
+  /** 该组是否当前 workspace 且有「尚未落盘的新会话」，用于组内占位。 */
+  newSessionPending: boolean;
+  /** 是否当前分组：侧边栏据此把它滚进可视区（`data-current-workspace`）。 */
+  currentAnchor: boolean;
   onSelectSession: (path: string) => void;
   onRenameCurrent: () => void;
   onCopyPath: (path: string) => void;
@@ -51,43 +67,117 @@ export function WorkspaceGroup({
     <div
       className={cn(
         "rounded-md",
-        // 组之间一条极细分隔线：列表再长也能一眼看出「换项目了」。
-        "border-t border-border/60 first:border-t-0 pt-1 first:pt-0",
-        group.isCurrent && "bg-accent/30",
+        // 组之间靠留白分组，不画分隔线：圆角容器上的 `border-t` 会在两端留出
+        // 缺口，看起来像表格断了（实测很脏）。首个组不额外留白。
+        "mt-2 first:mt-0",
       )}
+      data-current-workspace={currentAnchor ? "" : undefined}
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        title={group.fullPath || undefined}
-        aria-expanded={open}
-        className="group flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent/50"
+      {/* 头部拆成两个按钮：折叠区 + 右侧「新建会话」。
+          不能把 + 套进折叠按钮里 —— 嵌套 <button> 是非法 DOM，点击也会互相吞事件。 */}
+      {/* 当前 workspace 用与会话行同一种语言标记：左侧 2px 竖条 + 更实的字重。
+          竖条打在**标题行**上而不是整组容器上，否则展开后它会一路划过所有会话。
+          也不整块铺底色 —— 收起时那块底色比任何一条会话都显眼，喧宾夺主。 */}
+      <div
+        className={cn(
+          "relative flex items-center gap-1",
+          // 组级标记走**另一条通道**：更宽（3px）、更淡（/45）、贯穿整行高度，
+          // 并且与会话级的竖条**不同列**（会话级内缩 6px，见 SessionItem）。
+          // 只靠 1px 粗细差在 1x 屏上分不出来，同列时展开后会连成
+          // 「一条粗细不匀的线」（实测）。负偏移会被滚动容器裁掉，不能用。
+          group.isCurrent &&
+            "before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:rounded-full before:bg-foreground/45",
+        )}
       >
-        <ChevronRight
-          className={cn(
-            "size-3 shrink-0 text-muted-foreground transition-transform",
-            open && "rotate-90",
-          )}
-        />
-        <Folder className="size-3 shrink-0 text-muted-foreground" />
-
-        {/* 当前 workspace 用更实的字重强调，但不改色，保持克制。 */}
-        <span
-          className={cn(
-            "t-label min-w-0 flex-1 truncate text-xs tracking-wide",
-            group.isCurrent ? "text-foreground" : "text-muted-foreground",
-          )}
+        <Tooltip
+          label={group.fullPath || t("sidebar.unknownWorkspace")}
+          side="top"
+          align="start"
+          wrap
+          className="min-w-0 flex-1"
         >
-          {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
-        </span>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            // 当前组恒展开（点击无效，§7.7）：不给 hover 底色，
+            // 否则按钮看起来可折叠、按下却什么都没发生。`aria-current` 补上语义。
+            aria-current={group.isCurrent ? "true" : undefined}
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors",
+              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              // `/50` 在白底上只有 1.06:1，等于没有 hover 反馈；
+              // 与右侧 `+`、顶部按钮统一用整档 accent。
+              !group.isCurrent && "hover:bg-accent",
+            )}
+          >
+            <ChevronRight
+              className={cn(
+                "size-3 shrink-0 text-muted-foreground transition-transform",
+                open && "rotate-90",
+              )}
+            />
+            <Folder className="size-3 shrink-0 text-muted-foreground" />
 
-        <span className="shrink-0 rounded border border-border/70 px-1 font-mono text-2xs text-muted-foreground">
-          {group.sessions.length}
-        </span>
-      </button>
+            {/* 当前 workspace 只把前景色调实，不加字重（同级字号 12px，加粗会抢视线）。 */}
+            <span
+              className={cn(
+                "t-label min-w-0 flex-1 truncate text-xs tracking-wide",
+                // 父级不能比子级（会话名 `text-foreground/90`）更弱：
+                // 非当前组用 /70 而不是 muted，否则展开后「子比父更黑」。
+                group.isCurrent ? "text-foreground" : "text-foreground/70",
+              )}
+            >
+              {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
+            </span>
+
+            {/* 计数不再画成带边框的小方块（看起来像输入框/按钮，和右侧 + 抢注意力）：
+                纯数字、等宽、偏弱；0 条会话时不显示，免得每行都挂一个 0。 */}
+            {group.sessions.length > 0 ? (
+              <span className="t-meta shrink-0 tabular-nums text-muted-foreground">
+                {group.sessions.length}
+              </span>
+            ) : null}
+          </button>
+        </Tooltip>
+
+        {/* 历史工作区的新建会话入口：图标 + tooltip（§7.7）。
+            未知 workspace（没有绝对路径）不能开会话，直接不渲染该入口。 */}
+        {group.fullPath === "" ? null : (
+          <Tooltip
+            label={t("sidebar.newSessionInWorkspace")}
+            side="top"
+            align="end"
+            className="shrink-0"
+          >
+            <button
+              type="button"
+              onClick={onNewSession}
+              disabled={busy}
+              aria-label={t("sidebar.newSessionInWorkspace")}
+              // `size-4 + p-1` = 24×24 命中区（WCAG 2.2 SC 2.5.8 的下限）：
+              // 原来 22×22 且紧贴折叠区，差 1px 就会误把组收起。
+              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60 disabled:hover:bg-transparent"
+              data-new-session-in-workspace=""
+            >
+              <Plus className="size-4" />
+            </button>
+          </Tooltip>
+        )}
+      </div>
 
       {open ? (
         <div className="pb-1">
+          {/* 尚未落盘的新会话：放在当前组顶部，避免用户以为没新建成功（§7.7）。 */}
+          {newSessionPending ? (
+            // 占位项用 `bg-muted` + 内描边：与选中行的 `bg-accent` 只差 2pp 亮度时
+            // 根本看不出区别，而它恰恰是需要被注意的那一条。
+            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs ring-1 ring-border">
+              <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
+              <span className="truncate">{t("sidebar.newSessionBadge")}</span>
+            </div>
+          ) : null}
+
           {group.sessions.map((session) => (
             <SessionItem
               key={session.path}

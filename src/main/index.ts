@@ -353,8 +353,6 @@ function registerIpcHandlers(): void {
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
 
-  ipcMain.handle(IPC_WORKSPACE.RESOLVE, (_event, path: string) => prepareWorkspace(path));
-
   // ---- 会话列表（全局扫描，与运行时无关）----
   ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
@@ -683,12 +681,21 @@ function registerRuntimeHandlers(): void {
   });
 
   ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
-    const prepared = await prepareWorkspace(target.workspace);
+    const prepared = await prepareWorkspace(target.workspace, {
+    create: target.createDirectory !== false,
+  });
     if (!prepared.ok) throw new Error(prepared.error);
 
     /** 启动（或复用）目标会话；并发同名启动已由 `ensure` 合并。 */
     const boot = () =>
-      manager.ensure({ workspace: prepared.path, sessionFile: target.sessionFile }, startRuntime);
+      manager.ensure(
+        {
+          workspace: prepared.path,
+          sessionFile: target.sessionFile,
+          freshKey: target.freshKey,
+        },
+        startRuntime,
+      );
 
     let result = await boot();
     // 兜底：启动期间进程可能已经退出（带 `--session` 的会话文件被删、pi 崩掉），
@@ -712,6 +719,9 @@ function registerRuntimeHandlers(): void {
     const entry = requireRuntime(runtimeId);
     const workspace = entry.workspace;
     const sessionFile = entry.sessionFile;
+    // 未落盘的会话靠 `freshKey` 与同 workspace 的其它新会话区分；
+    // 重载时丢了它，键会塌回 `<ws>#new`，可能复用到另一个会话的进程。
+    const freshKey = entry.freshKey;
 
     // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
     // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
@@ -725,7 +735,7 @@ function registerRuntimeHandlers(): void {
     if (!prepared.ok) throw new Error(prepared.error);
 
     const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile },
+      { workspace: prepared.path, sessionFile, freshKey },
       startRuntime,
     );
     activeRuntimeId = info.id;

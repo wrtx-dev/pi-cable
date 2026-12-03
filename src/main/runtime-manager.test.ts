@@ -106,6 +106,50 @@ describe("RuntimeManager.ensure", () => {
     expect(manager.list()).toHaveLength(1);
   });
 
+  it("不同 freshKey 的新会话各自起一个进程（点了要有反应）", async () => {
+    // 未落盘的新会话：会话键停在 `#new`，正是会「点了没反应」的场景。
+    const { manager, created, start } = setup({ sessionFile: undefined });
+
+    const a = await manager.ensure({ workspace: "/w", freshKey: "1" }, start);
+    const b = await manager.ensure({ workspace: "/w", freshKey: "2" }, start);
+
+    expect(created).toHaveLength(2);
+    expect(a.info.id).not.toBe(b.info.id);
+
+    // 同一个 freshKey 仍然复用：连点只开一个。
+    const again = await manager.ensure({ workspace: "/w", freshKey: "2" }, start);
+    expect(created).toHaveLength(2);
+    expect(again.info.id).toBe(b.info.id);
+  });
+
+  it("带 freshKey 的会话落盘后再回到未落盘，键仍带令牌（不会撞上别的会话）", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    const { info } = await manager.ensure({ workspace: "/w", freshKey: "7" }, start);
+
+    // 会话落盘：键搬去文件路径。
+    manager.update(info.id, { sessionFile: "/s/a.jsonl" });
+    const another = await manager.ensure({ workspace: "/w", freshKey: "8" }, start);
+    expect(another.info.id).not.toBe(info.id);
+
+    // 再 new_session：回到 `#new#7`，不能复用到 `#new#8` 那个进程。
+    manager.update(info.id, { sessionFile: null });
+    const again = await manager.ensure({ workspace: "/w", freshKey: "7" }, start);
+    expect(again.info.id).toBe(info.id);
+    expect(created).toHaveLength(2);
+  });
+
+  it("同一会话并发 ensure 只起一个进程（带 freshKey 也一样）", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+
+    const [a, b] = await Promise.all([
+      manager.ensure({ workspace: "/w", freshKey: "x" }, start),
+      manager.ensure({ workspace: "/w", freshKey: "x" }, start),
+    ]);
+
+    expect(created).toHaveLength(1);
+    expect(a.info.id).toBe(b.info.id);
+  });
+
   it("启动中的运行时不可回收（否则会杀掉半个进程）", async () => {
     const { manager, start } = setup();
 

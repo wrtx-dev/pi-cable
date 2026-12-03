@@ -14,6 +14,10 @@ import { ForkDialog } from "@renderer/components/ForkDialog";
 import { TreeDialog } from "@renderer/components/TreeDialog";
 import type { BashExecution } from "@renderer/components/BashCard";
 import { parseComposerInput } from "@renderer/lib/bash-input";
+import {
+  NewWorkspaceDialog,
+  type CreateWorkspaceResult,
+} from "@renderer/components/NewWorkspaceDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { CompactDialog } from "@renderer/components/CompactDialog";
 import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
@@ -30,14 +34,17 @@ import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusBar } from "@renderer/components/StatusBar";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
-import { WorkspacePicker } from "@renderer/components/WorkspacePicker";
+import { WelcomeView } from "@renderer/components/WelcomeView";
 import { TitleBar } from "@renderer/components/TitleBar";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { describeExportResult } from "@renderer/lib/export-feedback";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
+import { pickLatestSession } from "@renderer/lib/session-groups";
+import type { SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -103,20 +110,74 @@ export function App(): JSX.Element {
   const controller = usePiAgent(runtimes.activeId ?? "");
   const extUi = useExtensionUi(runtimes.activeId ?? "");
   const { settings, update, error: settingsError, clearError: clearSettingsError, t } = useSettings();
-  const { chat, session, status, health, booting } = controller;
-  const {
-    switching,
-    needsWorkspace,
-    error: runtimesError,
-    clearError: clearRuntimesError,
-  } = runtimes;
+  const { chat, session, status, booting } = controller;
+  // 预检状态优先取 `useRuntimes` 的那份：它在首屏（还没有任何运行时）就会拉，
+  // 而 `usePiAgent` 在没有 runtimeId 时直接跳过 —— 否则欢迎页上 `pi` 未安装时
+  // 永远看不到安装引导页（只有点按钮才在按钮下报错）。
+  const health = runtimes.health ?? controller.health;
+  const { switching, booted, error: runtimesError, clearError: clearRuntimesError } = runtimes;
 
-  // 新会话尚未落盘时 `sessions` 里还找不到它，此时用配置的工作目录兜底，
-  // 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时消失。
+  // 新会话尚未落盘时 `sessions` 里还找不到它，此时按「当前运行时的实际 workspace」兜底，
+  // 再用配置的工作目录兜底 —— 保证标题栏 chip 与状态栏路径不会在「刚开一个新会话」时
+  // 显示成上一条会话/配置里的旧目录（§7.10：切换 workspace 后必须立刻反映）。
+  const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
+  // 运行时的 workspace 由主进程在 ensure / switch_session 时维护，是最新鲜的真值；
+  // `controller.workspace` 靠会话文件反查，切换运行时的那一帧可能还是旧会话的值。
   const workspace =
-    controller.workspace ?? health?.cwd ?? (settings?.backend.cwd.trim() || undefined);
+    activeRuntime?.workspace ??
+    controller.workspace ??
+    health?.cwd ??
+    (settings?.backend.cwd.trim() || undefined);
 
   const [view, setView] = useState<View>("chat");
+
+  /**
+   * 欢迎页用的会话列表。
+   *
+   * `controller.sessions` 来自活动运行时（没有运行时就不刷新），而欢迎页
+   * 恰恰出现在没有运行时的时候，所以这里单独拉一次；有运行时就不再需要。
+   */
+  const [welcomeSessions, setWelcomeSessions] = useState<SessionSummary[]>([]);
+  const [welcomeError, setWelcomeError] = useState<string | null>(null);
+  /** 会话列表本身读取失败（与「确实没有历史会话」分开，否则会得出错误结论）。 */
+  const [welcomeSessionsError, setWelcomeSessionsError] = useState<string | null>(null);
+  /** 会话列表是否还在读取（扫描整个会话目录可能几百毫秒，期间不能说「没有历史会话」）。 */
+  const [welcomeSessionsLoading, setWelcomeSessionsLoading] = useState(true);
+  // 没有活动运行时（启动 / 结束运行了最后一个）且不在设置页 → 欢迎页。
+  // `booted`：主进程里可能已有活着的运行时（渲染层重载 / dev HMR），
+  // 而 boot 要等两次 IPC。不等它落定就渲染，会先闪一帧欢迎页再跳回会话。
+  const showWelcome = booted && runtimes.activeId === null && view === "chat";
+  // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「重新进入欢迎页」时清：
+  // 从欢迎页切到设置页再回来，若把错误清掉、而横幅在欢迎页又被抑制，
+  // 那次失败就彻底无声了（评审记录）。
+  useEffect(() => {
+    if (!showWelcome) setWelcomeError(null);
+  }, [showWelcome]);
+  useEffect(() => {
+    if (!showWelcome) return;
+    let cancelled = false;
+    setWelcomeSessionsLoading(true);
+    void window.piApi
+      .listSessions()
+      .then((list) => {
+        if (cancelled) return;
+        setWelcomeSessions(list);
+        setWelcomeSessionsError(null);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setWelcomeSessionsError(readableIpcError(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setWelcomeSessionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showWelcome]);
+
+  // 上次活动过的会话：列表按创建时间排序，不能直接用第一条（§7.10.1）。
+  const lastSession = useMemo(() => pickLatestSession(welcomeSessions), [welcomeSessions]);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [appendPromptPath, setAppendPromptPath] = useState<string | null>(null);
@@ -168,8 +229,8 @@ export function App(): JSX.Element {
     await runtimes.restartAll();
   }, [runtimes]);
 
-  /** 选择项目时的错误文本（路径非法、不可写等）。 */
-  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  /** 「新建工作区」对话框（侧边栏顶部入口 / 欢迎页入口）。 */
+  const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
 
   /**
    * 操作成功的轻提示（复制、导出这类「做完了但没有后续界面」的动作）。
@@ -199,6 +260,10 @@ export function App(): JSX.Element {
 
   /** 导出是否在途（原生对话框可能停留很久，避免连点开两个）。 */
   const exportingRef = useRef(false);
+  /** 组标题 `+` 的在途标记：连点只开一个新会话。 */
+  const newSessionRef = useRef(false);
+  /** `freshKey` 的自增序号：同一毫秒内连点也不会撞键。 */
+  const newSessionSeqRef = useRef(0);
   /** 直接执行的 shell 命令（`!command`）。 */
   const [bash, setBash] = useState<BashExecution | null>(null);
   // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
@@ -533,7 +598,20 @@ export function App(): JSX.Element {
           setSessionInfoOpen(true);
           return;
         case "newSession":
-          if (workspace) void runtimes.ensure({ workspace });
+          // 新建会话不复用还没落盘的那个运行时（否则点了没反应）；
+          // 也必须有在途守卫，否则连按会一次起一个 pi 进程。
+          if (workspace && !newSessionRef.current) {
+            newSessionRef.current = true;
+            newSessionSeqRef.current += 1;
+            void runtimes
+              .ensure({
+                workspace,
+                freshKey: `${Date.now()}-${newSessionSeqRef.current}`,
+              })
+              .finally(() => {
+                newSessionRef.current = false;
+              });
+          }
           return;
         case "renameSession":
           setRenaming(true);
@@ -548,21 +626,20 @@ export function App(): JSX.Element {
   );
 
   /**
-   * 在用户选定的路径上建会话（手输或历史项目）。
+   * 新建工作区：校验/创建目录 → 切过去 → 在它里面开新会话。
    *
-   * 校验在主进程完成：这里只负责把错误显示出来，不自行判断路径合法性。
+   * 「换工作区」必然是新的 pi 子进程（cwd 在启动时确定，§7.10），
+   * 因此这里直接 ensure：成功后对话框关闭，失败就地显示原因。
    *
-   * @param path 用户给定或选择的路径。
+   * @param path 用户输入或选择的目录。
+   * @returns 成功 / 失败原因。
    */
-  const chooseWorkspace = useCallback(
-    async (path: string) => {
-      setWorkspaceError(null);
-      const resolved = await window.workspaceApi.resolve(path);
-      if (!resolved.ok) {
-        setWorkspaceError(resolved.error);
-        return;
-      }
-      await runtimes.ensure({ workspace: resolved.path });
+  const createWorkspace = useCallback(
+    async (path: string): Promise<CreateWorkspaceResult> => {
+      // 路径校验只在主进程做一次（`prepareWorkspace`：绝对路径 / 可创建 / 可写，
+      // 并支持 `~/` 展开）；`ensure` 把失败原因带回来，直接显示在对话框里。
+      const result = await runtimes.ensure({ workspace: path });
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
     },
     [runtimes],
   );
@@ -580,7 +657,12 @@ export function App(): JSX.Element {
       const target = controller.sessions.find((item) => item.path === path);
       const targetWorkspace = target?.cwd ?? workspace ?? health?.cwd;
       if (!targetWorkspace) return;
-      await runtimes.ensure({ workspace: targetWorkspace, sessionFile: path });
+      await runtimes.ensure({
+        workspace: targetWorkspace,
+        sessionFile: path,
+        // 会话的 cwd 被删掉时给可读错误，而不是在空目录里重新开会话。
+        createDirectory: false,
+      });
     },
     [controller.sessions, health?.cwd, runtimes, workspace],
   );
@@ -605,14 +687,21 @@ export function App(): JSX.Element {
   );
 
   /**
-   * 打开目录选择器并进入所选项目。
+   * 载入上次会话（欢迎页主入口）。
+   *
+   * 会话所在目录**不创建**：目录被删掉时应给可读错误，而不是在原地
+   * 新建一个空目录、把 agent 的操作范围换到别处（§7.10）。
    */
-  const pickWorkspace = useCallback(async () => {
-    setWorkspaceError(null);
-    const picked = await window.workspaceApi.pick();
-    if (!picked) return;
-    await chooseWorkspace(picked);
-  }, [chooseWorkspace]);
+  const loadLastSession = useCallback(async (): Promise<void> => {
+    if (!lastSession) return;
+    setWelcomeError(null);
+    const result = await runtimes.ensure({
+      workspace: lastSession.cwd,
+      sessionFile: lastSession.path,
+      createDirectory: false,
+    });
+    if (!result.ok) setWelcomeError(result.error);
+  }, [lastSession, runtimes]);
 
   // 启动中：给出明确反馈，避免用户误以为界面卡死。
   // 注意标题栏仍然渲染，保证窗口可拖拽、可关闭（§7.5）。
@@ -685,7 +774,7 @@ export function App(): JSX.Element {
         ? translateError(chat.lastError)
         : settingsError
           ? settingsError
-          : runtimesError
+          : runtimesError && !showWelcome
             ? runtimesError
             : actionError
             ? actionError
@@ -700,7 +789,7 @@ export function App(): JSX.Element {
       <TitleBar
         view={view}
         sessionName={titleName}
-        workspace={needsWorkspace ? undefined : workspace}
+        workspace={showWelcome ? undefined : workspace}
         sidebarCollapsed={sidebarCollapsed}
         streaming={chat.streaming}
         onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
@@ -713,19 +802,33 @@ export function App(): JSX.Element {
 
       <div className="flex min-h-0 flex-1">
         {/* 侧边栏：设置页也保留，用户可边看会话边改设置。 */}
-        {sidebarCollapsed || view === "settings" ? null : (
+        {/* 欢迎页占满整窗：此时没有任何运行时，侧边栏也没有可切换的对象。 */}
+        {sidebarCollapsed || view === "settings" || showWelcome ? null : (
           <Sidebar
             sessions={controller.sessions}
             session={session}
             workspace={workspace}
             homeDir={health?.homeDir}
-            onNew={async () => {
-              if (workspace) await runtimes.ensure({ workspace });
-            }}
+            onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
             onRename={controller.renameSession}
-            onPickWorkspace={pickWorkspace}
-            onNewInWorkspace={chooseWorkspace}
+            onNewInWorkspace={async (path) => {
+              if (newSessionRef.current) return;
+              newSessionRef.current = true;
+              try {
+                newSessionSeqRef.current += 1;
+                // 历史工作区可能已被删除/改名：不重建目录，失败走错误横幅（§7.10）。
+                // `freshKey` 保证「再开一个新会话」不会复用还没落盘的那个运行时。
+                const result = await runtimes.ensure({
+                  workspace: path,
+                  createDirectory: false,
+                  freshKey: `${Date.now()}-${newSessionSeqRef.current}`,
+                });
+                if (!result.ok) setActionError(result.error);
+              } finally {
+                newSessionRef.current = false;
+              }
+            }}
             running={runningSessions}
             onCloseRuntime={(path) => setClosingSession(path)}
             busy={switching}
@@ -788,14 +891,16 @@ export function App(): JSX.Element {
             </div>
           ) : null}
 
-          {needsWorkspace ? (
-            <WorkspacePicker
-              sessions={controller.sessions}
+          {showWelcome ? (
+            <WelcomeView
+              lastSession={lastSession}
+              sessionsError={welcomeSessionsError}
+              sessionsLoading={welcomeSessionsLoading}
               homeDir={health?.homeDir}
               busy={switching}
-              error={workspaceError}
-              onPick={pickWorkspace}
-              onChoose={chooseWorkspace}
+              error={welcomeError}
+              onLoadLast={() => void loadLastSession()}
+              onNewWorkspace={() => setNewWorkspaceOpen(true)}
             />
           ) : (
             /* 对话区与输入区作为一个整体参与三元表达式，避免多根节点。
@@ -914,14 +1019,17 @@ export function App(): JSX.Element {
 
       <StatusBar
         stats={controller.stats}
-        workspace={workspace}
+        // 欢迎页没有任何运行时：状态栏只该显示「未连接」，不能挂上一个刚被
+        // 关掉的运行时或上次权限里的旧路径。
+        workspace={showWelcome ? undefined : workspace}
         status={status}
         streaming={chat.streaming}
         compacting={chat.compacting}
         tokensPerSecond={controller.tokensPerSecond}
         entries={chat.entries}
         extensionStatuses={extUi.statuses}
-        onCompactRequest={() => setCompactingOpen(true)}
+        // 没有运行时可压缩的东西：入口不渲染（而不是点了报错）。
+        onCompactRequest={showWelcome ? undefined : () => setCompactingOpen(true)}
         homeDir={health?.homeDir}
       />
 
@@ -980,6 +1088,15 @@ export function App(): JSX.Element {
           if (outcome.text !== "") prefillComposer(outcome.text);
           showNotice(t("notice.forked"));
         }}
+      />
+
+      <NewWorkspaceDialog
+        open={newWorkspaceOpen}
+        onOpenChange={setNewWorkspaceOpen}
+        busy={switching}
+        onCreate={createWorkspace}
+        // 设置页固定的工作目录作为预填值（§7.6）：该设置不再参与启动自动开会话（§7.10.1）。
+        initialPath={settings?.backend.cwd.trim() ?? ""}
       />
 
       <SessionInfoDialog
