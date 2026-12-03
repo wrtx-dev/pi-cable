@@ -149,6 +149,8 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
       "pi-transport.ts",
       "system-actions.ts",
       "ssh-probe.ts",
+      "ssh-exec.ts",
+      "remote-sessions.ts",
     ]);
     const offenders = [...sources]
       .filter(([name]) => !allowed.has(name))

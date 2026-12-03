@@ -1,0 +1,119 @@
+/**
+ * `remote-sessions.ts` 的单测（AGENTS.md §4.2、§9.1）。
+ *
+ * 只测纯函数：TSV 解析与脚本生成。真连主机的路径在人工验收里做。
+ */
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  buildListSessionsScript,
+  DEFAULT_REMOTE_SESSION_SUBDIR,
+  parseRemoteSessionRows,
+} from "./remote-sessions";
+
+describe("parseRemoteSessionRows", () => {
+  it("解析出路径 / 时间 / 大小 / cwd / 名称", () => {
+    const header = JSON.stringify({ type: "session", cwd: "/home/u/proj", timestamp: "t" });
+    const info = JSON.stringify({ type: "session_info", name: "修复登录" });
+    const stdout = [`1700000000\t2048\t/home/u/.pi/agent/sessions/x/a.jsonl\t${header}\t${info}`].join(
+      "\n",
+    );
+
+    const rows = parseRemoteSessionRows(stdout);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      path: "/home/u/.pi/agent/sessions/x/a.jsonl",
+      updatedAt: 1_700_000_000_000,
+      size: 2048,
+      cwd: "/home/u/proj",
+      name: "修复登录",
+    });
+  });
+
+  it("没有 session_info 时 name 为 undefined，仍然保留该行", () => {
+    const header = JSON.stringify({ type: "session", cwd: "/p" });
+    const rows = parseRemoteSessionRows(`1700000000\t10\t/a.jsonl\t${header}\t`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.name).toBeUndefined();
+  });
+
+  it("损坏的 JSON 不影响整行，只是缺字段", () => {
+    const rows = parseRemoteSessionRows(`1700000000\t10\t/a.jsonl\t{not-json\t{also-bad`);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ path: "/a.jsonl", cwd: undefined, name: undefined });
+  });
+
+  it("跳过空行与字段不足的行", () => {
+    expect(parseRemoteSessionRows("\n\ngarbage\n1\t2\tonly-three\n")).toEqual([]);
+  });
+
+  it("容忍 CRLF 与重复项", () => {
+    const header = JSON.stringify({ type: "session", cwd: "/p" });
+    const line = `1700000000\t1\t/a.jsonl\t${header}\t`;
+    expect(parseRemoteSessionRows(`${line}\r\n${line}\r\n`)).toHaveLength(2);
+  });
+});
+
+describe("buildListSessionsScript", () => {
+  it("macOS 用 BSD stat 方言", () => {
+    const script = buildListSessionsScript("/s", "Darwin");
+    expect(script).toContain("stat -f '%m %z'");
+    expect(script).not.toContain("stat -c");
+  });
+
+  it("Linux 用 GNU stat 方言", () => {
+    const script = buildListSessionsScript("/s", "Linux");
+    expect(script).toContain("stat -c '%Y %s'");
+    expect(script).not.toContain("stat -f");
+  });
+
+  it("目录不存在时以 3 退出（上层当作空列表，不报错）", () => {
+    expect(buildListSessionsScript("/s", "Linux")).toContain("|| exit 3");
+  });
+
+  it("目录路径里的单引号被转义，不会拆坏脚本", () => {
+    expect(buildListSessionsScript("/a'b", "Linux")).toContain(`d='/a'\\''b'`);
+  });
+
+  it("默认远端目录相对家目录解析", () => {
+    expect(DEFAULT_REMOTE_SESSION_SUBDIR).toBe(".pi/agent/sessions");
+  });
+});
+
+describe("listSessions 脚本实跑（本机 sh）", () => {
+  // Windows 上没有 sh；本地开发机是 macOS/Linux，够覆盖真机逻辑。
+  it.skipIf(process.platform === "win32")("列出会话并输出 5 段 TSV，名称与 cwd 都能解析", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-cable-remote-"));
+    try {
+      const bucket = join(dir, "bucket");
+      mkdirSync(bucket);
+      writeFileSync(
+        join(bucket, "1.jsonl"),
+        [
+          JSON.stringify({ type: "session", version: 3, cwd: "/p" }),
+          JSON.stringify({ type: "message", role: "user", text: "hi" }),
+          JSON.stringify({ type: "session_info", name: "远程会话" }),
+          "",
+        ].join("\n"),
+      );
+
+      const os = process.platform === "darwin" ? "Darwin" : "Linux";
+      const stdout = execFileSync("sh", ["-c", buildListSessionsScript(dir, os)], {
+        encoding: "utf-8",
+      });
+
+      const rows = parseRemoteSessionRows(stdout);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.name).toBe("远程会话");
+      expect(rows[0]?.cwd).toBe("/p");
+      expect(rows[0]?.size).toBeGreaterThan(0);
+      expect(rows[0]?.updatedAt).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

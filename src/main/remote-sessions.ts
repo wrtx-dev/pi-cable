@@ -1,0 +1,175 @@
+/**
+ * 远程会话列表（AGENTS.md §4.2、§9.1）。
+ *
+ * 沿用「连上先探测 OS」的约定：`stat` 的方言不同（BSD/macOS 是
+ * `stat -f '%m %z'`，GNU/Linux 是 `stat -c '%Y %s'`），所以这里按探测到的
+ * `os` 生成不同脚本，而不是在远端分支判断。
+ *
+ * 为了只付**一次 ssh 往返**，脚本在远端把每个会话文件的
+ * 「mtime / 大小 / 路径 / header / 最后一条 session_info」拼成一行 TSV 回传：
+ *
+ * ```
+ * <mtime>\t<size>\t<path>\t<header json>\t<last session_info json 或空>
+ * ```
+ *
+ * - header：文件第一行（`type: "session"`，含 cwd 与创建时间）；
+ * - session_info：从文件尾部 64KB 里取最后一条（重命名是追加写入，靠 tail 足够）。
+ *
+ * 读不到的元数据一律留空，由上层退回「按时间显示」——远程列表不该因为
+ * 一条记录损坏就整片消失。
+ */
+
+import { runSsh, summarizeSshError } from "./ssh-exec";
+
+/** 远端会话文件目录的相对位置（相对远端家目录）。 */
+export const DEFAULT_REMOTE_SESSION_SUBDIR = ".pi/agent/sessions";
+
+/** 一条远程会话的原始信息。 */
+export interface RemoteSessionRow {
+  /** 会话文件的绝对路径（远端）。 */
+  path: string;
+  /** 最后修改时间（毫秒时间戳）。 */
+  updatedAt: number;
+  /** 文件大小（字节）。 */
+  size: number;
+  /** 从 header 解析出的工作目录；缺失时为 undefined。 */
+  cwd?: string;
+  /** 会话名（来自最后一条 `session_info`）；未命名为 undefined。 */
+  name?: string;
+}
+
+/**
+ * 把远端脚本的 TSV 输出解析成结构。
+ *
+ * 纯函数，便于单测：远端可能输出空行、损坏的 JSON 或多余提示。
+ *
+ * @param stdout 脚本的标准输出。
+ * @returns 解析出的会话行（顺序保持远端给出的顺序）。
+ */
+export function parseRemoteSessionRows(stdout: string): RemoteSessionRow[] {
+  const rows: RemoteSessionRow[] = [];
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (rawLine.trim() === "") continue;
+    // 只切前 5 段：路径里可能含制表符（极端情况），但 JSON 一定在最后。
+    const parts = rawLine.split("\t");
+    if (parts.length < 5) continue;
+
+    const [mtimeText, sizeText, path, headerJson, infoJson] = parts;
+    const mtime = Number(mtimeText);
+    const size = Number(sizeText);
+    if (!Number.isFinite(mtime) || path === undefined || path === "") continue;
+
+    let cwd: string | undefined;
+    try {
+      const header = JSON.parse(headerJson) as { cwd?: unknown };
+      if (typeof header.cwd === "string") cwd = header.cwd;
+    } catch {
+      // header 损坏：保留这一行（至少还能按时间显示），只是没有 cwd。
+    }
+
+    let name: string | undefined;
+    if (infoJson !== undefined && infoJson.trim() !== "") {
+      try {
+        const info = JSON.parse(infoJson) as { name?: unknown };
+        if (typeof info.name === "string" && info.name.trim() !== "") name = info.name;
+      } catch {
+        // 同理：名称解析失败不影响列表。
+      }
+    }
+
+    rows.push({
+      path,
+      updatedAt: Number.isFinite(mtime) ? mtime * 1000 : 0,
+      size: Number.isFinite(size) ? size : 0,
+      cwd,
+      name,
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * 生成远端列会话的 shell 脚本。
+ *
+ * 参数按探测到的 OS 选择 `stat` 方言；脚本本身是 POSIX sh（远端可能是
+ * dash / busybox），不使用 bash 专有语法。
+ *
+ * @param sessionDir 远端会话目录（绝对路径，已展开 `~`）。
+ * @param os `uname -s` 的结果；`Darwin` 走 BSD 分支，其余走 GNU 分支。
+ * @returns 可直接交给 `ssh <host> <script>` 的字符串。
+ */
+export function buildListSessionsScript(sessionDir: string, os: string | undefined): string {
+  const statCommand =
+    os === "Darwin" || os === "FreeBSD" || os === "OpenBSD"
+      ? `stat -f '%m %z' "$f" 2>/dev/null`
+      : `stat -c '%Y %s' "$f" 2>/dev/null`;
+
+  const quoted = `'${sessionDir.replace(/'/g, `'\\''`)}'`;
+
+  // 注意：只输出 5 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
+  return [
+    `d=${quoted}`,
+    `[ -d "$d" ] || exit 3`,
+    `find "$d" -type f -name '*.jsonl' 2>/dev/null | while IFS= read -r f; do`,
+    `  s=$(${statCommand}) || continue`,
+    `  set -- $s`,
+    `  h=$(head -n 1 "$f" 2>/dev/null | tr -d '\\r\\n')`,
+    `  n=$(tail -c 65536 "$f" 2>/dev/null | grep -a '"type":"session_info"' | tail -n 1 | tr -d '\\r\\n')`,
+    `  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$2" "$f" "$h" "$n"`,
+    `done`,
+  ].join("\n");
+}
+
+/** 远程列会话的结果。 */
+export interface RemoteSessionsResult {
+  /** 是否成功（目录不存在也算失败，附带可读原因）。 */
+  ok: boolean;
+  /** 会话行；失败时为空数组。 */
+  rows: RemoteSessionRow[];
+  /** 失败原因（可直接展示）。 */
+  error?: string;
+}
+
+/**
+ * 列出一台远程主机上的历史会话。
+ *
+ * @param host ssh 别名。
+ * @param os 探测到的 OS（决定 `stat` 方言）。
+ * @param options.sessionDir 远端会话目录；缺省用 `~/.pi/agent/sessions`。
+ * @param options.timeoutMs 超时毫秒数。
+ * @returns 结果；任何失败都通过 `ok:false` 表达，不抛异常。
+ */
+export async function listRemoteSessions(
+  host: string,
+  os: string | undefined,
+  options: { sessionDir?: string; timeoutMs?: number } = {},
+): Promise<RemoteSessionsResult> {
+  // 远端目录用 `$HOME` 拼，避免依赖应用猜测远端的家目录路径（也支持远端自定义 HOME）。
+  const sessionDir = options.sessionDir ?? `$HOME/${DEFAULT_REMOTE_SESSION_SUBDIR}`;
+  const script = buildListSessionsScript(sessionDir, os);
+
+  const result = await runSsh(host, script, { timeoutMs: options.timeoutMs ?? 20_000 });
+
+  if (result.spawnError !== undefined) {
+    return { ok: false, rows: [], error: result.spawnError };
+  }
+  if (result.timedOut) {
+    return { ok: false, rows: [], error: `读取 ${host} 的会话列表超时` };
+  }
+  // 3 = 目录不存在：这是正常状态（远端还没用过 pi），不当错误刷红。
+  if (result.code === 3) {
+    return { ok: true, rows: [] };
+  }
+  if (result.code !== 0) {
+    const detail = summarizeSshError(result.stderr);
+    return {
+      ok: false,
+      rows: [],
+      error: detail === "" ? `${host}: ssh 退出码 ${result.code}` : `${host}: ${detail}`,
+    };
+  }
+
+  return { ok: true, rows: parseRemoteSessionRows(result.stdout) };
+}

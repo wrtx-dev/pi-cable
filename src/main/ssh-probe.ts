@@ -1,18 +1,14 @@
 /**
  * 远程主机探测（AGENTS.md §4.2）。
  *
- * 连上远程机器后的**第一件事是问清它是什么系统**：会话目录、路径分隔符、
- * `stat` 的参数、默认 shell 都与此有关（例如选 `stat -f '%m'` 还是 `-c '%Y'`）。
- * 因此 `SshTransport` 启动前先跑一次 `probeRemote()`，把 OS / 架构 / pi 是否
- * 可用缓存下来，后续读取会话列表时按 OS 选命令。
+ * 连上远程机器后的**第一件事是问清它是什么系统**：`stat` 的方言、路径分隔符、
+ * 默认 shell 都与此有关（例如 `stat -f '%m'` 还是 `-c '%Y'`）。因此远程会话列表
+ * 之前先跑一次 `probeRemote()`，把 OS / 架构 / pi 是否可用拿到手。
  *
- * 约束（与 `pi-cli.ts` 同源）：
- * - `spawn` 而非 `exec`，参数以数组传；
- * - 一律带超时，超时 SIGKILL；
- * - **不传密码**：依赖系统 ssh-agent / key，`BatchMode=yes` 保证无交互。
+ * 执行逻辑复用 `ssh-exec.ts`：超时、`BatchMode=yes`、错误摘要三处只写一遍。
  */
 
-import { spawn } from "node:child_process";
+import { runSsh, summarizeSshError } from "./ssh-exec";
 
 /** 一次探测的结果。 */
 export interface RemoteProbeResult {
@@ -28,20 +24,20 @@ export interface RemoteProbeResult {
   error?: string;
 }
 
-/** 探测用的远程脚本：三行输出，避免任何依赖。 */
+/** 探测用的远程脚本：三行输出，不依赖除 `uname` / `command` 之外的任何东西。 */
 const PROBE_SCRIPT = [
   "uname -s 2>/dev/null || echo unknown",
   "uname -m 2>/dev/null || echo unknown",
   "command -v pi 2>/dev/null || echo ''",
 ].join("; ");
 
-/** 默认超时：ssh 建连通常 1s 内；超时说明网络/配置有问题。 */
+/** 默认超时：ssh 建连通常 1s 内；超时说明网络 / 配置有问题。 */
 const PROBE_TIMEOUT_MS = 8000;
 
 /**
  * 解析探测脚本的输出。
  *
- * 纯函数，便于单测：远端可能输出空行、多余提示或 CRLF。
+ * 纯函数，便于单测：远端可能输出空行、`unknown` 占位或 CRLF。
  *
  * @param stdout 远程命令的标准输出。
  * @returns OS / 架构 / pi 路径（字段缺失时为 undefined）。
@@ -61,57 +57,21 @@ export function parseProbeOutput(stdout: string): Pick<RemoteProbeResult, "os" |
  * @param timeoutMs 超时毫秒数。
  * @returns 探测结果；失败时 `error` 是可直接展示的文案。
  */
-export function probeRemote(host: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<RemoteProbeResult> {
-  return new Promise((resolvePromise) => {
-    let settled = false;
-    const finish = (result: RemoteProbeResult): void => {
-      if (settled) return;
-      settled = true;
-      resolvePromise(result);
-    };
+export async function probeRemote(
+  host: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<RemoteProbeResult> {
+  const result = await runSsh(host, PROBE_SCRIPT, { timeoutMs });
 
-    // BatchMode：禁止口令交互（没有 key 就直接失败，而不是挂在终端里等输入）。
-    const child = spawn(
-      "ssh",
-      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, PROBE_SCRIPT],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
+  if (result.spawnError !== undefined) return { ok: false, error: result.spawnError };
+  if (result.timedOut) {
+    return { ok: false, error: `连接超时（${Math.round(timeoutMs / 1000)}s）：${host}` };
+  }
+  if (result.code !== 0) {
+    // stderr 里是 ssh 自己的报错（权限 / 主机不可达），原样回给用户最有用。
+    const detail = summarizeSshError(result.stderr);
+    return { ok: false, error: detail === "" ? `ssh 退出码 ${result.code}` : detail };
+  }
 
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf-8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf-8");
-    });
-
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish({ ok: false, error: `连接超时（${Math.round(timeoutMs / 1000)}s）：${host}` });
-    }, timeoutMs);
-
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      finish({
-        ok: false,
-        error:
-          error.code === "ENOENT"
-            ? "找不到 ssh：请确认系统已安装 OpenSSH 客户端"
-            : `无法启动 ssh：${error.message}`,
-      });
-    });
-
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) {
-        // stderr 里是 ssh 自己的报错（权限 / 主机不可达），原样回给用户最有用。
-        const detail = stderr.trim().split(/\r?\n/).slice(-3).join(" ");
-        finish({ ok: false, error: detail === "" ? `ssh 退出码 ${code}` : detail });
-        return;
-      }
-      const parsed = parseProbeOutput(stdout);
-      finish({ ok: true, ...parsed });
-    });
-  });
+  return { ok: true, ...parseProbeOutput(result.stdout) };
 }
