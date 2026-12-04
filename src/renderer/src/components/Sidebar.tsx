@@ -98,6 +98,7 @@ export function Sidebar({
   onSwitch,
   remoteHosts = [],
   onSwitchRemote,
+  onNewRemoteWorkspace,
   onRename,
   onNewInWorkspace,
   running,
@@ -121,6 +122,13 @@ export function Sidebar({
    * 而 `onSwitch(path)` 隐含「本机会话」。
    */
   onSwitchRemote?: (host: string, path: string) => Promise<void>;
+  /**
+   * 在远程主机上新建工作区（§4.2）。
+   *
+   * 远端没有目录选择器，入口放在机器分区标题的 `+` 上：点击后由 App
+   * 打开「输入远端路径」的对话框。
+   */
+  onNewRemoteWorkspace?: (host: string) => void;
   onRename: (name: string) => Promise<boolean>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
@@ -336,6 +344,14 @@ export function Sidebar({
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
                 open={expandedMachines.has(machine.key)}
+                onAdd={
+                  machine.host && onNewRemoteWorkspace
+                    ? () => onNewRemoteWorkspace(machine.host as string)
+                    : undefined
+                }
+                addLabel={
+                  machine.host ? t("sidebar.newWorkspaceOnHost", { host: machine.host }) : undefined
+                }
                 onToggle={() =>
                   setExpandedMachines((previous) => {
                     const next = new Set(previous);

@@ -64,6 +64,7 @@ import { RuntimeManager } from "./runtime-manager";
 import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
 import { listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
+import { prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
@@ -760,6 +761,18 @@ function registerRuntimeHandlers(): void {
 
     return { host, ok: true, sessions };
   });
+
+  ipcMain.handle(
+    IPC.SSH_PREPARE,
+    async (_event, host: string, path: string, create?: boolean) => {
+      // host 必须在 ssh config 里（与 SSH_SESSIONS 同一套白名单）。
+      const known = (await listSshHosts()).hosts;
+      if (!known.includes(host)) {
+        return { ok: false, error: tm("main.sshHostUnknown", { host }) };
+      }
+      return prepareRemoteWorkspace(host, path, create !== false);
+    },
+  );
 
   ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
     // 远程目标不做本机的路径校验 / realpath / 建目录：那些都是「在本机」的规则，

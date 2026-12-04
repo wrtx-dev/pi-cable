@@ -162,6 +162,7 @@ export function MainHeader({
   sidebarCollapsed,
   hasLeftColumn,
   hasWorkspace,
+  remote = false,
   onToggleSidebar,
   onBackToChat,
   onOpenSettings,
@@ -176,6 +177,14 @@ export function MainHeader({
   /** 左侧是否有栏内容（侧栏或设置导航）。macOS 折叠后需要给红绿灯留位。 */
   hasLeftColumn: boolean;
   hasWorkspace: boolean;
+  /**
+   * 当前运行时是否在远程主机上（§4.2）。
+   *
+   * 远程时隐藏「打开文件夹 / 打开终端 / System Prompt」：前两个操作的是**本机**
+   * 路径（会打开一个不存在的目录），第三个读的是本机 agent 目录的入口。
+   * 远程会话的详情改由侧栏与后续的主机面板承载。
+   */
+  remote?: boolean;
   onToggleSidebar: () => void;
   onBackToChat: () => void;
   onOpenSettings: () => void;
@@ -255,7 +264,7 @@ export function MainHeader({
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-center">
-        {minimal ? null : (
+        {minimal || remote ? null : (
           <>
             <IconAction
               label={t("workspace.openFolder")}
@@ -285,6 +294,17 @@ export function MainHeader({
               <Settings className="size-4" />
             </IconAction>
           </>
+        )}
+
+        {/* 远程时上面的整组被隐藏，但设置必须保留（它是本机能力）。 */}
+        {minimal || !remote ? null : (
+          <IconAction
+            label={t("titlebar.settings")}
+            active={view === "settings"}
+            onClick={onOpenSettings}
+          >
+            <Settings className="size-4" />
+          </IconAction>
         )}
 
         {platform && !isMac ? <WindowControls maximized={maximized} /> : null}

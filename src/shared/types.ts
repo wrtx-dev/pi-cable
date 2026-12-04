@@ -903,6 +903,21 @@ export interface PiApi {
    */
   sshHosts(): Promise<string[]>;
   /**
+   * 在远程主机上准备一个 workspace：必要时建目录，并返回规范化后的绝对路径。
+   *
+   * 远端目录选择器不可用（目录选择器只认本机），所以界面让用户手输路径，
+   * 由主进程 `ssh mkdir -p` + `cd … && pwd -P` 落定真实路径。
+   *
+   * @param host ssh 别名。
+   * @param path 远端路径（支持 `~/…`）。
+   * @param create 目录不存在时是否创建（默认 true）。
+   */
+  sshPrepareWorkspace(
+    host: string,
+    path: string,
+    create?: boolean,
+  ): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  /**
    * 列出一台远程主机上的历史会话。
    *
    * 主进程先用 ssh 探测远端 OS（决定 `stat` 方言），再用一条命令回传列表；

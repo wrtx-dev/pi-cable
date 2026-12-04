@@ -8,7 +8,7 @@
  * 只有一台机器（纯本地）时整个分区**不渲染** —— 由 `Sidebar` 决定。
  */
 
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -19,6 +19,8 @@ import { cn } from "@renderer/lib/utils";
  * @param props.count 该机器下的会话总数（收起时也能看出有多少东西被藏起来）。
  * @param props.open 是否展开。
  * @param props.onToggle 折叠 / 展开回调。
+ * @param props.onAdd 有值时在计数左侧显示 `+`（远程主机：在该主机上新建工作区）。
+ * @param props.addLabel `+` 的 tooltip / aria-label（与文案同源）。
  * @param props.children 分区内容（工作区分组）。
  */
 export function MachineSection({
@@ -27,6 +29,8 @@ export function MachineSection({
   count,
   open,
   onToggle,
+  onAdd,
+  addLabel,
   children,
 }: {
   label: string;
@@ -34,20 +38,23 @@ export function MachineSection({
   count: number;
   open: boolean;
   onToggle: () => void;
+  onAdd?: () => void;
+  addLabel?: string;
   children: React.ReactNode;
 }): JSX.Element {
   const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
     <div className="mt-2">
+      {/* 头部分成两个兄弟按钮：把 `+` 套进折叠按钮是非法的嵌套 button（§7.7）。 */}
+      <div className="group flex items-center rounded-md hover:bg-accent">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
         data-machine-section={label}
         className={cn(
-          "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors",
-          "hover:bg-accent",
+          "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors",
         )}
       >
         <Chevron className="size-3 shrink-0 text-muted-foreground/70" />
@@ -68,6 +75,23 @@ export function MachineSection({
           {count === 0 ? "" : count}
         </span>
       </button>
+
+      {onAdd ? (
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label={addLabel}
+          title={addLabel}
+          className={cn(
+            "mr-0.5 grid size-6 shrink-0 place-items-center rounded text-muted-foreground/70",
+            "opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100",
+            "focus-visible:opacity-100",
+          )}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      ) : null}
+      </div>
 
       {/* 折叠是条件渲染、**没有高度过渡**（与工作区分组不同）：
           机器分区只在多机时出现，目前还没接 SSH，先保持简单；

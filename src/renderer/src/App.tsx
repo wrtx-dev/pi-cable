@@ -29,6 +29,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { RemoteWorkspaceDialog } from "@renderer/components/RemoteWorkspaceDialog";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsNav } from "@renderer/components/SettingsNav";
@@ -732,6 +733,37 @@ export function App(): JSX.Element {
     };
   }, []);
 
+  /** 远程新建工作区对话框的目标主机（null = 关闭，§4.2）。 */
+  const [remoteDialog, setRemoteDialog] = useState<{ host: string; initialPath: string } | null>(
+    null,
+  );
+
+  /**
+   * 在远程主机上准备目录并开一个新会话。
+   *
+   * 目录由主进程 `ssh mkdir -p` 创建、`pwd -P` 规范化（远端没有目录选择器）；
+   * 规范化很重要：`~/proj` 与 `/home/u/proj` 会被算成两个运行时键（§7.12）。
+   *
+   * @param host ssh 别名。
+   * @param path 用户输入的远端路径。
+   * @returns 失败时的可读原因；成功返回 null（对话框自行关闭）。
+   */
+  const createRemoteWorkspace = useCallback(
+    async (host: string, path: string): Promise<string | null> => {
+      const prepared = await window.piApi.sshPrepareWorkspace(host, path, true);
+      if (!prepared.ok) return prepared.error;
+      const result = await runtimes.ensure({
+        host,
+        workspace: prepared.path,
+        // 目录刚由主进程建好，这里不再要求创建（远端路径不做本机校验）。
+        createDirectory: false,
+        freshKey: String(Date.now()),
+      });
+      return result.ok ? null : result.error;
+    },
+    [runtimes],
+  );
+
   /**
    * 打开一条远程会话。
    *
@@ -936,6 +968,13 @@ export function App(): JSX.Element {
             onSwitch={openSession}
             remoteHosts={remoteHosts}
             onSwitchRemote={openRemoteSession}
+            onNewRemoteWorkspace={(host) => {
+              // 预填该主机最近用过的 workspace（按会话活动时间），没有就是 ~。
+              const latest = [...(remoteHosts.find((item) => item.host === host)?.sessions ?? [])].sort(
+                (a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+              )[0];
+              setRemoteDialog({ host, initialPath: latest?.cwd || "~" });
+            }}
             onRename={controller.renameSession}
             onNewInWorkspace={async (path) => {
               if (newSessionRef.current) return;
@@ -997,6 +1036,7 @@ export function App(): JSX.Element {
             />
           ) : (
             <MainHeader
+            remote={Boolean(runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host)}
             view={view}
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
@@ -1294,6 +1334,18 @@ export function App(): JSX.Element {
         onRefresh={controller.refreshStats}
         onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
+
+      {remoteDialog ? (
+        <RemoteWorkspaceDialog
+          host={remoteDialog.host}
+          initialPath={remoteDialog.initialPath}
+          open
+          onOpenChange={(open) => {
+            if (!open) setRemoteDialog(null);
+          }}
+          onSubmit={(path) => createRemoteWorkspace(remoteDialog.host, path)}
+        />
+      ) : null}
 
       <RenameSessionDialog
         open={renaming}

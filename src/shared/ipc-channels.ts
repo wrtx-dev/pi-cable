@@ -30,6 +30,8 @@ export const IPC = {
   SSH_HOSTS: "ssh:hosts",
   /** 列出一台远程主机的历史会话（先探测 OS 再按方言读）。 */
   SSH_SESSIONS: "ssh:sessions",
+  /** 在远程主机上建目录并返回规范化绝对路径（远程新建工作区用）。 */
+  SSH_PREPARE: "ssh:prepare-workspace",
 } as const;
 
 /**
