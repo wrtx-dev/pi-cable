@@ -264,27 +264,35 @@ export function MainHeader({
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-center">
-        {minimal || remote ? null : (
+        {minimal ? null : (
           <>
-            <IconAction
-              label={t("workspace.openFolder")}
-          disabled={!hasWorkspace}
-          onClick={onOpenFolder}
-        >
-          <FolderOpen className="size-4" />
-        </IconAction>
+            {/* 文件夹 / 终端操作的是**本机**路径：远程会话里点了只会打开一个
+                不存在的目录，因此不渲染（§4.2）。 */}
+            {remote ? null : (
+              <>
+                <IconAction
+                  label={t("workspace.openFolder")}
+                  disabled={!hasWorkspace}
+                  onClick={onOpenFolder}
+                >
+                  <FolderOpen className="size-4" />
+                </IconAction>
 
-        <IconAction
-          label={t("workspace.openTerminal")}
-          disabled={!hasWorkspace}
-          onClick={onOpenTerminal}
-        >
-          <Terminal className="size-4" />
-        </IconAction>
+                <IconAction
+                  label={t("workspace.openTerminal")}
+                  disabled={!hasWorkspace}
+                  onClick={onOpenTerminal}
+                >
+                  <Terminal className="size-4" />
+                </IconAction>
+              </>
+            )}
 
-        <IconAction label={t("titlebar.inspectPrompt")} onClick={onInspectPrompt}>
-          <Braces className="size-4" />
-        </IconAction>
+            {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
+                远端同样有，因此远程也保留。 */}
+            <IconAction label={t("titlebar.inspectPrompt")} onClick={onInspectPrompt}>
+              <Braces className="size-4" />
+            </IconAction>
 
             <IconAction
               label={t("titlebar.settings")}
@@ -294,17 +302,6 @@ export function MainHeader({
               <Settings className="size-4" />
             </IconAction>
           </>
-        )}
-
-        {/* 远程时上面的整组被隐藏，但设置必须保留（它是本机能力）。 */}
-        {minimal || !remote ? null : (
-          <IconAction
-            label={t("titlebar.settings")}
-            active={view === "settings"}
-            onClick={onOpenSettings}
-          >
-            <Settings className="size-4" />
-          </IconAction>
         )}
 
         {platform && !isMac ? <WindowControls maximized={maximized} /> : null}

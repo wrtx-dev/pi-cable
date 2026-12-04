@@ -58,9 +58,9 @@
 | 项 | 说明 | 验证方式 |
 |---|---|---|
 | 远端会话端到端验收 | 拆掉 `@`、导出这类本机假设之后，在 `thinkpad` 上完整走一轮：开历史会话 → 发 prompt → 工具卡 / diff → 状态卡指标 | 真机操作 + 截图 |
-| `@` 文件补全对远程是坏的 | `IPC_RUNTIME.LIST_FILES` 用本机 `fs` 扫 `entry.workspace`（远端路径）→ 恒为空 | 远程会话里输入 `@` 应能列出远端文件，或明确禁用并提示 |
-| `.jsonl` 导出对远程必失败 | `export-session` 的 jsonl 分支是本地 `copyFile(remotePath, local)` | 远程会话导出 `.jsonl` 应走 `ssh cat` 或禁用该格式 |
-| 远程 System Prompt | `get_entries` 走 runtime，本来可用；当前按钮被一起隐藏了 | 恢复 `{}` 按钮（只读查看），本机/远端行为一致 |
+| ~~`@` 文件补全~~ | 已完成：`remote-files.ts` 走 ssh `find`（prune + 4000 上限 + 5s 缓存） | 真机 3675 条 |
+| ~~`.jsonl` 导出~~ | 已完成：远程走 `ssh cat` 写本地 | 真机取回成功 |
+| ~~远程 System Prompt~~ | 已完成：远程保留 `{}` | typecheck + 复用既有运行时通道 |
 
 ## P1 — 缺陷修复
 

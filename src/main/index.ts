@@ -64,6 +64,7 @@ import { RuntimeManager } from "./runtime-manager";
 import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
 import { listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
+import { copyRemoteFile, listRemoteWorkspaceFiles } from "./remote-files";
 import { prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
@@ -1036,9 +1037,15 @@ function registerRuntimeHandlers(): void {
   });
   // `@` 补全的文件列表：走带 TTL 的缓存。多会话并行下用户在会话之间来回切时，
   // 每次载入都会拉一次，而这个列表只在「目录真的变了」时才需要重扫。
-  ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) => {
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string) => {
     const entry = manager.get(runtimeId);
-    return entry ? listWorkspaceFilesCached(entry.workspace) : [];
+    if (!entry) return [];
+    // 远程 workspace 走 ssh 列文件：本机 `fs` 对远端路径只会返回空（§4.2）。
+    if (entry.host) {
+      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace);
+      return files.map((path) => ({ path, isDirectory: false }));
+    }
+    return listWorkspaceFilesCached(entry.workspace);
   });
   ipcMain.handle(
     IPC_RUNTIME.COMPACT,
@@ -1126,6 +1133,10 @@ function registerRuntimeHandlers(): void {
       {
         exportHtml: (path) => entry.service.exportHtml(path),
         sessionFile: state.sessionFile,
+        // 远程会话文件在远端：`.jsonl` 导出的复制必须走 ssh，本地 copyFile 会 ENOENT。
+        copy: entry.host
+          ? (from, to) => copyRemoteFile(entry.host as string, from, to)
+          : undefined,
       },
       target,
     );

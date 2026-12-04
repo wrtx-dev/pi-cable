@@ -1572,7 +1572,7 @@ busy = streaming                                   // 正在生成
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 主区顶行 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
-| `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
+| `/export` | `export_html`（`.jsonl` 由主进程复制会话文件；**远程走 `ssh cat` 取回**） | `/` 面板「导出会话」 | 已实现（含远程会话） |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |

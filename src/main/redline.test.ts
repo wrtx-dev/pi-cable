@@ -65,6 +65,8 @@ const WRITE_ALLOWED = new Set([
   "system-prompt.ts",
   "export-session.ts",
   "workspace.ts",
+  // 远程 `.jsonl` 导出：内容来自远端，但落盘在本机用户选择的目标（§4.2）。
+  "remote-files.ts",
 ]);
 
 describe("红线守卫（§0：不侵入 Pi）", () => {
@@ -152,6 +154,7 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
       "ssh-exec.ts",
       "remote-sessions.ts",
       "remote-workspace.ts",
+      "remote-files.ts",
     ]);
     const offenders = [...sources]
       .filter(([name]) => !allowed.has(name))

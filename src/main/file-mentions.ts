@@ -36,7 +36,7 @@ const IGNORED_DIRS = new Set([
 ]);
 
 /** 补全列表里要跳过的扩展名（二进制/媒体，读进上下文没有意义）。 */
-const IGNORED_EXTENSIONS = new Set([
+export const IGNORED_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar",
   ".mp4", ".mov", ".mp3", ".wav", ".woff", ".woff2", ".ttf", ".otf", ".so", ".dylib",
   ".dll", ".exe", ".bin", ".sqlite", ".db", ".lock",
