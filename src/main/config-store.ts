@@ -75,6 +75,10 @@ export function defaultSettings(): AppSettings {
       defaultModel: null,
       defaultThinkingLevel: null,
     },
+    remote: {
+      // 默认不导入任何远程主机：由用户在「主机」对话框里显式勾选（§4.2）。
+      hosts: [],
+    },
     interaction: {
       sendKey: "enter",
       escStops: true,
@@ -154,6 +158,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const backend = subObject(raw, "backend");
   const model = subObject(raw, "model");
   const interaction = subObject(raw, "interaction");
+  const remote = subObject(raw, "remote");
 
   // 默认模型的校验比其它字段稍严：provider 与 id 必须都是非空字符串，
   // 否则会把一个无法 `set_model` 的对象塞进启动流程。
@@ -201,6 +206,19 @@ export function normalizeSettings(raw: unknown): AppSettings {
       defaultThinkingLevel:
         typeof model.defaultThinkingLevel === "string" ? model.defaultThinkingLevel : null,
     },
+    remote: {
+      // 只接受字符串数组并去重：损坏的配置不能让侧栏崩掉。
+      hosts: Array.isArray(remote?.hosts)
+        ? [
+            ...new Set(
+              remote.hosts
+                .filter((host): host is string => typeof host === "string")
+                .map((host) => host.trim())
+                .filter((host) => host !== ""),
+            ),
+          ]
+        : defaults.remote.hosts,
+    },
     interaction: {
       sendKey: SEND_KEYS.includes(interaction.sendKey as never)
         ? (interaction.sendKey as AppSettings["interaction"]["sendKey"])
@@ -234,6 +252,8 @@ export function mergePatch(current: AppSettings, patch: AppSettingsPatch): AppSe
     backend: { ...current.backend, ...(patch.backend ?? {}) },
     model: { ...current.model, ...(patch.model ?? {}) },
     interaction: { ...current.interaction, ...(patch.interaction ?? {}) },
+    // 数组整体替换：`remote.hosts` 是「当前选择」，不能与旧值合并。
+    remote: { ...current.remote, ...(patch.remote ?? {}) },
   });
 }
 

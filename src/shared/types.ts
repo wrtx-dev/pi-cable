@@ -731,6 +731,25 @@ export interface RemoteHostSessions {
   error?: string;
 }
 
+/**
+ * 侧栏展示用的远程主机摘要（§4.2）。
+ *
+ * 与 `RemoteHostSessions` 的区别：这是**懒加载**的视图模型 ——
+ * `sessions` 未载入时为 undefined，`loading` 表示正在读取。
+ */
+export interface RemoteHostSummary {
+  /** ssh 别名。 */
+  host: string;
+  /** 已载入的会话；未载入时为 undefined。 */
+  sessions?: SessionSummary[];
+  /** 是否成功载入（未载入时省略）。 */
+  ok?: boolean;
+  /** 是否正在载入。 */
+  loading?: boolean;
+  /** 失败原因。 */
+  error?: string;
+}
+
 /** 创建运行时的目标。 */
 export interface RuntimeTarget {
   /**
@@ -1283,6 +1302,19 @@ export interface AppSettings {
   model: ModelSettings;
   /** 交互行为。 */
   interaction: InteractionSettings;
+  /** 远程主机（§4.2）。 */
+  remote: RemoteSettings;
+}
+
+/** 远程主机（§4.2）：由用户显式选择要纳入界面的主机。 */
+export interface RemoteSettings {
+  /**
+   * 用户**主动选择**导入的主机别名（来自 `~/.ssh/config`）。
+   *
+   * 不自动导入全部 Host：ssh 配置里常有一堆内部地址与跳板机，
+   * 全量列出来既吵又会在启动时对每台都发起连接探测。
+   */
+  hosts: string[];
 }
 
 /** 配置补丁：允许只更新任意深度的部分字段。 */
@@ -1291,6 +1323,7 @@ export interface AppSettingsPatch {
   backend?: Partial<BackendSettings>;
   model?: Partial<ModelSettings>;
   interaction?: Partial<InteractionSettings>;
+  remote?: Partial<RemoteSettings>;
 }
 
 /** 配置的分类名，用于「重置本页」。 */

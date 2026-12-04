@@ -50,7 +50,7 @@
 | ~~运行时 host 维度~~ | 已完成：`RuntimeTarget.host`、会话键 `<host>|…`、`PiService.start({host, remotePiPath})`；远程跳过本机路径守卫 / `--session-dir` / 附加指令，不写 `lastWorkspace` | 3 例单测（host 不同 → 两个运行时；远端路径不被 resolve 改写） |
 | ~~侧栏接远程会话~~ | 已完成：机器分区按 ssh config 自动出现，远程会话按 workspace 分组，点击即 `ensure({host, workspace, sessionFile})` | 真机验收待做（见下条） |
 | ~~远程新建工作区~~ | 已完成：机器分区 `+` → 手输路径 → `ssh mkdir -p` + `pwd -P` → `ensure({host, workspace})`；含 `~/` 远端展开与 `~/.pi` 拦截 | 7 例单测 + `thinkpad` 真机建目录 |
-| 远程会话列表（待决策） | 方案 a：ssh 远端列 sessionDir；方案 b：只列本机历史，远程只有「新建」 | 定方案后补验收 |
+| ~~远程会话列表~~ | 已完成（方案 A）；另加主机导入（`remote.hosts`）与展开时懒加载 | — |
 
 ## P1 — 缺陷修复
 

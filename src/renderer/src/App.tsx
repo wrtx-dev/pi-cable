@@ -29,6 +29,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { RemoteHostsDialog } from "@renderer/components/RemoteHostsDialog";
 import { RemoteWorkspaceDialog } from "@renderer/components/RemoteWorkspaceDialog";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
@@ -709,29 +710,88 @@ export function App(): JSX.Element {
    * @param path 会话文件路径。
    */
   /**
-   * 远程主机与其会话（§4.2）。
+   * 远程主机会话：按主机懒加载（§4.2）。
    *
-   * 远程是可选能力：ssh 配置缺失、主机不可达都只影响对应分区，
-   * 不能打断本机使用，因此整段失败都静默（分区里会显示每台机器的错误）。
+   * 用户导入的主机默认折叠，**展开分区时才发起 ssh 探测与列目录**。
+   * 启动时对那些主机一台都不连接 —— ssh 配置里常有几十个 Host，
+   * 全量探测会让首屏慢上好几秒。
    */
-  const [remoteHosts, setRemoteHosts] = useState<RemoteHostSessions[]>([]);
+  const [remoteSessions, setRemoteSessions] = useState<
+    Record<string, RemoteHostSessions | "loading">
+  >({});
+  const loadingHosts = useRef<Set<string>>(new Set());
+
+  /**
+   * 载入某台主机的会话列表（幂等、并发合并且带缓存）。
+   *
+   * @param host ssh 别名。
+   */
+  const loadHostSessions = useCallback(
+    async (host: string) => {
+      if (loadingHosts.current.has(host)) return;
+      const cached = remoteSessions[host];
+      // 已成功载入过就不再拉：展开 / 折叠只是 UI 动作，不该重复付 ssh 往返。
+      if (cached !== undefined && cached !== "loading") return;
+      loadingHosts.current.add(host);
+      setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
+      try {
+        const result = await window.piApi.sshSessions(host);
+        setRemoteSessions((previous) => ({ ...previous, [host]: result }));
+      } finally {
+        loadingHosts.current.delete(host);
+      }
+    },
+    [remoteSessions],
+  );
+
+  /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
+  const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
+  const [allHosts, setAllHosts] = useState<string[] | null>(null);
+  const [hostsError, setHostsError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!hostsDialogOpen || allHosts !== null) return;
     let cancelled = false;
-    void (async () => {
-      try {
-        const hosts = await window.piApi.sshHosts();
-        if (hosts.length === 0) return;
-        const results = await Promise.all(hosts.map((host) => window.piApi.sshSessions(host)));
-        if (!cancelled) setRemoteHosts(results);
-      } catch {
-        // 静默：远程列表只是增强信息。
-      }
-    })();
+    void window.piApi
+      .sshHosts()
+      .then((hosts) => {
+        if (!cancelled) setAllHosts(hosts);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setHostsError(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [allHosts, hostsDialogOpen]);
+
+  /**
+   * 保存主机选择：写配置（`remote.hosts`），并丢掉被移除主机的会话缓存。
+   *
+   * @param hosts 新的主机列表。
+   */
+  const saveHosts = useCallback(
+    async (hosts: string[]) => {
+      await update({ remote: { hosts } });
+      setRemoteSessions((previous) =>
+        Object.fromEntries(Object.entries(previous).filter(([host]) => hosts.includes(host))),
+      );
+    },
+    [update],
+  );
+
+  /**
+   * 侧栏视图模型：只包含用户导入的主机，未载入的标记为 loading。
+   */
+  const remoteSummaries = useMemo(
+    () =>
+      (settings?.remote.hosts ?? []).map((host) => {
+        const entry = remoteSessions[host];
+        if (entry === undefined || entry === "loading") return { host, loading: true };
+        return { host, sessions: entry.sessions, ok: entry.ok, error: entry.error };
+      }),
+    [remoteSessions, settings?.remote.hosts],
+  );
 
   /** 远程新建工作区对话框的目标主机（null = 关闭，§4.2）。 */
   const [remoteDialog, setRemoteDialog] = useState<{ host: string; initialPath: string } | null>(
@@ -775,9 +835,11 @@ export function App(): JSX.Element {
    */
   const openRemoteSession = useCallback(
     async (host: string, path: string) => {
-      const target = remoteHosts
-        .find((item) => item.host === host)
-        ?.sessions.find((item) => item.path === path);
+      const entry = remoteSessions[host];
+      const target =
+        entry !== undefined && entry !== "loading"
+          ? entry.sessions.find((item) => item.path === path)
+          : undefined;
       const workspace = target?.cwd;
       if (!workspace) {
         setActionError(t("main.sshUnreachable"));
@@ -791,7 +853,7 @@ export function App(): JSX.Element {
       });
       if (!result.ok) setActionError(result.error);
     },
-    [remoteHosts, runtimes, t],
+    [remoteSessions, runtimes, t],
   );
 
   const openSession = useCallback(
@@ -966,13 +1028,16 @@ export function App(): JSX.Element {
             homeDir={health?.homeDir}
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
-            remoteHosts={remoteHosts}
+            remoteHosts={remoteSummaries}
+            onExpandMachine={(host) => void loadHostSessions(host)}
+            onChooseHosts={() => setHostsDialogOpen(true)}
             onSwitchRemote={openRemoteSession}
             onNewRemoteWorkspace={(host) => {
               // 预填该主机最近用过的 workspace（按会话活动时间），没有就是 ~。
-              const latest = [...(remoteHosts.find((item) => item.host === host)?.sessions ?? [])].sort(
-                (a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
-              )[0];
+              const entry = remoteSessions[host];
+              const latest = [
+                ...(entry !== undefined && entry !== "loading" ? entry.sessions : []),
+              ].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
               setRemoteDialog({ host, initialPath: latest?.cwd || "~" });
             }}
             onRename={controller.renameSession}
@@ -1333,6 +1398,18 @@ export function App(): JSX.Element {
         homeDir={health?.homeDir}
         onRefresh={controller.refreshStats}
         onCopyError={() => setActionError(t("error.clipboardFailed"))}
+      />
+
+      <RemoteHostsDialog
+        open={hostsDialogOpen}
+        hosts={allHosts}
+        selected={settings?.remote.hosts ?? []}
+        error={hostsError}
+        onOpenChange={(open) => {
+          setHostsDialogOpen(open);
+          if (!open) setHostsError(null);
+        }}
+        onSave={saveHosts}
       />
 
       {remoteDialog ? (

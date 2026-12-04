@@ -6,7 +6,7 @@
  * 整列底色是 canvas 灰（§7.2 三层明度），与主区的白只靠明度区分，不画分隔线。
  */
 
-import { FolderPlus } from "lucide-react";
+import { FolderPlus, Server } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandBar } from "@renderer/components/BrandBar";
 import { MachineSection } from "@renderer/components/MachineSection";
@@ -22,7 +22,7 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
-import type { RemoteHostSessions } from "@shared/types";
+import type { RemoteHostSummary } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -97,6 +97,8 @@ export function Sidebar({
   onNewWorkspace,
   onSwitch,
   remoteHosts = [],
+  onExpandMachine,
+  onChooseHosts,
   onSwitchRemote,
   onNewRemoteWorkspace,
   onRename,
@@ -113,8 +115,17 @@ export function Sidebar({
   homeDir: string | undefined;
   onNewWorkspace: () => void;
   onSwitch: (path: string) => Promise<void>;
-  /** 远程主机及其会话（§4.2）；没有配置 ssh 主机时为空数组。 */
-  remoteHosts?: RemoteHostSessions[];
+  /**
+   * 用户导入的远程主机及其会话（§4.2）。
+   *
+   * `sessions` 为 undefined 表示尚未载入（懒加载：展开分区时才拉，
+   * 避免启动时对每台主机都发起 ssh 探测）。
+   */
+  remoteHosts?: RemoteHostSummary[];
+  /** 展开某个远程主机分区时触发（用于懒加载会话列表）。 */
+  onExpandMachine?: (host: string) => void;
+  /** 打开「导入远程主机」对话框。 */
+  onChooseHosts?: () => void;
   /**
    * 打开一条**远程**会话。
    *
@@ -234,6 +245,7 @@ export function Sidebar({
       host?: string;
       groups: ReturnType<typeof groupByWorkspace>;
       error?: string;
+      loading?: boolean;
     }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
 
     for (const remote of remoteHosts) {
@@ -244,8 +256,9 @@ export function Sidebar({
         host: remote.host,
         // 远程会话没有「当前会话」的概念（活动运行时按 host 区分），
         // 因此不传 currentSessionFile / workspace，全部按默认折叠。
-        groups: groupByWorkspace(remote.sessions, undefined, homeDir, undefined),
-        error: remote.ok ? undefined : remote.error,
+        groups: groupByWorkspace(remote.sessions ?? [], undefined, homeDir, undefined),
+        error: remote.ok === false ? remote.error : undefined,
+        loading: remote.loading === true,
       });
     }
 
@@ -325,7 +338,18 @@ export function Sidebar({
           <span className="truncate">{t("sidebar.newWorkspace")}</span>
         </Button>
 
-        {/* 远程主机不再需要入口按钮：已配置的主机由 `~/.ssh/config` 自动出现在下方分区（§4.2）。 */}
+        {/* 导入远程主机：由用户显式选择要显示哪些主机（§4.2）。 */}
+        <Tooltip label={t("remoteHosts.button")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={t("remoteHosts.button")}
+            onClick={onChooseHosts}
+          >
+            <Server className="size-3.5" />
+          </Button>
+        </Tooltip>
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
@@ -352,21 +376,29 @@ export function Sidebar({
                 addLabel={
                   machine.host ? t("sidebar.newWorkspaceOnHost", { host: machine.host }) : undefined
                 }
-                onToggle={() =>
+                onToggle={() => {
+                  const willOpen = !expandedMachines.has(machine.key);
                   setExpandedMachines((previous) => {
                     const next = new Set(previous);
                     if (next.has(machine.key)) next.delete(machine.key);
                     else next.add(machine.key);
                     return next;
-                  })
-                }
+                  });
+                  // 展开时才拉会话（懒加载）：折叠着的主机不占用任何 ssh 往返。
+                  if (willOpen && machine.host) onExpandMachine?.(machine.host);
+                }}
               >
                 {machine.error ? (
                   <p className="px-2 py-1.5 text-2xs leading-relaxed text-destructive/80">
                     {machine.error}
                   </p>
-                ) : null}
-                {renderGroups(machine.groups, machine.host)}
+                ) : machine.loading ? (
+                  <p className="px-2 py-1.5 text-2xs text-muted-foreground">
+                    {t("sidebar.remoteLoading")}
+                  </p>
+                ) : (
+                  renderGroups(machine.groups, machine.host)
+                )}
               </MachineSection>
             ))}
           </div>
