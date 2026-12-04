@@ -2201,6 +2201,22 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 远程 `.jsonl` 导出 | 本地 `copyFile` 远端路径必失败 | 已修复：`ssh cat` 取回后本地写盘；真机取回 217 字节验证 |
 | 远程 System Prompt | 按钮被连带隐藏 | 已修复：远程保留 `{}`（`get_entries` 走 runtime，本就可用） |
 
+
+### 自动化验收（SSH，2026-12-04）
+
+执行方式：临时 Vitest 用例（跑完已删除，不入库）真连 `thinkpad`，并在打包产物上做启动检查。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 远端探测（§4.2） | `probeRemote("thinkpad")` | 通过（`Linux` / `x86_64` / `~/.pi/agent/bin/pi`） |
+| 远端会话列表（§4.2、§9.1） | `listRemoteSessions` | 通过（99 条，99 条有 cwd，99 条有预览，1 条有名称） |
+| `SshTransport` + RPC 往返（§4.2、§6.2） | 起 `ssh thinkpad … exec pi --mode rpc`，连发 `get_state`/`get_available_models`/`get_commands` | 通过（3 条响应；35 个模型；15 个命令；`sessionFile` 是远端 POSIX 路径） |
+| 远端新建工作区（§7.10） | `prepareRemoteWorkspace("$HOME/pi-cable-accept")` → 再删 | 通过（`mkdir` + `pwd -P` 得到 `/home/monkey/pi-cable-accept`） |
+| 拦截 Pi 配置目录（§0.1） | `prepareRemoteWorkspace("~/.pi/agent")` | 通过（拒绝） |
+| `.jsonl` 取回完整性（§7.13） | `copyRemoteFile` 取最大会话文件（119,141,157 字节） | 通过（字节数一致、无 U+FFFD、首行 JSON 可解析） |
+| 生产构建（§16.1） | `npm run package` + 直接启动产物 14s（`ELECTRON_ENABLE_LOGGING=1`） | 通过（打包成功；进程存活；无 `Uncaught`/`TypeError`/加载失败） |
+| 缺陷：`$HOME/...` 被路径校验误拒 | 验收用例 4 首次失败 → 修 → 重跑 | 已修复（`prepareRemoteWorkspace` 放行 `$HOME`）；新增 1 例回归用例 |
+
 ### 审查记录（§16.4）
 
 | 日期 | 范围 | 发现 | 处理 |

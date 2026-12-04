@@ -56,3 +56,13 @@ describe("相对路径与 .pi 拦截（评审补）", () => {
     expect(isPiConfigPath("/root/.pi")).toBe(true);
   });
 });
+
+describe("$HOME 形式（验收发现）", () => {
+  it("不会在本地校验阶段被拒（交给远端展开）", async () => {
+    const { prepareRemoteWorkspace } = await import("./remote-workspace");
+    // 主机名不存在 → 只在进入 ssh 之前做本地校验，因此这里断言的是错误内容不是「请填写绝对路径」。
+    const result = await prepareRemoteWorkspace("no-such-host.invalid", "$HOME/proj", true);
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error.includes("请填写绝对路径")).toBe(false);
+  }, 30000);
+});
