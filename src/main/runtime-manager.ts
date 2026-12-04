@@ -61,6 +61,8 @@ interface RuntimeEntry {
   host?: string;
   /** 远端 `pi` 的绝对路径（探测结果）。`reload` 重建进程时必须复用，否则远端 PATH 里找不到 pi。 */
   remotePiPath?: string;
+  /** 远端启动时前置到 PATH 的目录（见 ssh-probe）。 */
+  remotePathPrefix?: string;
 }
 
 /** 创建运行时所需的参数。 */
@@ -73,6 +75,8 @@ export interface EnsureRuntimeOptions {
   host?: string;
   /** 远端 `pi` 的绝对路径（探测结果）；缺省时远端用裸 `pi`。 */
   remotePiPath?: string;
+  /** 远端启动时前置到 PATH 的目录（让 nvm 装的 node 可见）。 */
+  remotePathPrefix?: string;
   /**
    * 「再开一个新会话」的去重令牌。
    *
@@ -292,6 +296,7 @@ export class RuntimeManager {
       workspace,
       host,
       remotePiPath: options.remotePiPath,
+      remotePathPrefix: options.remotePathPrefix,
       sessionFile: options.sessionFile,
       freshKey: options.freshKey,
       service,

@@ -8,15 +8,22 @@ import { describe, expect, it } from "vitest";
 import { parseProbeOutput } from "./ssh-probe";
 
 describe("parseProbeOutput", () => {
-  it("解析 Linux 主机的三行输出", () => {
-    expect(parseProbeOutput("Linux\nx86_64\n/usr/local/bin/pi\n")).toEqual({
+  it("解析 Linux 主机的四行输出（含 PATH 前缀）", () => {
+    expect(
+      parseProbeOutput("Linux\nx86_64\n/home/u/.pi/agent/bin/pi\n/home/u/.nvm/versions/node/v22/bin\n"),
+    ).toEqual({
       os: "Linux",
       arch: "x86_64",
-      piPath: "/usr/local/bin/pi",
+      piPath: "/home/u/.pi/agent/bin/pi",
+      pathPrefix: "/home/u/.nvm/versions/node/v22/bin",
     });
   });
 
-  it("pi 不在 PATH 时 piPath 为 undefined", () => {
+  it("没有可用前缀时 pathPrefix 为 undefined", () => {
+    expect(parseProbeOutput("Linux\nx86_64\n/usr/local/bin/pi\n\n").pathPrefix).toBeUndefined();
+  });
+
+  it("找不到 pi 时 piPath 为 undefined", () => {
     const result = parseProbeOutput("Darwin\narm64\n\n");
     expect(result.os).toBe("Darwin");
     expect(result.piPath).toBeUndefined();

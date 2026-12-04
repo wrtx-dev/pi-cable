@@ -44,6 +44,13 @@ export interface TransportStartOptions {
    * 所以远端优先用探测到的绝对路径，探测不到才退回裸 `pi`。
    */
   remotePiPath?: string;
+  /**
+   * 前置到远端 PATH 的目录（冒号分隔）。
+   *
+   * 远端 pi 的启动器 / nvm 装的 pi 需要 `node`，而非交互 ssh 的 PATH 里没有它
+   * （见 ssh-probe 的注释）。
+   */
+  remotePathPrefix?: string;
   /** 追加在 `--mode rpc` 之后的参数（如 `--session-dir`、`--append-system-prompt`）。 */
   extraArgs?: string[];
   /**
@@ -221,6 +228,7 @@ export class LocalProcessTransport implements PiTransport {
           buildRemoteCommand(
             [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
             target.cwd,
+            options.remotePathPrefix?.trim(),
           ),
         ]
       : [...RPC_ARGS, ...(options.extraArgs ?? [])];
@@ -542,7 +550,17 @@ function shellQuote(value: string): string {
  * @param cwd 远端工作目录；缺省表示用登录目录。
  * @returns 供 `ssh <host> <command>` 使用的单条命令字符串。
  */
-function buildRemoteCommand(argv: string[], cwd: string | undefined): string {
-  const command = ["exec", ...argv].map(shellQuote).join(" ");
+function buildRemoteCommand(
+  argv: string[],
+  cwd: string | undefined,
+  pathPrefix: string | undefined,
+): string {
+  // PATH 前缀放在最前面：远端 pi（或其启动器）靠 PATH 找 node，
+  // 非交互 ssh 不会加载 nvm / .bashrc（`ser` 上实测 code=127）。
+  const prefix =
+    pathPrefix === undefined || pathPrefix === ""
+      ? ""
+      : `PATH=${shellQuote(pathPrefix)}:"$PATH" `;
+  const command = `${prefix}exec ${argv.map(shellQuote).join(" ")}`;
   return cwd ? `cd ${shellQuote(cwd)} && ${command}` : command;
 }

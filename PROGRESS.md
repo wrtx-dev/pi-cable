@@ -2194,7 +2194,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 状态卡高度 | 首版五行 + 分隔线 + 独立主题行共 ~130px，在 820px 高窗口里又高又空（截图对照后发现）；已改成两行紧凑（~62px）并同步 §7.9 | 已修（待双通道复验） |
 | 双通道自测 | `typecheck` / `test` / `package` 三绿，dev 实机截图逐页核对过；**打包产物未实际启动**（本机 AMFI 拦截未签名构建） | 见 `TODO.md` P0 |
 | SSH 会话列表 | 已定方案 A：探测 OS → 按 `stat` 方言一条 ssh 回传 TSV。`thinkpad` 实测 99 条会话可列出 | 通过（`npm test` 含 shell 实跑用例；真机 `ssh thinkpad` 冒烟） |
-| 远端 pi 不在 PATH | 非交互 ssh 下 `command -v pi` 为空；nvm 装的 `pi` 因缺 node 无法执行（`env: 'node': No such file`） | 已修复：探测优先 `~/.pi/agent/bin/pi`（自带 node），启动用绝对路径；`thinkpad` 实测 `get_state` / `get_available_models` 正常回帧 |
+| 远端 pi 不在 PATH | 非交互 ssh 下 `command -v pi` 为空；nvm 装的 `pi` 因缺 node 无法执行（`env: 'node': No such file`） | 已修复：探测优先 `~/.pi/agent/bin/pi`，启动用绝对路径；`thinkpad` 实测正常回帧 |
+| 缺陷：`ser` 上 code=127（`env: 'node'`） | 仅回传 pi 路径不够：`ser` 的 `~/.pi/agent/bin/pi` 启动器也要靠 PATH 找 node，而 node 只在 nvm 目录 | 已修复：探测额外回传 PATH 前缀（nvm bin / `.local/bin` / `/usr/local/bin` / homebrew），启动命令注入 `PATH='…':"$PATH"`；`ser` 与 `thinkpad` 实测 `get_state` 均成功 |
 | 远程新建工作区 | 机器分区 `+` → 手输远端路径 → `mkdir -p` + `pwd -P` → `ensure({host, workspace})`；`~/` 由远端展开，拒绝 `~/.pi` | 通过（7 例单测；`thinkpad` 实测建目录、规范化路径、清理均正常） |
 | 远程主机导入与懒加载 | 服务器按钮 → 勾选对话框（存 `remote.hosts`）；侧栏只显示选中的主机，展开时才拉会话 | 通过（4 例配置校验单测；dev 启动无报错，**视觉与交互待用户确认**） |
 | 远程 `@` 补全 | 本机 fs 对远端路径恒空 | 已修复：`remote-files.ts` 走 ssh `find`（prune 依赖/构建目录、4000 上限、5s 缓存）；真机 3675 条 |

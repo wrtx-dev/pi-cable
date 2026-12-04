@@ -639,6 +639,7 @@ function registerRuntimeHandlers(): void {
       sessionFile?: string;
       host?: string;
       remotePiPath?: string;
+      remotePathPrefix?: string;
     },
   ): Promise<SessionState> => {
     // host 决定传输层：有它就走 `ssh <host> …`，否则本地子进程（§4.2）。
@@ -646,6 +647,7 @@ function registerRuntimeHandlers(): void {
       cwd: target.workspace,
       host: target.host,
       remotePiPath: target.remotePiPath,
+      remotePathPrefix: target.remotePathPrefix,
     });
     if (target.sessionFile) {
       const switched = await service.switchSession(target.sessionFile);
@@ -832,11 +834,13 @@ function registerRuntimeHandlers(): void {
     // 远程先探测：拿远端 OS（供会话列表选 stat 方言）与可用的 pi 绝对路径。
     // 连不上 / 远端没有 pi 时**当场报错**，而不是让用户等一个必然失败的启动。
     let remotePiPath: string | undefined;
+    let remotePathPrefix: string | undefined;
     if (host) {
       const probe = await probeHost(host);
       if (!probe.ok) throw new Error(`${host}: ${probe.error ?? "无法连接"}`);
-      if (!probe.piPath) throw new Error(`${host}: 远端找不到 pi（已检查 ~/.pi/agent/bin、PATH）`);
+      if (!probe.piPath) throw new Error(`${host}: 远端找不到可运行的 pi（已检查 ~/.pi/agent/bin、PATH、nvm）`);
       remotePiPath = probe.piPath;
+      remotePathPrefix = probe.pathPrefix;
     }
 
     /** 启动（或复用）目标会话；并发同名启动已由 `ensure` 合并。 */
@@ -848,6 +852,7 @@ function registerRuntimeHandlers(): void {
           freshKey: target.freshKey,
           host,
           remotePiPath,
+          remotePathPrefix,
         },
         startRuntime,
       );
@@ -882,9 +887,9 @@ function registerRuntimeHandlers(): void {
     const host = entry.host;
     // 远端 pi 的绝对路径必须带上：非交互 ssh 的 PATH 里没有它，
     // 不带就会在「重载资源」后再起不来，会话从侧栏掉线（评审发现）。
-    const remotePiPath = host
-      ? entry.remotePiPath ?? (await probeHost(host)).piPath
-      : undefined;
+    const reloadProbe = host ? await probeHost(host) : undefined;
+    const remotePiPath = host ? entry.remotePiPath ?? reloadProbe?.piPath : undefined;
+    const remotePathPrefix = host ? entry.remotePathPrefix ?? reloadProbe?.pathPrefix : undefined;
     if (host && remotePiPath === undefined) throw new Error(`${host}: ${tm("main.sshUnreachable")}`);
 
     // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
@@ -901,7 +906,7 @@ function registerRuntimeHandlers(): void {
     if (!prepared.ok) throw new Error(prepared.error);
 
     const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile, freshKey, host, remotePiPath },
+      { workspace: prepared.path, sessionFile, freshKey, host, remotePiPath, remotePathPrefix },
       startRuntime,
     );
     activeRuntimeId = info.id;

@@ -240,7 +240,9 @@ export class PiService {
    * @returns 用户在输入任何内容之前的界面所需全部数据。
    * @throws 进程无法启动或初始快照获取失败时抛出。
    */
-  async start(options: { cwd?: string; host?: string; remotePiPath?: string } = {}): Promise<StartResult> {
+  async start(
+    options: { cwd?: string; host?: string; remotePiPath?: string; remotePathPrefix?: string } = {},
+  ): Promise<StartResult> {
     await this.stop();
 
     this.setStatus({ phase: "starting" });
@@ -329,6 +331,8 @@ export class PiService {
         piPath: settings.backend.piPath.trim() || undefined,
         // 远端用它自己探测到的绝对路径（本机配置里的 piPath 对远端没有意义）。
         remotePiPath: host ? options.remotePiPath : undefined,
+        // 远端 PATH 前缀：让 nvm / 启动器能找到 node。
+        remotePathPrefix: host ? options.remotePathPrefix : undefined,
         extraArgs,
         // 解析前丢弃工具输出的中间累计快照（§6.2、§7.9）。
         acceptLine: (line) => this.acceptLine(line),
