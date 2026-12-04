@@ -755,13 +755,16 @@ export function App(): JSX.Element {
    * 载入某台主机的会话列表（幂等、并发合并且带缓存）。
    *
    * @param host ssh 别名。
+   * @param force 用户主动展开：上一次失败时允许重试（其它情况仍然走缓存）。
    */
   const loadHostSessions = useCallback(
-    async (host: string) => {
+    async (host: string, force = false) => {
       if (loadingHosts.current.has(host)) return;
       const cached = remoteSessions[host];
       // 已成功载入过就不再拉：展开 / 折叠只是 UI 动作，不该重复付 ssh 往返。
-      if (cached !== undefined && cached !== "loading") return;
+      // 失败结果在「主动展开」时放行，否则用户修好密钥后只能重启应用。
+      const cachedOk = cached !== undefined && cached !== "loading" && cached.ok;
+      if (cachedOk || (cached !== undefined && cached !== "loading" && !force)) return;
       loadingHosts.current.add(host);
       setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
       showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
@@ -784,6 +787,19 @@ export function App(): JSX.Element {
     },
     [remoteSessions, showConnToast, t],
   );
+
+  /**
+   * 启动时（以及新增主机后）**主动连接所有已导入的主机**。
+   *
+   * 用户导入就意味着「我要用这台机器」，再要求展开才连接只是多一步等待；
+   * 折叠状态因此只承担 UI 意义，不再决定是否联网。
+   * 失败的主机保留错误、不自动重试（避免每次启动都卡在超时上），
+   * 用户手动展开分区时可以按 `force` 重试（§4.2）。
+   */
+  useEffect(() => {
+    if (!settings) return;
+    for (const host of settings.remote.hosts) void loadHostSessions(host);
+  }, [settings?.remote.hosts, loadHostSessions, settings]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
   const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
@@ -1070,7 +1086,7 @@ export function App(): JSX.Element {
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
             remoteHosts={remoteSummaries}
-            onExpandMachine={(host) => void loadHostSessions(host)}
+            onExpandMachine={(host, force) => void loadHostSessions(host, force)}
             onChooseHosts={() => setHostsDialogOpen(true)}
             onSwitchRemote={openRemoteSession}
             onNewRemoteWorkspace={(host) => {

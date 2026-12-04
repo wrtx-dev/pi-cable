@@ -21,6 +21,7 @@ import {
 import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
 import type { RemoteHostSummary } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
@@ -33,31 +34,6 @@ import type { SessionState, SessionSummary } from "@shared/types";
  * 换新键名也避免把旧版本存的折叠列表误读成展开列表。
  */
 const EXPANDED_KEY = "pi-gui-workspace-expanded";
-
-/** 机器分区的「已展开」集合（§7.7）。 */
-const MACHINE_EXPANDED_KEY = "pi-gui-machine-expanded";
-
-/**
- * 读取机器分区的展开集合，并保证**本机默认展开**。
- *
- * 分区只有接入 SSH 后才会出现多台机器；本机必须是展开的那个，
- * 否则首次出现分区时本机的会话会全部被藏起来（§7.7 分区排序）。
- *
- * @returns 已展开的机器键集合（至少含 `local`）。
- */
-function readMachineExpanded(): Set<string> {
-  try {
-    const raw = localStorage.getItem(MACHINE_EXPANDED_KEY);
-    // 没有存过时才默认展开本机；存过就必须照存值来，
-    // 否则用户折叠本机后一刷新又变展开（评审第二轮发现）。
-    if (raw === null) return new Set<string>(["local"]);
-    const parsed = JSON.parse(raw) as unknown;
-    const stored = Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
-    return new Set<string>(stored);
-  } catch {
-    return new Set(["local"]);
-  }
-}
 
 /**
  * 读取已保存的展开集合。
@@ -122,8 +98,16 @@ export function Sidebar({
    * 避免启动时对每台主机都发起 ssh 探测）。
    */
   remoteHosts?: RemoteHostSummary[];
-  /** 展开某个远程主机分区时触发（用于懒加载会话列表）。 */
-  onExpandMachine?: (host: string) => void;
+  /**
+   * 用户在界面上主动展开某台远程主机时触发。
+   *
+   * 启动连接由 App 统一负责（导入即连），这里只承担「上次失败、这次再试一次」
+   * 的语义：`force` 让 `loadHostSessions` 跳过失败缓存。
+   *
+   * @param host ssh 别名。
+   * @param force 强制重试。
+   */
+  onExpandMachine?: (host: string, force?: boolean) => void;
   /** 打开「导入远程主机」对话框。 */
   onChooseHosts?: () => void;
   /**
@@ -265,15 +249,11 @@ export function Sidebar({
     return list;
   }, [groups, homeDir, remoteHosts, t]);
   const multiMachine = machines.length > 1;
-  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readMachineExpanded());
+  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
-    try {
-      localStorage.setItem(MACHINE_EXPANDED_KEY, JSON.stringify([...expandedMachines]));
-    } catch {
-      // 存储不可用时静默：折叠偏好丢掉不影响功能。
-    }
+    saveExpandedMachines(expandedMachines);
   }, [expandedMachines]);
 
   /**
@@ -385,7 +365,8 @@ export function Sidebar({
                     return next;
                   });
                   // 展开时才拉会话（懒加载）：折叠着的主机不占用任何 ssh 往返。
-                  if (willOpen && machine.host) onExpandMachine?.(machine.host);
+                  // `force`：用户主动展开，失败过的允许再试一次。
+                  if (willOpen && machine.host) onExpandMachine?.(machine.host, true);
                 }}
               >
                 {machine.error ? (
