@@ -52,6 +52,16 @@
 | ~~远程新建工作区~~ | 已完成：机器分区 `+` → 手输路径 → `ssh mkdir -p` + `pwd -P` → `ensure({host, workspace})`；含 `~/` 远端展开与 `~/.pi` 拦截 | 7 例单测 + `thinkpad` 真机建目录 |
 | ~~远程会话列表~~ | 已完成（方案 A）；另加主机导入（`remote.hosts`）与展开时懒加载 | — |
 
+
+### 远程收尾（P0）
+
+| 项 | 说明 | 验证方式 |
+|---|---|---|
+| 远端会话端到端验收 | 拆掉 `@`、导出这类本机假设之后，在 `thinkpad` 上完整走一轮：开历史会话 → 发 prompt → 工具卡 / diff → 状态卡指标 | 真机操作 + 截图 |
+| `@` 文件补全对远程是坏的 | `IPC_RUNTIME.LIST_FILES` 用本机 `fs` 扫 `entry.workspace`（远端路径）→ 恒为空 | 远程会话里输入 `@` 应能列出远端文件，或明确禁用并提示 |
+| `.jsonl` 导出对远程必失败 | `export-session` 的 jsonl 分支是本地 `copyFile(remotePath, local)` | 远程会话导出 `.jsonl` 应走 `ssh cat` 或禁用该格式 |
+| 远程 System Prompt | `get_entries` 走 runtime，本来可用；当前按钮被一起隐藏了 | 恢复 `{}` 按钮（只读查看），本机/远端行为一致 |
+
 ## P1 — 缺陷修复
 
 | 项 | 说明 | 验证方式 |
