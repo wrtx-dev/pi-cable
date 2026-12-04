@@ -29,6 +29,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { ConnectionToast, type ConnectionToastState } from "@renderer/components/ConnectionToast";
 import { RemoteHostsDialog } from "@renderer/components/RemoteHostsDialog";
 import { RemoteWorkspaceDialog } from "@renderer/components/RemoteWorkspaceDialog";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
@@ -719,6 +720,35 @@ export function App(): JSX.Element {
   const [remoteSessions, setRemoteSessions] = useState<
     Record<string, RemoteHostSessions | "loading">
   >({});
+
+  /** 连接状态提示（主区顶部中间，§4.2）；`loading` 不自动消失。 */
+  const [connToast, setConnToast] = useState<ConnectionToastState | null>(null);
+  const connToastTimer = useRef<number | null>(null);
+
+  /**
+   * 显示一条连接提示；`ok` / `error` 会在几秒后自动收起。
+   *
+   * @param next 提示内容；传 null 立即清除。
+   */
+  const showConnToast = useCallback((next: ConnectionToastState | null) => {
+    if (connToastTimer.current !== null) {
+      window.clearTimeout(connToastTimer.current);
+      connToastTimer.current = null;
+    }
+    setConnToast(next);
+    if (next && next.kind !== "loading") {
+      connToastTimer.current = window.setTimeout(
+        () => setConnToast(null),
+        // 失败信息更值得多留一会儿：用户可能要照着它去修密钥 / 网络。
+        next.kind === "error" ? 8000 : 2600,
+      );
+    }
+  }, []);
+
+  // 组件卸载时清掉定时器，避免对已卸载组件 setState。
+  useEffect(() => () => {
+    if (connToastTimer.current !== null) window.clearTimeout(connToastTimer.current);
+  }, []);
   const loadingHosts = useRef<Set<string>>(new Set());
 
   /**
@@ -734,14 +764,25 @@ export function App(): JSX.Element {
       if (cached !== undefined && cached !== "loading") return;
       loadingHosts.current.add(host);
       setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
+      showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
       try {
         const result = await window.piApi.sshSessions(host);
         setRemoteSessions((previous) => ({ ...previous, [host]: result }));
+        showConnToast(
+          result.ok
+            ? { kind: "ok", message: t("ssh.connected", { host, count: String(result.sessions.length) }) }
+            : { kind: "error", message: `${host}: ${result.error ?? t("main.sshUnreachable")}` },
+        );
+      } catch (error: unknown) {
+        showConnToast({
+          kind: "error",
+          message: error instanceof Error ? error.message : String(error),
+        });
       } finally {
         loadingHosts.current.delete(host);
       }
     },
-    [remoteSessions],
+    [remoteSessions, showConnToast, t],
   );
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
@@ -1116,8 +1157,9 @@ export function App(): JSX.Element {
           )}
 
         <main
-          className={cn("flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
+          className={cn("relative flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
         >
+          <ConnectionToast toast={connToast} />
           {errorBanner ? (
             <div
               className={cn(

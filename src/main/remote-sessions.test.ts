@@ -82,6 +82,12 @@ describe("buildListSessionsScript", () => {
   it("默认远端目录相对家目录解析", () => {
     expect(DEFAULT_REMOTE_SESSION_SUBDIR).toBe(".pi/agent/sessions");
   });
+
+  it("$HOME 必须留给远端展开（否则默认目录被判成不存在 → 空列表）", () => {
+    const script = buildListSessionsScript("$HOME/.pi/agent/sessions", "Linux");
+    expect(script).toContain(`d="$HOME"/'.pi/agent/sessions'`);
+    expect(script).not.toContain(`'$HOME/.pi/agent/sessions'`);
+  });
 });
 
 describe("listSessions 脚本实跑（本机 sh）", () => {
@@ -102,7 +108,9 @@ describe("listSessions 脚本实跑（本机 sh）", () => {
       );
 
       const os = process.platform === "darwin" ? "Darwin" : "Linux";
-      const stdout = execFileSync("sh", ["-c", buildListSessionsScript(dir, os)], {
+      // 同时覆盖 `$HOME` 拼接（默认目录的形式）：把 HOME 指到临时目录再跑。
+      const stdout = execFileSync("sh", ["-c", buildListSessionsScript("$HOME", os)], {
+        env: { ...process.env, HOME: dir },
         encoding: "utf-8",
       });
 

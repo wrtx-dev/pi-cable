@@ -19,6 +19,7 @@
  * 一条记录损坏就整片消失。
  */
 
+import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 
 /** 远端会话文件目录的相对位置（相对远端家目录）。 */
@@ -106,7 +107,9 @@ export function buildListSessionsScript(sessionDir: string, os: string | undefin
       ? `stat -f '%m %z' "$f" 2>/dev/null`
       : `stat -c '%Y %s' "$f" 2>/dev/null`;
 
-  const quoted = `'${sessionDir.replace(/'/g, `'\\''`)}'`;
+  // 必须允许 `$HOME` 在**远端**展开：默认目录就是 `$HOME/.pi/agent/sessions`，
+  // 被单引号包住会让 `[ -d ]` 判否、整份列表变成空（实测踩到）。
+  const quoted = quoteRemotePath(sessionDir);
 
   // 注意：只输出 5 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
   return [

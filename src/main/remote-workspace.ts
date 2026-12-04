@@ -24,11 +24,11 @@ export type PrepareRemoteResult = { ok: true; path: string } | { ok: false; erro
  * @returns 可直接插进远端脚本的片段。
  */
 export function quoteRemotePath(path: string): string {
-  if (path === "~") return '"$HOME"';
-  if (path.startsWith("~/")) {
-    const rest = path.slice(2);
-    return `"$HOME"/${singleQuote(rest)}`;
-  }
+  // `$HOME` 与 `~` 等价：调用方常用 `$HOME/...` 拼默认目录，
+  // 若被单引号包住就**不会展开**（实测：会话列表因此静默变成空列表）。
+  if (path === "~" || path === "$HOME") return '"$HOME"';
+  if (path.startsWith("~/")) return `"$HOME"/${singleQuote(path.slice(2))}`;
+  if (path.startsWith("$HOME/")) return `"$HOME"/${singleQuote(path.slice(6))}`;
   return singleQuote(path);
 }
 
