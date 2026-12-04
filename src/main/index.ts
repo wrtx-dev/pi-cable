@@ -11,6 +11,8 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
+import { watch } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
@@ -99,6 +101,12 @@ let runtimeManager: RuntimeManager | null = null;
 
 /** 当前活动运行时 id；主进程据此决定「当前 workspace」（终端 / 技能 / MCP 用）。 */
 let activeRuntimeId: string | null = null;
+
+/** 会话目录的文件监控句柄（§9.1）；平台不支持或目录缺失时为 null。 */
+let sessionsWatcher: FSWatcher | null = null;
+
+/** 会话目录变化的防抖定时器：`fs.watch` 一次写入会触发多次事件。 */
+let sessionsBroadcastTimer: NodeJS.Timeout | null = null;
 
 /**
  * 创建无边框主窗口。
@@ -1249,6 +1257,64 @@ async function bootstrap(): Promise<void> {
   sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
 
   /**
+   * 会话目录的文件监控（§9.1）。
+   *
+   * 目标只有一个：**Pi 一落盘新会话，侧栏就出现它**。因此只在**会话文件集合**
+   * 变化（新增 / 删除 / 改名）时广播，而**不**因为内容变化（追加消息）广播 ——
+   * 流式输出会不停写同一个文件，`fs.watch` 每次写都触发；若按内容变化刷新，
+   * 渲染层会在每 600ms 重扫一遍会话目录（大文件时是真实的 IO 灾难）。
+   * 重命名后的名字变化由 `renameSession` 自己刷新，不依赖这里。
+   *
+   * 失败不致命（目录不存在、平台不支持 recursive）：静默降级，不影响其它功能。
+   */
+  const startSessionWatcher = (): void => {
+    const root = sessionIndex?.getRootDir();
+    if (!root) return;
+
+    /** 已知的会话文件集合：只有集合变化才值得通知渲染层。 */
+    let knownPaths: Set<string> | null = null;
+
+    /** 读取当前会话文件集合（只取路径，内容解析由 `SessionIndex` 的缓存负责）。 */
+    const readPaths = async (): Promise<Set<string>> => {
+      const sessions = await sessionIndex?.list();
+      return new Set((sessions ?? []).map((session) => session.path));
+    };
+
+    void readPaths().then((paths) => {
+      knownPaths = paths;
+    });
+
+    // 事件本身很密集（一次写入多次触发），600ms 合并。
+    const schedule = (): void => {
+      if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
+      sessionsBroadcastTimer = setTimeout(() => {
+        sessionsBroadcastTimer = null;
+        void readPaths().then((paths) => {
+          const previous = knownPaths;
+          knownPaths = paths;
+          if (previous === null) return;
+          const changed =
+            paths.size !== previous.size ||
+            [...paths].some((path) => !previous.has(path));
+          // 只发信号：渲染层收到就重扫一次，不把整张表推过来。
+          if (changed) broadcast(IPC.SESSIONS_CHANGED, null);
+        });
+      }, 600);
+    };
+
+    try {
+      sessionsWatcher = watch(root, { recursive: true }, schedule);
+      sessionsWatcher.on("error", () => {
+        sessionsWatcher?.close();
+        sessionsWatcher = null;
+      });
+    } catch {
+      sessionsWatcher = null;
+    }
+  };
+  startSessionWatcher();
+
+  /**
    * 交给 `PiService` 的配置视图。
    *
    * 会话目录**只在这里解析一次**（bootstrap 时按当时的 workspace 绝对化），
@@ -1349,6 +1415,9 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
   // 退出前停掉全部 Pi 子进程，避免留下一批孤儿进程。
   app.on("before-quit", () => {
     isQuitting = true;
+    sessionsWatcher?.close();
+    sessionsWatcher = null;
+    if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
     void runtimeManager?.disposeAll();
   });
 }

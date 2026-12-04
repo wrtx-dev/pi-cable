@@ -96,6 +96,14 @@ const piApi: PiApi = {
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
   listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
+  onSessionsChanged: (listener: () => void) => {
+    // 只转发信号，不带载荷：渲染层收到就重扫一次（主进程已防抖）。
+    const handler = (): void => listener();
+    ipcRenderer.on(IPC.SESSIONS_CHANGED, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC.SESSIONS_CHANGED, handler);
+    };
+  },
   sshHosts: (): Promise<string[]> => ipcRenderer.invoke(IPC.SSH_HOSTS),
   sshSessions: (host: string): Promise<RemoteHostSessions> =>
     ipcRenderer.invoke(IPC.SSH_SESSIONS, host),

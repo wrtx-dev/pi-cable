@@ -26,6 +26,13 @@ export const IPC = {
   HEALTH: "pi:health",
   /** 用指定路径探测 pi 版本（设置页「检测」用草稿值，不依赖已保存配置）。 */
   PROBE_PATH: "pi:probe-path",
+  /**
+   * 会话目录有变化（主进程文件监控推送）。
+   *
+   * 本地会话列表靠它即时刷新：Pi 落盘新会话、重命名、追加消息都会触发；
+   * 主进程侧做过防抖，渲染层再调 `refreshSessions`（本身也有合并）。
+   */
+  SESSIONS_CHANGED: "pi:sessions-changed",
   /** 列出 `~/.ssh/config` 里的主机别名（§4.2，只读）。 */
   SSH_HOSTS: "ssh:hosts",
   /** 列出一台远程主机的历史会话（先探测 OS 再按方言读）。 */

@@ -410,6 +410,16 @@ export function App(): JSX.Element {
   }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
 
   /**
+   * 本地会话目录有变化就重扫（§9.1）。
+   *
+   * 主进程用 `fs.watch` 监控 `<sessionDir>`，写盘 / 重命名 / 追加消息都会触发，
+   * 已防抖 600ms；`refreshSessions` 自己还会合并并发请求。
+   */
+  useEffect(() => window.piApi.onSessionsChanged(() => void controller.refreshSessions()), [
+    controller.refreshSessions,
+  ]);
+
+  /**
    * 循环切换模型 / 思考等级的快捷键（AGENTS.md §7.13，对齐 TUI）。
    *
    * TUI 的绑定是 `Ctrl+P`（下一个模型）、`Shift+Ctrl+P`（上一个）、`Shift+Tab`（思考等级）。
@@ -758,9 +768,10 @@ export function App(): JSX.Element {
    *
    * @param host ssh 别名。
    * @param force 强制重拉（刷新按钮 / 重命名后 / 新会话落盘后）；会绕过成功缓存。
+   * @param silent 不弹 toast（定时刷新用，否则每 30s 闪一次提示）。
    */
   const loadHostSessions = useCallback(
-    async (host: string, force = false) => {
+    async (host: string, force = false, silent = false) => {
       if (loadingHosts.current.has(host)) {
         // 同一主机已有请求在飞：强制刷新不能丢，记下来等它结束再跑一轮。
         if (force) pendingForce.current.add(host);
@@ -772,16 +783,24 @@ export function App(): JSX.Element {
       // 以及分区上的刷新按钮全都点了没反应（评审发现）。
       if (!force && cached !== undefined && cached !== "loading") return;
       loadingHosts.current.add(host);
-      setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
-      showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
+      // 静默刷新不把已有列表打回 `loading`：否则侧栏会闪一下「正在读取会话…」。
+      if (!silent) {
+        setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
+        showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
+      }
       try {
         const result = await window.piApi.sshSessions(host);
         setRemoteSessions((previous) => ({ ...previous, [host]: result }));
-        showConnToast(
-          result.ok
-            ? { kind: "ok", message: t("ssh.connected", { host, count: String(result.sessions.length) }) }
-            : { kind: "error", message: `${host}: ${result.error ?? t("main.sshUnreachable")}` },
-        );
+        if (!silent) {
+          showConnToast(
+            result.ok
+              ? {
+                  kind: "ok",
+                  message: t("ssh.connected", { host, count: String(result.sessions.length) }),
+                }
+              : { kind: "error", message: `${host}: ${result.error ?? t("main.sshUnreachable")}` },
+          );
+        }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
         // 失败也要落到状态里：只弹 toast 会让该主机永久停在「正在读取会话…」。
@@ -789,7 +808,7 @@ export function App(): JSX.Element {
           ...previous,
           [host]: { host, ok: false, sessions: [], error: message },
         }));
-        showConnToast({ kind: "error", message });
+        if (!silent) showConnToast({ kind: "error", message });
       } finally {
         loadingHosts.current.delete(host);
         if (pendingForce.current.delete(host)) void loadHostSessionsRef.current(host, true);
@@ -951,6 +970,23 @@ export function App(): JSX.Element {
     missingSessionRef.current.add(key);
     void loadHostSessionsRef.current(info.host, true);
   }, [remoteSessions, runtimes.activeId, runtimes.runtimes]);
+
+  /**
+   * 远程会话列表定时刷新（§4.2）。
+   *
+   * 远端没有可用的文件监控（要么另起一条 ssh 长连接，要么轮询），这里用轮询：
+   * 30s 一次、串行覆盖所有已导入主机，静默（不弹 toast）；页面不可见时跳过，
+   * 避免用户切到别的应用后还在后台反复连 ssh。
+   */
+  useEffect(() => {
+    const hosts = settings?.remote.hosts ?? [];
+    if (hosts.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      for (const host of hosts) void loadHostSessionsRef.current(host, true, true);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [settings?.remote.hosts]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
   const [hostsDialogOpen, setHostsDialogOpen] = useState(false);

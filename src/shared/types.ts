@@ -916,6 +916,15 @@ export interface PiApi {
   /** 扫描会话目录，列出已持久化会话（与具体运行时无关）。 */
   listSessions(): Promise<SessionSummary[]>;
   /**
+   * 订阅「会话目录有变化」（主进程用 `fs.watch` 监控，已防抖）。
+   *
+   * 本地的会话列表因此能做到「Pi 一落盘就出现」，而不是等某个事件顺带刷新。
+   *
+   * @param listener 回调，无参数（收到就重扫）。
+   * @returns 取消订阅。
+   */
+  onSessionsChanged(listener: () => void): () => void;
+  /**
    * 列出系统 `~/.ssh/config` 里的主机别名（§4.2）。
    *
    * 只读：应用不管理主机，也不存凭据；返回空数组表示没有可用配置。

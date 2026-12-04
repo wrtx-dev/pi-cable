@@ -1661,6 +1661,11 @@ busy = streaming                                   // 正在生成
 
 - 目录：`~/.pi/agent/sessions/<url-encoded-cwd>/<timestamp>_<uuid>.jsonl`（可用 `PI_GUI_SESSION_DIR` 覆盖）。
 - 每文件首行是 `session` header：`{type:"session",version:3,id,timestamp,cwd}`。
+- **本地会话目录有文件监控**（§9.1）：`fs.watch(root, { recursive: true })` 防抖 600ms，
+  **只在「会话文件集合」变化（新增 / 删除 / 改名）时**广播 `pi:sessions-changed`，
+  渲染层收到就 `refreshSessions`。刻意**不按内容变化广播**：流式输出会不停写同一个文件，
+  按内容刷新等于每 600ms 重扫一遍会话目录（大文件时是真实的 IO 灾难）。
+  重命名后的名字变化由 `renameSession` 自己刷新，不依赖监控。
 - `SessionIndex`（main 进程）**流式全量扫描**每个文件（恒定内存），提取 header、最后一条 `session_info` 的名称、首条用户消息预览；按 `mtime+size` 缓存，未变化不重解析。
   - 不能只读文件头部：重命名追加的 `session_info` 可能离文件末尾很远。
 - `name` 优先取 `session_info` 记录，缺失则显示首条消息预览，再缺失才回退到目录名 + 时间。
