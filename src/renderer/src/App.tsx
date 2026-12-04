@@ -47,7 +47,7 @@ import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
 import { pickLatestSession } from "@renderer/lib/session-groups";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
-import type { SessionSummary } from "@shared/types";
+import type { RemoteHostSessions, SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -707,6 +707,61 @@ export function App(): JSX.Element {
    *
    * @param path 会话文件路径。
    */
+  /**
+   * 远程主机与其会话（§4.2）。
+   *
+   * 远程是可选能力：ssh 配置缺失、主机不可达都只影响对应分区，
+   * 不能打断本机使用，因此整段失败都静默（分区里会显示每台机器的错误）。
+   */
+  const [remoteHosts, setRemoteHosts] = useState<RemoteHostSessions[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const hosts = await window.piApi.sshHosts();
+        if (hosts.length === 0) return;
+        const results = await Promise.all(hosts.map((host) => window.piApi.sshSessions(host)));
+        if (!cancelled) setRemoteHosts(results);
+      } catch {
+        // 静默：远程列表只是增强信息。
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /**
+   * 打开一条远程会话。
+   *
+   * 与 `openSession` 的唯一区别是带上 `host`：主进程据此走 `ssh <host> …`（§4.2），
+   * 并且不做本机的路径校验与建目录（远端目录由远端决定）。
+   *
+   * @param host ssh 别名。
+   * @param path 远端会话文件的绝对路径。
+   */
+  const openRemoteSession = useCallback(
+    async (host: string, path: string) => {
+      const target = remoteHosts
+        .find((item) => item.host === host)
+        ?.sessions.find((item) => item.path === path);
+      const workspace = target?.cwd;
+      if (!workspace) {
+        setActionError(t("main.sshUnreachable"));
+        return;
+      }
+      const result = await runtimes.ensure({
+        host,
+        workspace,
+        sessionFile: path,
+        createDirectory: false,
+      });
+      if (!result.ok) setActionError(result.error);
+    },
+    [remoteHosts, runtimes, t],
+  );
+
   const openSession = useCallback(
     async (path: string) => {
       const target = controller.sessions.find((item) => item.path === path);
@@ -879,6 +934,8 @@ export function App(): JSX.Element {
             homeDir={health?.homeDir}
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
+            remoteHosts={remoteHosts}
+            onSwitchRemote={openRemoteSession}
             onRename={controller.renameSession}
             onNewInWorkspace={async (path) => {
               if (newSessionRef.current) return;

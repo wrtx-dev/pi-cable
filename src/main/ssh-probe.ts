@@ -24,11 +24,23 @@ export interface RemoteProbeResult {
   error?: string;
 }
 
-/** 探测用的远程脚本：三行输出，不依赖除 `uname` / `command` 之外的任何东西。 */
+/**
+ * 探测用的远程脚本：三行输出，只用 `uname` 与 `test`。
+ *
+ * 第三行**优先找 Pi 自己的启动器** `~/.pi/agent/bin/pi`：
+ * 非交互 ssh（BatchMode）不会加载 `.bashrc` / nvm，PATH 上常常没有 `pi`，
+ * 而 nvm 装的 `pi` 又因为 shebang 是 `#!/usr/bin/env node` 而找不到 node
+ * （实测：`env: 'node': No such file or directory`）。Pi 的启动器自带 node，
+ * 因此它是远端最可靠的入口；找不到才回退到 PATH 与常见安装位置。
+ */
 const PROBE_SCRIPT = [
   "uname -s 2>/dev/null || echo unknown",
   "uname -m 2>/dev/null || echo unknown",
-  "command -v pi 2>/dev/null || echo ''",
+  `if [ -x "$HOME/.pi/agent/bin/pi" ]; then echo "$HOME/.pi/agent/bin/pi"; ` +
+    `elif command -v pi >/dev/null 2>&1; then command -v pi; ` +
+    `elif [ -x "$HOME/.local/bin/pi" ]; then echo "$HOME/.local/bin/pi"; ` +
+    `elif [ -x /usr/local/bin/pi ]; then echo /usr/local/bin/pi; ` +
+    `else echo ''; fi`,
 ].join("; ");
 
 /** 默认超时：ssh 建连通常 1s 内；超时说明网络 / 配置有问题。 */

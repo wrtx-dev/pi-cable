@@ -26,6 +26,10 @@ export const IPC = {
   HEALTH: "pi:health",
   /** 用指定路径探测 pi 版本（设置页「检测」用草稿值，不依赖已保存配置）。 */
   PROBE_PATH: "pi:probe-path",
+  /** 列出 `~/.ssh/config` 里的主机别名（§4.2，只读）。 */
+  SSH_HOSTS: "ssh:hosts",
+  /** 列出一台远程主机的历史会话（先探测 OS 再按方言读）。 */
+  SSH_SESSIONS: "ssh:sessions",
 } as const;
 
 /**

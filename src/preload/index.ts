@@ -48,6 +48,7 @@ import type {
   PiCommandInfo,
   SessionStats,
   WorkspaceFileEntry,
+  RemoteHostSessions,
   SessionSummary,
   SettingsSection,
   StartResult,
@@ -95,6 +96,9 @@ const piApi: PiApi = {
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
   listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
+  sshHosts: (): Promise<string[]> => ipcRenderer.invoke(IPC.SSH_HOSTS),
+  sshSessions: (host: string): Promise<RemoteHostSessions> =>
+    ipcRenderer.invoke(IPC.SSH_SESSIONS, host),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
     ipcRenderer.invoke(IPC_INSPECT.SYSTEM_PROMPT),
   getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>

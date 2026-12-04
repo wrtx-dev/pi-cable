@@ -37,6 +37,13 @@ export interface ExitInfo {
 export interface TransportStartOptions {
   /** `pi` 可执行文件；空或未传时走 `PI_GUI_PI_PATH` / PATH。 */
   piPath?: string;
+  /**
+   * 远端 `pi` 的绝对路径（仅 `kind: "ssh"` 使用）。
+   *
+   * 非交互 ssh 的 PATH 常常看不到远端安装的 pi（nvm 不加载、`.bashrc` 不执行），
+   * 所以远端优先用探测到的绝对路径，探测不到才退回裸 `pi`。
+   */
+  remotePiPath?: string;
   /** 追加在 `--mode rpc` 之后的参数（如 `--session-dir`、`--append-system-prompt`）。 */
   extraArgs?: string[];
   /**
@@ -211,7 +218,10 @@ export class LocalProcessTransport implements PiTransport {
           target.host,
           // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
           // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
-          buildRemoteCommand(["pi", ...RPC_ARGS, ...(options.extraArgs ?? [])], target.cwd),
+          buildRemoteCommand(
+            [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
+            target.cwd,
+          ),
         ]
       : [...RPC_ARGS, ...(options.extraArgs ?? [])];
 

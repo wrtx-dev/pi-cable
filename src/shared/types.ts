@@ -701,6 +701,13 @@ export interface RuntimeInfo {
   sessionFile?: string;
   /** 会话显示名（侧边栏标记用）。 */
   title?: string;
+  /**
+   * 远程主机别名（来自系统 ssh config）；本机运行时为 undefined。
+   *
+   * 运行时的键、会话文件路径、会话目录都会以它区分：同一路径在
+   * 本机与远端是两回事（§4.2）。
+   */
+  host?: string;
   /** 是否正在生成。 */
   streaming: boolean;
   /**
@@ -712,10 +719,33 @@ export interface RuntimeInfo {
   busy: boolean;
 }
 
+/** 一台远程主机的会话列表（§4.2）。 */
+export interface RemoteHostSessions {
+  /** ssh 别名。 */
+  host: string;
+  /** 是否成功取得列表（连不上 / 远端没有 pi 时为 false）。 */
+  ok: boolean;
+  /** 会话列表（按活动时间倒序由渲染层处理）。 */
+  sessions: SessionSummary[];
+  /** 失败原因（可直接展示）。 */
+  error?: string;
+}
+
 /** 创建运行时的目标。 */
 export interface RuntimeTarget {
-  /** 目标 workspace 绝对路径。 */
+  /**
+   * 目标 workspace 绝对路径。
+   *
+   * 有 `host` 时它是**远端**的路径（POSIX），主进程不做本地校验与 realpath。
+   */
   workspace: string;
+  /**
+   * 远程主机别名（`~/.ssh/config` 里的 Host）；省略表示本机。
+   *
+   * 传了就等价于「在这个主机上跑 pi」：不做本机路径校验、不创建本地目录、
+   * 不写 `lastWorkspace`（那是本机的启动决议输入）。
+   */
+  host?: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
   /**
@@ -866,6 +896,21 @@ export interface PiApi {
   probePi(piPath: string): Promise<HealthReport>;
   /** 扫描会话目录，列出已持久化会话（与具体运行时无关）。 */
   listSessions(): Promise<SessionSummary[]>;
+  /**
+   * 列出系统 `~/.ssh/config` 里的主机别名（§4.2）。
+   *
+   * 只读：应用不管理主机，也不存凭据；返回空数组表示没有可用配置。
+   */
+  sshHosts(): Promise<string[]>;
+  /**
+   * 列出一台远程主机上的历史会话。
+   *
+   * 主进程先用 ssh 探测远端 OS（决定 `stat` 方言），再用一条命令回传列表；
+   * 失败时 `ok:false` 并附可读原因，界面按「这台机器连不上」展示。
+   *
+   * @param host ssh 别名。
+   */
+  sshSessions(host: string): Promise<RemoteHostSessions>;
   /**
    * 读取**当前活动运行时**生效的 System Prompt。
    *

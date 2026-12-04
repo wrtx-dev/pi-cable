@@ -6,7 +6,7 @@
  * 整列底色是 canvas 灰（§7.2 三层明度），与主区的白只靠明度区分，不画分隔线。
  */
 
-import { FolderPlus, Server } from "lucide-react";
+import { FolderPlus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BrandBar } from "@renderer/components/BrandBar";
 import { MachineSection } from "@renderer/components/MachineSection";
@@ -22,6 +22,7 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
+import type { RemoteHostSessions } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -95,6 +96,8 @@ export function Sidebar({
   homeDir,
   onNewWorkspace,
   onSwitch,
+  remoteHosts = [],
+  onSwitchRemote,
   onRename,
   onNewInWorkspace,
   running,
@@ -109,6 +112,15 @@ export function Sidebar({
   homeDir: string | undefined;
   onNewWorkspace: () => void;
   onSwitch: (path: string) => Promise<void>;
+  /** 远程主机及其会话（§4.2）；没有配置 ssh 主机时为空数组。 */
+  remoteHosts?: RemoteHostSessions[];
+  /**
+   * 打开一条**远程**会话。
+   *
+   * 与 `onSwitch` 分开：远程会话必须带 host 才能路由到正确的 ssh 子进程，
+   * 而 `onSwitch(path)` 隐含「本机会话」。
+   */
+  onSwitchRemote?: (host: string, path: string) => Promise<void>;
   onRename: (name: string) => Promise<boolean>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
@@ -201,13 +213,36 @@ export function Sidebar({
   };
 
   /**
-   * 当前只有一台机器（本机）。SSH 接入后这里会变成已配置的主机列表（§7.7）。
-   * 单机时**不渲染机器分区行**，列表与以前一样平铺。
+   * 机器列表：本机 + 已配置的 ssh 主机（§4.2、§7.7）。
+   *
+   * 单机时**不渲染机器分区行**，列表与以前一样平铺；接上远程后每台主机
+   * 一个可折叠分区，远程会话按 workspace 分组（与本机同一套规则）。
    */
-  const machines = useMemo(
-    () => [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }],
-    [groups, t],
-  );
+  const machines = useMemo(() => {
+    const list: Array<{
+      key: string;
+      label: string;
+      remote: boolean;
+      host?: string;
+      groups: ReturnType<typeof groupByWorkspace>;
+      error?: string;
+    }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
+
+    for (const remote of remoteHosts) {
+      list.push({
+        key: remote.host,
+        label: remote.host,
+        remote: true,
+        host: remote.host,
+        // 远程会话没有「当前会话」的概念（活动运行时按 host 区分），
+        // 因此不传 currentSessionFile / workspace，全部按默认折叠。
+        groups: groupByWorkspace(remote.sessions, undefined, homeDir, undefined),
+        error: remote.ok ? undefined : remote.error,
+      });
+    }
+
+    return list;
+  }, [groups, homeDir, remoteHosts, t]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readMachineExpanded());
 
@@ -224,8 +259,12 @@ export function Sidebar({
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
    *
    * @param items 待渲染的工作区分组。
+   * @param host 该组所属的远程主机；本机为 undefined。
    */
-  const renderGroups = (items: ReturnType<typeof groupByWorkspace>): JSX.Element => (
+  const renderGroups = (
+    items: ReturnType<typeof groupByWorkspace>,
+    host?: string,
+  ): JSX.Element => (
     <div>
       {items.map((group) => (
         <WorkspaceGroup
@@ -242,10 +281,14 @@ export function Sidebar({
             toggleGroup(group.key);
           }}
           onNewSession={() => void onNewInWorkspace(group.fullPath)}
-          busy={busy}
+          // 远程暂不提供「在该 workspace 新建会话」：新建远程会话需要先确定
+          // 远端目录，属于下一步（见 PROGRESS.md M63）。按钮置为禁用而不是消失。
+          busy={busy || (host !== undefined && onSwitchRemote === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
           newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
-          onSelectSession={(path) => void onSwitch(path)}
+          onSelectSession={(path) =>
+            host !== undefined && onSwitchRemote ? void onSwitchRemote(host, path) : void onSwitch(path)
+          }
           onRenameCurrent={openRename}
           onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
           running={running}
@@ -274,22 +317,11 @@ export function Sidebar({
           <span className="truncate">{t("sidebar.newWorkspace")}</span>
         </Button>
 
-        {/* 连接到远程主机：本轮只定形态（AGENTS.md §4.2 的 SSH 预留），不接后端。 */}
-        <Tooltip label={t("sidebar.connectHost")}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            disabled
-            aria-label={t("sidebar.connectHost")}
-          >
-            <Server className="size-3.5" />
-          </Button>
-        </Tooltip>
+        {/* 远程主机不再需要入口按钮：已配置的主机由 `~/.ssh/config` 自动出现在下方分区（§4.2）。 */}
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {groups.length === 0 ? (
+        {groups.length === 0 && remoteHosts.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
             {t("sidebar.emptyTitle")}
             <br />
@@ -313,7 +345,12 @@ export function Sidebar({
                   })
                 }
               >
-                {renderGroups(machine.groups)}
+                {machine.error ? (
+                  <p className="px-2 py-1.5 text-2xs leading-relaxed text-destructive/80">
+                    {machine.error}
+                  </p>
+                ) : null}
+                {renderGroups(machine.groups, machine.host)}
               </MachineSection>
             ))}
           </div>

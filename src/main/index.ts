@@ -61,6 +61,9 @@ import {
 import { expandFileMentions, listWorkspaceFilesCached } from "./file-mentions";
 import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
+import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
+import { listSshHosts } from "./ssh-config";
+import { listRemoteSessions } from "./remote-sessions";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
@@ -629,9 +632,19 @@ function registerRuntimeHandlers(): void {
    */
   const startRuntime = async (
     service: PiService,
-    target: { workspace: string; sessionFile?: string },
+    target: {
+      workspace: string;
+      sessionFile?: string;
+      host?: string;
+      remotePiPath?: string;
+    },
   ): Promise<SessionState> => {
-    const result = await service.start({ cwd: target.workspace });
+    // host 决定传输层：有它就走 `ssh <host> …`，否则本地子进程（§4.2）。
+    const result = await service.start({
+      cwd: target.workspace,
+      host: target.host,
+      remotePiPath: target.remotePiPath,
+    });
     if (target.sessionFile) {
       const switched = await service.switchSession(target.sessionFile);
       if (!switched.cancelled) {
@@ -688,11 +701,84 @@ function registerRuntimeHandlers(): void {
     await recycleIdleExcept(activeRuntimeId);
   });
 
-  ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
-    const prepared = await prepareWorkspace(target.workspace, {
-    create: target.createDirectory !== false,
+  /**
+   * 远端探测缓存（§4.2）。
+   *
+   * 探测本身是一次 ssh 往返（建连就要几百毫秒），而 `ensure` 在切换会话时
+   * 可能连着触发多次；这里按主机缓存结果，避免每开一个会话都重新探测。
+   * 失败同样缓存但只存 30s：用户去配好密钥后不必重启应用。
+   */
+  const probeCache = new Map<string, { at: number; result: RemoteProbeResult }>();
+  const PROBE_TTL_MS = 5 * 60_000;
+  const PROBE_FAIL_TTL_MS = 30_000;
+
+  /**
+   * 取得一台远端主机的探测结果（带缓存）。
+   *
+   * @param host ssh 别名。
+   * @returns 探测结果（失败时 `ok:false`）。
+   */
+  const probeHost = async (host: string): Promise<RemoteProbeResult> => {
+    const cached = probeCache.get(host);
+    const ttl = cached?.result.ok ? PROBE_TTL_MS : PROBE_FAIL_TTL_MS;
+    if (cached && Date.now() - cached.at < ttl) return cached.result;
+    const result = await probeRemote(host);
+    probeCache.set(host, { at: Date.now(), result });
+    return result;
+  };
+
+  // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
+  ipcMain.handle(IPC.SSH_HOSTS, async () => (await listSshHosts()).hosts);
+
+  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string) => {
+    // 渲染层传来的 host 不可信：只允许系统 ssh config 里真实存在的别名。
+    const known = (await listSshHosts()).hosts;
+    if (!known.includes(host)) {
+      return { host, ok: false, sessions: [], error: tm("main.sshHostUnknown", { host }) };
+    }
+
+    const probe = await probeHost(host);
+    if (!probe.ok) {
+      return { host, ok: false, sessions: [], error: probe.error ?? tm("main.sshUnreachable") };
+    }
+
+    const listed = await listRemoteSessions(host, probe.os);
+    if (!listed.ok) {
+      return { host, ok: false, sessions: [], error: listed.error ?? tm("main.sshUnreachable") };
+    }
+
+    // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
+    const sessions = listed.rows.map((row) => ({
+      path: row.path,
+      id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
+      cwd: row.cwd ?? "",
+      timestamp: new Date(row.updatedAt).toISOString(),
+      updatedAt: new Date(row.updatedAt).toISOString(),
+      name: row.name,
+      size: row.size,
+    }));
+
+    return { host, ok: true, sessions };
   });
+
+  ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
+    // 远程目标不做本机的路径校验 / realpath / 建目录：那些都是「在本机」的规则，
+    // 远端目录是否存在由 ssh 与远端 pi 自己决定（失败信息会从 stderr 回来）。
+    const host = target.host?.trim() || undefined;
+    const prepared: { ok: true; path: string } | { ok: false; error: string } = host
+      ? { ok: true, path: target.workspace }
+      : await prepareWorkspace(target.workspace, { create: target.createDirectory !== false });
     if (!prepared.ok) throw new Error(prepared.error);
+
+    // 远程先探测：拿远端 OS（供会话列表选 stat 方言）与可用的 pi 绝对路径。
+    // 连不上 / 远端没有 pi 时**当场报错**，而不是让用户等一个必然失败的启动。
+    let remotePiPath: string | undefined;
+    if (host) {
+      const probe = await probeHost(host);
+      if (!probe.ok) throw new Error(`${host}: ${probe.error ?? "无法连接"}`);
+      if (!probe.piPath) throw new Error(`${host}: 远端找不到 pi（已检查 ~/.pi/agent/bin、PATH）`);
+      remotePiPath = probe.piPath;
+    }
 
     /** 启动（或复用）目标会话；并发同名启动已由 `ensure` 合并。 */
     const boot = () =>
@@ -701,6 +787,8 @@ function registerRuntimeHandlers(): void {
           workspace: prepared.path,
           sessionFile: target.sessionFile,
           freshKey: target.freshKey,
+          host,
+          remotePiPath,
         },
         startRuntime,
       );
@@ -730,6 +818,8 @@ function registerRuntimeHandlers(): void {
     // 未落盘的会话靠 `freshKey` 与同 workspace 的其它新会话区分；
     // 重载时丢了它，键会塌回 `<ws>#new`，可能复用到另一个会话的进程。
     const freshKey = entry.freshKey;
+    // 远程运行时重载时不能走本机的路径校验/realpath（§4.2）。
+    const host = entry.host;
 
     // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
     // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
@@ -739,15 +829,19 @@ function registerRuntimeHandlers(): void {
     // 一个「看起来正常但每条命令都失败」的 id（reload 失败时尤其明显）。
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true });
 
-    const prepared = await prepareWorkspace(workspace);
+    const prepared: { ok: true; path: string } | { ok: false; error: string } = host
+      ? { ok: true, path: workspace }
+      : await prepareWorkspace(workspace);
     if (!prepared.ok) throw new Error(prepared.error);
 
     const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile, freshKey },
+      { workspace: prepared.path, sessionFile, freshKey, host },
       startRuntime,
     );
     activeRuntimeId = info.id;
-    await store.setLastWorkspace(prepared.path);
+    // `lastWorkspace` 只记录**本机**目录：它是下次启动的决议输入，
+    // 写入远端路径会让本地启动去校验一个不存在的目录（§7.10）。
+    if (!host) await store.setLastWorkspace(prepared.path);
     broadcast(IPC_RUNTIME_EVENT.INFO, info);
     await recycleIdleExcept(info.id);
     return { info, state };
