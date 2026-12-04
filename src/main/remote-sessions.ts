@@ -37,6 +37,13 @@ export interface RemoteSessionRow {
   cwd?: string;
   /** 会话名（来自最后一条 `session_info`）；未命名为 undefined。 */
   name?: string;
+  /**
+   * 首条用户消息的预览（未命名会话的显示标签）。
+   *
+   * 远端绝大多数会话都没有 `session_info`，只靠名称会让侧栏全部退化成时间；
+   * 本机侧栏显示的是首条消息预览，远端必须同一口径（§7.7）。
+   */
+  preview?: string;
 }
 
 /**
@@ -56,7 +63,7 @@ export function parseRemoteSessionRows(stdout: string): RemoteSessionRow[] {
     const parts = rawLine.split("\t");
     if (parts.length < 5) continue;
 
-    const [mtimeText, sizeText, path, headerJson, infoJson] = parts;
+    const [mtimeText, sizeText, path, headerJson, infoJson, userLine] = parts;
     const mtime = Number(mtimeText);
     const size = Number(sizeText);
     if (!Number.isFinite(mtime) || path === undefined || path === "") continue;
@@ -85,10 +92,76 @@ export function parseRemoteSessionRows(stdout: string): RemoteSessionRow[] {
       size: Number.isFinite(size) ? size : 0,
       cwd,
       name,
+      preview: userLine === undefined ? undefined : extractUserPreview(userLine),
     });
   }
 
   return rows;
+}
+
+/** 预览的最大字符数（与侧栏单行截断相符，再多也只是浪费 IPC）。 */
+const PREVIEW_MAX = 120;
+
+/**
+ * 把空白压成单行，避免预览在侧栏里撑成多行。
+ *
+ * @param text 原始文本。
+ * @returns 压平后的文本。
+ */
+function flatten(text: string): string {
+  return text.replace(/\s+/gu, " ").trim();
+}
+
+/**
+ * 从「首条用户消息」那一行里取出可读预览。
+ *
+ * 远端为了省流量只回传该行的前 8KB，可能被截断成非法 JSON，因此保留一条
+ * 正则兜底：抓第一个 `"text":"…"`。两条路都失败就返回 undefined，
+ * 侧栏退回按时间显示（不显示空行）。
+ *
+ * @param userLine 远端回传的那一行（可能被截断）。
+ * @returns 单行预览文本；取不到时为 undefined。
+ */
+export function extractUserPreview(userLine: string): string | undefined {
+  if (userLine.trim() === "") return undefined;
+
+  try {
+    const entry = JSON.parse(userLine) as { message?: { role?: string; content?: unknown } };
+    if (entry.message?.role === "user") {
+      const content = entry.message.content;
+      const text =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content
+                .map((block) =>
+                  block !== null &&
+                  typeof block === "object" &&
+                  (block as { type?: unknown }).type === "text" &&
+                  typeof (block as { text?: unknown }).text === "string"
+                    ? (block as { text: string }).text
+                    : "",
+                )
+                .join(" ")
+            : "";
+      const flat = flatten(text);
+      if (flat !== "") return flat.slice(0, PREVIEW_MAX);
+    }
+  } catch {
+    // 截断的 JSON：走下面的正则兜底。
+  }
+
+  // 结尾不加必需引号：远端可能截断在字符串中间（那时 JSON 一定解析失败）。
+  const match = /"text":"((?:[^"\\]|\\.)*)/u.exec(userLine);
+  if (!match) return undefined;
+  try {
+    // 用 JSON 解析是为了把 \n、\" 这类转义还原成正常文本。
+    const decoded = JSON.parse(`"${match[1]}"`) as string;
+    const flat = flatten(decoded);
+    return flat === "" ? undefined : flat.slice(0, PREVIEW_MAX);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -111,7 +184,7 @@ export function buildListSessionsScript(sessionDir: string, os: string | undefin
   // 被单引号包住会让 `[ -d ]` 判否、整份列表变成空（实测踩到）。
   const quoted = quoteRemotePath(sessionDir);
 
-  // 注意：只输出 5 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
+  // 注意：只输出 6 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
   return [
     `d=${quoted}`,
     `[ -d "$d" ] || exit 3`,
@@ -120,7 +193,9 @@ export function buildListSessionsScript(sessionDir: string, os: string | undefin
     `  set -- $s`,
     `  h=$(head -n 1 "$f" 2>/dev/null | tr -d '\\r\\n')`,
     `  n=$(tail -c 65536 "$f" 2>/dev/null | grep -a '"type":"session_info"' | tail -n 1 | tr -d '\\r\\n')`,
-    `  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$2" "$f" "$h" "$n"`,
+    // 首条用户消息：只取前 8KB（一条用户消息可能很长），压平在 JS 侧做。
+    `  u=$(grep -a -m1 '"role":"user"' "$f" 2>/dev/null | cut -c1-8192 | tr -d '\\r\\n')`,
+    `  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$2" "$f" "$h" "$n" "$u"`,
     `done`,
   ].join("\n");
 }

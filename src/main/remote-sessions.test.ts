@@ -34,6 +34,23 @@ describe("parseRemoteSessionRows", () => {
     });
   });
 
+  it("从首条用户消息提取预览（数组 content）", () => {
+    const header = JSON.stringify({ type: "session", cwd: "/p" });
+    const user = JSON.stringify({
+      type: "message",
+      message: { role: "user", content: [{ type: "text", text: "帮我把登录  改成\nOAuth" }] },
+    });
+    const rows = parseRemoteSessionRows(`1700000000\t10\t/a.jsonl\t${header}\t\t${user}`);
+    expect(rows[0]?.preview).toBe("帮我把登录 改成 OAuth");
+  });
+
+  it("被截断的用户消息用正则兜底取文本", () => {
+    const header = JSON.stringify({ type: "session", cwd: "/p" });
+    const truncated = '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"先看一';
+    const rows = parseRemoteSessionRows(`1700000000\t10\t/a.jsonl\t${header}\t\t${truncated}`);
+    expect(rows[0]?.preview).toBe("先看一");
+  });
+
   it("没有 session_info 时 name 为 undefined，仍然保留该行", () => {
     const header = JSON.stringify({ type: "session", cwd: "/p" });
     const rows = parseRemoteSessionRows(`1700000000\t10\t/a.jsonl\t${header}\t`);
@@ -120,6 +137,8 @@ describe("listSessions 脚本实跑（本机 sh）", () => {
       expect(rows[0]?.cwd).toBe("/p");
       expect(rows[0]?.size).toBeGreaterThan(0);
       expect(rows[0]?.updatedAt).toBeGreaterThan(0);
+      // 预览来自首条用户消息（远端没有 session_info 时的显示标签）。
+      expect(rows[0]?.preview).toBe("hi");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

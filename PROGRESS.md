@@ -2197,6 +2197,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 远端 pi 不在 PATH | 非交互 ssh 下 `command -v pi` 为空；nvm 装的 `pi` 因缺 node 无法执行（`env: 'node': No such file`） | 已修复：探测优先 `~/.pi/agent/bin/pi`（自带 node），启动用绝对路径；`thinkpad` 实测 `get_state` / `get_available_models` 正常回帧 |
 | 远程新建工作区 | 机器分区 `+` → 手输远端路径 → `mkdir -p` + `pwd -P` → `ensure({host, workspace})`；`~/` 由远端展开，拒绝 `~/.pi` | 通过（7 例单测；`thinkpad` 实测建目录、规范化路径、清理均正常） |
 | 远程主机导入与懒加载 | 服务器按钮 → 勾选对话框（存 `remote.hosts`）；侧栏只显示选中的主机，展开时才拉会话 | 通过（4 例配置校验单测；dev 启动无报错，**视觉与交互待用户确认**） |
+| 缺陷：远程会话名全变成时间 | 远端 99 个会话里 0 个有 `session_info`，而列表只回传名称 → 侧栏退化成时间 | 已修复：同时回传首条用户消息前 8KB 并提取预览；真机 99/99 有预览 |
 | 缺陷：远程会话列表恒为空 | 默认目录 `$HOME/.pi/agent/sessions` 被单引号包裹导致远端不展开 → `exit 3` → 空列表 | 已修复（`quoteRemotePath` 支持 `$HOME`，实跑 `thinkpad` 得 99 条）；新增 1 例脚本断言 |
 | 远程隐藏本机动作 | `MainHeader` 增加 `remote`：带 host 时不渲染文件夹 / 终端 / System Prompt，保留设置 | 通过（typecheck；dev 启动无报错，**视觉待用户确认**） |
 | 原型文件 | `docs/prototypes/*.svg` + `shoot.cjs` 已入仓，供后续对照 | 实现偏差时以 AGENTS.md 为准，并回写本文件 |

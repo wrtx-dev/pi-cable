@@ -756,6 +756,8 @@ function registerRuntimeHandlers(): void {
       timestamp: new Date(row.updatedAt).toISOString(),
       updatedAt: new Date(row.updatedAt).toISOString(),
       name: row.name,
+      // 远端绝大多数会话没有 session_info，靠首条用户消息预览作为标签（§7.7）。
+      preview: row.preview,
       size: row.size,
     }));
 
