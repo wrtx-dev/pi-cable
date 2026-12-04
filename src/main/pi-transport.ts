@@ -11,6 +11,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
+import { SSH_KEEPALIVE_ARGS } from "./ssh-exec";
 import { tm } from "./i18n";
 
 /**
@@ -222,6 +223,8 @@ export class LocalProcessTransport implements PiTransport {
           // BatchMode 禁止口令交互：没有可用 key 时立即失败，而不是挂在终端等输入。
           "-o",
           "BatchMode=yes",
+          // 保活：RPC 会话常有长时间静默，空闲连接被 NAT 清掉会表现成「发消息没反应」。
+          ...SSH_KEEPALIVE_ARGS,
           target.host,
           // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
           // 避免 sessionDir / 追加指令路径里的空格把参数拆开。

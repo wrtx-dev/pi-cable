@@ -29,6 +29,23 @@ export interface SshExecResult {
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
+ * 所有 ssh 调用共用的保活参数。
+ *
+ * 为什么需要：RPC 会话会长时间静默（模型思考、用户离开），NAT / 防火墙常把空闲
+ * 连接表项清掉，表现是「发消息没反应，几秒后进程退出」。`ServerAliveInterval`
+ * 每 15s 发一次探测，连续 3 次无响应才判定断开；`TCPKeepAlive` 兜住更底层的空闲。
+ * 命令行里不设置这些时，用户只能在 ssh_config 里自己配 —— 不该要求他们这么做。
+ */
+export const SSH_KEEPALIVE_ARGS = [
+  "-o",
+  "ServerAliveInterval=15",
+  "-o",
+  "ServerAliveCountMax=3",
+  "-o",
+  "TCPKeepAlive=yes",
+] as const;
+
+/**
  * 在远程主机上执行一条命令。
  *
  * @param host `~/.ssh/config` 里的别名（或 hostname）。
@@ -60,7 +77,7 @@ export function runSsh(
     const child = spawn(
       "ssh",
       // BatchMode：没有可用 key 就直接失败，不挂在终端等口令。
-      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, command],
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ...SSH_KEEPALIVE_ARGS, host, command],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
 

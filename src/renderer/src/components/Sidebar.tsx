@@ -75,6 +75,7 @@ export function Sidebar({
   remoteHosts = [],
   onExpandMachine,
   onChooseHosts,
+  activeRuntime,
   onRefreshMachine,
   onSwitchRemote,
   onNewRemoteWorkspace,
@@ -111,6 +112,14 @@ export function Sidebar({
   onExpandMachine?: (host: string, force?: boolean) => void;
   /** 打开「导入远程主机」对话框。 */
   onChooseHosts?: () => void;
+  /**
+   * 当前活动运行时的远程信息。
+   *
+   * 远程会话在**发出第一条消息之前不落盘**，列表里也就没有它；不把活动运行时的
+   * workspace / sessionFile 传进来，新建的远程工作区会在侧栏里「消失」，
+   * 用户也就无法在其中开第二个会话（实测缺陷）。
+   */
+  activeRuntime?: { host?: string; workspace: string; sessionFile?: string };
   /**
    * 手动刷新某台主机的会话列表。
    *
@@ -238,24 +247,33 @@ export function Sidebar({
       groups: ReturnType<typeof groupByWorkspace>;
       error?: string;
       loading?: boolean;
+      /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
+      currentFile?: string;
     }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
 
     for (const remote of remoteHosts) {
+      const isActiveHost = activeRuntime?.host === remote.host;
       list.push({
         key: remote.host,
         label: remote.host,
         remote: true,
         host: remote.host,
-        // 远程会话没有「当前会话」的概念（活动运行时按 host 区分），
-        // 因此不传 currentSessionFile / workspace，全部按默认折叠。
-        groups: groupByWorkspace(remote.sessions ?? [], undefined, homeDir, undefined),
+        // 活动主机才传 workspace / sessionFile：`groupByWorkspace` 会因此补出
+        // 「刚建、还没有会话文件」的空组，并把它标成当前（§7.10 验收 3 的远程版）。
+        groups: groupByWorkspace(
+          remote.sessions ?? [],
+          isActiveHost ? activeRuntime?.sessionFile : undefined,
+          homeDir,
+          isActiveHost ? activeRuntime?.workspace : undefined,
+        ),
+        currentFile: isActiveHost ? activeRuntime?.sessionFile : undefined,
         error: remote.ok === false ? remote.error : undefined,
         loading: remote.loading === true,
       });
     }
 
     return list;
-  }, [groups, homeDir, remoteHosts, t]);
+  }, [activeRuntime?.host, activeRuntime?.sessionFile, activeRuntime?.workspace, groups, homeDir, remoteHosts, t]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
 
@@ -273,6 +291,7 @@ export function Sidebar({
   const renderGroups = (
     items: ReturnType<typeof groupByWorkspace>,
     host?: string,
+    currentFile: string | undefined = currentSessionFile,
   ): JSX.Element => (
     <div>
       {items.map((group) => (
@@ -282,7 +301,7 @@ export function Sidebar({
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
           open={isOpen(group.key, group.isCurrent)}
-          currentSessionFile={currentSessionFile}
+          currentSessionFile={currentFile}
           // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
           // 记录，切走后该组莫名折叠。
           onToggle={() => {
@@ -298,7 +317,7 @@ export function Sidebar({
           }
           busy={busy || (host !== undefined && onNewRemoteWorkspace === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
-          newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
+          newSessionPending={!currentFile && group.isCurrent && hasActiveRuntime}
           onSelectSession={(path) =>
             host !== undefined && onSwitchRemote ? void onSwitchRemote(host, path) : void onSwitch(path)
           }
@@ -353,9 +372,10 @@ export function Sidebar({
           </p>
         ) : multiMachine ? (
           <div>
-            {machines.map((machine) => (
+            {machines.map((machine, index) => (
               <MachineSection
                 key={machine.key}
+                first={index === 0}
                 label={machine.label}
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
@@ -398,7 +418,7 @@ export function Sidebar({
                     {t("sidebar.remoteLoading")}
                   </p>
                 ) : (
-                  renderGroups(machine.groups, machine.host)
+                  renderGroups(machine.groups, machine.host, machine.currentFile)
                 )}
               </MachineSection>
             ))}

@@ -2233,6 +2233,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 缺陷：启动后不连接已展开的远程主机 | 懒加载只挂在点击上，展开状态又会持久化 → 重启后停在「正在读取会话…」且无提示 | 已改为**导入即连接**（启动时并发拉取全部 `remote.hosts`）；展开仅用于失败后手动重试 |
 | 缺陷：远程会话名全变成时间 | 远端 99 个会话里 0 个有 `session_info`，而列表只回传名称 → 侧栏退化成时间 | 已修复：同时回传首条用户消息前 8KB 并提取预览；真机 99/99 有预览 |
 | 缺陷：远程会话列表恒为空 | 默认目录 `$HOME/.pi/agent/sessions` 被单引号包裹导致远端不展开 → `exit 3` → 空列表 | 已修复（`quoteRemotePath` 支持 `$HOME`，实跑 `thinkpad` 得 99 条）；新增 1 例脚本断言 |
+| 缺陷：新建远程工作区后侧栏不显示 | 远程会话未落盘时列表里没有它，侧栏也没有补空组 → 看不到、也开不了第二个会话 | 已修复：侧栏接收活动运行时的 host/workspace/sessionFile，远程分区同样补空组并标当前 |
+| 缺陷：工具卡按钮显示 I-beam | `.selectable` 的 `cursor: text` 覆盖了按钮，复制按钮可被选中 | 已修复：全局 `button/a/[role=button]`（含 `.selectable` 内）强制 `cursor: pointer` + 不可选中；代码块外层 `select-none`，只有 `<pre>` 可选 |
 | 远程隐藏本机动作 | `MainHeader` 增加 `remote`：带 host 时不渲染文件夹 / 终端 / System Prompt，保留设置 | 通过（typecheck；dev 启动无报错，**视觉待用户确认**） |
 | 原型文件 | `docs/prototypes/*.svg` + `shoot.cjs` 已入仓，供后续对照 | 实现偏差时以 AGENTS.md 为准，并回写本文件 |
 
