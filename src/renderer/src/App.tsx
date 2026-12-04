@@ -897,24 +897,60 @@ export function App(): JSX.Element {
    * 用 `useRef` 拿最新的 loader，effect 只依赖签名 —— 否则 loader 的引用每次
    * 跟随 `remoteSessions` 变化，effect 会自我触发，形成持续的 ssh 请求循环（评审发现）。
    */
-  const remoteSessionSignature = runtimes.runtimes
+  /**
+   * 远端「该重扫了」的签名：主机 + 会话文件 + **是否在忙**。
+   *
+   * 为什么要带 `busy`：新会话是在**第一次生成时**才落盘，而 `agent_start` 那一刻
+   * 文件往往还没写出来 —— 只按 `sessionFile` 变化触发，会在文件存在之前扫一次，
+   * 于是「聊完一整轮侧栏里还是没有这条会话」（实测缺陷）。
+   * 加上 `busy` 后，回合结束（`busy: true → false`）会再扫一次，文件这时一定已落盘。
+   */
+  const remoteRefreshSignature = runtimes.runtimes
     .filter((item) => item.host)
-    .map((item) => `${item.host}\u0000${item.sessionFile ?? ""}`)
+    .map((item) => `${item.host}\u0000${item.sessionFile ?? ""}\u0000${item.busy ? 1 : 0}`)
     .join("\u0001");
 
   const loadHostSessionsRef = useRef(loadHostSessions);
   loadHostSessionsRef.current = loadHostSessions;
 
   useEffect(() => {
-    if (remoteSessionSignature === "") return;
-    // 签名里是 `host\u0000path`：主机名不含这两类分隔符，用 NUL/SOH 切分安全。
-    const hosts = new Set(
-      remoteSessionSignature.split("\u0001").map((part) => part.split("\u0000")[0] as string),
-    );
-    for (const host of hosts) {
-      if (host !== "") void loadHostSessionsRef.current(host, true);
+    if (remoteRefreshSignature === "") return;
+    // 签名是 `host\u0000path\u0000busy`：主机名不含这些分隔符，切分安全。
+    const timers: number[] = [];
+    for (const entry of remoteRefreshSignature.split("\u0001")) {
+      const [host, , busy] = entry.split("\u0000");
+      if (host === undefined || host === "" || busy !== "0") continue;
+      // 回合结束 ≠ 文件已落盘：Pi 可能还在 flush。等 1.2s 再扫，
+      // 否则会「聊完一轮侧栏里仍然没有这条会话」（实测缺陷）。
+      timers.push(
+        window.setTimeout(() => {
+          void loadHostSessionsRef.current(host, true);
+        }, 1200),
+      );
     }
-  }, [remoteSessionSignature]);
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [remoteRefreshSignature]);
+
+  /**
+   * 兜底：活动远端会话的 `sessionFile` 不在已缓存的列表里时，补一次强制刷新。
+   *
+   * `busy` 变化触发的那次刷新可能仍然早于文件落盘；这里按 `host:sessionFile`
+   * 去重（每个会话只补一次），避免变成轮询。
+   */
+  const missingSessionRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const info = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
+    if (!info?.host || !info.sessionFile) return;
+    const entry = remoteSessions[info.host];
+    if (entry === undefined || entry === "loading") return;
+    if (entry.sessions.some((session) => session.path === info.sessionFile)) return;
+    const key = `${info.host}:${info.sessionFile}`;
+    if (missingSessionRef.current.has(key)) return;
+    missingSessionRef.current.add(key);
+    void loadHostSessionsRef.current(info.host, true);
+  }, [remoteSessions, runtimes.activeId, runtimes.runtimes]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
   const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
