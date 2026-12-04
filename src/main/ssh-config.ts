@@ -135,3 +135,18 @@ export async function listSshHosts(configPath?: string): Promise<SshHostsResult>
 
   return { hosts, found: true };
 }
+
+/**
+ * 校验 ssh 别名是否可安全地作为 `ssh` 的位置参数。
+ *
+ * 为什么必须有：`spawn("ssh", [host, …])` 里 host 虽是独立参数，但 ssh 会把
+ * **以 `-` 开头**的值当选项（`-J` / `-l` / `-o…`）。`Host -Jattacker` 在
+ * ssh_config 里是合法写法，因此只靠「在配置里」不足以挡住（§10）。
+ *
+ * @param host 候选别名。
+ * @returns 合法时 true。
+ */
+export function isValidSshAlias(host: string): boolean {
+  // 首字符不含 `-`；其余允许字母数字与 _ . @ -（IPv6 字面量由 ssh_config 决定，不含冒号）。
+  return /^[A-Za-z0-9_.][A-Za-z0-9_.@-]{0,254}$/u.test(host);
+}

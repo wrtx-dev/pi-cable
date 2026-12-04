@@ -52,7 +52,10 @@ function singleQuote(value: string): string {
  * @returns 命中时返回 true。
  */
 export function isPiConfigPath(path: string): boolean {
-  return /^(?:~|\$HOME|\/home\/[^/]+|\/Users\/[^/]+)\/\.pi(?:\/|$)/u.test(path);
+  // 覆盖 `~`、`$HOME`、`/home/*`、`/Users/*`、`/root`、`/var/home/*` 等家目录写法，
+  // 以及**任何路径里出现的 `.pi` 段** —— 只匹配前缀会被 `.pi/agent`（相对路径）
+  // 或 `/root/.pi` 绕过，进而在远端 Pi 配置目录里 `mkdir`（违反 §0.1）。
+  return /(^|\/)\.pi(\/|$)/u.test(path);
 }
 
 /**
@@ -70,6 +73,11 @@ export async function prepareRemoteWorkspace(
 ): Promise<PrepareRemoteResult> {
   const trimmed = path.trim();
   if (trimmed === "") return { ok: false, error: "路径不能为空" };
+  // 只接受 `~/…` 或绝对路径：相对路径会按远端的家目录落定，
+  // 用户看到的目录与他以为的不是同一个（也绕过了 `.pi` 检查）。
+  if (!trimmed.startsWith("~") && !trimmed.startsWith("/")) {
+    return { ok: false, error: "请填写绝对路径或以 ~/ 开头" };
+  }
   // 换行会破坏远端脚本；含 NUL 更不可能是有意义的路径。
   if (/[\r\n]/u.test(trimmed)) return { ok: false, error: "路径里不能含换行" };
   if (isPiConfigPath(trimmed)) {
@@ -92,5 +100,10 @@ export async function prepareRemoteWorkspace(
 
   const resolved = result.stdout.trim().split(/\r?\n/u).pop()?.trim() ?? "";
   if (resolved === "") return { ok: false, error: `${host}: 无法解析目录路径` };
+  // 规范化之后再查一次：`~/proj` 可能是指向 `~/.pi/agent` 的符号链接，
+  // 此时只有 `pwd -P` 的结果能暴露真实落点（§0.1 第 3 条）。
+  if (isPiConfigPath(resolved)) {
+    return { ok: false, error: "不能使用 Pi 自己的配置目录作为工作区" };
+  }
   return { ok: true, path: resolved };
 }

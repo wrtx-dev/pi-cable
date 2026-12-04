@@ -100,6 +100,14 @@ describe("buildListSessionsScript", () => {
     expect(DEFAULT_REMOTE_SESSION_SUBDIR).toBe(".pi/agent/sessions");
   });
 
+  it("不传目录时跟随远端的 PI_CODING_AGENT_DIR，否则回落 $HOME/.pi/agent/sessions", () => {
+    const script = buildListSessionsScript(undefined, "Linux");
+    expect(script).toContain("PI_CODING_AGENT_DIR");
+    expect(script).toContain(`d="$HOME"/'.pi/agent/sessions'`);
+    // 两者都没有时不会去猜一个本机路径。
+    expect(script).not.toContain("/Users/");
+  });
+
   it("$HOME 必须留给远端展开（否则默认目录被判成不存在 → 空列表）", () => {
     const script = buildListSessionsScript("$HOME/.pi/agent/sessions", "Linux");
     expect(script).toContain(`d="$HOME"/'.pi/agent/sessions'`);

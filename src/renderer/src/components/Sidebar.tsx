@@ -75,6 +75,7 @@ export function Sidebar({
   remoteHosts = [],
   onExpandMachine,
   onChooseHosts,
+  onRefreshMachine,
   onSwitchRemote,
   onNewRemoteWorkspace,
   onRename,
@@ -111,6 +112,13 @@ export function Sidebar({
   /** 打开「导入远程主机」对话框。 */
   onChooseHosts?: () => void;
   /**
+   * 手动刷新某台主机的会话列表。
+   *
+   * 远程列表没有文件监听，重命名 / 新会话落盘都不会自动反映；
+   * 分区标题的刷新按钮是唯一的手动入口。
+   */
+  onRefreshMachine?: (host: string) => void;
+  /**
    * 打开一条**远程**会话。
    *
    * 与 `onSwitch` 分开：远程会话必须带 host 才能路由到正确的 ssh 子进程，
@@ -123,7 +131,7 @@ export function Sidebar({
    * 远端没有目录选择器，入口放在机器分区标题的 `+` 上：点击后由 App
    * 打开「输入远端路径」的对话框。
    */
-  onNewRemoteWorkspace?: (host: string) => void;
+  onNewRemoteWorkspace?: (host: string, initialPath?: string) => void;
   onRename: (name: string) => Promise<boolean>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
@@ -281,10 +289,14 @@ export function Sidebar({
             if (group.isCurrent) return;
             toggleGroup(group.key);
           }}
-          onNewSession={() => void onNewInWorkspace(group.fullPath)}
-          // 远程暂不提供「在该 workspace 新建会话」：新建远程会话需要先确定
-          // 远端目录，属于下一步（见 PROGRESS.md M63）。按钮置为禁用而不是消失。
-          busy={busy || (host !== undefined && onSwitchRemote === undefined)}
+          // 本机组走本机的「新建会话」；远程组必须走远程路径，否则主进程会拿
+          // 远端路径去本机校验（要么报「目录不存在」，要么在本机同路径静默起进程）。
+          onNewSession={() =>
+            host !== undefined && onNewRemoteWorkspace
+              ? void onNewRemoteWorkspace(host, group.fullPath)
+              : void onNewInWorkspace(group.fullPath)
+          }
+          busy={busy || (host !== undefined && onNewRemoteWorkspace === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
           newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
           onSelectSession={(path) =>
@@ -356,6 +368,14 @@ export function Sidebar({
                 addLabel={
                   machine.host ? t("sidebar.newWorkspaceOnHost", { host: machine.host }) : undefined
                 }
+                onRefresh={
+                  machine.host && onRefreshMachine
+                    ? () => onRefreshMachine(machine.host as string)
+                    : undefined
+                }
+                refreshLabel={
+                  machine.host ? t("remoteHosts.refresh", { host: machine.host }) : undefined
+                }
                 onToggle={() => {
                   const willOpen = !expandedMachines.has(machine.key);
                   setExpandedMachines((previous) => {
@@ -364,9 +384,9 @@ export function Sidebar({
                     else next.add(machine.key);
                     return next;
                   });
-                  // 展开时才拉会话（懒加载）：折叠着的主机不占用任何 ssh 往返。
-                  // `force`：用户主动展开，失败过的允许再试一次。
-                  if (willOpen && machine.host) onExpandMachine?.(machine.host, true);
+                  // 展开时补拉一次（若还没载入）；已有结果不动，避免折叠/展开付 ssh 往返。
+                  // 需要强制刷新走分区标题上的刷新按钮。
+                  if (willOpen && machine.host) onExpandMachine?.(machine.host);
                 }}
               >
                 {machine.error ? (

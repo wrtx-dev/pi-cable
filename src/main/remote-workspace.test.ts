@@ -43,3 +43,16 @@ describe("isPiConfigPath", () => {
     }
   });
 });
+
+describe("相对路径与 .pi 拦截（评审补）", () => {
+  it("拒绝相对路径（会按远端家目录落定，且绕过 .pi 检查）", async () => {
+    const { prepareRemoteWorkspace } = await import("./remote-workspace");
+    expect((await prepareRemoteWorkspace("h", ".pi/agent")).ok).toBe(false);
+    expect((await prepareRemoteWorkspace("h", "proj")).ok).toBe(false);
+  });
+
+  it("相对形式的 .pi 也判定为 Pi 配置目录", () => {
+    expect(isPiConfigPath(".pi/agent")).toBe(true);
+    expect(isPiConfigPath("/root/.pi")).toBe(true);
+  });
+});

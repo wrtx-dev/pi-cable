@@ -170,23 +170,36 @@ export function extractUserPreview(userLine: string): string | undefined {
  * 参数按探测到的 OS 选择 `stat` 方言；脚本本身是 POSIX sh（远端可能是
  * dash / busybox），不使用 bash 专有语法。
  *
- * @param sessionDir 远端会话目录（绝对路径，已展开 `~`）。
+ * @param sessionDir 远端会话目录；省略时按远端环境自动探测（见下）。
  * @param os `uname -s` 的结果；`Darwin` 走 BSD 分支，其余走 GNU 分支。
  * @returns 可直接交给 `ssh <host> <script>` 的字符串。
  */
-export function buildListSessionsScript(sessionDir: string, os: string | undefined): string {
+export function buildListSessionsScript(
+  sessionDir: string | undefined,
+  os: string | undefined,
+): string {
   const statCommand =
     os === "Darwin" || os === "FreeBSD" || os === "OpenBSD"
       ? `stat -f '%m %z' "$f" 2>/dev/null`
       : `stat -c '%Y %s' "$f" 2>/dev/null`;
 
-  // 必须允许 `$HOME` 在**远端**展开：默认目录就是 `$HOME/.pi/agent/sessions`，
-  // 被单引号包住会让 `[ -d ]` 判否、整份列表变成空（实测踩到）。
-  const quoted = quoteRemotePath(sessionDir);
+  // 目录决议：
+  // 1. 显式传入（未来接入「远端自定义会话目录」时用）；
+  // 2. 远端设了 `PI_CODING_AGENT_DIR`（用户自己的选择）就用它；
+  // 3. 否则 `$HOME/.pi/agent/sessions`。
+  // 注意 `$HOME` 必须留给**远端**展开，被单引号包住会让 `[ -d ]` 判否、
+  // 整份列表变成空（实测踩到）。
+  const dirLines =
+    sessionDir === undefined
+      ? [
+          `d=\${PI_CODING_AGENT_DIR:+\$PI_CODING_AGENT_DIR/sessions}`,
+          `[ -n "$d" ] || d="$HOME"/'.pi/agent/sessions'`,
+        ]
+      : [`d=${quoteRemotePath(sessionDir)}`];
 
   // 注意：只输出 6 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
   return [
-    `d=${quoted}`,
+    ...dirLines,
     `[ -d "$d" ] || exit 3`,
     `find "$d" -type f -name '*.jsonl' 2>/dev/null | while IFS= read -r f; do`,
     `  s=$(${statCommand}) || continue`,
@@ -224,9 +237,9 @@ export async function listRemoteSessions(
   os: string | undefined,
   options: { sessionDir?: string; timeoutMs?: number } = {},
 ): Promise<RemoteSessionsResult> {
-  // 远端目录用 `$HOME` 拼，避免依赖应用猜测远端的家目录路径（也支持远端自定义 HOME）。
-  const sessionDir = options.sessionDir ?? `$HOME/${DEFAULT_REMOTE_SESSION_SUBDIR}`;
-  const script = buildListSessionsScript(sessionDir, os);
+  // 不传目录时由远端脚本自己决议（`PI_CODING_AGENT_DIR` → `$HOME/.pi/agent/sessions`），
+  // 避免应用猜测远端的家目录，也能跟随用户自己的 agent 目录设置。
+  const script = buildListSessionsScript(options.sessionDir, os);
 
   const result = await runSsh(host, script, { timeoutMs: options.timeoutMs ?? 20_000 });
 

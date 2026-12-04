@@ -209,7 +209,7 @@ export interface ExpandResult {
 }
 
 /** 匹配 `@path` 或 `@"path with spaces"`；只认行首或空白之后的 token。 */
-const MENTION_PATTERN = /(^|\s)@(?:"([^"]+)"|([^\s@]+))/gu;
+export const MENTION_PATTERN = /(^|\s)@(?:"([^"]+)"|([^\s@]+))/gu;
 
 /**
  * 把相对路径解析成 workspace 内的绝对路径。
@@ -244,7 +244,7 @@ async function resolveInside(root: string, reference: string): Promise<string | 
  * @param buffer 文件内容。
  * @returns 像二进制时返回 true。
  */
-function looksBinary(buffer: Buffer): boolean {
+export function looksBinary(buffer: Buffer): boolean {
   const head = buffer.subarray(0, 8192);
   return head.includes(0);
 }

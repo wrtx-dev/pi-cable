@@ -46,8 +46,10 @@ export function runSsh(
 
   return new Promise<SshExecResult>((resolve) => {
     let settled = false;
-    let stdout = "";
-    let stderr = "";
+    // 必须按 Buffer 收集：`chunk.toString("utf-8")` 逐个拼接会把跨块的多字节字符
+    // 解成 U+FFFD（中文文件 / 会话文件导出都会损坏）—— 评审发现。
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
 
     const finish = (result: SshExecResult): void => {
       if (settled) return;
@@ -63,27 +65,31 @@ export function runSsh(
     );
 
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf-8");
+      stdoutChunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf-8");
+      stderrChunks.push(chunk);
     });
 
     // 远端脚本不需要 stdin，但保持管道打开会在某些 ssh 配置下等 EOF，这里主动关掉。
     if (options.stdin !== undefined) child.stdin.write(options.stdin);
     child.stdin.end();
 
+    const collect = (): { stdout: string; stderr: string } => ({
+      stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
+      stderr: Buffer.concat(stderrChunks).toString("utf-8"),
+    });
+
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish({ code: null, stdout, stderr, timedOut: true });
+      finish({ code: null, ...collect(), timedOut: true });
     }, timeoutMs);
 
     child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       finish({
         code: null,
-        stdout,
-        stderr,
+        ...collect(),
         timedOut: false,
         spawnError:
           error.code === "ENOENT" ? "找不到 ssh：请确认系统已安装 OpenSSH 客户端" : error.message,
@@ -92,7 +98,7 @@ export function runSsh(
 
     child.on("close", (code) => {
       clearTimeout(timer);
-      finish({ code, stdout, stderr, timedOut: false });
+      finish({ code, ...collect(), timedOut: false });
     });
   });
 }

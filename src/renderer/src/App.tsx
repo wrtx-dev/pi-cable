@@ -750,21 +750,27 @@ export function App(): JSX.Element {
     if (connToastTimer.current !== null) window.clearTimeout(connToastTimer.current);
   }, []);
   const loadingHosts = useRef<Set<string>>(new Set());
+  /** 在飞期间收到的强制刷新请求：结束后补跑一次，否则会被静默丢弃（评审发现）。 */
+  const pendingForce = useRef<Set<string>>(new Set());
 
   /**
    * 载入某台主机的会话列表（幂等、并发合并且带缓存）。
    *
    * @param host ssh 别名。
-   * @param force 用户主动展开：上一次失败时允许重试（其它情况仍然走缓存）。
+   * @param force 强制重拉（刷新按钮 / 重命名后 / 新会话落盘后）；会绕过成功缓存。
    */
   const loadHostSessions = useCallback(
     async (host: string, force = false) => {
-      if (loadingHosts.current.has(host)) return;
+      if (loadingHosts.current.has(host)) {
+        // 同一主机已有请求在飞：强制刷新不能丢，记下来等它结束再跑一轮。
+        if (force) pendingForce.current.add(host);
+        return;
+      }
       const cached = remoteSessions[host];
-      // 已成功载入过就不再拉：展开 / 折叠只是 UI 动作，不该重复付 ssh 往返。
-      // 失败结果在「主动展开」时放行，否则用户修好密钥后只能重启应用。
-      const cachedOk = cached !== undefined && cached !== "loading" && cached.ok;
-      if (cachedOk || (cached !== undefined && cached !== "loading" && !force)) return;
+      // 已有结果时默认不重拉（避免展开 / 折叠反复付 ssh 往返）；
+      // `force` 必须**连成功缓存也绕过**，否则重命名后刷新、新会话落盘后的重扫、
+      // 以及分区上的刷新按钮全都点了没反应（评审发现）。
+      if (!force && cached !== undefined && cached !== "loading") return;
       loadingHosts.current.add(host);
       setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
       showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
@@ -777,12 +783,16 @@ export function App(): JSX.Element {
             : { kind: "error", message: `${host}: ${result.error ?? t("main.sshUnreachable")}` },
         );
       } catch (error: unknown) {
-        showConnToast({
-          kind: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
+        const message = error instanceof Error ? error.message : String(error);
+        // 失败也要落到状态里：只弹 toast 会让该主机永久停在「正在读取会话…」。
+        setRemoteSessions((previous) => ({
+          ...previous,
+          [host]: { host, ok: false, sessions: [], error: message },
+        }));
+        showConnToast({ kind: "error", message });
       } finally {
         loadingHosts.current.delete(host);
+        if (pendingForce.current.delete(host)) void loadHostSessionsRef.current(host, true);
       }
     },
     [remoteSessions, showConnToast, t],
@@ -796,10 +806,115 @@ export function App(): JSX.Element {
    * 失败的主机保留错误、不自动重试（避免每次启动都卡在超时上），
    * 用户手动展开分区时可以按 `force` 重试（§4.2）。
    */
+  /**
+   * 批量连接已导入的主机：只发**一条**聚合提示。
+   *
+   * 逐台 `sshSessions` 各自弹 toast 会互相覆盖，用户只看到最后一台的名字；
+   * 这里并发拉取后汇总成「N 台主机 / M 个会话」，有失败时再补一条错误。
+   *
+   * @param hosts 要连接的主机（已载入的会被跳过）。
+   */
+  const loadHostsBatch = useCallback(
+    async (hosts: string[]) => {
+      const pending = hosts.filter((host) => remoteSessions[host] === undefined);
+      if (pending.length === 0) return;
+
+      for (const host of pending) loadingHosts.current.add(host);
+      setRemoteSessions((previous) => {
+        const next = { ...previous };
+        for (const host of pending) next[host] = "loading";
+        return next;
+      });
+      showConnToast({
+        kind: "loading",
+        message:
+          pending.length === 1
+            ? t("ssh.connecting", { host: pending[0] as string })
+            : t("ssh.connectingMany", { count: String(pending.length) }),
+      });
+
+      const results = await Promise.all(
+        pending.map((host) =>
+          window.piApi
+            .sshSessions(host)
+            .then((result) => ({ host, result }))
+            .catch((error: unknown) => ({
+              host,
+              result: {
+                host,
+                ok: false,
+                sessions: [],
+                error: error instanceof Error ? error.message : String(error),
+              } as RemoteHostSessions,
+            })),
+        ),
+      );
+
+      setRemoteSessions((previous) => {
+        const next = { ...previous };
+        for (const { host, result } of results) next[host] = result;
+        return next;
+      });
+      for (const host of pending) loadingHosts.current.delete(host);
+
+      const ok = results.filter((item) => item.result.ok);
+      const failed = results.length - ok.length;
+      if (failed > 0) {
+        const first = results.find((item) => !item.result.ok);
+        showConnToast({
+          kind: "error",
+          message: `${t("ssh.partialFailure", { failed: String(failed) })} — ${
+            first?.host ?? ""
+          }: ${first?.result.error ?? t("main.sshUnreachable")}`,
+        });
+        return;
+      }
+      const sessions = ok.reduce((sum, item) => sum + item.result.sessions.length, 0);
+      showConnToast({
+        kind: "ok",
+        message:
+          ok.length === 1
+            ? t("ssh.connected", { host: ok[0]?.host ?? "", count: String(sessions) })
+            : t("ssh.connectedMany", { count: String(ok.length), sessions: String(sessions) }),
+      });
+    },
+    [remoteSessions, showConnToast, t],
+  );
+
   useEffect(() => {
     if (!settings) return;
-    for (const host of settings.remote.hosts) void loadHostSessions(host);
-  }, [settings?.remote.hosts, loadHostSessions, settings]);
+    void loadHostsBatch(settings.remote.hosts);
+  }, [loadHostsBatch, settings]);
+
+  /**
+   * 远程运行时换了会话文件（新建会话落盘、fork / clone）时，刷新该主机列表。
+   *
+   * 远程没有文件监听，不补这一步的话新会话永远不出现在侧栏。
+   */
+  /**
+   * `host|sessionFile` 的稳定签名：远程运行时换了会话（新建落盘 / fork / clone）就要重扫。
+   *
+   * 用 `useRef` 拿最新的 loader，effect 只依赖签名 —— 否则 loader 的引用每次
+   * 跟随 `remoteSessions` 变化，effect 会自我触发，形成持续的 ssh 请求循环（评审发现）。
+   */
+  const remoteSessionSignature = runtimes.runtimes
+    .filter((item) => item.host)
+    .map((item) => `${item.host}\u0000${item.sessionFile ?? ""}`)
+    .join("\u0001");
+
+  const loadHostSessionsRef = useRef(loadHostSessions);
+  loadHostSessionsRef.current = loadHostSessions;
+
+  useEffect(() => {
+    if (remoteSessionSignature === "") return;
+    // 签名里是 `host\u0000path`：主机名不含这两类分隔符，用 NUL/SOH 切分安全。
+    const hosts = new Set(
+      remoteSessionSignature.split("\u0001").map((part) => part.split("\u0000")[0] as string),
+    );
+    for (const host of hosts) {
+      if (host !== "") void loadHostSessionsRef.current(host, true);
+    }
+  }, [remoteSessionSignature]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
   const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
@@ -850,6 +965,21 @@ export function App(): JSX.Element {
     [remoteSessions, settings?.remote.hosts],
   );
 
+  /**
+   * 重命名当前会话；成功且是远程会话时刷新该主机的列表。
+   *
+   * 远程列表来自 `sshSessions` 的快照，不刷新就会一直显示旧名字。
+   */
+  const renameSession = useCallback(
+    async (name: string): Promise<boolean> => {
+      const ok = await controller.renameSession(name);
+      const host = runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host;
+      if (ok && host) void loadHostSessions(host, true);
+      return ok;
+    },
+    [controller, loadHostSessions, runtimes.activeId, runtimes.runtimes],
+  );
+
   /** 远程新建工作区对话框的目标主机（null = 关闭，§4.2）。 */
   const [remoteDialog, setRemoteDialog] = useState<{ host: string; initialPath: string } | null>(
     null,
@@ -893,15 +1023,22 @@ export function App(): JSX.Element {
   const openRemoteSession = useCallback(
     async (host: string, path: string) => {
       const entry = remoteSessions[host];
-      const target =
-        entry !== undefined && entry !== "loading"
-          ? entry.sessions.find((item) => item.path === path)
-          : undefined;
-      const workspace = target?.cwd;
-      if (!workspace) {
-        setActionError(t("main.sshUnreachable"));
+      if (entry === undefined || entry === "loading") {
+        // 列表正在刷新（例如刚重命名）：不是连接故障，别误导用户去查网络。
+        setActionError(t("main.remoteSessionNotLoaded", { host }));
         return;
       }
+      const target = entry.sessions.find((item) => item.path === path);
+      if (!target) {
+        setActionError(t("main.remoteSessionGone"));
+        return;
+      }
+      if (!target.cwd) {
+        // 会话文件 header 损坏 / 缺 cwd：远端无从决定工作目录，只能换一条会话。
+        setActionError(t("main.remoteSessionNoCwd"));
+        return;
+      }
+      const workspace = target.cwd;
       const result = await runtimes.ensure({
         host,
         workspace,
@@ -1088,16 +1225,17 @@ export function App(): JSX.Element {
             remoteHosts={remoteSummaries}
             onExpandMachine={(host, force) => void loadHostSessions(host, force)}
             onChooseHosts={() => setHostsDialogOpen(true)}
+            onRefreshMachine={(host) => void loadHostSessions(host, true)}
             onSwitchRemote={openRemoteSession}
-            onNewRemoteWorkspace={(host) => {
-              // 预填该主机最近用过的 workspace（按会话活动时间），没有就是 ~。
+            onNewRemoteWorkspace={(host, initialPath) => {
+              // 预填：显式传入的路径（组标题的 +）优先，否则该主机最近用过的 workspace。
               const entry = remoteSessions[host];
               const latest = [
                 ...(entry !== undefined && entry !== "loading" ? entry.sessions : []),
               ].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
-              setRemoteDialog({ host, initialPath: latest?.cwd || "~" });
+              setRemoteDialog({ host, initialPath: initialPath ?? latest?.cwd ?? "~" });
             }}
-            onRename={controller.renameSession}
+            onRename={renameSession}
             onNewInWorkspace={async (path) => {
               if (newSessionRef.current) return;
               newSessionRef.current = true;
@@ -1486,7 +1624,7 @@ export function App(): JSX.Element {
         open={renaming}
         initial={session?.sessionName ?? ""}
         onOpenChange={setRenaming}
-        onSubmit={controller.renameSession}
+        onSubmit={renameSession}
       />
 
       {/* 扩展通知与对话框：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}

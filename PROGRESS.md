@@ -2200,7 +2200,19 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 远程 `@` 补全 | 本机 fs 对远端路径恒空 | 已修复：`remote-files.ts` 走 ssh `find`（prune 依赖/构建目录、4000 上限、5s 缓存）；真机 3675 条 |
 | 远程 `.jsonl` 导出 | 本地 `copyFile` 远端路径必失败 | 已修复：`ssh cat` 取回后本地写盘；真机取回 217 字节验证 |
 | 远程 System Prompt | 按钮被连带隐藏 | 已修复：远程保留 `{}`（`get_entries` 走 runtime，本就可用） |
-| 远程剩余缺口 | 重命名后列表不刷新、多主机 toast 互相覆盖、远端自定义 agentDir 未探测 | 记入 `TODO.md` P1 |
+
+### 审查记录（§16.4）
+
+| 日期 | 范围 | 发现 | 处理 |
+|---|---|---|---|
+| 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
+| 2026-12-04 | 第二轮修复的 diff（第三轮评审） | 4 条：force 被在飞守卫吞掉、远程 `/reload` 丢 `remotePiPath`、`.pi` 守卫只看输入串（符号链接绕过）且 ENSURE 不过 prepare、`pi-cli.ts` 同类多字节解码缺陷 | 全部修复：pending-force 补跑、`RuntimeEntry.remotePiPath` 持久化并在 reload 复用、ENSURE 走 `prepareRemoteWorkspace`（`pwd -P` 后再判 `.pi`）、`pi-cli` 改 Buffer 收集 |
+
+- 未修项与理由：无（三轮评审的 15 条全部处理）。
+- 真机验证（`thinkpad`，临时用例已删除、临时目录已清理）：中文文件 `@` 展开无 U+FFFD；
+  `@link`（指向 `~/.ssh/config` 的符号链接）返回 `outside`；文件列表 3675 条；会话 99 条且均有预览。
+
+| 远程剩余缺口 | 均已处理：重命名/新会话后刷新（force）、多主机 toast 聚合、远端 `PI_CODING_AGENT_DIR` 自动探测 | — |
 | 缺陷：启动后不连接已展开的远程主机 | 懒加载只挂在点击上，展开状态又会持久化 → 重启后停在「正在读取会话…」且无提示 | 已改为**导入即连接**（启动时并发拉取全部 `remote.hosts`）；展开仅用于失败后手动重试 |
 | 缺陷：远程会话名全变成时间 | 远端 99 个会话里 0 个有 `session_info`，而列表只回传名称 → 侧栏退化成时间 | 已修复：同时回传首条用户消息前 8KB 并提取预览；真机 99/99 有预览 |
 | 缺陷：远程会话列表恒为空 | 默认目录 `$HOME/.pi/agent/sessions` 被单引号包裹导致远端不展开 → `exit 3` → 空列表 | 已修复（`quoteRemotePath` 支持 `$HOME`，实跑 `thinkpad` 得 99 条）；新增 1 例脚本断言 |

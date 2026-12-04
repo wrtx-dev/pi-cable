@@ -345,8 +345,10 @@ export class PiService {
 
     // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
     // 覆盖来自「切换 workspace」，其语义就是上次使用的项目，故标为 last。
+    // 远端 workspace 是 POSIX 路径：本机 `resolve`/`normalize` 只会改写它
+    // （Windows 上会变成 `C:\home\…`），与运行时的键也不一致（§4.2）。
     this.activeWorkspace = override
-      ? { path: normalize(resolvePath(override)), source: "last" }
+      ? { path: host ? override : normalize(resolvePath(override)), source: "last" }
       : resolved;
 
     this.setStatus({ phase: "ready" });

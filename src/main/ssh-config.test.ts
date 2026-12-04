@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { parseIncludeDirectives, parseSshConfigHosts } from "./ssh-config";
+import { isValidSshAlias, parseIncludeDirectives, parseSshConfigHosts } from "./ssh-config";
 
 describe("parseSshConfigHosts", () => {
   it("取出 Host 别名，忽略通配与否定项", () => {
@@ -48,5 +48,25 @@ describe("parseIncludeDirectives", () => {
 
   it("没有 Include 时返回空数组", () => {
     expect(parseIncludeDirectives("Host a\n", "/x")).toEqual([]);
+  });
+});
+
+describe("isValidSshAlias（防 ssh 选项注入）", () => {
+  it("拒绝以 - 开头的别名（会被 ssh 当选项）", () => {
+    for (const host of ["-Jattacker", "-oProxyCommand=x", "-lroot", "--"]) {
+      expect(isValidSshAlias(host)).toBe(false);
+    }
+  });
+
+  it("接受常见的别名形态", () => {
+    for (const host of ["thinkpad", "ser", "user@host", "192.168.0.3", "a_b.c-d"]) {
+      expect(isValidSshAlias(host)).toBe(true);
+    }
+  });
+
+  it("拒绝空串、空白与超长值", () => {
+    expect(isValidSshAlias("")).toBe(false);
+    expect(isValidSshAlias("a b")).toBe(false);
+    expect(isValidSshAlias("a".repeat(256))).toBe(false);
   });
 });

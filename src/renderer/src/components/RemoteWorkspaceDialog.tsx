@@ -67,6 +67,9 @@ export function RemoteWorkspaceDialog({
       } else {
         setError(message);
       }
+    } catch (error: unknown) {
+      // IPC handler 抛错会 reject：不接住的话对话框既不关闭也没有原因。
+      setError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }

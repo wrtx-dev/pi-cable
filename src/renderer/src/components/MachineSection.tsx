@@ -8,7 +8,7 @@
  * 只有一台机器（纯本地）时整个分区**不渲染** —— 由 `Sidebar` 决定。
  */
 
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -19,6 +19,8 @@ import { cn } from "@renderer/lib/utils";
  * @param props.count 该机器下的会话总数（收起时也能看出有多少东西被藏起来）。
  * @param props.open 是否展开。
  * @param props.onToggle 折叠 / 展开回调。
+ * @param props.onRefresh 有值时显示刷新按钮（远程会话列表不会自己过期）。
+ * @param props.refreshLabel 刷新按钮的 tooltip / aria-label。
  * @param props.onAdd 有值时在计数左侧显示 `+`（远程主机：在该主机上新建工作区）。
  * @param props.addLabel `+` 的 tooltip / aria-label（与文案同源）。
  * @param props.children 分区内容（工作区分组）。
@@ -31,6 +33,8 @@ export function MachineSection({
   onToggle,
   onAdd,
   addLabel,
+  onRefresh,
+  refreshLabel,
   children,
 }: {
   label: string;
@@ -40,6 +44,8 @@ export function MachineSection({
   onToggle: () => void;
   onAdd?: () => void;
   addLabel?: string;
+  onRefresh?: () => void;
+  refreshLabel?: string;
   children: React.ReactNode;
 }): JSX.Element {
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -75,6 +81,22 @@ export function MachineSection({
           {count === 0 ? "" : count}
         </span>
       </button>
+
+      {onRefresh ? (
+        <button
+          type="button"
+          onClick={onRefresh}
+          aria-label={refreshLabel}
+          title={refreshLabel}
+          className={cn(
+            "grid size-6 shrink-0 place-items-center rounded text-muted-foreground/70",
+            "opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100",
+            "focus-visible:opacity-100",
+          )}
+        >
+          <RefreshCw className="size-3.5" />
+        </button>
+      ) : null}
 
       {onAdd ? (
         <button

@@ -10,7 +10,14 @@
  */
 
 import { writeFile } from "node:fs/promises";
-import { IGNORED_EXTENSIONS } from "./file-mentions";
+import {
+  IGNORED_EXTENSIONS,
+  looksBinary,
+  MAX_FILE_BYTES,
+  MAX_TOTAL_BYTES,
+  MENTION_PATTERN,
+  type ExpandResult,
+} from "./file-mentions";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 
@@ -77,8 +84,29 @@ export function parseRemoteFileList(stdout: string, limit = LIST_LIMIT): string[
   return [...seen].sort((a, b) => a.localeCompare(b));
 }
 
-/** 缓存：`host\u0000workspace` → 列表与时间戳。 */
-const listCache = new Map<string, { at: number; files: string[] }>();
+/** 缓存条目上限：与本地补全的 `MAX_CACHED_WORKSPACES` 同量级。 */
+const MAX_CACHED_WORKSPACES = 8;
+
+/** 失败结果的缓存时间：够挡住「每敲一个字符就重连一次」，又不至于长期误报。 */
+const FAILURE_TTL_MS = 5000;
+
+/** 缓存：`host\u0000workspace` → 列表（或失败标记）与时间戳。 */
+const listCache = new Map<string, { at: number; files: string[]; failed: boolean }>();
+
+/**
+ * 写入缓存，超过上限时按插入顺序淘汰最早的一条。
+ *
+ * @param key 缓存键。
+ * @param files 文件列表（失败时为空数组）。
+ * @param failed 是否是一次失败。
+ */
+function store(key: string, files: string[], failed: boolean): void {
+  if (listCache.size >= MAX_CACHED_WORKSPACES && !listCache.has(key)) {
+    const oldest = listCache.keys().next().value;
+    if (oldest !== undefined) listCache.delete(oldest);
+  }
+  listCache.set(key, { at: Date.now(), files, failed });
+}
 
 /** 并发合并：同一个 workspace 的并发请求只跑一次 `find`。 */
 const listInflight = new Map<string, Promise<string[]>>();
@@ -96,7 +124,8 @@ const listInflight = new Map<string, Promise<string[]>>();
 export function listRemoteWorkspaceFiles(host: string, workspace: string): Promise<string[]> {
   const key = `${host}\u0000${workspace}`;
   const cached = listCache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return Promise.resolve(cached.files);
+  const ttl = cached?.failed ? FAILURE_TTL_MS : CACHE_TTL_MS;
+  if (cached && Date.now() - cached.at < ttl) return Promise.resolve(cached.files);
 
   const inflight = listInflight.get(key);
   if (inflight) return inflight;
@@ -111,10 +140,12 @@ export function listRemoteWorkspaceFiles(host: string, workspace: string): Promi
         if (result.code !== EXIT_NO_DIR) {
           process.stderr.write(`[remote-files] ${host}: ${detail}\n`);
         }
+        // 失败也进缓存（短 TTL）：否则补全面板每敲一个字符都会重连一次。
+        store(key, [], result.code !== EXIT_NO_DIR);
         return [];
       }
       const files = parseRemoteFileList(result.stdout);
-      listCache.set(key, { at: Date.now(), files });
+      store(key, files, false);
       return files;
     })
     .finally(() => {
@@ -155,16 +186,100 @@ export async function copyRemoteFile(
 }
 
 /**
- * 作废远端文件列表缓存。
+ * 把 `@路径` 引用换成 `<file name="…">内容</file>`（远端版本）。
  *
- * @param host 传了就只清这台主机；省略清空全部。
+ * 为什么必须自己做：RPC 模式不接受 `@file` 命令行参数，展开是本应用的职责；
+ * 而本机版本依赖 `stat` / `readFile`，对远端 workspace 必然失败，结果就是
+ * `@a.ts` 被原样发给模型、静默失效（评审发现）。
+ *
+ * 安全与限额沿用本机规则：拒绝绝对路径与 `..`（不能借 `@` 读远端任意文件）、
+ * 单文件 256KB、合计 512KB、二进制靠 NUL 检测。
+ *
+ * @param text 用户输入。
+ * @param host ssh 别名。
+ * @param workspace 远端 workspace 绝对路径。
+ * @returns 展开后的文本与跳过原因（与 `expandFileMentions` 同形）。
  */
-export function invalidateRemoteFiles(host?: string): void {
-  if (host === undefined) {
-    listCache.clear();
-    return;
+export async function expandRemoteFileMentions(
+  text: string,
+  host: string,
+  workspace: string,
+): Promise<ExpandResult> {
+  const skipped: ExpandResult["skipped"] = [];
+  if (!text.includes("@")) return { text, expanded: 0, skipped };
+
+  const pieces: string[] = [];
+  let lastIndex = 0;
+  let expanded = 0;
+  let total = 0;
+
+  for (const match of text.matchAll(MENTION_PATTERN)) {
+    const [whole, lead, quoted, bare] = match;
+    const reference = quoted ?? bare ?? "";
+    const start = (match.index ?? 0) + lead.length;
+
+    pieces.push(text.slice(lastIndex, start));
+    lastIndex = start + whole.length - lead.length;
+
+    // 越界判定只看字符串：远端路径不做本机 realpath。
+    if (reference === "" || reference.startsWith("/") || reference.split("/").includes("..")) {
+      skipped.push({ token: `@${reference}`, reason: "outside" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+
+    const remotePath = `${workspace.replace(/\/+$/u, "")}/${reference}`;
+    // 远端做一次 realpath 校验：workspace 里可能有过期的符号链接
+    // （克隆仓库里常见的 `link -> ~/.ssh/id_rsa`），只按字符串判 `..` 会漏（评审发现）。
+    // `head -c` 多取 1 字节：用来判断是否超过单文件上限，不必先取全量。
+    // 退出码约定：4 = 无法解析路径（无 readlink -f），5 = 逃出 workspace。
+    const script = [
+      `root=$(readlink -f -- ${quoteRemotePath(workspace)} 2>/dev/null) || exit 4`,
+      `real=$(readlink -f -- ${quoteRemotePath(remotePath)} 2>/dev/null) || exit 4`,
+      `case "$real" in "$root"/*) head -c ${MAX_FILE_BYTES + 1} -- "$real" ;; *) exit 5 ;; esac`,
+    ].join("\n");
+    const result = await runSsh(host, script, { timeoutMs: 20_000 });
+    if (result.spawnError !== undefined || result.timedOut) {
+      skipped.push({ token: `@${reference}`, reason: "missing" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+    if (result.code === 5) {
+      skipped.push({ token: `@${reference}`, reason: "outside" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+    if (result.code !== 0) {
+      skipped.push({ token: `@${reference}`, reason: "missing" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+
+    const buffer = Buffer.from(result.stdout, "utf8");
+    if (buffer.length > MAX_FILE_BYTES || total + buffer.length > MAX_TOTAL_BYTES) {
+      skipped.push({ token: `@${reference}`, reason: "tooLarge" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+    if (looksBinary(buffer)) {
+      skipped.push({ token: `@${reference}`, reason: "binary" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+    if (buffer.length === 0) {
+      // 远端路径不存在时 `2>/dev/null` + `head` 同样给 0 字节，按缺失处理。
+      skipped.push({ token: `@${reference}`, reason: "missing" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+
+    total += buffer.length;
+    expanded += 1;
+    pieces.push(
+      `<file name="${remotePath}">\n${buffer.toString("utf-8").replace(/^\uFEFF/u, "")}\n</file>`,
+    );
   }
-  for (const key of listCache.keys()) {
-    if (key.startsWith(`${host}\u0000`)) listCache.delete(key);
-  }
+
+  pieces.push(text.slice(lastIndex));
+  return { text: pieces.join(""), expanded, skipped };
 }

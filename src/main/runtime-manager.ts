@@ -59,6 +59,8 @@ interface RuntimeEntry {
   pinnedUntil: number;
   /** 远程主机别名；本机时为 undefined。参与会话键与路径决议。 */
   host?: string;
+  /** 远端 `pi` 的绝对路径（探测结果）。`reload` 重建进程时必须复用，否则远端 PATH 里找不到 pi。 */
+  remotePiPath?: string;
 }
 
 /** 创建运行时所需的参数。 */
@@ -289,6 +291,7 @@ export class RuntimeManager {
       id: `rt-${this.nextId++}`,
       workspace,
       host,
+      remotePiPath: options.remotePiPath,
       sessionFile: options.sessionFile,
       freshKey: options.freshKey,
       service,
