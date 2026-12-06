@@ -313,6 +313,20 @@ export function MainHeader({
               </>
             )}
 
+            {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
+                远端同样有，因此远程也保留。 */}
+            <IconAction label={t("titlebar.inspectPrompt")} onClick={onInspectPrompt}>
+              <Braces className="size-4" />
+            </IconAction>
+
+            <IconAction
+              label={t("titlebar.settings")}
+              active={view === "settings"}
+              onClick={onOpenSettings}
+            >
+              <Settings className="size-4" />
+            </IconAction>
+
             {/* 主题：从状态卡移到顶行（§7.5），以菜单形式给出三个明确的选项。 */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -385,20 +399,6 @@ export function MainHeader({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-
-            {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
-                远端同样有，因此远程也保留。 */}
-            <IconAction label={t("titlebar.inspectPrompt")} onClick={onInspectPrompt}>
-              <Braces className="size-4" />
-            </IconAction>
-
-            <IconAction
-              label={t("titlebar.settings")}
-              active={view === "settings"}
-              onClick={onOpenSettings}
-            >
-              <Settings className="size-4" />
-            </IconAction>
           </>
         )}
 
