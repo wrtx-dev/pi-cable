@@ -191,59 +191,56 @@ export function StatusCard({
     : t("status.ctxTitle");
 
   return (
-    // 紧凑两行：连接态 + 主题同占第一行，三项指标并排第二行。
-    // 原先四行 + 分隔线 + 独立主题行高 ~130px，在 820px 高的窗口里显得又高又空。
-    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-2">
-      {/* 1. 连接态（或生成中 / 压缩中）+ 单键主题循环 */}
-      <div className="flex items-center gap-1.5">
+    // 单行紧凑：连接态 + 三项指标 + 主题按钮全在一行。
+    // 220px 宽下必须靠「图标 + 短数值」表达，任何带单位的长文本都会把行撑爆
+    // （`531.7k/1M` 这类明细放在悬停提示与点击后的浮层里，不进这一行）。
+    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-1.5">
+      <div className="flex items-center gap-2">
+        {/* 1. 连接态（生成中 / 压缩中优先）+ 单键主题循环 */}
         <span className={cn("size-1.5 shrink-0 rounded-full", headDot)} />
-        <span className="text-2xs">{headLabel}</span>
-        <div className="ml-auto -mr-1 flex items-center">
-          <ThemeCycleButton
-            mode={theme}
-            onChange={(mode) => void update({ appearance: { theme: mode } })}
-          />
-        </div>
-      </div>
+        <span className="min-w-0 shrink truncate text-2xs">{headLabel}</span>
 
-      {/* 2. 三项指标一行，三栏等宽。
-          上下文只显示**占比**（`◔ 53%`）：`531.7k/1M` 这类文本比另外两项长一截，
-          三格并排时显得很重、比例失衡（用户实图反馈）。完整 tokens/window 与
-          绝对值都在悬停提示与点击后的浮层里。 */}
-      <div className="mt-1.5 grid grid-cols-3 items-center gap-x-1.5">
-        <Metric
-          icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
-          label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
-          value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond}`}
-          dim={tokensPerSecond === null}
-        />
-        <Metric
-          icon={<Database className="size-3 text-muted-foreground" />}
-          label={
-            sessionHit.reported
-              ? t("status.cacheTitle", {
-                  cached: formatCompact(sessionHit.cachedTokens),
-                  prompt: formatCompact(sessionHit.promptTokens),
-                })
-              : t("status.cacheEmptyTitle")
-          }
-          value={sessionHitText}
-          dim={!sessionHit.reported}
-        />
-        {/* 上下文占用：只显示占比，整格可点开明细浮层。 */}
-        <div className="min-w-0">
+        {/* 2. 三项指标：吞吐 / 缓存命中 / 上下文占用（只显示占比）。 */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Metric
+            icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
+            label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
+            value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond}`}
+            dim={tokensPerSecond === null}
+          />
+          <Metric
+            icon={<Database className="size-3 text-muted-foreground" />}
+            label={
+              sessionHit.reported
+                ? t("status.cacheTitle", {
+                    cached: formatCompact(sessionHit.cachedTokens),
+                    prompt: formatCompact(sessionHit.promptTokens),
+                  })
+                : t("status.cacheEmptyTitle")
+            }
+            value={sessionHitText}
+            dim={!sessionHit.reported}
+          />
+          {/* 上下文占用：只显示占比，整格可点开明细浮层。 */}
           <UsagePopover
             stats={stats}
             turnHit={turnHit}
             trigger={
               <button
                 type="button"
-                className="-mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-background/70"
+                className="-my-0.5 flex min-w-0 items-center rounded px-0.5 py-0.5 transition-colors hover:bg-background/70"
                 title={contextTitle}
               >
                 <ContextUsage stats={stats} variant="percent" />
               </button>
             }
+          />
+        </div>
+
+        <div className="-mr-1 flex shrink-0 items-center">
+          <ThemeCycleButton
+            mode={theme}
+            onChange={(mode) => void update({ appearance: { theme: mode } })}
           />
         </div>
       </div>
