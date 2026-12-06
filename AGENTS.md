@@ -149,8 +149,9 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
-- 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
-  `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
+- **发行级分发**（代码签名 / 公证 / 自动更新 / 商店上架）——本轮以 `npm start` 可运行、
+  `npm run package` 出可执行产物、`npm run make` 出 zip **与 macOS dmg** 自测包为准（§11.1），
+  不做签名、公证与分发渠道。
 
 ## 3. 技术栈
 
@@ -167,6 +168,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
 | 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
+| 安装包 | Forge makers | `@electron-forge/maker-zip`（三平台自测）+ `@electron-forge/maker-dmg`（macOS 安装包，未签名，见 §11.1） |
 | 测试 | Vitest 2（纯函数） | `npm test`；覆盖 JSONL 分帧、diff 解析、缓存命中率、会话分组、聊天归并、workspace 决议、`@` 展开、触发词与补全排序 |
 | 多语言 | 自建字典（无 i18n 库） | `src/shared/i18n.ts` 单一字典，主进程与渲染进程共用（§18） |
 
@@ -1725,7 +1727,8 @@ npm install
 npm start                # Electron Forge 开发模式（Vite dev server + HMR）
 npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
 npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
-npm run make             # 在 package 基础上产出 zip（out/make）
+npm run make             # 在 package 基础上产出 zip 与 macOS dmg（out/make，§11.1）
+npm run make:dmg          # 只产 dmg（`--targets dmg`）
 npm run typecheck        # tsc --noEmit 全量类型检查
 npm test                 # Vitest 单元测试（纯函数，<1s）
 npm run clean            # 删除 out/ 与 .vite/（构建产物与 dev 缓存，可随时重建）
@@ -1757,6 +1760,24 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 首次运行前执行 `pi --version` 校验可用性。
 - 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
 
+### 11.1 macOS dmg 安装包
+
+| 项 | 约定 |
+|---|---|
+| 产物 | `out/make/dmg/arm64/Pi Cable-<版本>-arm64.dmg`（maker 不设 `name` 时 Forge 用这个文件名） |
+| 内容 | `Pi Cable.app` + `Applications` 符号链接（拖进 Applications 即安装） |
+| 卷名 | `Pi Cable`（`title`） |
+| 卷图标 | `resources/icons/icon.icns`（与 §17 同一份矢量源的产物，不另绘图） |
+| 磁盘镜像格式 | `ULFO`（`hdiutil` 压缩只读）；不用默认的 `UDZO`，新系统上 appdmg 写 `.DS_Store` 会失败 |
+| 背景 | 用 `electron-installer-dmg` 自带的通用背景（白底 + 箭头，无品牌标识）；不另做一张 658×498 的位图 |
+| 签名 | **未签名、未公证**：仓库没有 Apple 开发者证书 |
+
+- 首次打开被 Gatekeeper 拦时，右键「打开」即可；或在终端 `xattr -dr com.apple.quarantine "/Applications/Pi Cable.app"`。
+- `npm run make:dmg` 的 `--targets` **只能写 maker 名 `dmg`**，不能写包名 `@electron-forge/maker-dmg`：
+  写包名时 Forge 找不到同名 maker，会退回 `{ name: <包名>, config: undefined }`，
+  结果是**配置被静默丢弃**（实测产出 UDZO + Electron 默认卷图标）。
+- dmg 只在 macOS 上可产（appdmg 依赖 `hdiutil`）；其它平台 `npm run make` 只出 zip。
+
 ## 12. 未来扩展（本轮不做）
 
 - SSH 远程控制远程机器的 `pi`：**已开工（M63，分支 `feat/ssh-remote`）**。主机列表来自系统
@@ -1769,7 +1790,8 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   通过允许的 `pi install` / `pi mcp login` 完成的安装与登录不算违规（§0.2 第 5 条）。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
   目前只补全命令名本身，参数由用户手写。
-- 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。
+- 发行级分发的剩余部分：**代码签名 / 公证 / 自动更新 / 安装器（pkg）/ 商店上架**。
+  dmg 自测包已产出（§11.1），但它未签名，只用于本机与内部分发。
 - 快捷键自定义、多窗口。
 - 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。
 

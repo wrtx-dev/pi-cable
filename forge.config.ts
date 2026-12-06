@@ -14,6 +14,7 @@
  */
 
 import { resolve } from "node:path";
+import { MakerDMG } from "@electron-forge/maker-dmg";
 import { MakerZIP } from "@electron-forge/maker-zip";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import type { ForgeConfig } from "@electron-forge/shared-types";
@@ -29,8 +30,27 @@ const config: ForgeConfig = {
     extraResource: [resolve("resources/icons")],
   },
   rebuildConfig: {},
-  // 只做 zip：dmg / 安装包属于发行范畴，本轮仍不做（§12）。
-  makers: [new MakerZIP({}, ["darwin", "linux", "win32"])],
+  // 产物分两类（§11）：
+  // - zip：三平台通用，用于自测（解压即用，不依赖 macOS 专有工具链）；
+  // - dmg：macOS 安装包，双击挂载后把 Pi Cable 拖进 Applications 即可安装。
+  //   `ULFO` 是本机 macOS 26+ 上 `hdiutil` 仍可挂载的压缩格式，`UDZO` 在部分新系统上
+  //   会触发 appdmg 的 `.DS_Store` 写入失败（实测报错后改用 ULFO）。
+  //   不传 `background` 时 electron-installer-dmg 会用自带的通用背景（白色 + 箭头），
+  //   它不含任何品牌标识，因此不额外维护一张 dmg 背景图（§17 只允许一份矢量图标源）。
+  //   **不签名**：仓库没有 Apple 开发者证书，产物未签名，首次打开需右键「打开」
+  //   或在命令行去掉隔离属性（§11 有说明）。
+  makers: [
+    new MakerZIP({}, ["darwin", "linux", "win32"]),
+    new MakerDMG(
+      {
+        title: "Pi Cable",
+        icon: resolve("resources/icons/icon.icns"),
+        format: "ULFO",
+        iconSize: 96,
+      },
+      ["darwin"],
+    ),
+  ],
   plugins: [
     new VitePlugin({
       // 主进程重建后自动重启，替代 electron-vite 的 watch + 重启行为（§11）。

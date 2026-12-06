@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-03（M62：界面重构 —— 两列布局与三层明度）
+最后更新：2026-12-06（M64：macOS dmg 自测安装包）
 
 ---
 
@@ -22,7 +22,7 @@
 | M8 Skills 与 MCP | 技能列表/开关/安装、MCP 增删改/开关/探测/登录（§20） | 已完成 |
 | M9 待办收尾 | 补验 P0、补完 Pi 设置 UI、分包与会话菜单、MCP 项目级编辑 | 已完成 |
 | M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围；dmg 自测包见 M64） |
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 | M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
 | M14 标题栏快捷动作 | 终端/文件夹/复制改为图标按钮 + tooltip，动作指向生效 workspace | 已完成 |
@@ -67,6 +67,7 @@
 | M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
+| M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
 
 ## 2. 验收记录
 
@@ -2182,6 +2183,43 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 会话列表还在扫描时就断言「还没有历史会话」 | 增加 `welcomeSessionsLoading`，副标题三态：正在读取 / 没有历史 / 读取失败 |
 | 从欢迎页切设置页再回来会清掉失败原因，而横幅在欢迎页被抑制 → 失败彻底无声 | 只在**进入运行时**时清 `welcomeError`（不在重新进入欢迎页时清） |
 
+### M64 macOS dmg 安装包（§11.1）
+
+**需求**：把 `npm run make` 的产物从「只有 zip」扩到「zip + macOS dmg 安装包」，
+双击挂载后把 `Pi Cable.app` 拖进 `Applications` 即完成安装；本轮不做签名与公证。
+
+**改动**
+
+- 新增 devDependency `@electron-forge/maker-dmg`（8.0.1，与其余 forge 包同版），
+  它依赖 `electron-installer-dmg` 5.0.1 → `appdmg`。
+- `forge.config.ts`：`makers` 增加 `MakerDMG`（`title: "Pi Cable"` / `icon: resources/icons/icon.icns` /
+  `format: "ULFO"` / `iconSize: 96` / 仅 darwin）；zip 保留不动。内容布局用 maker 默认
+  （app 在左、`/Applications` 链接在右），不另做背景图。
+- `package.json`：新增 `npm run make:dmg`（`--targets dmg`）。
+- `AGENTS.md`：新增 §11.1（dmg 的产物、卷名、镜像格式、未签名说明与 `--targets` 的踩坑），
+  并同步 §2.3 / §3 / §11 / §12 的说法（dmg 不再是「未来扩展」）。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `npm run make` 能产出 dmg | `npm run make:dmg`，查看 `out/make/dmg/arm64/` | 通过（`Pi Cable-0.1.0-arm64.dmg`，128MB） |
+| 镜像未损坏 | `hdiutil verify` | 通过（`checksum … is VALID`） |
+| 挂载后是可拖拽安装的布局 | `hdiutil attach` 后 `ls` | 通过（`Pi Cable.app` + `Applications -> /Applications` + `.background/` + `.DS_Store`） |
+| 卷名与卷图标 | 挂载点为 `/Volumes/Pi Cable`；比对 `.VolumeIcon.icns` 的 md5 | 通过（与 `resources/icons/icon.icns` 一致：`3e868a2d…`） |
+| 应用元信息 | `PlistBuddy` 读 `Info.plist` | 通过（`CFBundleName=Pi Cable`、版本 `0.1.0`、`CFBundleIconFile=electron.icns` 而**文件内容**是我们的图标（md5 同上），这是 `@electron/packager` 的固定文件名） |
+| 产物可启动 | 从挂载点 `cp -R` 到 `/tmp` 后直接跑 `Contents/MacOS/Pi Cable`，观察 12s | 通过（进程持续存活、无崩溃输出、`~/Library/Application Support/Pi Cable` 有新写入；此前 M62 记的「本机 AMFI 拦截未签名构建」未复现） |
+| 未签名状态 | `spctl -a -vvv` | 符合预期：`code has no resources but signature indicates they must be present`（被 Gatekeeper 拦，需右键「打开」） |
+| 回归 | `npm run typecheck`、`npm test` | 通过（typecheck 零错误；383 例全绿） |
+| `--targets` 传错会静默丢配置 | 先用 `--targets @electron-forge/maker-dmg` 跑一次，再用 `DEBUG=electron-installer-dmg` 看 spec | 已知并已避开：传包名时 Forge 找不到同名 maker，退回 `config: undefined`，产出 UDZO + Electron 默认卷图标；改传 `dmg` 后 spec 为 `format: 'ULFO'`、`icon: resources/icons/icon.icns`。已写入 §11.1 |
+
+**已知限制**
+
+- 未签名 / 未公证，没有 Apple 开发者证书；内部分发时需右键「打开」。
+- 只产 arm64（本机架构），未做 universal 与 x64 交叉构建。
+- `CFBundleIdentifier` 仍是 packager 默认的 `com.electron.pi-cable`，未定产品级 id（改它会动到
+  代码签名与后续公证的标识，留到有证书时一并定）。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2192,7 +2230,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 机器分区（本机 / 远程） | 形态与折叠已实现（`MachineSection`），但只有「本机」一台，因此分区行永不渲染（符合「单机不显示」规则）；SSH 传输层仍是 §4.2 预留 | 待 §4.2 实现后接真实主机列表 |
 | 动效 | 已实做：hover / 聚焦颜色过渡、新会话占位、侧栏 hover 显示 `+`、**侧栏折叠宽度过渡**（200ms）、**工作区展开/收起高度过渡**（150ms）；**未做**：空态 → 底部停靠的 220ms 过渡、机器分区的高度过渡 | 按 §7.2.1 表格补剩下两项 |
 | 状态卡高度 | 首版五行 + 分隔线 + 独立主题行共 ~130px，在 820px 高窗口里又高又空（截图对照后发现）；已改成两行紧凑（~62px）并同步 §7.9 | 已修（待双通道复验） |
-| 双通道自测 | `typecheck` / `test` / `package` 三绿，dev 实机截图逐页核对过；**打包产物未实际启动**（本机 AMFI 拦截未签名构建） | 见 `TODO.md` P0 |
+| 双通道自测 | `typecheck` / `test` / `package` 三绿，dev 实机截图逐页核对过；打包产物已能启动（M64 用 dmg 里的 app 实测 12s 存活，早先的「AMFI 拦截」未复现），但仍缺一次真实会话的双通道对照 | 见 `TODO.md` P0 |
 | SSH 会话列表 | 已定方案 A：探测 OS → 按 `stat` 方言一条 ssh 回传 TSV。`thinkpad` 实测 99 条会话可列出 | 通过（`npm test` 含 shell 实跑用例；真机 `ssh thinkpad` 冒烟） |
 | 远端 pi 不在 PATH | 非交互 ssh 下 `command -v pi` 为空；nvm 装的 `pi` 因缺 node 无法执行（`env: 'node': No such file`） | 已修复：探测优先 `~/.pi/agent/bin/pi`，启动用绝对路径；`thinkpad` 实测正常回帧 |
 | 缺陷：`ser` 上 code=127（`env: 'node'`） | 仅回传 pi 路径不够：`ser` 的 `~/.pi/agent/bin/pi` 启动器也要靠 PATH 找 node，而 node 只在 nvm 目录 | 已修复：探测额外回传 PATH 前缀（nvm bin / `.local/bin` / `/usr/local/bin` / homebrew），启动命令注入 `PATH='…':"$PATH"`；`ser` 与 `thinkpad` 实测 `get_state` 均成功 |
@@ -2317,7 +2355,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | `durationMs` 非公开契约字段 | 存在于实际消息中，类型声明里没有 | 已做防御性读取 + 客户端计时兜底 |
 | 历史会话无耗时 | 旧消息不带 `durationMs` | 历史工具卡片只显示「完成」 |
 | 主 chunk 仍 609KB | markdown 栈已拆出（753KB 懒加载） | 剩余为图标库与 radix；可再按路由拆 |
-| 打包发布未做 | 只有 `out/` 产物 | 分发需自行打包 |
+| 打包发布未做 | zip 与 dmg 已产出（M64，未签名未公证），无自动更新 | 对外分发还需 Apple 证书 + 公证 + 更新通道 |
 
 ## 4. 分支与发布记录
 
@@ -2325,6 +2363,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-06 | dmg 打包（M64）直接提交在 `feat/ssh-remote` 上，未单开特性分支：本次改动只有 `forge.config.ts` / `package.json` / 文档，但文档改动建立在 SSH 分支的 `PROGRESS.md` / `AGENTS.md` 现状之上（从 `develop` 切分支会造成大段上下文冲突），且 dmg 产物与 SSH 代码无耦合。验证口径不变（§16 双通道 + 三绿） | `feat/ssh-remote` |
 | 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |
