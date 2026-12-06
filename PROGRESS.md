@@ -2258,6 +2258,9 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 ### 审查记录（§16.4）
 
+| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
+
+
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
 | 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
