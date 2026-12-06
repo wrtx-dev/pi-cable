@@ -56,8 +56,13 @@ export function summarizeEntries(entries: ChatEntry[]): {
 } {
   let toolCalls = 0;
   let thinking = 0;
+  /** 真正会在界面上产生内容的条目数（`toolResult` 不渲染，见 `MessageItem`）。 */
+  let messages = 0;
   for (const entry of entries) {
     const message = entry.message;
+    // `toolResult` 会被并进对应的工具卡片，`MessageItem` 对它不产出任何节点；
+    // 计入「过程消息数」会让标题写着 5 条、展开只有 2 条（用户实测）。
+    if (message.role !== "toolResult") messages += 1;
     if (message.role !== "assistant") continue;
     const content = message.content;
     if (!Array.isArray(content)) continue;
@@ -66,7 +71,7 @@ export function summarizeEntries(entries: ChatEntry[]): {
       if (block.type === "thinking") thinking += 1;
     }
   }
-  return { messages: entries.length, toolCalls, thinking };
+  return { messages, toolCalls, thinking };
 }
 
 /**

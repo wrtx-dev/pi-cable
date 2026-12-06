@@ -83,6 +83,23 @@ describe("splitIntoSections", () => {
     expect(sections[1]?.stats).toEqual({ messages: 2, toolCalls: 2, thinking: 1 });
   });
 
+  it("toolResult 不算「过程消息」条数（它在界面里并进工具卡片）", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [tool]),
+      // toolResult 以消息形式存在，但不产生节点。
+      {
+        key: "r1",
+        streaming: false,
+        message: { role: "toolResult", toolCallId: "t1", content: [text] } as unknown as ChatEntry["message"],
+      },
+      entry("a2", "assistant", [tool]),
+      entry("a3", "assistant", [text]),
+    ]);
+    expect(sections[1]?.kind).toBe("collapsed");
+    expect(sections[1]?.stats).toEqual({ messages: 2, toolCalls: 2, thinking: 0 });
+  });
+
   it("turn 之间互不影响", () => {
     const sections = splitIntoSections([
       entry("u1", "user", [text]),
