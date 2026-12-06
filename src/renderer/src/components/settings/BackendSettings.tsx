@@ -5,7 +5,7 @@
  * 用户改到一半不会立刻打断正在跑的会话。
  */
 
-import { Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   SettingRow,
@@ -13,10 +13,22 @@ import {
 } from "@renderer/components/settings/SettingRow";
 import { Button } from "@renderer/components/ui/button";
 import { Input } from "@renderer/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn } from "@renderer/lib/utils";
-import type { BackendSettings as BackendSettingsModel, HealthReport } from "@shared/types";
+import type {
+  BackendSettings as BackendSettingsModel,
+  HealthReport,
+  TerminalCandidate,
+} from "@shared/types";
 
 /**
  * 后端设置表单。
@@ -34,6 +46,29 @@ export function BackendSettings({
   const [draft, setDraft] = useState<BackendSettingsModel | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** 已探测到的终端（null = 还没探测过，空数组 = 一个都没找到）。 */
+  const [terminals, setTerminals] = useState<TerminalCandidate[] | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState<string | null>(null);
+
+  /**
+   * 探测本机已安装的终端模拟器。
+   *
+   * 只在用户点开下拉或点「重新检测」时执行：扫描 /Applications 与 PATH 是一次
+   * 文件系统遍历，不该随设置页加载就跑。
+   */
+  const detect = useCallback(async (): Promise<void> => {
+    if (detecting) return;
+    setDetecting(true);
+    setDetectError(null);
+    try {
+      setTerminals(await window.systemApi.detectTerminals());
+    } catch (error) {
+      setDetectError(readableIpcError(error));
+    } finally {
+      setDetecting(false);
+    }
+  }, [detecting]);
   const [restarting, setRestarting] = useState(false);
   /** 保存后提示需要重启。 */
   const [needsRestart, setNeedsRestart] = useState(false);
@@ -200,13 +235,72 @@ export function BackendSettings({
         label={t("settings.backend.terminal")}
         description={t("settings.backend.terminalDesc")}
       >
-        <Input
-          value={draft.terminal}
-          onChange={(event) => patchDraft("terminal", event.target.value)}
-          placeholder={t("settings.backend.terminalPlaceholder")}
-          className="w-64 font-mono text-xs"
-          spellCheck={false}
-        />
+        <div className="flex items-center gap-1.5">
+          <Input
+            value={draft.terminal}
+            onChange={(event) => patchDraft("terminal", event.target.value)}
+            placeholder={t("settings.backend.terminalPlaceholder")}
+            className="w-56 font-mono text-xs"
+            spellCheck={false}
+          />
+          {/* 检测入口：列出本机真实存在的终端，点一项就填进输入框（仍可手改）。 */}
+          <DropdownMenu
+            onOpenChange={(open) => {
+              if (open && terminals === null && !detecting) void detect();
+            }}
+          >
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0 gap-1 px-2 text-xs"
+                aria-label={t("settings.backend.terminalDetect")}
+              >
+                {detecting ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+                <span className="hidden sm:inline">{t("settings.backend.terminalDetect")}</span>
+                <ChevronDown className="size-3 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="max-h-72 w-72 overflow-y-auto">
+              <DropdownMenuItem onSelect={() => patchDraft("terminal", "")}>
+                <span className="truncate">{t("settings.backend.terminalAuto")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {detectError ? (
+                <div className="px-2 py-1.5 text-2xs text-destructive selectable">{detectError}</div>
+              ) : terminals === null ? (
+                <div className="px-2 py-1.5 text-2xs text-muted-foreground">
+                  {t("settings.backend.terminalScanning")}
+                </div>
+              ) : terminals.length === 0 ? (
+                <div className="px-2 py-1.5 text-2xs leading-relaxed text-muted-foreground">
+                  {t("settings.backend.terminalNone")}
+                </div>
+              ) : (
+                terminals.map((item) => (
+                  <DropdownMenuItem
+                    key={item.value}
+                    onSelect={() => patchDraft("terminal", item.value)}
+                    className="flex-col items-start gap-0.5"
+                  >
+                    <span className="text-xs font-medium">{item.name}</span>
+                    <span className="w-full truncate font-mono text-2xs text-muted-foreground">
+                      {item.value}
+                    </span>
+                  </DropdownMenuItem>
+                ))
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void detect()}>
+                {t("settings.backend.terminalRescan")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </SettingRow>
 
       {/* 操作区：保存 / 检测 / 重启 */}

@@ -48,6 +48,8 @@ import type {
   PiCommandInfo,
   SessionStats,
   WorkspaceFileEntry,
+  RemoteHostSessions,
+  TerminalCandidate,
   SessionSummary,
   SettingsSection,
   StartResult,
@@ -95,6 +97,19 @@ const piApi: PiApi = {
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
   listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
+  onSessionsChanged: (listener: () => void) => {
+    // 只转发信号，不带载荷：渲染层收到就重扫一次（主进程已防抖）。
+    const handler = (): void => listener();
+    ipcRenderer.on(IPC.SESSIONS_CHANGED, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC.SESSIONS_CHANGED, handler);
+    };
+  },
+  sshHosts: (): Promise<string[]> => ipcRenderer.invoke(IPC.SSH_HOSTS),
+  sshSessions: (host: string): Promise<RemoteHostSessions> =>
+    ipcRenderer.invoke(IPC.SSH_SESSIONS, host),
+  sshPrepareWorkspace: (host: string, path: string, create?: boolean) =>
+    ipcRenderer.invoke(IPC.SSH_PREPARE, host, path, create),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
     ipcRenderer.invoke(IPC_INSPECT.SYSTEM_PROMPT),
   getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>
@@ -290,6 +305,8 @@ const workspaceApi: WorkspaceApi = {
  * 路径由主进程自己解析（§7.8、§10）。
  */
 const systemApi = {
+  detectTerminals: (): Promise<TerminalCandidate[]> =>
+    ipcRenderer.invoke(IPC_SYSTEM.DETECT_TERMINALS),
   openTerminal: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_TERMINAL),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_FOLDER),
 };

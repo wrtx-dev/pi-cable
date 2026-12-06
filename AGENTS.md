@@ -149,8 +149,9 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
-- 发行级打包（dmg / 安装器 / 自动更新 / 代码签名）——本轮以 `npm start` 可运行、
-  `npm run package` 出可执行产物、`npm run make` 出 zip 自测包为准，不做分发与签名。
+- **发行级分发**（代码签名 / 公证 / 自动更新 / 商店上架）——本轮以 `npm start` 可运行、
+  `npm run package` 出可执行产物、`npm run make` 出 zip **与 macOS dmg** 自测包为准（§11.1），
+  不做签名、公证与分发渠道。
 
 ## 3. 技术栈
 
@@ -167,6 +168,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
 | 图标 | SVG 源 + Electron 栅格化 | `resources/icon.svg` → `npm run icons`；不用 ImageMagick（其 SVG 渲染器不支持渐变） |
+| 安装包 | Forge makers | `@electron-forge/maker-zip`（三平台自测）+ `@electron-forge/maker-dmg`（macOS 安装包，未签名，见 §11.1） |
 | 测试 | Vitest 2（纯函数） | `npm test`；覆盖 JSONL 分帧、diff 解析、缓存命中率、会话分组、聊天归并、workspace 决议、`@` 展开、触发词与补全排序 |
 | 多语言 | 自建字典（无 i18n 库） | `src/shared/i18n.ts` 单一字典，主进程与渲染进程共用（§18） |
 
@@ -232,8 +234,19 @@ interface PiTransport {
 }
 ```
 
-- `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; user?: string; cwd?: string; ... }`。SSH 变体**本轮只预留类型，不实现**。
-- 本轮只实现 `LocalProcessTransport`：`spawn("pi", ["--mode","rpc", ...])`，复用官方启动器。
+- `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; cwd?: string }`。
+- **M63 起实现 `SshTransport`**（此前只有类型预留）：
+  - 主机来源：**系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，应用不存任何凭据）。
+    `ssh <alias> pi --mode rpc`，端口 / 用户 / 私钥 / ProxyJump 全部交给系统 ssh。
+  - 首个可用主机：`thinkpad`。
+  - **帧协议零改动**：stdin/stdout 直接透传，`PiService` 与 §6.2 的分帧逻辑不区分本地/远程。
+  - **连接保活**：所有 ssh 调用带 `-o ServerAliveInterval=15 -o ServerAliveCountMax=3
+    -o TCPKeepAlive=yes`（`SSH_KEEPALIVE_ARGS`）。RPC 会话经常长时间静默（模型思考、
+    用户离开），空闲连接被 NAT / 防火墙清掉会表现成「发消息没反应、几秒后进程退出」；
+    命令行设好，不要求用户自己在 `ssh_config` 里配。
+  - 前提校验：`ssh -o BatchMode=yes <alias> pi --version`，失败给出可读原因
+    （密钥未配置 / 远端无 `pi` / 主机不可达）。
+- 本轮同时实现 `LocalProcessTransport`（已有）。
 - 未来 `SshTransport`：`spawn("ssh", [host, "pi", "--mode","rpc", ...])`，stdin/stdout 直接透传。**核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
 - 连接管理、远程目标列表、SSH 鉴权（key / ssh-agent）由后续 UI 承载；本轮仅在 `PiApi` / 类型层预留 `Target`，不暴露到界面。
 
@@ -371,6 +384,20 @@ pi-agent-gui/
 pi --mode rpc
 ```
 
+- **启动先修 PATH**（`path-env.ts` 的 `ensureToolPath()`，在任何探测之前）：
+  从 Finder / 启动台打开的 macOS 应用**不继承 shell 的 PATH**（只有
+  `/usr/bin:/bin:/usr/sbin:/sbin`），而 `pi` 常装在 `~/.pi/agent/bin`、Homebrew、
+  `~/.local/bin` 或 nvm 目录里 —— 于是「`npm start` 能跑、dmg 报找不到 pi」。
+  修法是把登录 shell（`$SHELL -ilc 'printf %s "$PATH"'`，3s 超时）的 PATH 与一组常见
+  工具目录合并前置进 `process.env.PATH`；只影响本进程与子进程，**不写任何配置文件**。
+- **同样要补 `SSH_AUTH_SOCK`**：Finder 启动的应用不继承 ssh-agent 的 socket，
+  私钥带口令、只加载在 agent 里时必然连不上。`ensureSshAgent()` 依次尝试
+  `launchctl getenv SSH_AUTH_SOCK` 与 `/private/tmp/com.apple.launchd.*/Listeners`，
+  并用 `ssh-add -l`（退出码 0/1 视为真 agent）验证后才写入环境。
+- **macOS 本地网络权限**：通过 ssh 连局域网主机属于 Local Network 访问，
+  打包时 `extendInfo.NSLocalNetworkUsageDescription` 必须存在（`forge.config.ts`），
+  否则系统不弹授权框、连接被静默拒绝 —— 「dev 能连、dmg 连不上」的另一种成因。
+  未签名构建在部分系统版本上仍需用户到「设置 › 隐私与安全性 › 本地网络」手动打开。
 - **刻意不带 `--no-session`**：该选项表示「内存会话、不持久化」（`docs/cli.md`），用了它 GUI 里新建的会话在子进程退出后就不存在，也无法在侧边栏列出/恢复，与 §2.1 的会话管理目标冲突。不带它时 Pi 每次启动都是新会话并自动落盘到 `<sessionDir>/<encoded-cwd>/`。
 - 工作目录优先取配置 `backend.cwd`；为空时用应用启动时的 cwd；两者都无则用进程 cwd。
   - 启动前必须校验该目录存在：`spawn` 在 cwd 不存在时同样报 ENOENT，不预检会被误判成「找不到 pi」，把用户引向错误方向。
@@ -492,11 +519,20 @@ pi --mode rpc
 - Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
 - **空会话（新建后没有消息）时输入框在会话区垂直居中**（§7.1.1）。
 - 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
+  **工具执行期间的输出增长同样保持贴底**：`tool_execution_update` 只改卡片内部文本、
+  不改 `entries` 引用，只监听 entries 会停在旧位置；因此用 `ResizeObserver` 观察内容
+  高度，跟随状态下内容一长就滚到底（与 TUI 行为一致）。
 - **直接执行命令**：输入框内容以 `!` 开头时进入 bash 模式（对齐 TUI）：不发给模型，
   而是走 RPC `bash` 直接执行，输出**进入会话上下文**，并在消息流末尾显示一张
   「直接执行」卡片（命令、运行中 / 退出码、输出、截断提示，运行中可中止）。
   `!` 后面为空时不发送（文本回填输入框）；超过 8000 字符**拒绝执行**（截断会变成
   另一条命令）。生成中按 `!` 会被拒绝并提示先停止 —— 否则命令会被当普通文本发给模型。
+- **输入框历史命令**：`↑` / `↓` 浏览本次运行内发送过的内容（含 `!command` 直接执行，
+  共用同一份历史）。语义与 shell 一致：`↑` 到最早一条停住、`↓` 越过最新一条回到
+  进入浏览前的草稿；连续重复的内容不重复记录，上限 100 条。只有补全面板关闭、
+  且（`↑` 时）草稿为空或光标在首位时才接管方向键，不抢多行草稿内部的移动。
+  历史**只存内存**：跨重启的历史属于会话内容，由 Pi 的会话文件承载（§9.2 不允许
+  把业务数据塞 localStorage）。
 - 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成；
   `Ctrl/Cmd+P` 下一个模型、`Shift+Ctrl/Cmd+P` 上一个模型、`Shift+Tab` 循环思考等级
   （`Shift+Ctrl/Cmd+Tab` 反向）。`Shift+Tab` **只在输入框内生效**，其它位置保留平台的反向焦点导航；
@@ -552,6 +588,20 @@ Tab）不再重复消费。
     顺序与投递顺序一致（引导在前）。旁边有「清空队列」：协议只能整体清空，
     因此被清掉的文本**回填到输入框**，不让用户的内容凭空消失。
   - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），避免用户猜当前会走哪条。
+  - **输入框右下角的提示同样要随语义切换**：「生成中发送会立即引导本轮」/
+    「生成中发送会排队，等本轮结束再投递」。固定一句会让提示失真 ——
+    用户改的是「这条会不会立刻生效」，而提示还在说另一边（实测缺陷）。
+- **工作指示**（`WorkIndicator`，输入框**外**的左上方，§7.1）：
+  - 方形进度环：**与 Pi TUI 同款** —— 14px 圆角方框的**边框**上有一段高亮绕四边走
+    （SVG `stroke-dasharray="8 42"` + `stroke-dashoffset` 动画，周长约 50，1.3s 一圈）；
+    不需要百分比，只表达「在跑」。左边缘与输入框卡片**严格对齐**：外层复用它那套
+    `px-6` + `max-w-[46rem] mx-auto`，指示器自身**不加水平内边距**（早先多 4px，实测发现）；
+  - 一句话：每轮工作**开始时**随机取一句（`lib/work-phrases.ts`，28 句，
+    正经 / 自嘲 / 摸鱼 / 技术梗混排），文字上有**金属光泽**左右扫过
+    （`.metal-sheen`：渐变裁到文字 + 背景位移，3.2s 一轮）；
+  - 只在 `streaming || compacting` 时渲染，空闲时整块不存在（输入框不会上下跳）；
+  - 连着两轮不重复同一句；`prefers-reduced-motion` 下动画全关（文字退为静态弱色）。
+  - 文案全部走 i18n 字典（`work.phrase1..28`），中英各一份（§18）。
 - 会话列表按 **机器分区 → Workspace → 会话** 三级（§7.7）；只有一台机器时机器分区整行不显示。
 - 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
   `⚙` 打开设置页（§7.6）。图标语义见 §7.5，不重复复用。
@@ -793,6 +843,9 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 > 允许的 CLI 操作（`pi install/remove`、`pi mcp login/logout`）。
 
 - 入口：主区顶行的齿轮按钮；退出：顶行左侧「← 返回」或 `Esc`。
+- **后端不可用时设置页仍必须能进**：预检失败时页面只显示错误说明，但顶行齿轮与
+  设置导航照常工作 —— 用户正是在「后端」页里修 `pi` 路径与会话目录；
+  把设置一起挡住会让「找不到 pi」变成死局（打包版实测踩过）。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
 - 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP），右栏是表单；
   内容区最大宽度 ~640px，左栏宽 240px（与 chat 态一致，切换视图时列宽不跳）。
@@ -811,7 +864,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 后端 | `pi` 可执行路径（空 = 走 PATH） | 空 | 保存后需重启 Pi |
 | 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器与 `--session-dir` 在启动时定值；页面会显示待生效提示） |
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 立即用于**预填**「新建工作区」对话框与候选目录决议；不再参与启动自动开会话（§7.10.1） |
-| 后端 | 打开终端时使用的终端程序（空 = 自动探测） | 空 | **立即**（每次点击都重新读配置） |
+| 后端 | 打开终端时使用的终端程序（空 = 自动探测；可点「检测已安装」从下拉里选） | 空 | **立即**（每次点击都重新读配置） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
@@ -825,6 +878,14 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 后端类设置变更时，底部提示「修改将在重启 Pi 后生效」并提供「保存并重启」按钮（调 `stop()` → `start()`）。
 - 工作目录不存在时启动会失败，错误信息必须直接指明「工作目录不存在」，而不是笼统的「找不到 pi」（§6.1）。
 - 默认模型 / 思考等级的实施时机：`start()` 成功后，若配置了默认值且与当前状态不一致，则依次调 `set_model` / `set_thinking_level`；用户手动切换后以手动值为准，不重复覆盖。
+- **开关（`Toggle`）的视觉必须双通道**：轨道底色（关 = `bg-muted-foreground/30`，
+  开 = `bg-primary`）+ 圆点位置（绝对定位 `left-0.5` ↔ `left-[18px]`）+ 开态圆点内
+  一个对勾。三条理由都由实测踩出：
+  - 位置**不用 `translate-x-4.5`**：它依赖 Tailwind 间距刻度，刻度里没有 4.5 时那条
+    类不生成，圆点会永远停在左边；显式像素值没有这个风险。
+  - 「关」的轨道不能用 `bg-muted`：浅色下与背景几乎同色，看不出是个开关。
+  - 深色主题下「开」的轨道是浅色，只靠颜色容易被读成「灰底 = 关」，因此开关态
+    在圆点里加对勾（主题无关的明确信号）。
 - 设置页与状态卡的主题按钮共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
 - 设置页不展示 SSH 相关项（本轮仅预留接口，§4.2）。
 
@@ -851,7 +912,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 **机器分区**
 
-- 数据来源：本机一台 + 已配置的远程目标（本轮**只预留形态**，传输层见 §4.2）。
+- 数据来源：本机一台 + **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，§4.2）。
+  不做主机增删改，也不在应用里存凭据 —— 用户沿用自己已有的 ssh 配置。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
 - 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
@@ -862,7 +924,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 | 层 | 字 | 图形 | 右侧 |
 |---|---|---|---|
-| 机器 | 11 / 600 / 字距 0.06em / `dim` | chevron | 会话总数 |
+| 机器 | 11 / 600 / 字距 0.08em / 大写 / `dim` | chevron + 机器图标（本机 `Laptop` / 远程 `Server`） | 会话总数 |
 | 工作区 | 12.5 / 500 | 📁 文件夹图标 | 会话数（纯数字）+ hover 时的 `＋` |
 | 会话 | 12.5 / 450（时间 11） | 运行中圆点 / 消息图标 | `⋯` 菜单（hover） |
 
@@ -921,6 +983,7 @@ interface WorkspaceGroup {
 |---|---|
 | 组标题 | 一行：`›`/`⌄` + 文件夹图标 + 名称 + 计数 + `+`；名称单行截断，tooltip 给完整路径。非当前组名称用 `foreground/70`（**不能比组内会话名更弱**，否则展开后「子比父更黑」） |
 | 计数 | **纯数字**（等宽、偏弱）；不画带边框的小方块（看起来像输入框，且和 `+` 抢注意力）；`0` 不显示。用 `text-muted-foreground` 本体的对比度，不再叠 `/70`（11px 小字会掉到 AA 以下） |
+| 机器分区之间 | 细线 + `mt-3` 留白（**只有这一层**画线）：机器名是分组标题，纯字号区分在 240px 下不够（用户实图反馈「分不清机器 / 文件夹 / 会话」）；分区内的子层再缩进 4px |
 | 组间分隔 | **不画分隔线**：圆角容器上的 `border-t` 会在两端留出缺口，像表格断了；只用组容器的 `mt-2` 留白。列表容器**不能再套 `space-y-*`** —— 它特异性更高，会把留白压回 2px，组又粘成一片（实测踩过） |
 | 当前 workspace | 左侧 **3px** 竖条、贯穿整行、更淡（`foreground/45`），与会话级的 2px 竖条**不同列**（会话级内缩 6px）—— 同列只差 1px 时展开后会连成「一条粗细不匀的线」（实测）；负偏移会被滚动容器裁掉，不能用 + 更实的前景色；**不铺整块底色**（收起时那块底色比任何会话都显眼）。竖条只打在标题行上，展开后不划过会话；当前组标题**不加 hover 底色**（点了不折叠，不能暗示可折叠），并带 `aria-current` |
 | hover 与命中区 | 折叠行、`+`、顶部按钮统一用整档 `hover:bg-accent`（`/50` 在白底上只有 1.06:1，等于没有反馈）；`+` 的命中区至少 24×24（`size-4 p-1`），禁用态用 `opacity-60` 而不是「整颗消失」 |
@@ -956,6 +1019,10 @@ interface WorkspaceGroup {
   - `$TERMINAL` 也保留完整路径与参数（早前只取 basename，`/opt/ghostty/bin/ghostty` 会被丢掉）。
   - 已知终端的「指定工作目录」参数映射集中在 `main/terminal.ts`（含 `wt -d`），带单测。
 - 未设置时依次尝试：`ghostty` / `x-terminal-emulator` / `gnome-terminal` / `konsole` / `xfce4-terminal` / `kitty` / `alacritty` / `wezterm` / `foot` / `xterm`。
+- **设置页提供「检测已安装」**（`system:detect-terminals`）：只读扫描 macOS 的
+  `/Applications`、`~/Applications` 下的已知 `.app`，以及 PATH 里的已知可执行文件，
+  列出真实存在的终端；点一项就填进 `backend.terminal`（仍可手改）。
+  扫描只在用户点开下拉时执行，不随设置页加载跑；一个都没找到时提示可直接填路径。
 - 各终端的「指定工作目录」参数不同，按已知类型映射（`ghostty`、`gnome-terminal`、`alacritty` 用 `--working-directory=`、`konsole --workdir`、`kitty --directory`、`wezterm start --cwd`）。
 - `x-terminal-emulator` 是 Debian 的符号链接封装，参数是否成立取决于它指向的真实终端：先 `realpath` 解析，命中已知终端就用它的专用参数，否则用通用的 `-e sh -c 'cd <dir> && exec $SHELL'`。
 - macOS：`open -a Terminal <dir>`；Windows：`cmd /c start cmd /K cd /d <dir>`。
@@ -1033,12 +1100,14 @@ interface SystemPromptView {
 
 - 位置：侧栏底部，宽度 = 侧栏宽 − 两侧 10px（`mx-2.5`，240 → 220），圆角 8px（`rounded-lg`），
   底色比 `canvas` 更深一阶（浅色）/ 略亮一阶（深色），见 §7.2 三层明度。
-- **两行紧凑结构**（对照真实窗口截图调过两版：先是五行过高，后是三格过窄把 `747.5k/1M` 裁断）：
-  第一行「连接态（彩点 + 文字）」+ 右侧**单个主题切换按钮**；
-  第二行三栏等宽：吞吐（`↑ 48`）、缓存命中率（`▤ 77%`）、**上下文占用（`◔ 53%`）**。
-  上下文这一格**只显示占比**：`531.7k/1M` 这类文本比另外两项长一截，三格并排时
-  视觉重心失衡（实图反馈）；完整的 `tokens/window`、缓存命中绝对值与费用都在
-  悬停提示与点击后的浮层里，不丢信息。
+- **单行紧凑结构**（五行 → 两行 → 单行，逐版收敛）：
+  `● 已连接   ↑48   ▤77%   ◔53%   ☀`，连接态文字靠左、三项指标靠右、主题按钮最右。
+  220px 宽下只放**图标 + 短数值**：`531.7k/1M` 这类长文本会把行撑爆，
+  完整 `tokens/window`、缓存绝对值与费用都在悬停提示与点击后的浮层里。
+  连接态文字允许截断（`min-w-0 truncate`），先保证指标不变形。
+- **连接态只回答「与 Pi 是否连接」**：`启动中 / 就绪 / 未连接 / 已退出 / 错误`，
+  不再混入「正在生成」「压缩中」—— 那属于「这一轮干得怎么样」，已经移到输入框
+  左上方的工作指示（§7.1）。两件事混在一行时，用户看到「生成中」分不清连接是否正常。
 - 卡片底色比 canvas 再深一档（浅色 `--canvas-sunken: 40 10% 90%`），否则 3pp 的差在浅色屏上几乎看不出是一块面板。
 - 扩展 `setStatus` 文本追加在卡片末尾（等宽小字，无则不占行，§7.11）。
 - 主题按钮无文字，图标随当前主题变化（☀ / ☾ / ▣），点击循环 浅色 → 深色 → 跟随系统，带 tooltip。
@@ -1103,6 +1172,15 @@ interface SystemPromptView {
 - **token 统计**：状态卡只放上下文占用与缓存命中率；点击上下文那行弹出 popover，展示 input / output / cacheRead / cacheWrite / 命中率 / total / cost 与 `contextUsage` 原文。
 - **不再有窗口宽度降级**：原「窄窗口隐藏 tok/s / 累计 token / 扩展状态」整套断点已废除 ——
   指标现在住在固定 220px 的状态卡里，宽度不会随窗口变化（侧栏折叠时整卡隐藏）。
+- **吞吐量（tok/s）口径：只算最后一条消息**（`docs/json.md` 明确「top-level `usage`
+  是当前 assistant response 的累计值」，不是整轮）：
+  - 计时在**每条助手消息的 `message_start`** 重置，不在 `agent_start`；
+  - 流式中用「增量 / 250ms 采样窗口 + 指数平滑」，反映瞬时吐字速度，
+    工具执行与思考的空档不会被算进分母（早先用「累计 / 整轮耗时」，
+    一次 30s 的 bash 就把速度压到个位数 —— 用户实测「不准」即由此而来）；
+  - 结束时优先用**客户端测得的单条消息耗时**，Pi 的 `durationMs` 只作兜底
+    （其语义未文档化，可能含工具时间）；
+  - 图标是 `Gauge`（仪表盘），数值带单位 `48 t/s`，结束后的估算值仍带 `~` 前缀。
 - **输入框内的选择器**（`ComposerSelectors`，属 §7.1 布局而非状态卡）：
   - 模型触发器 = 提供商徽标 + 模型名 + 下拉箭头；下拉项同样带徽标，并显示上下文窗口与是否支持思考；
   - 思考等级触发器 = 图标 + 当前等级；只有 1 个等级时整个控件不渲染；
@@ -1564,7 +1642,7 @@ busy = streaming                                   // 正在生成
 | `/new`、`/name`、`/resume` | `new_session`、`set_session_name`、`switch_session` | 侧边栏 / 主区顶行 | 已实现（早于本节） |
 | `/model`、`/thinking` | `get_available_models` + `set_model`、`get_available_thinking_levels` + `set_thinking_level` | 输入框选择器 | 已实现（早于本节） |
 | `/session` | `get_session_stats` + `get_state` | `/` 面板「会话信息」 | 已实现 |
-| `/export` | `export_html`（`.jsonl` 由主进程复制会话文件） | `/` 面板「导出会话」 | 已实现 |
+| `/export` | `export_html`（`.jsonl` 由主进程复制会话文件；**远程走 `ssh cat` 取回**） | `/` 面板「导出会话」 | 已实现（含远程会话） |
 | `/fork` | `get_fork_messages` + `fork` | `/` 面板「从历史消息分叉」 | 已实现 |
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
@@ -1648,6 +1726,11 @@ busy = streaming                                   // 正在生成
 
 - 目录：`~/.pi/agent/sessions/<url-encoded-cwd>/<timestamp>_<uuid>.jsonl`（可用 `PI_GUI_SESSION_DIR` 覆盖）。
 - 每文件首行是 `session` header：`{type:"session",version:3,id,timestamp,cwd}`。
+- **本地会话目录有文件监控**（§9.1）：`fs.watch(root, { recursive: true })` 防抖 600ms，
+  **只在「会话文件集合」变化（新增 / 删除 / 改名）时**广播 `pi:sessions-changed`，
+  渲染层收到就 `refreshSessions`。刻意**不按内容变化广播**：流式输出会不停写同一个文件，
+  按内容刷新等于每 600ms 重扫一遍会话目录（大文件时是真实的 IO 灾难）。
+  重命名后的名字变化由 `renameSession` 自己刷新，不依赖监控。
 - `SessionIndex`（main 进程）**流式全量扫描**每个文件（恒定内存），提取 header、最后一条 `session_info` 的名称、首条用户消息预览；按 `mtime+size` 缓存，未变化不重解析。
   - 不能只读文件头部：重命名追加的 `session_info` 可能离文件末尾很远。
 - `name` 优先取 `session_info` 记录，缺失则显示首条消息预览，再缺失才回退到目录名 + 时间。
@@ -1708,7 +1791,8 @@ npm install
 npm start                # Electron Forge 开发模式（Vite dev server + HMR）
 npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
 npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
-npm run make             # 在 package 基础上产出 zip（out/make）
+npm run make             # 在 package 基础上产出 zip 与 macOS dmg（out/make，§11.1）
+npm run make:dmg          # 只产 dmg（`--targets dmg`）
 npm run typecheck        # tsc --noEmit 全量类型检查
 npm test                 # Vitest 单元测试（纯函数，<1s）
 npm run clean            # 删除 out/ 与 .vite/（构建产物与 dev 缓存，可随时重建）
@@ -1740,9 +1824,38 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 首次运行前执行 `pi --version` 校验可用性。
 - 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
 
+### 11.1 macOS dmg 安装包
+
+| 项 | 约定 |
+|---|---|
+| 产物 | `out/make/dmg/arm64/Pi Cable-<版本>-arm64.dmg`（maker 不设 `name` 时 Forge 用这个文件名） |
+| 内容 | `Pi Cable.app` + `Applications` 符号链接（拖进 Applications 即安装） |
+| 卷名 | `Pi Cable`（`title`） |
+| 卷图标 | `resources/icons/icon.icns`（与 §17 同一份矢量源的产物，不另绘图） |
+| 磁盘镜像格式 | `ULFO`（`hdiutil` 压缩只读）；不用默认的 `UDZO`，新系统上 appdmg 写 `.DS_Store` 会失败 |
+| 背景 | 用 `electron-installer-dmg` 自带的通用背景（白底 + 箭头，无品牌标识）；不另做一张 658×498 的位图 |
+| 签名 | **未签名、未公证**：仓库没有 Apple 开发者证书 |
+
+- **必须做一次 ad-hoc 重签**（`forge.config.ts` 的 `postPackage` 钩子执行
+  `codesign --force --deep --sign - <app>`）：不签时 Forge 产出的 bundle 是
+  `Identifier=Electron` + `Info.plist=not bound` 的半签名状态，macOS 的 TCC
+  （本地网络、屏幕录制等）无法把授权与这个应用对应起来 —— 表现为「设置 › 隐私与安全性 ›
+  本地网络 里已经允许 Pi Cable，应用仍然连不上 ssh」。重签后 `Identifier` 取
+  `appBundleId`（`com.picable.app`）、Info.plist 被绑定，`codesign --verify --deep` 通过。
+  - 不要用 Forge 的 `osxSign`：没有开发者证书时它 `security find-identity -v` 失败，
+    而 `continueOnError: true` 会让打包静默继续，产出的仍是半签名 bundle（实测）。
+  - ad-hoc 签名**不是**发行签名：仍不公证、不满足 Gatekeeper 的首次打开要求
+    （右键「打开」或 `xattr -dr com.apple.quarantine`）。
+- 首次打开被 Gatekeeper 拦时，右键「打开」即可；或在终端 `xattr -dr com.apple.quarantine "/Applications/Pi Cable.app"`。
+- `npm run make:dmg` 的 `--targets` **只能写 maker 名 `dmg`**，不能写包名 `@electron-forge/maker-dmg`：
+  写包名时 Forge 找不到同名 maker，会退回 `{ name: <包名>, config: undefined }`，
+  结果是**配置被静默丢弃**（实测产出 UDZO + Electron 默认卷图标）。
+- dmg 只在 macOS 上可产（appdmg 依赖 `hdiutil`）；其它平台 `npm run make` 只出 zip。
+
 ## 12. 未来扩展（本轮不做）
 
-- SSH 远程控制远程机器的 `pi`：`PiTransport` 接口已预留（§4.2），后续实现 `SshTransport` + 远程目标管理 UI。
+- SSH 远程控制远程机器的 `pi`：**已开工（M63，分支 `feat/ssh-remote`）**。主机列表来自系统
+  `~/.ssh/config`，界面侧就是已有的机器分区（§7.7）；连接管理 / 凭据不在应用内实现。
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。
@@ -1751,7 +1864,8 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   通过允许的 `pi install` / `pi mcp login` 完成的安装与登录不算违规（§0.2 第 5 条）。
 - 命令面板的**参数级补全**（例如 `/model` 之后补全模型名、`/skill:` 之后补全技能参数）：
   目前只补全命令名本身，参数由用户手写。
-- 发行级打包（dmg / 安装器、代码签名、自动更新）；当前只有 Forge 的 zip 自测包。
+- 发行级分发的剩余部分：**代码签名 / 公证 / 自动更新 / 安装器（pkg）/ 商店上架**。
+  dmg 自测包已产出（§11.1），但它未签名，只用于本机与内部分发。
 - 快捷键自定义、多窗口。
 - 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。
 
@@ -1770,6 +1884,16 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - **渲染进程禁止引用任何 Node 全局**（`process`、`Buffer`、`__dirname` 等）：沙箱下它们不存在，dev 模式会抛 `ReferenceError` 并整页白屏，而生产构建可能因 define 替换而不报错 —— 这类问题只在 dev 暴露。需要环境信息（家目录、cwd 等）一律由主进程通过 IPC 提供。
 - 渲染层必须有错误边界（`ErrorBoundary`）：未捕获的渲染异常在桌面应用里表现为白屏，用户既看不到原因也无法恢复。
 - shadcn/ui 组件放 `src/renderer/src/components/ui/`，用 `npx shadcn@latest add` 生成，保持可升级性。
+  - 仓库根目录有 `components.json`（v3 配置：`tailwind.config.js` + HSL 变量 + 我们的
+    `@renderer/*` 别名），CLI 因此能直接跑；**不要手写** `ui/` 下已有的组件。
+  - **布尔开关必须优先用 shadcn 的 `switch`**（Radix 版）：它的滑块是 flex 子元素
+    + `data-[state=checked]:translate-x-5`（合法刻度）。手写版曾用
+    `translate-x-4.5`（Tailwind 3.4 间距刻度里没有 4.5，类不生成）且滑块是
+    `absolute` 但没写 `left`（静态位置被按钮的 `text-align: center` 居中），
+    结果两态都停在中间 —— 用户看到的「关着但圆点在右边」即由此而来（§7.6）。
+  - 手写控件时，**每个 Tailwind 类都要确认会被生成**：拿不准就用
+    `npx tailwindcss -c tailwind.config.js -i src/renderer/src/styles/globals.css -o /tmp/tw.css`
+    生成一遍再 grep，别靠记忆（`translate-x-4.5` 就是这样漏掉的）。
 - IPC channel 常量集中在 `src/shared/ipc-channels.ts`，禁止硬编码字符串散落。
 - 对 RPC 协议代码，每个帧解析分支必须有明确注释并指向对应文档章节。
 
@@ -1991,6 +2115,17 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 - 自测过程产生的副作用必须清理：删掉测试用的临时配置、恢复被改动的设置项、结束测试启动的进程、移除测试标记（如写入 prompt 的调试文本）。
 - 改动完成后提交并**推送**（§15.4）：本地不留未推送的提交，否则「已验证」只在一个人的磁盘上成立。
 - 不得把「看起来正常」「应该没问题」当作结论；写不出验证方式的，就是还没验证。
+
+### 16.4 独立评审（subagent 优先）
+
+- 特性收尾、**尤其是涉及协议 / 安全 / 并发 / 路径与凭据**的改动，必须做一次**独立评审**：
+  - 优先用 **subagent 工具**：干净上下文，只给它 diff 与相关规范条款，不给「我是怎么想的」。
+  - 没有 subagent 工具时，用 `bash` 调起 agent 的 CLI 建临时 subagent，例如
+    `pi -p "$(cat /tmp/review.md)"`（prompt 里放 diff + `AGENTS.md` 的 §0 / §7 / §16 片段）。
+- 评审只报**真实缺陷**：越界（§0）、竞态、丢数据、错误映射、未处理的失败路径、
+  资源泄漏；**不报风格偏好**。每条给出 `文件:行` + 复现路径 + 建议修法。
+- 结论写进 `PROGRESS.md` 的「审查记录」；修完注明 commit，不修的写清理由。
+
 
 ## 17. 品牌与图标
 

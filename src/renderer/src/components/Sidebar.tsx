@@ -21,7 +21,9 @@ import {
 import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
+import type { RemoteHostSummary } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -32,31 +34,6 @@ import type { SessionState, SessionSummary } from "@shared/types";
  * 换新键名也避免把旧版本存的折叠列表误读成展开列表。
  */
 const EXPANDED_KEY = "pi-gui-workspace-expanded";
-
-/** 机器分区的「已展开」集合（§7.7）。 */
-const MACHINE_EXPANDED_KEY = "pi-gui-machine-expanded";
-
-/**
- * 读取机器分区的展开集合，并保证**本机默认展开**。
- *
- * 分区只有接入 SSH 后才会出现多台机器；本机必须是展开的那个，
- * 否则首次出现分区时本机的会话会全部被藏起来（§7.7 分区排序）。
- *
- * @returns 已展开的机器键集合（至少含 `local`）。
- */
-function readMachineExpanded(): Set<string> {
-  try {
-    const raw = localStorage.getItem(MACHINE_EXPANDED_KEY);
-    // 没有存过时才默认展开本机；存过就必须照存值来，
-    // 否则用户折叠本机后一刷新又变展开（评审第二轮发现）。
-    if (raw === null) return new Set<string>(["local"]);
-    const parsed = JSON.parse(raw) as unknown;
-    const stored = Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
-    return new Set<string>(stored);
-  } catch {
-    return new Set(["local"]);
-  }
-}
 
 /**
  * 读取已保存的展开集合。
@@ -95,6 +72,13 @@ export function Sidebar({
   homeDir,
   onNewWorkspace,
   onSwitch,
+  remoteHosts = [],
+  onExpandMachine,
+  onChooseHosts,
+  activeRuntime,
+  onRefreshMachine,
+  onSwitchRemote,
+  onNewRemoteWorkspace,
   onRename,
   onNewInWorkspace,
   running,
@@ -109,6 +93,54 @@ export function Sidebar({
   homeDir: string | undefined;
   onNewWorkspace: () => void;
   onSwitch: (path: string) => Promise<void>;
+  /**
+   * 用户导入的远程主机及其会话（§4.2）。
+   *
+   * `sessions` 为 undefined 表示尚未载入（懒加载：展开分区时才拉，
+   * 避免启动时对每台主机都发起 ssh 探测）。
+   */
+  remoteHosts?: RemoteHostSummary[];
+  /**
+   * 用户在界面上主动展开某台远程主机时触发。
+   *
+   * 启动连接由 App 统一负责（导入即连），这里只承担「上次失败、这次再试一次」
+   * 的语义：`force` 让 `loadHostSessions` 跳过失败缓存。
+   *
+   * @param host ssh 别名。
+   * @param force 强制重试。
+   */
+  onExpandMachine?: (host: string, force?: boolean) => void;
+  /** 打开「导入远程主机」对话框。 */
+  onChooseHosts?: () => void;
+  /**
+   * 当前活动运行时的远程信息。
+   *
+   * 远程会话在**发出第一条消息之前不落盘**，列表里也就没有它；不把活动运行时的
+   * workspace / sessionFile 传进来，新建的远程工作区会在侧栏里「消失」，
+   * 用户也就无法在其中开第二个会话（实测缺陷）。
+   */
+  activeRuntime?: { host?: string; workspace: string; sessionFile?: string };
+  /**
+   * 手动刷新某台主机的会话列表。
+   *
+   * 远程列表没有文件监听，重命名 / 新会话落盘都不会自动反映；
+   * 分区标题的刷新按钮是唯一的手动入口。
+   */
+  onRefreshMachine?: (host: string) => void;
+  /**
+   * 打开一条**远程**会话。
+   *
+   * 与 `onSwitch` 分开：远程会话必须带 host 才能路由到正确的 ssh 子进程，
+   * 而 `onSwitch(path)` 隐含「本机会话」。
+   */
+  onSwitchRemote?: (host: string, path: string) => Promise<void>;
+  /**
+   * 在远程主机上新建工作区（§4.2）。
+   *
+   * 远端没有目录选择器，入口放在机器分区标题的 `+` 上：点击后由 App
+   * 打开「输入远端路径」的对话框。
+   */
+  onNewRemoteWorkspace?: (host: string, initialPath?: string) => void;
   onRename: (name: string) => Promise<boolean>;
   onNewInWorkspace: (path: string) => Promise<void>;
   /** 正在运行的会话（会话文件路径集合），用于圆点标记与「结束运行」。 */
@@ -201,31 +233,66 @@ export function Sidebar({
   };
 
   /**
-   * 当前只有一台机器（本机）。SSH 接入后这里会变成已配置的主机列表（§7.7）。
-   * 单机时**不渲染机器分区行**，列表与以前一样平铺。
+   * 机器列表：本机 + 已配置的 ssh 主机（§4.2、§7.7）。
+   *
+   * 单机时**不渲染机器分区行**，列表与以前一样平铺；接上远程后每台主机
+   * 一个可折叠分区，远程会话按 workspace 分组（与本机同一套规则）。
    */
-  const machines = useMemo(
-    () => [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }],
-    [groups, t],
-  );
+  const machines = useMemo(() => {
+    const list: Array<{
+      key: string;
+      label: string;
+      remote: boolean;
+      host?: string;
+      groups: ReturnType<typeof groupByWorkspace>;
+      error?: string;
+      loading?: boolean;
+      /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
+      currentFile?: string;
+    }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
+
+    for (const remote of remoteHosts) {
+      const isActiveHost = activeRuntime?.host === remote.host;
+      list.push({
+        key: remote.host,
+        label: remote.host,
+        remote: true,
+        host: remote.host,
+        // 活动主机才传 workspace / sessionFile：`groupByWorkspace` 会因此补出
+        // 「刚建、还没有会话文件」的空组，并把它标成当前（§7.10 验收 3 的远程版）。
+        groups: groupByWorkspace(
+          remote.sessions ?? [],
+          isActiveHost ? activeRuntime?.sessionFile : undefined,
+          homeDir,
+          isActiveHost ? activeRuntime?.workspace : undefined,
+        ),
+        currentFile: isActiveHost ? activeRuntime?.sessionFile : undefined,
+        error: remote.ok === false ? remote.error : undefined,
+        loading: remote.loading === true,
+      });
+    }
+
+    return list;
+  }, [activeRuntime?.host, activeRuntime?.sessionFile, activeRuntime?.workspace, groups, homeDir, remoteHosts, t]);
   const multiMachine = machines.length > 1;
-  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readMachineExpanded());
+  const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
-    try {
-      localStorage.setItem(MACHINE_EXPANDED_KEY, JSON.stringify([...expandedMachines]));
-    } catch {
-      // 存储不可用时静默：折叠偏好丢掉不影响功能。
-    }
+    saveExpandedMachines(expandedMachines);
   }, [expandedMachines]);
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
    *
    * @param items 待渲染的工作区分组。
+   * @param host 该组所属的远程主机；本机为 undefined。
    */
-  const renderGroups = (items: ReturnType<typeof groupByWorkspace>): JSX.Element => (
+  const renderGroups = (
+    items: ReturnType<typeof groupByWorkspace>,
+    host?: string,
+    currentFile: string | undefined = currentSessionFile,
+  ): JSX.Element => (
     <div>
       {items.map((group) => (
         <WorkspaceGroup
@@ -234,18 +301,26 @@ export function Sidebar({
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
           open={isOpen(group.key, group.isCurrent)}
-          currentSessionFile={currentSessionFile}
+          currentSessionFile={currentFile}
           // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
           // 记录，切走后该组莫名折叠。
           onToggle={() => {
             if (group.isCurrent) return;
             toggleGroup(group.key);
           }}
-          onNewSession={() => void onNewInWorkspace(group.fullPath)}
-          busy={busy}
+          // 本机组走本机的「新建会话」；远程组必须走远程路径，否则主进程会拿
+          // 远端路径去本机校验（要么报「目录不存在」，要么在本机同路径静默起进程）。
+          onNewSession={() =>
+            host !== undefined && onNewRemoteWorkspace
+              ? void onNewRemoteWorkspace(host, group.fullPath)
+              : void onNewInWorkspace(group.fullPath)
+          }
+          busy={busy || (host !== undefined && onNewRemoteWorkspace === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
-          newSessionPending={!currentSessionFile && group.isCurrent && hasActiveRuntime}
-          onSelectSession={(path) => void onSwitch(path)}
+          newSessionPending={!currentFile && group.isCurrent && hasActiveRuntime}
+          onSelectSession={(path) =>
+            host !== undefined && onSwitchRemote ? void onSwitchRemote(host, path) : void onSwitch(path)
+          }
           onRenameCurrent={openRename}
           onCopyPath={(path) => void navigator.clipboard.writeText(path).catch(() => undefined)}
           running={running}
@@ -274,14 +349,14 @@ export function Sidebar({
           <span className="truncate">{t("sidebar.newWorkspace")}</span>
         </Button>
 
-        {/* 连接到远程主机：本轮只定形态（AGENTS.md §4.2 的 SSH 预留），不接后端。 */}
-        <Tooltip label={t("sidebar.connectHost")}>
+        {/* 导入远程主机：由用户显式选择要显示哪些主机（§4.2）。 */}
+        <Tooltip label={t("remoteHosts.button")}>
           <Button
             variant="ghost"
             size="sm"
             className="shrink-0 px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            disabled
-            aria-label={t("sidebar.connectHost")}
+            aria-label={t("remoteHosts.button")}
+            onClick={onChooseHosts}
           >
             <Server className="size-3.5" />
           </Button>
@@ -289,7 +364,7 @@ export function Sidebar({
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-        {groups.length === 0 ? (
+        {groups.length === 0 && remoteHosts.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
             {t("sidebar.emptyTitle")}
             <br />
@@ -297,23 +372,54 @@ export function Sidebar({
           </p>
         ) : multiMachine ? (
           <div>
-            {machines.map((machine) => (
+            {machines.map((machine, index) => (
               <MachineSection
                 key={machine.key}
+                first={index === 0}
                 label={machine.label}
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
                 open={expandedMachines.has(machine.key)}
-                onToggle={() =>
+                onAdd={
+                  machine.host && onNewRemoteWorkspace
+                    ? () => onNewRemoteWorkspace(machine.host as string)
+                    : undefined
+                }
+                addLabel={
+                  machine.host ? t("sidebar.newWorkspaceOnHost", { host: machine.host }) : undefined
+                }
+                onRefresh={
+                  machine.host && onRefreshMachine
+                    ? () => onRefreshMachine(machine.host as string)
+                    : undefined
+                }
+                refreshLabel={
+                  machine.host ? t("remoteHosts.refresh", { host: machine.host }) : undefined
+                }
+                onToggle={() => {
+                  const willOpen = !expandedMachines.has(machine.key);
                   setExpandedMachines((previous) => {
                     const next = new Set(previous);
                     if (next.has(machine.key)) next.delete(machine.key);
                     else next.add(machine.key);
                     return next;
-                  })
-                }
+                  });
+                  // 展开时补拉一次（若还没载入）；已有结果不动，避免折叠/展开付 ssh 往返。
+                  // 需要强制刷新走分区标题上的刷新按钮。
+                  if (willOpen && machine.host) onExpandMachine?.(machine.host);
+                }}
               >
-                {renderGroups(machine.groups)}
+                {machine.error ? (
+                  <p className="px-2 py-1.5 text-2xs leading-relaxed text-destructive/80">
+                    {machine.error}
+                  </p>
+                ) : machine.loading ? (
+                  <p className="px-2 py-1.5 text-2xs text-muted-foreground">
+                    {t("sidebar.remoteLoading")}
+                  </p>
+                ) : (
+                  renderGroups(machine.groups, machine.host, machine.currentFile)
+                )}
               </MachineSection>
             ))}
           </div>

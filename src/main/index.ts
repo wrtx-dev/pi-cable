@@ -11,6 +11,8 @@
  * `sandbox: true`，渲染层只能通过 preload 暴露的三个命名空间访问主进程能力。
  */
 
+import { watch } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
@@ -61,6 +63,13 @@ import {
 import { expandFileMentions, listWorkspaceFilesCached } from "./file-mentions";
 import { imageStore } from "./image-store";
 import { RuntimeManager } from "./runtime-manager";
+import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
+import { isValidSshAlias, listSshHosts } from "./ssh-config";
+import { listRemoteSessions } from "./remote-sessions";
+import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } from "./remote-files";
+import { ensureSshAgent, ensureToolPath } from "./path-env";
+import { detectTerminals } from "./terminal";
+import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
@@ -94,6 +103,12 @@ let runtimeManager: RuntimeManager | null = null;
 
 /** 当前活动运行时 id；主进程据此决定「当前 workspace」（终端 / 技能 / MCP 用）。 */
 let activeRuntimeId: string | null = null;
+
+/** 会话目录的文件监控句柄（§9.1）；平台不支持或目录缺失时为 null。 */
+let sessionsWatcher: FSWatcher | null = null;
+
+/** 会话目录变化的防抖定时器：`fs.watch` 一次写入会触发多次事件。 */
+let sessionsBroadcastTimer: NodeJS.Timeout | null = null;
 
 /**
  * 创建无边框主窗口。
@@ -365,6 +380,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
   // ---- 快捷操作（§7.8）----
+  ipcMain.handle(IPC_SYSTEM.DETECT_TERMINALS, () => detectTerminals());
+
   ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () =>
     // 设置页的「打开终端时使用」原样传给 system-actions（不接受渲染层传参）。
     openTerminal(currentWorkspace(), store.current().backend.terminal),
@@ -629,9 +646,21 @@ function registerRuntimeHandlers(): void {
    */
   const startRuntime = async (
     service: PiService,
-    target: { workspace: string; sessionFile?: string },
+    target: {
+      workspace: string;
+      sessionFile?: string;
+      host?: string;
+      remotePiPath?: string;
+      remotePathPrefix?: string;
+    },
   ): Promise<SessionState> => {
-    const result = await service.start({ cwd: target.workspace });
+    // host 决定传输层：有它就走 `ssh <host> …`，否则本地子进程（§4.2）。
+    const result = await service.start({
+      cwd: target.workspace,
+      host: target.host,
+      remotePiPath: target.remotePiPath,
+      remotePathPrefix: target.remotePathPrefix,
+    });
     if (target.sessionFile) {
       const switched = await service.switchSession(target.sessionFile);
       if (!switched.cancelled) {
@@ -688,11 +717,180 @@ function registerRuntimeHandlers(): void {
     await recycleIdleExcept(activeRuntimeId);
   });
 
-  ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
-    const prepared = await prepareWorkspace(target.workspace, {
-    create: target.createDirectory !== false,
+  /**
+   * 远端探测缓存（§4.2）。
+   *
+   * 探测本身是一次 ssh 往返（建连就要几百毫秒），而 `ensure` 在切换会话时
+   * 可能连着触发多次；这里按主机缓存结果，避免每开一个会话都重新探测。
+   * 失败同样缓存但只存 30s：用户去配好密钥后不必重启应用。
+   */
+  /**
+   * ssh 别名白名单：只允许安全字符，且不得以 `-` 开头。
+   *
+   * `spawn("ssh", [host, …])` 里 host 是一个独立参数，但 ssh 会把**以 `-` 开头**
+   * 的参数当作选项（`-oProxyCommand=…` 就能在本机执行命令）。因此渲染层传来的
+   * 主机名必须既在 ssh config 里、又符合这个字符集。
+   *
+   * @param host 候选别名。
+   * @returns 合法时 true。
+   */
+
+  /**
+   * 校验并返回 host；不合法时抛出可读错误。
+   *
+   * @param host 渲染层传来的主机名。
+   * @returns 通过校验的别名。
+   */
+  const assertKnownHost = async (host: string): Promise<string> => {
+    if (!isValidSshAlias(host)) throw new Error(tm("main.sshHostInvalid", { host }));
+    const known = (await listSshHosts()).hosts;
+    if (!known.includes(host)) throw new Error(tm("main.sshHostUnknown", { host }));
+    return host;
+  };
+
+  const probeCache = new Map<string, { at: number; result: RemoteProbeResult }>();
+  const PROBE_TTL_MS = 5 * 60_000;
+  const PROBE_FAIL_TTL_MS = 30_000;
+
+  /**
+   * 取得一台远端主机的探测结果（带缓存）。
+   *
+   * @param host ssh 别名。
+   * @returns 探测结果（失败时 `ok:false`）。
+   */
+  /** 同一主机的探测进行中的 Promise：并发 `ensure` 只起一条 ssh。 */
+  const probeInflight = new Map<string, Promise<RemoteProbeResult>>();
+
+  const probeHost = async (host: string): Promise<RemoteProbeResult> => {
+    const cached = probeCache.get(host);
+    const ttl = cached?.result.ok ? PROBE_TTL_MS : PROBE_FAIL_TTL_MS;
+    if (cached && Date.now() - cached.at < ttl) return cached.result;
+
+    // 并发合并：连点两个远端会话时不该起两条 ssh（一路探测要 1–3s）。
+    const inflight = probeInflight.get(host);
+    if (inflight) return inflight;
+
+    const task = probeRemote(host)
+      .then((result) => {
+        probeCache.set(host, { at: Date.now(), result });
+        return result;
+      })
+      .finally(() => {
+        probeInflight.delete(host);
+      });
+    probeInflight.set(host, task);
+    return task;
+  };
+
+  /**
+   * 作废某台主机的探测缓存。
+   *
+   * 远端 `pi update` / 换安装路径后，缓存里的旧 `remotePiPath` 会让启动直接失败；
+   * 主进程在「远端启动失败」时调用它，下一次 `ensure` 就会重新探测。
+   *
+   * @param host ssh 别名。
+   */
+  const invalidateProbe = (host: string): void => {
+    probeCache.delete(host);
+  };
+
+  // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
+  ipcMain.handle(IPC.SSH_HOSTS, async () => (await listSshHosts()).hosts);
+
+  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string) => {
+    // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
+    try {
+      await assertKnownHost(host);
+    } catch (error) {
+      return {
+        host,
+        ok: false,
+        sessions: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const probe = await probeHost(host);
+    if (!probe.ok) {
+      return { host, ok: false, sessions: [], error: probe.error ?? tm("main.sshUnreachable") };
+    }
+
+    const listed = await listRemoteSessions(host, probe.os);
+    if (!listed.ok) {
+      return { host, ok: false, sessions: [], error: listed.error ?? tm("main.sshUnreachable") };
+    }
+
+    // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
+    const sessions = listed.rows.map((row) => ({
+      path: row.path,
+      id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
+      cwd: row.cwd ?? "",
+      timestamp: new Date(row.updatedAt).toISOString(),
+      updatedAt: new Date(row.updatedAt).toISOString(),
+      name: row.name,
+      // 远端绝大多数会话没有 session_info，靠首条用户消息预览作为标签（§7.7）。
+      preview: row.preview,
+      size: row.size,
+    }));
+
+    return { host, ok: true, sessions };
   });
+
+  ipcMain.handle(
+    IPC.SSH_PREPARE,
+    async (_event, host: string, path: string, create?: boolean) => {
+      // host 必须在 ssh config 里（与 SSH_SESSIONS 同一套白名单）。
+      try {
+        await assertKnownHost(host);
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+      return prepareRemoteWorkspace(host, path, create !== false);
+    },
+  );
+
+  /**
+   * 最近一次 ensure 的序号。
+   *
+   * 用户快速点 A 再点 B 时，先发的 A 可能最后才完成（远端探测 1–3s）；
+   * 若按「谁最后返回谁写」，活动运行时会变成 A、`lastWorkspace` 也回写成 A。
+   * 只有序号仍是最新的那次才允许写这两个状态。
+   */
+  let ensureSeq = 0;
+
+  ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
+    const seq = ++ensureSeq;
+    // 远程目标不做本机的路径校验 / realpath / 建目录：那些都是「在本机」的规则，
+    // 远端目录是否存在由 ssh 与远端 pi 自己决定（失败信息会从 stderr 回来）。
+    // 但 **host 必须来自 ssh config 且是合法别名**：`ssh <host> …` 里以 `-` 开头的值
+    // 会被当成 ssh 选项（`-oProxyCommand=…`），等于本机任意命令执行（§10）。
+    const host = target.host?.trim() || undefined;
+    if (host !== undefined) await assertKnownHost(host);
+
+    let prepared: { ok: true; path: string } | { ok: false; error: string };
+    if (host === undefined) {
+      prepared = await prepareWorkspace(target.workspace, {
+        create: target.createDirectory !== false,
+      });
+    } else {
+      // 远端同样过一遍 prepare：拒绝相对路径、拦截 Pi 配置目录（含 `.pi` 的符号链接
+      // 会在 `pwd -P` 后暴露），并把路径规范化 —— 否则 `~/proj` 与 `/home/u/proj`
+      // 会被算成两个运行时键（§7.12）。
+      prepared = await prepareRemoteWorkspace(host, target.workspace, target.createDirectory !== false);
+    }
     if (!prepared.ok) throw new Error(prepared.error);
+
+    // 远程先探测：拿远端 OS（供会话列表选 stat 方言）与可用的 pi 绝对路径。
+    // 连不上 / 远端没有 pi 时**当场报错**，而不是让用户等一个必然失败的启动。
+    let remotePiPath: string | undefined;
+    let remotePathPrefix: string | undefined;
+    if (host) {
+      const probe = await probeHost(host);
+      if (!probe.ok) throw new Error(`${host}: ${probe.error ?? "无法连接"}`);
+      if (!probe.piPath) throw new Error(`${host}: 远端找不到可运行的 pi（已检查 ~/.pi/agent/bin、PATH、nvm）`);
+      remotePiPath = probe.piPath;
+      remotePathPrefix = probe.pathPrefix;
+    }
 
     /** 启动（或复用）目标会话；并发同名启动已由 `ensure` 合并。 */
     const boot = () =>
@@ -701,11 +899,18 @@ function registerRuntimeHandlers(): void {
           workspace: prepared.path,
           sessionFile: target.sessionFile,
           freshKey: target.freshKey,
+          host,
+          remotePiPath,
+          remotePathPrefix,
         },
         startRuntime,
       );
 
-    let result = await boot();
+    let result = await boot().catch((error: unknown) => {
+      // 远端启动失败多半是探测缓存里的路径过期了：作废它，下次重探。
+      if (host) invalidateProbe(host);
+      throw error;
+    });
     // 兜底：启动期间进程可能已经退出（带 `--session` 的会话文件被删、pi 崩掉），
     // 那种情况下 `ensure` 内部已经摘除了条目，这里用同一参数再试一次 ——
     // 否则界面会拿到一个不存在的 runtimeId，之后每条命令都报「运行时已结束」。
@@ -713,8 +918,12 @@ function registerRuntimeHandlers(): void {
 
     const { info, state } = result;
     // 路径没变时 `setLastWorkspace` 直接返回，不会每次都写盘（§9.2）。
-    await store.setLastWorkspace(prepared.path);
-    activeRuntimeId = info.id;
+    // 远端路径**不写**：`lastWorkspace` 是本机启动的决议输入（§7.10）。
+    // 只有最新一次 ensure 才能写活动状态（见 `ensureSeq`）。
+    if (seq === ensureSeq) {
+      if (!host) await store.setLastWorkspace(prepared.path);
+      activeRuntimeId = info.id;
+    }
     // 这里**不做** `acknowledge`：要等渲染层真的切过去（`set_active`）再解保护，
     // 否则一条迟到的 `set_active(旧)` 会把这个刚建好的运行时当成空闲回收掉。
     broadcast(IPC_RUNTIME_EVENT.INFO, info);
@@ -730,6 +939,14 @@ function registerRuntimeHandlers(): void {
     // 未落盘的会话靠 `freshKey` 与同 workspace 的其它新会话区分；
     // 重载时丢了它，键会塌回 `<ws>#new`，可能复用到另一个会话的进程。
     const freshKey = entry.freshKey;
+    // 远程运行时重载时不能走本机的路径校验/realpath（§4.2）。
+    const host = entry.host;
+    // 远端 pi 的绝对路径必须带上：非交互 ssh 的 PATH 里没有它，
+    // 不带就会在「重载资源」后再起不来，会话从侧栏掉线（评审发现）。
+    const reloadProbe = host ? await probeHost(host) : undefined;
+    const remotePiPath = host ? entry.remotePiPath ?? reloadProbe?.piPath : undefined;
+    const remotePathPrefix = host ? entry.remotePathPrefix ?? reloadProbe?.pathPrefix : undefined;
+    if (host && remotePiPath === undefined) throw new Error(`${host}: ${tm("main.sshUnreachable")}`);
 
     // RPC 没有「重载资源」的命令：重启子进程是最接近的等价物（Pi 启动时会重新
     // 读取扩展 / 技能 / 模板 / AGENTS.md / 设置）。会话文件保留，因此消息不丢。
@@ -739,15 +956,19 @@ function registerRuntimeHandlers(): void {
     // 一个「看起来正常但每条命令都失败」的 id（reload 失败时尤其明显）。
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true });
 
-    const prepared = await prepareWorkspace(workspace);
+    const prepared: { ok: true; path: string } | { ok: false; error: string } = host
+      ? await prepareRemoteWorkspace(host, workspace, false)
+      : await prepareWorkspace(workspace);
     if (!prepared.ok) throw new Error(prepared.error);
 
     const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile, freshKey },
+      { workspace: prepared.path, sessionFile, freshKey, host, remotePiPath, remotePathPrefix },
       startRuntime,
     );
     activeRuntimeId = info.id;
-    await store.setLastWorkspace(prepared.path);
+    // `lastWorkspace` 只记录**本机**目录：它是下次启动的决议输入，
+    // 写入远端路径会让本地启动去校验一个不存在的目录（§7.10）。
+    if (!host) await store.setLastWorkspace(prepared.path);
     broadcast(IPC_RUNTIME_EVENT.INFO, info);
     await recycleIdleExcept(info.id);
     return { info, state };
@@ -786,7 +1007,11 @@ function registerRuntimeHandlers(): void {
    */
   const withMentions = async (runtimeId: string, text: string): Promise<string> => {
     const entry = requireRuntime(runtimeId);
-    const result = await expandFileMentions(text, entry.workspace);
+    // 远程 workspace 是本机看不到的 POSIX 路径：本机的 stat/readFile 必然失败，
+    // `@file` 会被原样发给模型（等于静默失效）。改成走 ssh 读取（§4.2）。
+    const result = entry.host
+      ? await expandRemoteFileMentions(text, entry.host, entry.workspace)
+      : await expandFileMentions(text, entry.workspace);
     if (result.skipped.length > 0) {
       const detail = result.skipped.map((item) => `${item.token}(${item.reason})`).join(", ");
       entry.service.emitStderrMessage(`[mention] 未能展开：${detail}\n`);
@@ -867,12 +1092,16 @@ function registerRuntimeHandlers(): void {
     if (!result.cancelled) {
       manager.update(runtimeId, { sessionFile: path });
       // 会话的 cwd 决定该运行时的工作目录（§6.1）。
-      const cwd = await sessionIndex!.cwdForPath(path);
-      if (cwd) {
-        manager.moveTo(runtimeId, cwd);
-        // §7.10：切换会话也会改 workspace，`lastWorkspace` 必须同步，
-        // 否则下次启动仍回到旧项目（这条不经过重启路径，最容易漏）。
-        await store.setLastWorkspace(cwd);
+      // 远程会话的 cwd 来自远端 session header，本机 sessionIndex 里没有它；
+      // 即便拿到了（`cwdForPath` 按文件名匹配本机索引），也不该写进 lastWorkspace（§7.10）。
+      const cwd = entry.host ? null : await sessionIndex!.cwdForPath(path);
+      if (cwd !== null) {
+        if (cwd) {
+          manager.moveTo(runtimeId, cwd);
+          // §7.10：切换会话也会改 workspace，`lastWorkspace` 必须同步，
+          // 否则下次启动仍回到旧项目（这条不经过重启路径，最容易漏）。
+          await store.setLastWorkspace(cwd);
+        }
       }
       // 会话文件与 workspace 都换了：推一次运行时描述，侧边栏按文件名匹配的
       // 「运行中」圆点才跟着搬过去（否则它还挂在切换前的那个会话上）。
@@ -927,9 +1156,15 @@ function registerRuntimeHandlers(): void {
   });
   // `@` 补全的文件列表：走带 TTL 的缓存。多会话并行下用户在会话之间来回切时，
   // 每次载入都会拉一次，而这个列表只在「目录真的变了」时才需要重扫。
-  ipcMain.handle(IPC_RUNTIME.LIST_FILES, (_event, runtimeId: string) => {
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string) => {
     const entry = manager.get(runtimeId);
-    return entry ? listWorkspaceFilesCached(entry.workspace) : [];
+    if (!entry) return [];
+    // 远程 workspace 走 ssh 列文件：本机 `fs` 对远端路径只会返回空（§4.2）。
+    if (entry.host) {
+      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace);
+      return files.map((path) => ({ path, isDirectory: false }));
+    }
+    return listWorkspaceFilesCached(entry.workspace);
   });
   ipcMain.handle(
     IPC_RUNTIME.COMPACT,
@@ -1017,6 +1252,10 @@ function registerRuntimeHandlers(): void {
       {
         exportHtml: (path) => entry.service.exportHtml(path),
         sessionFile: state.sessionFile,
+        // 远程会话文件在远端：`.jsonl` 导出的复制必须走 ssh，本地 copyFile 会 ENOENT。
+        copy: entry.host
+          ? (from, to) => copyRemoteFile(entry.host as string, from, to)
+          : undefined,
       },
       target,
     );
@@ -1049,6 +1288,12 @@ function registerRuntimeHandlers(): void {
  * @returns 无。
  */
 async function bootstrap(): Promise<void> {
+  // 必须在任何 `pi` / `ssh` 探测之前修好 PATH：从 Finder 启动的 macOS 应用
+  // 不继承 shell 的 PATH，dev（终端启动）能跑、dmg 报「找不到 pi」正是这个差异（§6.1）。
+  await ensureToolPath();
+  // ssh-agent 的 socket 同样不继承（否则「终端能连、应用连不上」，§4.2）。
+  await ensureSshAgent();
+
   const userDataDir = app.getPath("userData");
 
   // 系统 locale 交给 ConfigStore：语言设置为 system 时用它解析（§18）。
@@ -1064,6 +1309,64 @@ async function bootstrap(): Promise<void> {
   // 后续改动只能重启应用生效（§7.6）。这里提升到模块级供 health 判定差异。
   pinnedSessionDir = absoluteSessionDir;
   sessionIndex = new SessionIndex(absoluteSessionDir ?? undefined);
+
+  /**
+   * 会话目录的文件监控（§9.1）。
+   *
+   * 目标只有一个：**Pi 一落盘新会话，侧栏就出现它**。因此只在**会话文件集合**
+   * 变化（新增 / 删除 / 改名）时广播，而**不**因为内容变化（追加消息）广播 ——
+   * 流式输出会不停写同一个文件，`fs.watch` 每次写都触发；若按内容变化刷新，
+   * 渲染层会在每 600ms 重扫一遍会话目录（大文件时是真实的 IO 灾难）。
+   * 重命名后的名字变化由 `renameSession` 自己刷新，不依赖这里。
+   *
+   * 失败不致命（目录不存在、平台不支持 recursive）：静默降级，不影响其它功能。
+   */
+  const startSessionWatcher = (): void => {
+    const root = sessionIndex?.getRootDir();
+    if (!root) return;
+
+    /** 已知的会话文件集合：只有集合变化才值得通知渲染层。 */
+    let knownPaths: Set<string> | null = null;
+
+    /** 读取当前会话文件集合（只取路径，内容解析由 `SessionIndex` 的缓存负责）。 */
+    const readPaths = async (): Promise<Set<string>> => {
+      const sessions = await sessionIndex?.list();
+      return new Set((sessions ?? []).map((session) => session.path));
+    };
+
+    void readPaths().then((paths) => {
+      knownPaths = paths;
+    });
+
+    // 事件本身很密集（一次写入多次触发），600ms 合并。
+    const schedule = (): void => {
+      if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
+      sessionsBroadcastTimer = setTimeout(() => {
+        sessionsBroadcastTimer = null;
+        void readPaths().then((paths) => {
+          const previous = knownPaths;
+          knownPaths = paths;
+          if (previous === null) return;
+          const changed =
+            paths.size !== previous.size ||
+            [...paths].some((path) => !previous.has(path));
+          // 只发信号：渲染层收到就重扫一次，不把整张表推过来。
+          if (changed) broadcast(IPC.SESSIONS_CHANGED, null);
+        });
+      }, 600);
+    };
+
+    try {
+      sessionsWatcher = watch(root, { recursive: true }, schedule);
+      sessionsWatcher.on("error", () => {
+        sessionsWatcher?.close();
+        sessionsWatcher = null;
+      });
+    } catch {
+      sessionsWatcher = null;
+    }
+  };
+  startSessionWatcher();
 
   /**
    * 交给 `PiService` 的配置视图。
@@ -1166,6 +1469,9 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
   // 退出前停掉全部 Pi 子进程，避免留下一批孤儿进程。
   app.on("before-quit", () => {
     isQuitting = true;
+    sessionsWatcher?.close();
+    sessionsWatcher = null;
+    if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
     void runtimeManager?.disposeAll();
   });
 }

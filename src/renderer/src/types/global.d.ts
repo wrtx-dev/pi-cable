@@ -13,12 +13,19 @@ import type {
   PiApi,
   PiSettingsApi,
   SkillsApi,
+  TerminalCandidate,
   WindowApi,
   WorkspaceApi,
 } from "@shared/types";
 
 /** 快捷操作桥：不接收任何参数，路径由主进程解析。 */
 export interface SystemApi {
+  /**
+   * 探测本机已安装的终端模拟器（只读，扫描 /Applications 与 PATH）。
+   *
+   * @returns 候选列表；一个都没找到时为空数组（界面只保留「自动探测」）。
+   */
+  detectTerminals(): Promise<TerminalCandidate[]>;
   /**
    * 在当前 workspace 打开系统终端。
    * @returns 成功返回 null；失败返回可读原因。

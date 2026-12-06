@@ -29,6 +29,9 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { ConnectionToast, type ConnectionToastState } from "@renderer/components/ConnectionToast";
+import { RemoteHostsDialog } from "@renderer/components/RemoteHostsDialog";
+import { RemoteWorkspaceDialog } from "@renderer/components/RemoteWorkspaceDialog";
 import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
 import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsNav } from "@renderer/components/SettingsNav";
@@ -37,6 +40,7 @@ import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusCard } from "@renderer/components/StatusCard";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
 import { WelcomeView } from "@renderer/components/WelcomeView";
+import { WorkIndicator } from "@renderer/components/WorkIndicator";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
@@ -47,7 +51,7 @@ import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
 import { pickLatestSession } from "@renderer/lib/session-groups";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
-import type { SessionSummary } from "@shared/types";
+import type { RemoteHostSessions, SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -226,7 +230,12 @@ export function App(): JSX.Element {
     if (view !== "settings") return;
     /** Esc 返回对话（设置页没有需要 Esc 中断的运行）。 */
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setView("chat");
+      if (event.key !== "Escape") return;
+      // 对话框已经消费过 Esc（`defaultPrevented`），或页面上正开着对话框时，
+      // 不能再顺手把设置页也关掉 —— 否则「关弹窗」会连带退出设置（实测）。
+      if (event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      setView("chat");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -407,6 +416,16 @@ export function App(): JSX.Element {
   }, [controller.refreshSessions, runtimeSignature, runtimes.runtimes.length]);
 
   /**
+   * 本地会话目录有变化就重扫（§9.1）。
+   *
+   * 主进程用 `fs.watch` 监控 `<sessionDir>`，写盘 / 重命名 / 追加消息都会触发，
+   * 已防抖 600ms；`refreshSessions` 自己还会合并并发请求。
+   */
+  useEffect(() => window.piApi.onSessionsChanged(() => void controller.refreshSessions()), [
+    controller.refreshSessions,
+  ]);
+
+  /**
    * 循环切换模型 / 思考等级的快捷键（AGENTS.md §7.13，对齐 TUI）。
    *
    * TUI 的绑定是 `Ctrl+P`（下一个模型）、`Shift+Ctrl+P`（上一个）、`Shift+Tab`（思考等级）。
@@ -490,10 +509,33 @@ export function App(): JSX.Element {
     throw new Error(t("bash.blockedWhileStreaming"));
   }, [t]);
 
+  /**
+   * 历史发送记录（旧 → 新）：↑ / ↓ 在输入框里翻，含 `!command` 直接执行的命令。
+   *
+   * 只存在内存里（不落盘）：跨重启的历史属于「会话内容」，该由 Pi 的会话文件承载，
+   * 而不是应用另存一份（§9.2 不允许把业务数据塞 localStorage）。
+   */
+  const [promptHistory, setPromptHistory] = useState<string[]>([]);
+
+  /**
+   * 记录一条历史（去连续重复、上限 100 条）。
+   *
+   * @param text 用户提交的原文。
+   */
+  const recordHistory = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (trimmed === "") return;
+    setPromptHistory((previous) =>
+      previous[previous.length - 1] === trimmed ? previous : [...previous.slice(-99), trimmed],
+    );
+  }, []);
+
   const sendMessage = useCallback(
     async (text: string) => {
       const parsed = parseComposerInput(text);
       if (parsed.kind === "prompt") {
+        // 先记历史再发送：发送失败也能用 ↑ 取回来重发。
+        recordHistory(text);
         await controller.send(parsed.text);
         return;
       }
@@ -504,6 +546,8 @@ export function App(): JSX.Element {
       }
 
       const command = parsed.command;
+      // `!command` 与普通 prompt 共用同一份历史（用户要的就是「刚执行过什么」）。
+      recordHistory(text);
       setBash({ command, running: true });
       // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
       // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
@@ -707,6 +751,408 @@ export function App(): JSX.Element {
    *
    * @param path 会话文件路径。
    */
+  /**
+   * 远程主机会话：按主机懒加载（§4.2）。
+   *
+   * 用户导入的主机默认折叠，**展开分区时才发起 ssh 探测与列目录**。
+   * 启动时对那些主机一台都不连接 —— ssh 配置里常有几十个 Host，
+   * 全量探测会让首屏慢上好几秒。
+   */
+  const [remoteSessions, setRemoteSessions] = useState<
+    Record<string, RemoteHostSessions | "loading">
+  >({});
+
+  /** 连接状态提示（主区顶部中间，§4.2）；`loading` 不自动消失。 */
+  const [connToast, setConnToast] = useState<ConnectionToastState | null>(null);
+  const connToastTimer = useRef<number | null>(null);
+
+  /**
+   * 显示一条连接提示；`ok` / `error` 会在几秒后自动收起。
+   *
+   * @param next 提示内容；传 null 立即清除。
+   */
+  const showConnToast = useCallback((next: ConnectionToastState | null) => {
+    if (connToastTimer.current !== null) {
+      window.clearTimeout(connToastTimer.current);
+      connToastTimer.current = null;
+    }
+    setConnToast(next);
+    if (next && next.kind !== "loading") {
+      connToastTimer.current = window.setTimeout(
+        () => setConnToast(null),
+        // 失败信息更值得多留一会儿：用户可能要照着它去修密钥 / 网络。
+        next.kind === "error" ? 8000 : 2600,
+      );
+    }
+  }, []);
+
+  // 组件卸载时清掉定时器，避免对已卸载组件 setState。
+  useEffect(() => () => {
+    if (connToastTimer.current !== null) window.clearTimeout(connToastTimer.current);
+  }, []);
+  const loadingHosts = useRef<Set<string>>(new Set());
+  /** 在飞期间收到的强制刷新请求：结束后补跑一次，否则会被静默丢弃（评审发现）。 */
+  const pendingForce = useRef<Set<string>>(new Set());
+
+  /**
+   * 载入某台主机的会话列表（幂等、并发合并且带缓存）。
+   *
+   * @param host ssh 别名。
+   * @param force 强制重拉（刷新按钮 / 重命名后 / 新会话落盘后）；会绕过成功缓存。
+   * @param silent 不弹 toast（定时刷新用，否则每 30s 闪一次提示）。
+   */
+  const loadHostSessions = useCallback(
+    async (host: string, force = false, silent = false) => {
+      if (loadingHosts.current.has(host)) {
+        // 同一主机已有请求在飞：强制刷新不能丢，记下来等它结束再跑一轮。
+        if (force) pendingForce.current.add(host);
+        return;
+      }
+      const cached = remoteSessions[host];
+      // 已有结果时默认不重拉（避免展开 / 折叠反复付 ssh 往返）；
+      // `force` 必须**连成功缓存也绕过**，否则重命名后刷新、新会话落盘后的重扫、
+      // 以及分区上的刷新按钮全都点了没反应（评审发现）。
+      if (!force && cached !== undefined && cached !== "loading") return;
+      loadingHosts.current.add(host);
+      // 静默刷新不把已有列表打回 `loading`：否则侧栏会闪一下「正在读取会话…」。
+      if (!silent) {
+        setRemoteSessions((previous) => ({ ...previous, [host]: "loading" }));
+        showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
+      }
+      try {
+        const result = await window.piApi.sshSessions(host);
+        setRemoteSessions((previous) => ({ ...previous, [host]: result }));
+        if (!silent) {
+          showConnToast(
+            result.ok
+              ? {
+                  kind: "ok",
+                  message: t("ssh.connected", { host, count: String(result.sessions.length) }),
+                }
+              : { kind: "error", message: `${host}: ${result.error ?? t("main.sshUnreachable")}` },
+          );
+        }
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        // 失败也要落到状态里：只弹 toast 会让该主机永久停在「正在读取会话…」。
+        setRemoteSessions((previous) => ({
+          ...previous,
+          [host]: { host, ok: false, sessions: [], error: message },
+        }));
+        if (!silent) showConnToast({ kind: "error", message });
+      } finally {
+        loadingHosts.current.delete(host);
+        if (pendingForce.current.delete(host)) void loadHostSessionsRef.current(host, true);
+      }
+    },
+    [remoteSessions, showConnToast, t],
+  );
+
+  /**
+   * 启动时（以及新增主机后）**主动连接所有已导入的主机**。
+   *
+   * 用户导入就意味着「我要用这台机器」，再要求展开才连接只是多一步等待；
+   * 折叠状态因此只承担 UI 意义，不再决定是否联网。
+   * 失败的主机保留错误、不自动重试（避免每次启动都卡在超时上），
+   * 用户手动展开分区时可以按 `force` 重试（§4.2）。
+   */
+  /**
+   * 批量连接已导入的主机：只发**一条**聚合提示。
+   *
+   * 逐台 `sshSessions` 各自弹 toast 会互相覆盖，用户只看到最后一台的名字；
+   * 这里并发拉取后汇总成「N 台主机 / M 个会话」，有失败时再补一条错误。
+   *
+   * @param hosts 要连接的主机（已载入的会被跳过）。
+   */
+  const loadHostsBatch = useCallback(
+    async (hosts: string[]) => {
+      const pending = hosts.filter((host) => remoteSessions[host] === undefined);
+      if (pending.length === 0) return;
+
+      for (const host of pending) loadingHosts.current.add(host);
+      setRemoteSessions((previous) => {
+        const next = { ...previous };
+        for (const host of pending) next[host] = "loading";
+        return next;
+      });
+      showConnToast({
+        kind: "loading",
+        message:
+          pending.length === 1
+            ? t("ssh.connecting", { host: pending[0] as string })
+            : t("ssh.connectingMany", { count: String(pending.length) }),
+      });
+
+      const results = await Promise.all(
+        pending.map((host) =>
+          window.piApi
+            .sshSessions(host)
+            .then((result) => ({ host, result }))
+            .catch((error: unknown) => ({
+              host,
+              result: {
+                host,
+                ok: false,
+                sessions: [],
+                error: error instanceof Error ? error.message : String(error),
+              } as RemoteHostSessions,
+            })),
+        ),
+      );
+
+      setRemoteSessions((previous) => {
+        const next = { ...previous };
+        for (const { host, result } of results) next[host] = result;
+        return next;
+      });
+      for (const host of pending) loadingHosts.current.delete(host);
+
+      const ok = results.filter((item) => item.result.ok);
+      const failed = results.length - ok.length;
+      if (failed > 0) {
+        const first = results.find((item) => !item.result.ok);
+        showConnToast({
+          kind: "error",
+          message: `${t("ssh.partialFailure", { failed: String(failed) })} — ${
+            first?.host ?? ""
+          }: ${first?.result.error ?? t("main.sshUnreachable")}`,
+        });
+        return;
+      }
+      const sessions = ok.reduce((sum, item) => sum + item.result.sessions.length, 0);
+      showConnToast({
+        kind: "ok",
+        message:
+          ok.length === 1
+            ? t("ssh.connected", { host: ok[0]?.host ?? "", count: String(sessions) })
+            : t("ssh.connectedMany", { count: String(ok.length), sessions: String(sessions) }),
+      });
+    },
+    [remoteSessions, showConnToast, t],
+  );
+
+  useEffect(() => {
+    if (!settings) return;
+    void loadHostsBatch(settings.remote.hosts);
+  }, [loadHostsBatch, settings]);
+
+  /**
+   * 远程运行时换了会话文件（新建会话落盘、fork / clone）时，刷新该主机列表。
+   *
+   * 远程没有文件监听，不补这一步的话新会话永远不出现在侧栏。
+   */
+  /**
+   * `host|sessionFile` 的稳定签名：远程运行时换了会话（新建落盘 / fork / clone）就要重扫。
+   *
+   * 用 `useRef` 拿最新的 loader，effect 只依赖签名 —— 否则 loader 的引用每次
+   * 跟随 `remoteSessions` 变化，effect 会自我触发，形成持续的 ssh 请求循环（评审发现）。
+   */
+  /**
+   * 远端「该重扫了」的签名：主机 + 会话文件 + **是否在忙**。
+   *
+   * 为什么要带 `busy`：新会话是在**第一次生成时**才落盘，而 `agent_start` 那一刻
+   * 文件往往还没写出来 —— 只按 `sessionFile` 变化触发，会在文件存在之前扫一次，
+   * 于是「聊完一整轮侧栏里还是没有这条会话」（实测缺陷）。
+   * 加上 `busy` 后，回合结束（`busy: true → false`）会再扫一次，文件这时一定已落盘。
+   */
+  const remoteRefreshSignature = runtimes.runtimes
+    .filter((item) => item.host)
+    .map((item) => `${item.host}\u0000${item.sessionFile ?? ""}\u0000${item.busy ? 1 : 0}`)
+    .join("\u0001");
+
+  const loadHostSessionsRef = useRef(loadHostSessions);
+  loadHostSessionsRef.current = loadHostSessions;
+
+  useEffect(() => {
+    if (remoteRefreshSignature === "") return;
+    // 签名是 `host\u0000path\u0000busy`：主机名不含这些分隔符，切分安全。
+    const timers: number[] = [];
+    for (const entry of remoteRefreshSignature.split("\u0001")) {
+      const [host, , busy] = entry.split("\u0000");
+      if (host === undefined || host === "" || busy !== "0") continue;
+      // 回合结束 ≠ 文件已落盘：Pi 可能还在 flush。等 1.2s 再扫，
+      // 否则会「聊完一轮侧栏里仍然没有这条会话」（实测缺陷）。
+      timers.push(
+        window.setTimeout(() => {
+          void loadHostSessionsRef.current(host, true);
+        }, 1200),
+      );
+    }
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [remoteRefreshSignature]);
+
+  /**
+   * 兜底：活动远端会话的 `sessionFile` 不在已缓存的列表里时，补一次强制刷新。
+   *
+   * `busy` 变化触发的那次刷新可能仍然早于文件落盘；这里按 `host:sessionFile`
+   * 去重（每个会话只补一次），避免变成轮询。
+   */
+  const missingSessionRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const info = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
+    if (!info?.host || !info.sessionFile) return;
+    const entry = remoteSessions[info.host];
+    if (entry === undefined || entry === "loading") return;
+    if (entry.sessions.some((session) => session.path === info.sessionFile)) return;
+    const key = `${info.host}:${info.sessionFile}`;
+    if (missingSessionRef.current.has(key)) return;
+    missingSessionRef.current.add(key);
+    void loadHostSessionsRef.current(info.host, true);
+  }, [remoteSessions, runtimes.activeId, runtimes.runtimes]);
+
+  /**
+   * 远程会话列表定时刷新（§4.2）。
+   *
+   * 远端没有可用的文件监控（要么另起一条 ssh 长连接，要么轮询），这里用轮询：
+   * 30s 一次、串行覆盖所有已导入主机，静默（不弹 toast）；页面不可见时跳过，
+   * 避免用户切到别的应用后还在后台反复连 ssh。
+   */
+  useEffect(() => {
+    const hosts = settings?.remote.hosts ?? [];
+    if (hosts.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      for (const host of hosts) void loadHostSessionsRef.current(host, true, true);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [settings?.remote.hosts]);
+
+  /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
+  const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
+  const [allHosts, setAllHosts] = useState<string[] | null>(null);
+  const [hostsError, setHostsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hostsDialogOpen || allHosts !== null) return;
+    let cancelled = false;
+    void window.piApi
+      .sshHosts()
+      .then((hosts) => {
+        if (!cancelled) setAllHosts(hosts);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setHostsError(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allHosts, hostsDialogOpen]);
+
+  /**
+   * 保存主机选择：写配置（`remote.hosts`），并丢掉被移除主机的会话缓存。
+   *
+   * @param hosts 新的主机列表。
+   */
+  const saveHosts = useCallback(
+    async (hosts: string[]) => {
+      await update({ remote: { hosts } });
+      setRemoteSessions((previous) =>
+        Object.fromEntries(Object.entries(previous).filter(([host]) => hosts.includes(host))),
+      );
+    },
+    [update],
+  );
+
+  /**
+   * 侧栏视图模型：只包含用户导入的主机，未载入的标记为 loading。
+   */
+  const remoteSummaries = useMemo(
+    () =>
+      (settings?.remote.hosts ?? []).map((host) => {
+        const entry = remoteSessions[host];
+        if (entry === undefined || entry === "loading") return { host, loading: true };
+        return { host, sessions: entry.sessions, ok: entry.ok, error: entry.error };
+      }),
+    [remoteSessions, settings?.remote.hosts],
+  );
+
+  /**
+   * 重命名当前会话；成功且是远程会话时刷新该主机的列表。
+   *
+   * 远程列表来自 `sshSessions` 的快照，不刷新就会一直显示旧名字。
+   */
+  const renameSession = useCallback(
+    async (name: string): Promise<boolean> => {
+      const ok = await controller.renameSession(name);
+      const host = runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host;
+      if (ok && host) void loadHostSessions(host, true);
+      return ok;
+    },
+    [controller, loadHostSessions, runtimes.activeId, runtimes.runtimes],
+  );
+
+  /** 远程新建工作区对话框的目标主机（null = 关闭，§4.2）。 */
+  const [remoteDialog, setRemoteDialog] = useState<{ host: string; initialPath: string } | null>(
+    null,
+  );
+
+  /**
+   * 在远程主机上准备目录并开一个新会话。
+   *
+   * 目录由主进程 `ssh mkdir -p` 创建、`pwd -P` 规范化（远端没有目录选择器）；
+   * 规范化很重要：`~/proj` 与 `/home/u/proj` 会被算成两个运行时键（§7.12）。
+   *
+   * @param host ssh 别名。
+   * @param path 用户输入的远端路径。
+   * @returns 失败时的可读原因；成功返回 null（对话框自行关闭）。
+   */
+  const createRemoteWorkspace = useCallback(
+    async (host: string, path: string): Promise<string | null> => {
+      const prepared = await window.piApi.sshPrepareWorkspace(host, path, true);
+      if (!prepared.ok) return prepared.error;
+      const result = await runtimes.ensure({
+        host,
+        workspace: prepared.path,
+        // 目录刚由主进程建好，这里不再要求创建（远端路径不做本机校验）。
+        createDirectory: false,
+        freshKey: String(Date.now()),
+      });
+      return result.ok ? null : result.error;
+    },
+    [runtimes],
+  );
+
+  /**
+   * 打开一条远程会话。
+   *
+   * 与 `openSession` 的唯一区别是带上 `host`：主进程据此走 `ssh <host> …`（§4.2），
+   * 并且不做本机的路径校验与建目录（远端目录由远端决定）。
+   *
+   * @param host ssh 别名。
+   * @param path 远端会话文件的绝对路径。
+   */
+  const openRemoteSession = useCallback(
+    async (host: string, path: string) => {
+      const entry = remoteSessions[host];
+      if (entry === undefined || entry === "loading") {
+        // 列表正在刷新（例如刚重命名）：不是连接故障，别误导用户去查网络。
+        setActionError(t("main.remoteSessionNotLoaded", { host }));
+        return;
+      }
+      const target = entry.sessions.find((item) => item.path === path);
+      if (!target) {
+        setActionError(t("main.remoteSessionGone"));
+        return;
+      }
+      if (!target.cwd) {
+        // 会话文件 header 损坏 / 缺 cwd：远端无从决定工作目录，只能换一条会话。
+        setActionError(t("main.remoteSessionNoCwd"));
+        return;
+      }
+      const workspace = target.cwd;
+      const result = await runtimes.ensure({
+        host,
+        workspace,
+        sessionFile: path,
+        createDirectory: false,
+      });
+      if (!result.ok) setActionError(result.error);
+    },
+    [remoteSessions, runtimes, t],
+  );
+
   const openSession = useCallback(
     async (path: string) => {
       const target = controller.sessions.find((item) => item.path === path);
@@ -786,23 +1232,44 @@ export function App(): JSX.Element {
   }
 
   // 预检失败：不展示聊天界面，因为没有可用的后端。
+  // **但设置页必须能进**：用户就是在这里修 `pi` 路径 / 会话目录的 ——
+  // 把它一起挡住会让「找不到 pi」变成死局（用户实测：设置页打不开）。
   if (health && !health.ok) {
     return (
-      <div className="flex h-full flex-col bg-background text-foreground">
-        <MainHeader
-          view="chat"
-          sidebarCollapsed={false}
-          hasLeftColumn={false}
-          hasWorkspace={false}
-          onToggleSidebar={() => undefined}
-          onOpenSettings={() => setView("settings")}
-          onBackToChat={() => setView("chat")}
-          onInspectPrompt={() => undefined}
-          onOpenTerminal={() => undefined}
-          onOpenFolder={() => undefined}
-        />
-        <div className="flex-1">
-          <HealthError message={health.message} sessionDir={health.sessionDir} />
+      <div className="flex h-full bg-background text-foreground">
+        {view === "settings" ? (
+          <SettingsNav
+            platform={windowState?.platform}
+            active={settingsSection}
+            onChange={setSettingsSection}
+          />
+        ) : null}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <MainHeader
+            view={view}
+            sidebarCollapsed={view !== "settings"}
+            hasLeftColumn={view === "settings"}
+            hasWorkspace={false}
+            onToggleSidebar={() => setView(view === "settings" ? "chat" : "settings")}
+            onOpenSettings={() => setView("settings")}
+            onBackToChat={() => setView("chat")}
+            onInspectPrompt={() => undefined}
+            onOpenTerminal={() => undefined}
+            onOpenFolder={() => undefined}
+          />
+          <div className="flex min-h-0 flex-1 flex-col">
+            {view === "settings" ? (
+              <SettingsView
+                section={settingsSection}
+                models={controller.models}
+                thinkingLevels={controller.thinkingLevels}
+                session={session}
+                onRestartPi={restartPi}
+              />
+            ) : (
+              <HealthError message={health.message} sessionDir={health.sessionDir} />
+            )}
+          </div>
         </div>
       </div>
     );
@@ -879,7 +1346,24 @@ export function App(): JSX.Element {
             homeDir={health?.homeDir}
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
-            onRename={controller.renameSession}
+            remoteHosts={remoteSummaries}
+            activeRuntime={(() => {
+              const info = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
+              return info ? { host: info.host, workspace: info.workspace, sessionFile: info.sessionFile } : undefined;
+            })()}
+            onExpandMachine={(host, force) => void loadHostSessions(host, force)}
+            onChooseHosts={() => setHostsDialogOpen(true)}
+            onRefreshMachine={(host) => void loadHostSessions(host, true)}
+            onSwitchRemote={openRemoteSession}
+            onNewRemoteWorkspace={(host, initialPath) => {
+              // 预填：显式传入的路径（组标题的 +）优先，否则该主机最近用过的 workspace。
+              const entry = remoteSessions[host];
+              const latest = [
+                ...(entry !== undefined && entry !== "loading" ? entry.sessions : []),
+              ].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
+              setRemoteDialog({ host, initialPath: initialPath ?? latest?.cwd ?? "~" });
+            }}
+            onRename={renameSession}
             onNewInWorkspace={async (path) => {
               if (newSessionRef.current) return;
               newSessionRef.current = true;
@@ -940,6 +1424,7 @@ export function App(): JSX.Element {
             />
           ) : (
             <MainHeader
+            remote={Boolean(runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host)}
             view={view}
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
@@ -954,8 +1439,9 @@ export function App(): JSX.Element {
           )}
 
         <main
-          className={cn("flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
+          className={cn("relative flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
         >
+          <ConnectionToast toast={connToast} />
           {errorBanner ? (
             <div
               className={cn(
@@ -1082,6 +1568,15 @@ export function App(): JSX.Element {
               />
               )}
 
+              {/* 工作状态：输入框**外**的左上方（§7.1）。
+                  外层刻意套用与 Composer 完全相同的 `px-6` + `max-w-[46rem]`，
+                  否则进度环的左边缘会比输入框偏几像素（用户实测发现）。 */}
+              <div className="px-6">
+                <div className="mx-auto w-full max-w-[46rem]">
+                  <WorkIndicator active={chat.streaming || chat.compacting} />
+                </div>
+              </div>
+
               {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 在输入框上方，`belowEditor` 在下方
                   （协议里两种位置语义不同，不能都堆在上面）。两块都可压缩：窗口矮时先让位。 */}
               <div className="flex min-h-0 px-6">
@@ -1121,6 +1616,7 @@ export function App(): JSX.Element {
                 commands={controller.commands}
                 files={controller.files}
                 onAppAction={runAppAction}
+                history={promptHistory}
                 dense={Boolean(extUi.drawer)}
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
@@ -1238,11 +1734,35 @@ export function App(): JSX.Element {
         onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
 
+      <RemoteHostsDialog
+        open={hostsDialogOpen}
+        hosts={allHosts}
+        selected={settings?.remote.hosts ?? []}
+        error={hostsError}
+        onOpenChange={(open) => {
+          setHostsDialogOpen(open);
+          if (!open) setHostsError(null);
+        }}
+        onSave={saveHosts}
+      />
+
+      {remoteDialog ? (
+        <RemoteWorkspaceDialog
+          host={remoteDialog.host}
+          initialPath={remoteDialog.initialPath}
+          open
+          onOpenChange={(open) => {
+            if (!open) setRemoteDialog(null);
+          }}
+          onSubmit={(path) => createRemoteWorkspace(remoteDialog.host, path)}
+        />
+      ) : null}
+
       <RenameSessionDialog
         open={renaming}
         initial={session?.sessionName ?? ""}
         onOpenChange={setRenaming}
-        onSubmit={controller.renameSession}
+        onSubmit={renameSession}
       />
 
       {/* 扩展通知与对话框：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}

@@ -31,8 +31,8 @@ export type Target =
     }
   | {
       /**
-       * 预留：启动 `ssh <host> pi --mode rpc`，并通过 SSH 通道透传 JSONL。
-       * 本阶段不实现。
+       * 启动 `ssh <host> 'cd … && exec pi --mode rpc …'`，通过 SSH 通道透传 JSONL。
+       * 帧协议与服务层不区分本地 / 远程（§4.2）。
        */
       kind: "ssh";
       /** 主机名或 SSH 配置别名。 */
@@ -701,6 +701,13 @@ export interface RuntimeInfo {
   sessionFile?: string;
   /** 会话显示名（侧边栏标记用）。 */
   title?: string;
+  /**
+   * 远程主机别名（来自系统 ssh config）；本机运行时为 undefined。
+   *
+   * 运行时的键、会话文件路径、会话目录都会以它区分：同一路径在
+   * 本机与远端是两回事（§4.2）。
+   */
+  host?: string;
   /** 是否正在生成。 */
   streaming: boolean;
   /**
@@ -712,10 +719,52 @@ export interface RuntimeInfo {
   busy: boolean;
 }
 
+/** 一台远程主机的会话列表（§4.2）。 */
+export interface RemoteHostSessions {
+  /** ssh 别名。 */
+  host: string;
+  /** 是否成功取得列表（连不上 / 远端没有 pi 时为 false）。 */
+  ok: boolean;
+  /** 会话列表（按活动时间倒序由渲染层处理）。 */
+  sessions: SessionSummary[];
+  /** 失败原因（可直接展示）。 */
+  error?: string;
+}
+
+/**
+ * 侧栏展示用的远程主机摘要（§4.2）。
+ *
+ * 与 `RemoteHostSessions` 的区别：这是**懒加载**的视图模型 ——
+ * `sessions` 未载入时为 undefined，`loading` 表示正在读取。
+ */
+export interface RemoteHostSummary {
+  /** ssh 别名。 */
+  host: string;
+  /** 已载入的会话；未载入时为 undefined。 */
+  sessions?: SessionSummary[];
+  /** 是否成功载入（未载入时省略）。 */
+  ok?: boolean;
+  /** 是否正在载入。 */
+  loading?: boolean;
+  /** 失败原因。 */
+  error?: string;
+}
+
 /** 创建运行时的目标。 */
 export interface RuntimeTarget {
-  /** 目标 workspace 绝对路径。 */
+  /**
+   * 目标 workspace 绝对路径。
+   *
+   * 有 `host` 时它是**远端**的路径（POSIX），主进程不做本地校验与 realpath。
+   */
   workspace: string;
+  /**
+   * 远程主机别名（`~/.ssh/config` 里的 Host）；省略表示本机。
+   *
+   * 传了就等价于「在这个主机上跑 pi」：不做本机路径校验、不创建本地目录、
+   * 不写 `lastWorkspace`（那是本机的启动决议输入）。
+   */
+  host?: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
   /**
@@ -866,6 +915,45 @@ export interface PiApi {
   probePi(piPath: string): Promise<HealthReport>;
   /** 扫描会话目录，列出已持久化会话（与具体运行时无关）。 */
   listSessions(): Promise<SessionSummary[]>;
+  /**
+   * 订阅「会话目录有变化」（主进程用 `fs.watch` 监控，已防抖）。
+   *
+   * 本地的会话列表因此能做到「Pi 一落盘就出现」，而不是等某个事件顺带刷新。
+   *
+   * @param listener 回调，无参数（收到就重扫）。
+   * @returns 取消订阅。
+   */
+  onSessionsChanged(listener: () => void): () => void;
+  /**
+   * 列出系统 `~/.ssh/config` 里的主机别名（§4.2）。
+   *
+   * 只读：应用不管理主机，也不存凭据；返回空数组表示没有可用配置。
+   */
+  sshHosts(): Promise<string[]>;
+  /**
+   * 在远程主机上准备一个 workspace：必要时建目录，并返回规范化后的绝对路径。
+   *
+   * 远端目录选择器不可用（目录选择器只认本机），所以界面让用户手输路径，
+   * 由主进程 `ssh mkdir -p` + `cd … && pwd -P` 落定真实路径。
+   *
+   * @param host ssh 别名。
+   * @param path 远端路径（支持 `~/…`）。
+   * @param create 目录不存在时是否创建（默认 true）。
+   */
+  sshPrepareWorkspace(
+    host: string,
+    path: string,
+    create?: boolean,
+  ): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  /**
+   * 列出一台远程主机上的历史会话。
+   *
+   * 主进程先用 ssh 探测远端 OS（决定 `stat` 方言），再用一条命令回传列表；
+   * 失败时 `ok:false` 并附可读原因，界面按「这台机器连不上」展示。
+   *
+   * @param host ssh 别名。
+   */
+  sshSessions(host: string): Promise<RemoteHostSessions>;
   /**
    * 读取**当前活动运行时**生效的 System Prompt。
    *
@@ -1223,6 +1311,19 @@ export interface AppSettings {
   model: ModelSettings;
   /** 交互行为。 */
   interaction: InteractionSettings;
+  /** 远程主机（§4.2）。 */
+  remote: RemoteSettings;
+}
+
+/** 远程主机（§4.2）：由用户显式选择要纳入界面的主机。 */
+export interface RemoteSettings {
+  /**
+   * 用户**主动选择**导入的主机别名（来自 `~/.ssh/config`）。
+   *
+   * 不自动导入全部 Host：ssh 配置里常有一堆内部地址与跳板机，
+   * 全量列出来既吵又会在启动时对每台都发起连接探测。
+   */
+  hosts: string[];
 }
 
 /** 配置补丁：允许只更新任意深度的部分字段。 */
@@ -1231,6 +1332,7 @@ export interface AppSettingsPatch {
   backend?: Partial<BackendSettings>;
   model?: Partial<ModelSettings>;
   interaction?: Partial<InteractionSettings>;
+  remote?: Partial<RemoteSettings>;
 }
 
 /** 配置的分类名，用于「重置本页」。 */
@@ -1242,6 +1344,16 @@ export interface SettingsOverride {
   field: string;
   /** 覆盖它的环境变量名。 */
   envVar: string;
+}
+
+/** 一个可选的终端模拟器（设置页「终端程序」下拉用，§7.6）。 */
+export interface TerminalCandidate {
+  /** 稳定标识（`iTerm` / `gnome-terminal` …）。 */
+  id: string;
+  /** 展示名。 */
+  name: string;
+  /** 写入 `backend.terminal` 的值：`.app` 路径或可执行文件路径。 */
+  value: string;
 }
 
 /** `config:get` 的返回：配置本体 + 环境变量覆盖信息 + 生效语言。 */

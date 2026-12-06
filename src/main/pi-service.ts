@@ -240,16 +240,22 @@ export class PiService {
    * @returns 用户在输入任何内容之前的界面所需全部数据。
    * @throws 进程无法启动或初始快照获取失败时抛出。
    */
-  async start(options: { cwd?: string } = {}): Promise<StartResult> {
+  async start(
+    options: { cwd?: string; host?: string; remotePiPath?: string; remotePathPrefix?: string } = {},
+  ): Promise<StartResult> {
     await this.stop();
 
     this.setStatus({ phase: "starting" });
 
     const settings = this.readSettings();
 
+    // 远程主机：本机的文件与路径一律不参与（附加指令是本地 userData 文件，
+    // 远端看不到它；传本地路径只会让远端 Pi 去找一个不存在的文件）。
+    const host = options.host?.trim() || undefined;
+
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
-    const extraArgs = (await this.appendPromptArgs()).slice();
+    const extraArgs = host ? [] : (await this.appendPromptArgs()).slice();
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；
@@ -259,11 +265,14 @@ export class PiService {
     const override = options.cwd?.trim();
     const resolved = resolveInitialWorkspace(settings);
     const effectiveCwd = override || resolved.path || undefined;
-    const target: Target = { kind: "local", cwd: effectiveCwd };
+    const target: Target = host
+      ? { kind: "ssh", host, cwd: effectiveCwd }
+      : { kind: "local", cwd: effectiveCwd };
 
     // §0.1 第 3 条：workspace 不能是 Pi 的配置目录（否则 Pi 与 bash 工具会在里面写东西）。
     // 注意这里是**用户可能手填**的 `config.cwd`，与渲染层传来的 workspace 走同一套校验。
-    if (effectiveCwd !== undefined) {
+    // 远程不做这项校验：它保护的是**本机**的 Pi 配置目录，远端路径在这里无从 realpath。
+    if (!host && effectiveCwd !== undefined) {
       const cwdGuard = await checkWritableTargetReal(effectiveCwd);
       if (cwdGuard) {
         this.setStatus({ phase: "error", message: cwdGuard });
@@ -276,7 +285,9 @@ export class PiService {
     // 只读 `settings.backend.sessionDir`：主进程的 `settingsView` 已把环境变量并入、
     // 并在 bootstrap 时解析成绝对路径。这里若再读 env，相对路径会按运行时 workspace
     // 重新解析，与列表扫描的目录分叉（正是要消除的缺陷）。
-    const configuredSessionDir = settings.backend.sessionDir.trim();
+    // 远程不传 `--session-dir`：配置里的会话目录是本机路径，传给远端只会让 Pi
+    // 往一个远端不存在的目录写。远端暂用 Pi 自己的默认目录（`~/.pi/agent/sessions`）。
+    const configuredSessionDir = host ? "" : settings.backend.sessionDir.trim();
     if (configuredSessionDir) {
       // **必须先绝对化再检查、并且把同一个字符串传给 Pi**：相对路径在应用进程
       // 与 Pi 子进程（cwd = workspace）里会解析成不同目录，否则守卫会判错基准。
@@ -294,7 +305,7 @@ export class PiService {
 
     // 先校验工作目录：`spawn` 在 cwd 不存在时同样报 ENOENT，
     // 若不预检会被误判成「找不到 pi」，把用户引向错误方向。
-    if (target.cwd !== undefined) {
+    if (!host && target.cwd !== undefined) {
       const isDirectory = await stat(target.cwd).then(
         (info) => info.isDirectory(),
         () => false,
@@ -318,6 +329,10 @@ export class PiService {
     try {
       await transport.start(target, {
         piPath: settings.backend.piPath.trim() || undefined,
+        // 远端用它自己探测到的绝对路径（本机配置里的 piPath 对远端没有意义）。
+        remotePiPath: host ? options.remotePiPath : undefined,
+        // 远端 PATH 前缀：让 nvm / 启动器能找到 node。
+        remotePathPrefix: host ? options.remotePathPrefix : undefined,
         extraArgs,
         // 解析前丢弃工具输出的中间累计快照（§6.2、§7.9）。
         acceptLine: (line) => this.acceptLine(line),
@@ -334,8 +349,10 @@ export class PiService {
 
     // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
     // 覆盖来自「切换 workspace」，其语义就是上次使用的项目，故标为 last。
+    // 远端 workspace 是 POSIX 路径：本机 `resolve`/`normalize` 只会改写它
+    // （Windows 上会变成 `C:\home\…`），与运行时的键也不一致（§4.2）。
     this.activeWorkspace = override
-      ? { path: normalize(resolvePath(override)), source: "last" }
+      ? { path: host ? override : normalize(resolvePath(override)), source: "last" }
       : resolved;
 
     this.setStatus({ phase: "ready" });

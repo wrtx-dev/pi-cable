@@ -26,6 +26,19 @@ export const IPC = {
   HEALTH: "pi:health",
   /** 用指定路径探测 pi 版本（设置页「检测」用草稿值，不依赖已保存配置）。 */
   PROBE_PATH: "pi:probe-path",
+  /**
+   * 会话目录有变化（主进程文件监控推送）。
+   *
+   * 本地会话列表靠它即时刷新：Pi 落盘新会话、重命名、追加消息都会触发；
+   * 主进程侧做过防抖，渲染层再调 `refreshSessions`（本身也有合并）。
+   */
+  SESSIONS_CHANGED: "pi:sessions-changed",
+  /** 列出 `~/.ssh/config` 里的主机别名（§4.2，只读）。 */
+  SSH_HOSTS: "ssh:hosts",
+  /** 列出一台远程主机的历史会话（先探测 OS 再按方言读）。 */
+  SSH_SESSIONS: "ssh:sessions",
+  /** 在远程主机上建目录并返回规范化绝对路径（远程新建工作区用）。 */
+  SSH_PREPARE: "ssh:prepare-workspace",
 } as const;
 
 /**
@@ -177,6 +190,8 @@ export const IPC_WINDOW = {
  * 路径由主进程自己解析，渲染层**不传路径**，避免变成任意程序执行入口。
  */
 export const IPC_SYSTEM = {
+  /** 探测本机已安装的终端模拟器（设置页「终端程序」用）。 */
+  DETECT_TERMINALS: "system:detect-terminals",
   /** 在当前 workspace 打开系统终端。 */
   OPEN_TERMINAL: "system:open-terminal",
   /** 在当前 workspace 打开文件管理器。 */

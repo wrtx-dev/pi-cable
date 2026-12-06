@@ -222,6 +222,44 @@ describe("RuntimeManager.ensure", () => {
   });
 });
 
+describe("RuntimeManager 远程主机（§4.2）", () => {
+  it("同一 workspace 在不同主机上是两个运行时（不会复用到本机进程）", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+
+    const local = await manager.ensure({ workspace: "/w", freshKey: "1" }, start);
+    const remote = await manager.ensure({ workspace: "/w", freshKey: "1", host: "thinkpad" }, start);
+
+    expect(created).toHaveLength(2);
+    expect(local.info.id).not.toBe(remote.info.id);
+    expect(local.info.host).toBeUndefined();
+    expect(remote.info.host).toBe("thinkpad");
+  });
+
+  it("远端会话文件路径按主机区分，且不被本机 resolve 改写", async () => {
+    const { manager, created, start } = setup({ sessionFile: "/home/u/.pi/agent/sessions/a/b.jsonl" });
+
+    const a = await manager.ensure(
+      { workspace: "/w", sessionFile: "/home/u/.pi/agent/sessions/a/b.jsonl", host: "thinkpad" },
+      start,
+    );
+    const b = await manager.ensure(
+      { workspace: "/w", sessionFile: "/home/u/.pi/agent/sessions/a/b.jsonl", host: "ser" },
+      start,
+    );
+    // 同一台机器上的同一会话仍然复用。
+    const again = await manager.ensure(
+      { workspace: "/w", sessionFile: "/home/u/.pi/agent/sessions/a/b.jsonl", host: "thinkpad" },
+      start,
+    );
+
+    expect(created).toHaveLength(2);
+    expect(a.info.id).toBe(again.info.id);
+    expect(a.info.id).not.toBe(b.info.id);
+    // 远端路径原样保留（若被 resolve 处理，尾段结构会变）。
+    expect(a.info.sessionFile).toBe("/home/u/.pi/agent/sessions/a/b.jsonl");
+  });
+});
+
 describe("RuntimeManager 会话键", () => {
   it("新建会话后旧键不再指向该进程", async () => {
     const { manager, created, start } = setup();
@@ -288,7 +326,7 @@ describe("RuntimeManager 对外描述", () => {
     for (const item of [...manager.list(), manager.info(info.id)]) {
       expect(item).not.toBeNull();
       expect(Object.keys(item as object).sort()).toEqual(
-        ["busy", "id", "sessionFile", "streaming", "title", "workspace"].sort(),
+        ["busy", "host", "id", "sessionFile", "streaming", "title", "workspace"].sort(),
       );
     }
   });

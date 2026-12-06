@@ -57,6 +57,12 @@ interface RuntimeEntry {
   starting: boolean;
   /** 保护窗口的截止时间戳（见 `PIN_MS`）：在此之前不允许空闲回收。 */
   pinnedUntil: number;
+  /** 远程主机别名；本机时为 undefined。参与会话键与路径决议。 */
+  host?: string;
+  /** 远端 `pi` 的绝对路径（探测结果）。`reload` 重建进程时必须复用，否则远端 PATH 里找不到 pi。 */
+  remotePiPath?: string;
+  /** 远端启动时前置到 PATH 的目录（见 ssh-probe）。 */
+  remotePathPrefix?: string;
 }
 
 /** 创建运行时所需的参数。 */
@@ -65,6 +71,12 @@ export interface EnsureRuntimeOptions {
   workspace: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
+  /** 远程主机别名（`~/.ssh/config` 的 Host）；省略表示本机。 */
+  host?: string;
+  /** 远端 `pi` 的绝对路径（探测结果）；缺省时远端用裸 `pi`。 */
+  remotePiPath?: string;
+  /** 远端启动时前置到 PATH 的目录（让 nvm 装的 node 可见）。 */
+  remotePathPrefix?: string;
   /**
    * 「再开一个新会话」的去重令牌。
    *
@@ -125,7 +137,7 @@ export class RuntimeManager {
    * @param onCreate 运行时创建后的回调，用来挂事件监听（此时 id 已就绪）。
    */
   constructor(
-    private readonly createService: (workspace: string) => PiService,
+    private readonly createService: (workspace: string, host?: string) => PiService,
     private readonly onStatus: (runtimeId: string, busy: boolean) => void,
     /**
      * 运行时创建后（id 已分配、尚未启动）的回调。
@@ -151,11 +163,17 @@ export class RuntimeManager {
    * @returns 稳定的键。
    */
   private static keyOf(options: EnsureRuntimeOptions): string {
-    const workspace = normalize(resolve(options.workspace));
-    if (options.sessionFile) return normalize(resolve(options.sessionFile));
-    return options.freshKey
-      ? `${workspace}#new#${options.freshKey}`
-      : `${workspace}#new`;
+    const host = options.host?.trim();
+    // 远端路径是 POSIX 绝对路径，直接用它本身：`resolve()` 在本机（尤其 Windows）
+    // 会改写它，导致同一个远端会话算出两个键。
+    const workspace = host ? options.workspace : normalize(resolve(options.workspace));
+    const prefix = host ? `${host}|` : "";
+    if (options.sessionFile) {
+      const file = host ? options.sessionFile : normalize(resolve(options.sessionFile));
+      return `${prefix}${file}`;
+    }
+    const base = `${prefix}${workspace}`;
+    return options.freshKey ? `${base}#new#${options.freshKey}` : `${base}#new`;
   }
 
   /**
@@ -175,6 +193,7 @@ export class RuntimeManager {
         workspace: entry.workspace,
         sessionFile: entry.sessionFile,
         freshKey: entry.freshKey,
+        host: entry.host,
       }),
       entry.id,
     );
@@ -191,7 +210,10 @@ export class RuntimeManager {
     // 也允许用会话文件路径直接找（侧边栏按会话点击时方便）。
     const target = normalize(resolve(ref));
     for (const entry of this.entries.values()) {
-      if (entry.sessionFile && normalize(resolve(entry.sessionFile)) === target) return entry;
+      if (!entry.sessionFile) continue;
+      // 远端路径不做 resolve：本机的路径规范化规则不适用于远端（见 keyOf）。
+      const same = entry.host ? entry.sessionFile === ref : normalize(resolve(entry.sessionFile)) === target;
+      if (same) return entry;
     }
     return undefined;
   }
@@ -266,11 +288,15 @@ export class RuntimeManager {
     options: EnsureRuntimeOptions,
     start: EnsureRuntimeOperation,
   ): Promise<EnsureRuntimeResult> {
-    const workspace = normalize(resolve(options.workspace));
-    const service = this.createService(workspace);
+    const host = options.host?.trim() || undefined;
+    const workspace = host ? options.workspace : normalize(resolve(options.workspace));
+    const service = this.createService(workspace, host);
     const entry: RuntimeEntry = {
       id: `rt-${this.nextId++}`,
       workspace,
+      host,
+      remotePiPath: options.remotePiPath,
+      remotePathPrefix: options.remotePathPrefix,
       sessionFile: options.sessionFile,
       freshKey: options.freshKey,
       service,
@@ -485,6 +511,7 @@ export class RuntimeManager {
       id: entry.id,
       workspace: entry.workspace,
       sessionFile: entry.sessionFile,
+      host: entry.host,
       title: entry.title,
       streaming: entry.streaming,
       busy: entry.busy,

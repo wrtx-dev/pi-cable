@@ -53,7 +53,13 @@ function CodeBlock({
   };
 
   return (
-    <div className="group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]">
+    <div
+      className={cn(
+        "group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]",
+        // 外层（语言角标 + 复制按钮）是「操作」，不可选中；内容只有 <pre> 可选。
+        "cursor-default select-none",
+      )}
+    >
       {/* 顶部条：左侧语言，右侧复制按钮。始终占位，避免悬停时布局跳动。 */}
       <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
         <span className="font-mono text-2xs uppercase tracking-wide text-muted-foreground">

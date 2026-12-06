@@ -75,6 +75,10 @@ export function defaultSettings(): AppSettings {
       defaultModel: null,
       defaultThinkingLevel: null,
     },
+    remote: {
+      // 默认不导入任何远程主机：由用户在「主机」对话框里显式勾选（§4.2）。
+      hosts: [],
+    },
     interaction: {
       sendKey: "enter",
       escStops: true,
@@ -154,6 +158,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const backend = subObject(raw, "backend");
   const model = subObject(raw, "model");
   const interaction = subObject(raw, "interaction");
+  const remote = subObject(raw, "remote");
 
   // 默认模型的校验比其它字段稍严：provider 与 id 必须都是非空字符串，
   // 否则会把一个无法 `set_model` 的对象塞进启动流程。
@@ -201,6 +206,19 @@ export function normalizeSettings(raw: unknown): AppSettings {
       defaultThinkingLevel:
         typeof model.defaultThinkingLevel === "string" ? model.defaultThinkingLevel : null,
     },
+    remote: {
+      // 只接受字符串数组并去重：损坏的配置不能让侧栏崩掉。
+      hosts: Array.isArray(remote?.hosts)
+        ? [
+            ...new Set(
+              remote.hosts
+                .filter((host): host is string => typeof host === "string")
+                .map((host) => host.trim())
+                .filter((host) => host !== ""),
+            ),
+          ]
+        : defaults.remote.hosts,
+    },
     interaction: {
       sendKey: SEND_KEYS.includes(interaction.sendKey as never)
         ? (interaction.sendKey as AppSettings["interaction"]["sendKey"])
@@ -234,6 +252,8 @@ export function mergePatch(current: AppSettings, patch: AppSettingsPatch): AppSe
     backend: { ...current.backend, ...(patch.backend ?? {}) },
     model: { ...current.model, ...(patch.model ?? {}) },
     interaction: { ...current.interaction, ...(patch.interaction ?? {}) },
+    // 数组整体替换：`remote.hosts` 是「当前选择」，不能与旧值合并。
+    remote: { ...current.remote, ...(patch.remote ?? {}) },
   });
 }
 
@@ -249,6 +269,13 @@ export class ConfigStore {
 
   /** 配置文件绝对路径。 */
   private readonly filePath: string;
+
+  /**
+   * 写入串行化：多个 `persist()` 并发时共用一个固定临时文件名会互相踩
+   * （一个 rename 成功、另一个 rename ENOENT）。用一个 Promise 链排队，
+   * 写盘次数不变、顺序确定。
+   */
+  private persistChain: Promise<void> = Promise.resolve();
 
   /** 备份文件绝对路径。 */
   private readonly backupPath: string;
@@ -418,7 +445,20 @@ export class ConfigStore {
    * 先写 `<file>.tmp` 再 `rename` 覆盖：POSIX 上 rename 是原子的，
    * 因此进程在任意时刻被杀都不会留下半截 JSON。
    */
-  private async persist(): Promise<void> {
+  private persist(): Promise<void> {
+    // 串行：`setLastWorkspace` 与用户在设置页保存可能同时触发（§9.2）。
+    const next = this.persistChain.then(() => this.writeToDisk());
+    // 链本身不能因为一次失败而永久拒绝，否则后续写入全部跳过。
+    this.persistChain = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * 真正落盘（由 `persist` 串行调用）。
+   *
+   * @throws 写入或改名失败时抛出，由调用方提示「保存失败」。
+   */
+  private async writeToDisk(): Promise<void> {
     const tempPath = `${this.filePath}.tmp`;
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(tempPath, `${JSON.stringify(this.settings, null, 2)}\n`, "utf-8");

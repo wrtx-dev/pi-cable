@@ -4,9 +4,14 @@
  * 拆成纯函数是为了能单测：终端名 → 参数这件事各家互不兼容，写错了只在
  * 「点了没反应 / 开在错误目录」时暴露，很难靠人工回归。
  *
- * 输入只有三样：平台、设置里填的字符串、目标目录。真正的存在性探测留给
- * 调用方（`system-actions.ts`），这里不碰文件系统。
+ * 输入只有三样：平台、设置里填的字符串、目标目录。
+ * 唯一碰文件系统的地方是文件末尾的「已安装终端探测」（`detectTerminals`）——
+ * 它只读目录、为设置页提供候选，不参与启动命令的解析。
  */
+
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 /** 一次启动所需的命令与参数。 */
 export interface TerminalLaunch {
@@ -161,4 +166,106 @@ export function defaultTerminalLaunch(
     return { file: "cmd", args: ["/c", "start", "cmd", "/K", "cd", "/d", dir] };
   }
   return null;
+}
+
+/** 一个可选的终端模拟器。 */
+export interface TerminalCandidate {
+  /** 稳定标识（展示与 key 用），例如 `iTerm` / `gnome-terminal`。 */
+  id: string;
+  /** 展示名，例如 `iTerm`。 */
+  name: string;
+  /** 写入 `backend.terminal` 的值：`.app` 路径或可执行文件路径。 */
+  value: string;
+}
+
+/** macOS 上值得检查的终端应用（`/Applications` 与 `~/Applications` 两处）。 */
+const MAC_TERMINAL_APPS: Array<{ id: string; file: string }> = [
+  { id: "Terminal", file: "Terminal.app" },
+  { id: "iTerm", file: "iTerm.app" },
+  { id: "Ghostty", file: "Ghostty.app" },
+  { id: "kitty", file: "kitty.app" },
+  { id: "WezTerm", file: "WezTerm.app" },
+  { id: "Alacritty", file: "Alacritty.app" },
+  { id: "Warp", file: "Warp.app" },
+  { id: "Hyper", file: "Hyper.app" },
+  { id: "Tabby", file: "Tabby.app" },
+];
+
+/** 其它平台上值得检查的可执行文件名（与自动探测的候选顺序一致）。 */
+const PATH_TERMINALS = [
+  "ghostty",
+  "gnome-terminal",
+  "konsole",
+  "xfce4-terminal",
+  "kitty",
+  "alacritty",
+  "wezterm",
+  "foot",
+  "xterm",
+];
+
+/**
+ * 从「存在性判断」构造候选列表。
+ *
+ * 纯函数：把文件系统探测抽成 `exists`，便于单测各种安装布局。
+ *
+ * @param platform 目标平台。
+ * @param exists 判断某个绝对路径是否存在。
+ * @param options.appDirs macOS 的应用目录（默认 `/Applications`、`~/Applications`）。
+ * @param options.pathDirs 可执行文件目录（默认取 `PATH`）。
+ * @returns 找到的终端候选，保持声明顺序。
+ */
+export function pickTerminalCandidates(
+  platform: NodeJS.Platform,
+  exists: (path: string) => boolean,
+  options: { appDirs?: string[]; pathDirs?: string[] } = {},
+): TerminalCandidate[] {
+  const result: TerminalCandidate[] = [];
+
+  if (platform === "darwin") {
+    const appDirs = options.appDirs ?? ["/Applications", join(homedir(), "Applications")];
+    for (const app of MAC_TERMINAL_APPS) {
+      for (const dir of appDirs) {
+        const full = join(dir, app.file);
+        if (!exists(full)) continue;
+        result.push({ id: app.id, name: app.id, value: full });
+        break;
+      }
+    }
+  }
+
+  const pathDirs = options.pathDirs ?? (process.env.PATH ?? "").split(":").filter(Boolean);
+  for (const bin of PATH_TERMINALS) {
+    for (const dir of pathDirs) {
+      const full = join(dir, bin);
+      if (!exists(full)) continue;
+      // 同一程序可能在多个 PATH 目录里：只保留第一个。
+      if (!result.some((item) => item.id === bin)) {
+        result.push({ id: bin, name: bin, value: full });
+      }
+      break;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 探测本机已安装的终端模拟器。
+ *
+ * @param platform 目标平台（默认当前平台）。
+ * @returns 候选列表；一个都没有时返回空数组（界面会提示「只保留自动探测」）。
+ */
+export async function detectTerminals(
+  platform: NodeJS.Platform = process.platform,
+): Promise<TerminalCandidate[]> {
+  // 同步判断就够：候选只有十几项，开销可忽略（且这是**只读**检查，不写文件）。
+  const exists = (path: string): boolean => {
+    try {
+      return existsSync(path);
+    } catch {
+      return false;
+    }
+  };
+  return pickTerminalCandidates(platform, exists);
 }

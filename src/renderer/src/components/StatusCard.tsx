@@ -11,10 +11,10 @@
  * 扩展 `setStatus` 文本有则追加一行。
  */
 
-import { ArrowUpRight, Database, Monitor, Moon, Sun } from "lucide-react";
+import { Database, Gauge, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
-import { formatCompact } from "@renderer/lib/format";
+import { formatCompact, formatCompactShort } from "@renderer/lib/format";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
@@ -92,6 +92,22 @@ function ThemeCycleButton({
 }
 
 /**
+ * 从消息列表末尾回溯「本轮缓存命中率」，不复制数组。
+ *
+ * @param entries 当前会话条目。
+ * @returns 命中结果；没有可用样本时为 null。
+ */
+function lastTurnCacheHitFromTail(entries: ChatEntry[]): ReturnType<typeof lastTurnCacheHit> {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (!entry) continue;
+    const hit = lastTurnCacheHit([entry.message]);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
  * 状态卡中的一格指标：图标 + 数值，整格作为悬停说明的命中区。
  *
  * @param props.icon 行首图标（固定 12px，不抢数值的注意力）。
@@ -166,19 +182,22 @@ export function StatusCard({
 
   // 本轮命中率：取最后一条带用量的助手消息，流式中随 `message_update` 更新。
   const turnHit = useMemo(
-    () => lastTurnCacheHit(entries.map((entry) => entry.message)),
+    () =>
+      // 只从**最后一条**开始回溯，且不复制数组：流式合帧每 33ms 换一次 entries
+      // 引用，`entries.map(...)` 会让 1800 条历史每帧重建一次数组（实测抖动）。
+      lastTurnCacheHitFromTail(entries),
     [entries],
   );
 
-  // 连接态一行优先反映「有事情在跑」：生成中 / 压缩中比「就绪」更能解释当前状态。
-  const headLabel = compacting
-    ? t("status.compacting")
-    : streaming
-      ? t("status.generating")
-      : t(meta.labelKey);
-  const headDot = compacting || streaming
-    ? "bg-foreground animate-pulse-dot"
-    : meta.dotClass;
+  /*
+   * 连接态只回答一个问题：**现在能不能连上 Pi**（§7.9）。
+   *
+   * 「正在生成 / 压缩」本来是这里的文案，但它已经移到输入框左上方的工作指示
+   * （`WorkIndicator`）：那是「这一轮干得怎么样」，而状态卡属于「后端通不通」——
+   * 两件事混在一行时，用户看到「生成中」就分不清连接是否正常。
+   */
+  const headLabel = t(meta.labelKey);
+  const headDot = meta.dotClass;
 
   const contextTitle = stats?.contextUsage
     ? t("status.ctxTitleWithUsage", {
@@ -191,59 +210,72 @@ export function StatusCard({
     : t("status.ctxTitle");
 
   return (
-    // 紧凑两行：连接态 + 主题同占第一行，三项指标并排第二行。
-    // 原先四行 + 分隔线 + 独立主题行高 ~130px，在 820px 高的窗口里显得又高又空。
-    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-2">
-      {/* 1. 连接态（或生成中 / 压缩中）+ 单键主题循环 */}
-      <div className="flex items-center gap-1.5">
+    // 单行紧凑：连接态 + 三项指标 + 主题按钮全在一行。
+    // 220px 宽下必须靠「图标 + 短数值」表达，任何带单位的长文本都会把行撑爆
+    // （`531.7k/1M` 这类明细放在悬停提示与点击后的浮层里，不进这一行）。
+    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-1.5">
+      <div className="flex items-center gap-2">
+        {/* 1. 连接态（生成中 / 压缩中优先）+ 单键主题循环 */}
         <span className={cn("size-1.5 shrink-0 rounded-full", headDot)} />
-        <span className="text-2xs">{headLabel}</span>
-        <div className="ml-auto -mr-1 flex items-center">
-          <ThemeCycleButton
-            mode={theme}
-            onChange={(mode) => void update({ appearance: { theme: mode } })}
-          />
-        </div>
-      </div>
+        <span className="min-w-0 shrink truncate text-2xs">{headLabel}</span>
 
-      {/* 2. 三项指标一行，三栏等宽。
-          上下文只显示**占比**（`◔ 53%`）：`531.7k/1M` 这类文本比另外两项长一截，
-          三格并排时显得很重、比例失衡（用户实图反馈）。完整 tokens/window 与
-          绝对值都在悬停提示与点击后的浮层里。 */}
-      <div className="mt-1.5 grid grid-cols-3 items-center gap-x-1.5">
-        <Metric
-          icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
-          label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
-          value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond}`}
-          dim={tokensPerSecond === null}
-        />
-        <Metric
-          icon={<Database className="size-3 text-muted-foreground" />}
-          label={
-            sessionHit.reported
-              ? t("status.cacheTitle", {
-                  cached: formatCompact(sessionHit.cachedTokens),
-                  prompt: formatCompact(sessionHit.promptTokens),
-                })
-              : t("status.cacheEmptyTitle")
-          }
-          value={sessionHitText}
-          dim={!sessionHit.reported}
-        />
-        {/* 上下文占用：只显示占比，整格可点开明细浮层。 */}
-        <div className="min-w-0">
+        {/* 2. 三项指标：吞吐 / 缓存命中 / 上下文占用（只显示占比）。 */}
+        {/* 压缩中：单行布局里用一个小胶囊追加在指标前（§7.9 要求可见）。 */}
+        {compacting ? (
+          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+            <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+            {t("status.compacting")}
+          </span>
+        ) : null}
+
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Metric
+            // 图标换成仪表盘：↑ 箭头读起来像「上传」，与吞吐量的语义对不上。
+            icon={<Gauge className="size-3 text-muted-foreground" />}
+            label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
+            // 带单位 `t/s`：`48` 这种裸数字读者无法确认是 token 还是请求数。
+            // 结束后的值仍是估算（用 Pi 的 durationMs），保留 `~` 前缀。
+            value={
+              tokensPerSecond === null
+                ? "—"
+                : // 大数字压缩到 `1.2k`，否则 220px 里会把另外两项挤出去。
+                  `${streaming ? "" : "~"}${formatCompactShort(tokensPerSecond)} t/s`
+            }
+            dim={tokensPerSecond === null}
+          />
+          <Metric
+            icon={<Database className="size-3 text-muted-foreground" />}
+            label={
+              sessionHit.reported
+                ? t("status.cacheTitle", {
+                    cached: formatCompact(sessionHit.cachedTokens),
+                    prompt: formatCompact(sessionHit.promptTokens),
+                  })
+                : t("status.cacheEmptyTitle")
+            }
+            value={sessionHitText}
+            dim={!sessionHit.reported}
+          />
+          {/* 上下文占用：只显示占比，整格可点开明细浮层。 */}
           <UsagePopover
             stats={stats}
             turnHit={turnHit}
             trigger={
               <button
                 type="button"
-                className="-mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-background/70"
+                className="-my-0.5 flex min-w-0 items-center rounded px-0.5 py-0.5 transition-colors hover:bg-background/70"
                 title={contextTitle}
               >
                 <ContextUsage stats={stats} variant="percent" />
               </button>
             }
+          />
+        </div>
+
+        <div className="-mr-1 flex shrink-0 items-center">
+          <ThemeCycleButton
+            mode={theme}
+            onChange={(mode) => void update({ appearance: { theme: mode } })}
           />
         </div>
       </div>

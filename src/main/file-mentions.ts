@@ -36,7 +36,7 @@ const IGNORED_DIRS = new Set([
 ]);
 
 /** 补全列表里要跳过的扩展名（二进制/媒体，读进上下文没有意义）。 */
-const IGNORED_EXTENSIONS = new Set([
+export const IGNORED_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar",
   ".mp4", ".mov", ".mp3", ".wav", ".woff", ".woff2", ".ttf", ".otf", ".so", ".dylib",
   ".dll", ".exe", ".bin", ".sqlite", ".db", ".lock",
@@ -205,11 +205,14 @@ export interface ExpandResult {
   /** 成功展开的文件数。 */
   expanded: number;
   /** 被跳过的 token 及原因，用于界面提示。 */
-  skipped: Array<{ token: string; reason: "outside" | "missing" | "tooLarge" | "binary" }>;
+  skipped: Array<{
+    token: string;
+    reason: "outside" | "missing" | "tooLarge" | "binary" | "tooMany";
+  }>;
 }
 
 /** 匹配 `@path` 或 `@"path with spaces"`；只认行首或空白之后的 token。 */
-const MENTION_PATTERN = /(^|\s)@(?:"([^"]+)"|([^\s@]+))/gu;
+export const MENTION_PATTERN = /(^|\s)@(?:"([^"]+)"|([^\s@]+))/gu;
 
 /**
  * 把相对路径解析成 workspace 内的绝对路径。
@@ -244,7 +247,7 @@ async function resolveInside(root: string, reference: string): Promise<string | 
  * @param buffer 文件内容。
  * @returns 像二进制时返回 true。
  */
-function looksBinary(buffer: Buffer): boolean {
+export function looksBinary(buffer: Buffer): boolean {
   const head = buffer.subarray(0, 8192);
   return head.includes(0);
 }

@@ -14,6 +14,7 @@
  */
 
 import { resolve } from "node:path";
+import { MakerDMG } from "@electron-forge/maker-dmg";
 import { MakerZIP } from "@electron-forge/maker-zip";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import type { ForgeConfig } from "@electron-forge/shared-types";
@@ -22,15 +23,84 @@ const config: ForgeConfig = {
   packagerConfig: {
     // 打包后的目录名与应用名。`productName` 也写在这里，避免两者漂移（§17.1）。
     name: "Pi Cable",
+    /*
+     * 稳定的 bundle id（§11.1）。
+     *
+     * 不设时 Electron 默认用 `com.electron.<name>`，而 Forge 打包后**没有对 app
+     * bundle 重新签名**：`codesign -dv` 显示 `Identifier=Electron`、`Info.plist=not bound`。
+     * 这种不自洽的签名会让 macOS 的 TCC（本地网络 / 屏幕录制等）认不出这个应用 ——
+     * 即使「设置 › 隐私与安全性 › 本地网络」里已经打开 Pi Cable，连接仍被拒绝（实测）。
+     */
+    appBundleId: "com.picable.app",
     // 应用图标：darwin 取 icon.icns、win32 取 icon.ico、linux 取 icon.png（由 npm run icons 生成）。
     // 不配它的话，Dock 与「关于」面板都会显示 Electron 的默认图标。
     icon: resolve("resources/icons/icon"),
     // 运行时需要的静态资源（Linux 窗口图标走 BrowserWindow.icon，见 §7.5）。
     extraResource: [resolve("resources/icons")],
+    /*
+     * macOS 15+ 的「本地网络」隐私权限（§4.2）。
+     *
+     * 通过 ssh 连 `~/.ssh/config` 里的局域网主机（`192.168.0.x`、`thinkpad` 这类）
+     * 属于 Local Network 访问：没有 `NSLocalNetworkUsageDescription` 时系统要么不给
+     * 提示、要么直接拒绝，表现就是「打包版连不上 ssh，dev 版正常」（实测）。
+     * 这段文字会出现在系统弹窗与 设置 › 隐私与安全性 › 本地网络 的说明里。
+     *
+     * 说明：项目没有代码签名 / 公证（§11.1），未签名应用在部分系统版本上不会弹权限框，
+     * 需要在「设置 › 隐私与安全性 › 本地网络」里手动为 Pi Cable 打开开关。
+     */
+    extendInfo: {
+      NSLocalNetworkUsageDescription:
+        "Pi Cable 需要通过 SSH 连接你配置的远程 Pi 主机（通常在同一局域网内）。" +
+        "Pi Cable uses SSH to reach the remote Pi hosts you configured, usually on your local network.",
+    },
+  },
+  hooks: {
+    /**
+     * macOS 打包后用 `codesign` 做一次 **ad-hoc 重签**（§11.1）。
+     *
+     * 为什么不用 Forge 的 `osxSign`：没有开发者证书时它内部执行
+     * `security find-identity -v` 后失败，而 `continueOnError: true` 让打包照常结束 ——
+     * 结果是一个「半签名」的 bundle：`Identifier=Electron`、`Info.plist=not bound`。
+     * 这种身份不自洽会让 macOS 的 TCC（本地网络等）认不出应用：
+     * 用户明明在「隐私与安全性 › 本地网络」里打开了 Pi Cable，连接仍被拒绝（实测）。
+     *
+     * `codesign --force --deep --sign - <app>` 是纯 ad-hoc 签名：不需要证书，
+     * 但会绑定 Info.plist、让 Identifier 取 `appBundleId`、并深度签名内部框架。
+     */
+    postPackage: async (_config, options) => {
+      if (options.platform !== "darwin") return;
+      const { execFile } = await import("node:child_process");
+      const { promisify } = await import("node:util");
+      const run = promisify(execFile);
+      for (const outputPath of options.outputPaths) {
+        const app = resolve(outputPath, "Pi Cable.app");
+        // `--deep` 会连带签内部 framework / helper；失败就让打包失败，不静默吞掉。
+        await run("codesign", ["--force", "--deep", "--sign", "-", app], { timeout: 180_000 });
+      }
+    },
   },
   rebuildConfig: {},
-  // 只做 zip：dmg / 安装包属于发行范畴，本轮仍不做（§12）。
-  makers: [new MakerZIP({}, ["darwin", "linux", "win32"])],
+  // 产物分两类（§11）：
+  // - zip：三平台通用，用于自测（解压即用，不依赖 macOS 专有工具链）；
+  // - dmg：macOS 安装包，双击挂载后把 Pi Cable 拖进 Applications 即可安装。
+  //   `ULFO` 是本机 macOS 26+ 上 `hdiutil` 仍可挂载的压缩格式，`UDZO` 在部分新系统上
+  //   会触发 appdmg 的 `.DS_Store` 写入失败（实测报错后改用 ULFO）。
+  //   不传 `background` 时 electron-installer-dmg 会用自带的通用背景（白色 + 箭头），
+  //   它不含任何品牌标识，因此不额外维护一张 dmg 背景图（§17 只允许一份矢量图标源）。
+  //   **不签名**：仓库没有 Apple 开发者证书，产物未签名，首次打开需右键「打开」
+  //   或在命令行去掉隔离属性（§11 有说明）。
+  makers: [
+    new MakerZIP({}, ["darwin", "linux", "win32"]),
+    new MakerDMG(
+      {
+        title: "Pi Cable",
+        icon: resolve("resources/icons/icon.icns"),
+        format: "ULFO",
+        iconSize: 96,
+      },
+      ["darwin"],
+    ),
+  ],
   plugins: [
     new VitePlugin({
       // 主进程重建后自动重启，替代 electron-vite 的 watch + 重启行为（§11）。

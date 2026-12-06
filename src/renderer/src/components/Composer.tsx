@@ -12,6 +12,7 @@
 
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { navigateHistory } from "@renderer/lib/prompt-history";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
   type PaletteItem,
@@ -64,6 +65,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.files workspace 文件列表，供 `@` 补全。
  * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
+ * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
  */
 export function Composer({
   onSend,
@@ -84,6 +86,7 @@ export function Composer({
   onAppAction,
   dense = false,
   disabled = false,
+  history = [],
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -115,9 +118,15 @@ export function Composer({
    * 与其静默吞掉用户敲的字，不如禁用输入并直接说明原因。
    */
   disabled?: boolean;
+  /** 历史发送内容（旧 → 新），含 `!command` 直接执行的命令。 */
+  history?: string[];
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
+  /** 历史浏览下标：null = 不在浏览历史（正在写新内容）。 */
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  /** 进入历史浏览前的草稿：按 ↓ 越到底部时还原它，避免把用户写了一半的内容弄丢。 */
+  const historyDraftRef = useRef("");
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -299,6 +308,10 @@ export function Composer({
     setBusy(true);
     // 先清空输入框，让用户能立刻继续输入下一条。
     setValue("");
+    // 发送后退出历史浏览态：否则 `historyIndex` 停在中途，
+    // 下次按 ↑ 会原地不动（`navigateHistory` 从上一条继续）。
+    setHistoryIndex(null);
+    historyDraftRef.current = "";
     try {
       // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
       if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
@@ -361,6 +374,32 @@ export function Composer({
         }
       }
 
+      // ---- 历史命令：↑ / ↓ 浏览（含 `!command`） ----
+      // 只在补全面板未打开时生效；多行草稿里光标不在首行时不抢占方向键，
+      // 否则用户无法在草稿内部上下移动（与 shell 的判定一致）。
+      if (!trigger && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        const element = event.currentTarget;
+        const atStart = element.selectionStart === 0 && element.selectionEnd === 0;
+        // ↑：只有在「空草稿 / 光标在首行行首」时才接管，否则草稿内部还能正常用方向键；
+        // ↓：只在已经处于浏览态时接管（否则单行草稿里按 ↓ 本就没有意义）。
+        const canBrowse =
+          history.length > 0 &&
+          (event.key === "ArrowUp" ? historyIndex !== null || value === "" || atStart : historyIndex !== null);
+        if (canBrowse) {
+          event.preventDefault();
+          const next = navigateHistory({
+            history,
+            index: historyIndex,
+            direction: event.key === "ArrowUp" ? "up" : "down",
+            draft: historyIndex === null ? value : historyDraftRef.current,
+          });
+          if (historyIndex === null && event.key === "ArrowUp") historyDraftRef.current = value;
+          setHistoryIndex(next.index);
+          setValue(next.value);
+          return;
+        }
+      }
+
       if (event.key === "Enter") {
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
@@ -387,6 +426,8 @@ export function Composer({
     [
       dismissPalette,
       escStops,
+      history,
+      historyIndex,
       onStop,
       paletteIndex,
       paletteItems,
@@ -520,6 +561,8 @@ export function Composer({
               data-composer-input=""
               value={value}
               onChange={(event) => {
+                // 手动输入即退出历史浏览态（否则下一次按 ↑ 会从旧下标继续）。
+                setHistoryIndex(null);
                 setValue(event.target.value);
                 setCaret(event.target.selectionStart ?? event.target.value.length);
               }}
@@ -627,7 +670,12 @@ export function Composer({
           </span>
           <span>
             {streaming
-              ? [escStops ? t("composer.hintStop") : "", t("composer.hintAppend")]
+              ? [
+                  escStops ? t("composer.hintStop") : "",
+                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
+                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
+                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : hasQueued(queue)

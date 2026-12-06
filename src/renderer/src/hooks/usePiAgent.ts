@@ -39,6 +39,7 @@ import {
 } from "@renderer/lib/chat-state";
 import { type QueuedMessages, emptyQueue } from "@renderer/lib/queue";
 import {
+  finalThroughput,
   idleThroughput,
   readDurationMs,
   startThroughput,
@@ -473,8 +474,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     if (!bootedRef.current) setBooting(true);
     void load();
 
-    // 卸载（关闭该运行时的界面）不做清理：子进程由主进程管理，
-    // 后台会话要继续跑（§7.12）。
+    /*
+     * 切换运行时 / 卸载时把旧的一轮结果丢弃：快速点 A 再点 B 时，
+     * A 的 5 个 IPC 可能晚于 B 落地，若照收会把消息、会话与状态全部覆盖成 A 的
+     * （界面 activeId 是 B、内容却是 A）。
+     *
+     * 只作废**渲染层状态**，不碰子进程：后台会话要继续跑（§7.12）。
+     */
+    return () => {
+      cancelled = true;
+    };
   }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
 
   // ---- 订阅：会话事件 / 状态 / stderr ----
@@ -496,6 +505,12 @@ export function usePiAgent(runtimeId: string): PiAgentController {
           // 用户刚发出消息：会话文件被写入，侧边栏顺序应立刻反映这次活动。
           // 注意**切换会话不会触发这里**，所以列表不会因为点一下而重排（§7.7）。
           if (event.message.role === "user") void refreshSessions();
+          // 每条助手消息重新计时：`usage.output` 是**本条消息**的累计值，
+          // 若沿用整轮起点，中间夹着的工具执行时间会把速度算低（§7.9）。
+          if (event.message.role === "assistant") {
+            turnStartedAtRef.current = Date.now();
+            setThroughput(startThroughput());
+          }
           break;
         }
 
@@ -523,25 +538,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
           const outputTokens = message.usage.output;
           const startedAt = turnStartedAtRef.current;
 
-          // Pi 记录的 durationMs 更准确，优先使用它。
+          /*
+           * 只有**这条消息**的速度：耗时用客户端的
+           * `message_start`(assistant) → 现在 的窗口，`startedAt` 在 message_start 里重置。
+           * Pi 消息上的 `durationMs` 语义没有明确文档（可能包含工具执行），
+           * 因此只当客户端计时不可用时才用它兜底。
+           */
           const durationMs = readDurationMs(message);
-          if (durationMs !== undefined && durationMs >= 500 && outputTokens > 0) {
-            setThroughput((previous) => ({
-              ...previous,
-              tokensPerSecond: Math.round((outputTokens / durationMs) * 1000),
-            }));
-            break;
-          }
-
-          if (startedAt) {
-            const measured = updateThroughput(
-              { ...idleThroughput, startedAt },
-              outputTokens,
-              Date.now(),
-            ).tokensPerSecond;
-            if (measured !== null) {
-              setThroughput((previous) => ({ ...previous, tokensPerSecond: measured }));
-            }
+          const measured = finalThroughput(
+            outputTokens,
+            startedAt ? Date.now() - startedAt : undefined,
+            durationMs,
+          );
+          if (measured !== null) {
+            setThroughput((previous) => ({ ...previous, tokensPerSecond: measured }));
           }
           break;
         }

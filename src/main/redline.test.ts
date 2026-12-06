@@ -65,6 +65,8 @@ const WRITE_ALLOWED = new Set([
   "system-prompt.ts",
   "export-session.ts",
   "workspace.ts",
+  // 远程 `.jsonl` 导出：内容来自远端，但落盘在本机用户选择的目标（§4.2）。
+  "remote-files.ts",
 ]);
 
 describe("红线守卫（§0：不侵入 Pi）", () => {
@@ -142,7 +144,19 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
 
   it("`node:child_process` 只允许出现在白名单模块", async () => {
     const sources = await readSources();
-    const allowed = new Set(["probe.ts", "pi-cli.ts", "pi-transport.ts", "system-actions.ts"]);
+    // ssh-probe 与 pi-cli 同类：只读探测远端（`ssh <alias> uname`），不写任何文件。
+    const allowed = new Set([
+      "probe.ts",
+      "pi-cli.ts",
+      "pi-transport.ts",
+      "system-actions.ts",
+      "ssh-probe.ts",
+      "ssh-exec.ts",
+      "remote-sessions.ts",
+      "remote-workspace.ts",
+      "remote-files.ts",
+      "path-env.ts",
+    ]);
     const offenders = [...sources]
       .filter(([name]) => !allowed.has(name))
       .filter(([, text]) => /from\s*["']node:child_process["']/u.test(text))

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-03（M62：界面重构 —— 两列布局与三层明度）
+最后更新：2026-12-06（M64：macOS dmg 自测安装包）
 
 ---
 
@@ -22,7 +22,7 @@
 | M8 Skills 与 MCP | 技能列表/开关/安装、MCP 增删改/开关/探测/登录（§20） | 已完成 |
 | M9 待办收尾 | 补验 P0、补完 Pi 设置 UI、分包与会话菜单、MCP 项目级编辑 | 已完成 |
 | M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
-| M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围） |
+| M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围；dmg 自测包见 M64） |
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 | M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
 | M14 标题栏快捷动作 | 终端/文件夹/复制改为图标按钮 + tooltip，动作指向生效 workspace | 已完成 |
@@ -62,10 +62,12 @@
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
 | M61 启动欢迎页 | 启动不自动载入上次会话；无运行时显示欢迎页（载入上次会话 / 从新工作区开始），失败原因就地显示；结束最后一个运行时后回到欢迎页 | 已完成 |
 | M60 分组行视觉 | 组标题去分隔线、计数改纯数字（0 不显示）、当前 workspace 只留 3px 竖条、顶部新建工作区改幽灵按钮+细边 | 已完成 |
+| M63 SSH 远程 | `SshTransport`（`ssh <alias> pi --mode rpc`）+ ssh config 主机发现 + 机器分区真正生效；首个目标 `thinkpad`（§4.2、§7.7） | 进行中（连远端 / 列会话 / 打开会话 / 远程新建工作区均已打通；远程会话内的工具改动审查未单独验证） |
 | M62 界面重构 | 两列布局（左栏 canvas 灰 / 主区白，无分隔线）、品牌进左栏顶部、主区 44px 顶行（收起 + 文件夹/终端/{}/设置）、状态栏 → 左下状态卡（含单键主题循环）、工具卡与 diff 去边框、机器分区 → 工作区 → 会话三级侧栏、空会话输入框居中（§7.1、§7.1.1、§7.2、§7.5、§7.7、§7.8、§7.9） | 进行中 |
 | M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
+| M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
 
 ## 2. 验收记录
 
@@ -2181,6 +2183,43 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 会话列表还在扫描时就断言「还没有历史会话」 | 增加 `welcomeSessionsLoading`，副标题三态：正在读取 / 没有历史 / 读取失败 |
 | 从欢迎页切设置页再回来会清掉失败原因，而横幅在欢迎页被抑制 → 失败彻底无声 | 只在**进入运行时**时清 `welcomeError`（不在重新进入欢迎页时清） |
 
+### M64 macOS dmg 安装包（§11.1）
+
+**需求**：把 `npm run make` 的产物从「只有 zip」扩到「zip + macOS dmg 安装包」，
+双击挂载后把 `Pi Cable.app` 拖进 `Applications` 即完成安装；本轮不做签名与公证。
+
+**改动**
+
+- 新增 devDependency `@electron-forge/maker-dmg`（8.0.1，与其余 forge 包同版），
+  它依赖 `electron-installer-dmg` 5.0.1 → `appdmg`。
+- `forge.config.ts`：`makers` 增加 `MakerDMG`（`title: "Pi Cable"` / `icon: resources/icons/icon.icns` /
+  `format: "ULFO"` / `iconSize: 96` / 仅 darwin）；zip 保留不动。内容布局用 maker 默认
+  （app 在左、`/Applications` 链接在右），不另做背景图。
+- `package.json`：新增 `npm run make:dmg`（`--targets dmg`）。
+- `AGENTS.md`：新增 §11.1（dmg 的产物、卷名、镜像格式、未签名说明与 `--targets` 的踩坑），
+  并同步 §2.3 / §3 / §11 / §12 的说法（dmg 不再是「未来扩展」）。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `npm run make` 能产出 dmg | `npm run make:dmg`，查看 `out/make/dmg/arm64/` | 通过（`Pi Cable-0.1.0-arm64.dmg`，128MB） |
+| 镜像未损坏 | `hdiutil verify` | 通过（`checksum … is VALID`） |
+| 挂载后是可拖拽安装的布局 | `hdiutil attach` 后 `ls` | 通过（`Pi Cable.app` + `Applications -> /Applications` + `.background/` + `.DS_Store`） |
+| 卷名与卷图标 | 挂载点为 `/Volumes/Pi Cable`；比对 `.VolumeIcon.icns` 的 md5 | 通过（与 `resources/icons/icon.icns` 一致：`3e868a2d…`） |
+| 应用元信息 | `PlistBuddy` 读 `Info.plist` | 通过（`CFBundleName=Pi Cable`、版本 `0.1.0`、`CFBundleIconFile=electron.icns` 而**文件内容**是我们的图标（md5 同上），这是 `@electron/packager` 的固定文件名） |
+| 产物可启动 | 从挂载点 `cp -R` 到 `/tmp` 后直接跑 `Contents/MacOS/Pi Cable`，观察 12s | 通过（进程持续存活、无崩溃输出、`~/Library/Application Support/Pi Cable` 有新写入；此前 M62 记的「本机 AMFI 拦截未签名构建」未复现） |
+| 未签名状态 | `spctl -a -vvv` | 符合预期：`code has no resources but signature indicates they must be present`（被 Gatekeeper 拦，需右键「打开」） |
+| 回归 | `npm run typecheck`、`npm test` | 通过（typecheck 零错误；383 例全绿） |
+| `--targets` 传错会静默丢配置 | 先用 `--targets @electron-forge/maker-dmg` 跑一次，再用 `DEBUG=electron-installer-dmg` 看 spec | 已知并已避开：传包名时 Forge 找不到同名 maker，退回 `config: undefined`，产出 UDZO + Electron 默认卷图标；改传 `dmg` 后 spec 为 `format: 'ULFO'`、`icon: resources/icons/icon.icns`。已写入 §11.1 |
+
+**已知限制**
+
+- 未签名 / 未公证，没有 Apple 开发者证书；内部分发时需右键「打开」。
+- 只产 arm64（本机架构），未做 universal 与 x64 交叉构建。
+- `CFBundleIdentifier` 仍是 packager 默认的 `com.electron.pi-cable`，未定产品级 id（改它会动到
+  代码签名与后续公证的标识，留到有证书时一并定）。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2191,7 +2230,70 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 机器分区（本机 / 远程） | 形态与折叠已实现（`MachineSection`），但只有「本机」一台，因此分区行永不渲染（符合「单机不显示」规则）；SSH 传输层仍是 §4.2 预留 | 待 §4.2 实现后接真实主机列表 |
 | 动效 | 已实做：hover / 聚焦颜色过渡、新会话占位、侧栏 hover 显示 `+`、**侧栏折叠宽度过渡**（200ms）、**工作区展开/收起高度过渡**（150ms）；**未做**：空态 → 底部停靠的 220ms 过渡、机器分区的高度过渡 | 按 §7.2.1 表格补剩下两项 |
 | 状态卡高度 | 首版五行 + 分隔线 + 独立主题行共 ~130px，在 820px 高窗口里又高又空（截图对照后发现）；已改成两行紧凑（~62px）并同步 §7.9 | 已修（待双通道复验） |
-| 双通道自测 | 本轮只跑到 `typecheck` + `test`（331 例全绿）与用户本地 `npm start`，**未跑** `npm run package` 与双通道逐项验收 | 见 `TODO.md` P0 |
+| 双通道自测 | `typecheck` / `test` / `package` 三绿，dev 实机截图逐页核对过；打包产物已能启动（M64 用 dmg 里的 app 实测 12s 存活，早先的「AMFI 拦截」未复现），但仍缺一次真实会话的双通道对照 | 见 `TODO.md` P0 |
+| SSH 会话列表 | 已定方案 A：探测 OS → 按 `stat` 方言一条 ssh 回传 TSV。`thinkpad` 实测 99 条会话可列出 | 通过（`npm test` 含 shell 实跑用例；真机 `ssh thinkpad` 冒烟） |
+| 远端 pi 不在 PATH | 非交互 ssh 下 `command -v pi` 为空；nvm 装的 `pi` 因缺 node 无法执行（`env: 'node': No such file`） | 已修复：探测优先 `~/.pi/agent/bin/pi`，启动用绝对路径；`thinkpad` 实测正常回帧 |
+| 缺陷：`ser` 上 code=127（`env: 'node'`） | 仅回传 pi 路径不够：`ser` 的 `~/.pi/agent/bin/pi` 启动器也要靠 PATH 找 node，而 node 只在 nvm 目录 | 已修复：探测额外回传 PATH 前缀（nvm bin / `.local/bin` / `/usr/local/bin` / homebrew），启动命令注入 `PATH='…':"$PATH"`；`ser` 与 `thinkpad` 实测 `get_state` 均成功 |
+| 远程新建工作区 | 机器分区 `+` → 手输远端路径 → `mkdir -p` + `pwd -P` → `ensure({host, workspace})`；`~/` 由远端展开，拒绝 `~/.pi` | 通过（7 例单测；`thinkpad` 实测建目录、规范化路径、清理均正常） |
+| 远程主机导入与懒加载 | 服务器按钮 → 勾选对话框（存 `remote.hosts`）；侧栏只显示选中的主机，展开时才拉会话 | 通过（4 例配置校验单测；dev 启动无报错，**视觉与交互待用户确认**） |
+| 远程 `@` 补全 | 本机 fs 对远端路径恒空 | 已修复：`remote-files.ts` 走 ssh `find`（prune 依赖/构建目录、4000 上限、5s 缓存）；真机 3675 条 |
+| 远程 `.jsonl` 导出 | 本地 `copyFile` 远端路径必失败 | 已修复：`ssh cat` 取回后本地写盘；真机取回 217 字节验证 |
+| 远程 System Prompt | 按钮被连带隐藏 | 已修复：远程保留 `{}`（`get_entries` 走 runtime，本就可用） |
+
+
+### 自动化验收（SSH，2026-12-04）
+
+执行方式：临时 Vitest 用例（跑完已删除，不入库）真连 `thinkpad`，并在打包产物上做启动检查。
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 远端探测（§4.2） | `probeRemote("thinkpad")` | 通过（`Linux` / `x86_64` / `~/.pi/agent/bin/pi`） |
+| 远端会话列表（§4.2、§9.1） | `listRemoteSessions` | 通过（99 条，99 条有 cwd，99 条有预览，1 条有名称） |
+| `SshTransport` + RPC 往返（§4.2、§6.2） | 起 `ssh thinkpad … exec pi --mode rpc`，连发 `get_state`/`get_available_models`/`get_commands` | 通过（3 条响应；35 个模型；15 个命令；`sessionFile` 是远端 POSIX 路径） |
+| 远端新建工作区（§7.10） | `prepareRemoteWorkspace("$HOME/pi-cable-accept")` → 再删 | 通过（`mkdir` + `pwd -P` 得到 `/home/monkey/pi-cable-accept`） |
+| 拦截 Pi 配置目录（§0.1） | `prepareRemoteWorkspace("~/.pi/agent")` | 通过（拒绝） |
+| `.jsonl` 取回完整性（§7.13） | `copyRemoteFile` 取最大会话文件（119,141,157 字节） | 通过（字节数一致、无 U+FFFD、首行 JSON 可解析） |
+| 生产构建（§16.1） | `npm run package` + 直接启动产物 14s（`ELECTRON_ENABLE_LOGGING=1`） | 通过（打包成功；进程存活；无 `Uncaught`/`TypeError`/加载失败） |
+| 缺陷：`$HOME/...` 被路径校验误拒 | 验收用例 4 首次失败 → 修 → 重跑 | 已修复（`prepareRemoteWorkspace` 放行 `$HOME`）；新增 1 例回归用例 |
+
+### 审查记录（§16.4）
+
+| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
+
+
+| 日期 | 范围 | 发现 | 处理 |
+|---|---|---|---|
+| 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
+| 2026-12-04 | 第二轮修复的 diff（第三轮评审） | 4 条：force 被在飞守卫吞掉、远程 `/reload` 丢 `remotePiPath`、`.pi` 守卫只看输入串（符号链接绕过）且 ENSURE 不过 prepare、`pi-cli.ts` 同类多字节解码缺陷 | 全部修复：pending-force 补跑、`RuntimeEntry.remotePiPath` 持久化并在 reload 复用、ENSURE 走 `prepareRemoteWorkspace`（`pwd -P` 后再判 `.pi`）、`pi-cli` 改 Buffer 收集 |
+
+- 未修项与理由：无（三轮评审的 15 条全部处理）。
+- 真机验证（`thinkpad`，临时用例已删除、临时目录已清理）：中文文件 `@` 展开无 U+FFFD；
+  `@link`（指向 `~/.ssh/config` 的符号链接）返回 `outside`；文件列表 3675 条；会话 99 条且均有预览。
+
+| 远程剩余缺口 | 均已处理：重命名/新会话后刷新（force）、多主机 toast 聚合、远端 `PI_CODING_AGENT_DIR` 自动探测 | — |
+| 缺陷：启动后不连接已展开的远程主机 | 懒加载只挂在点击上，展开状态又会持久化 → 重启后停在「正在读取会话…」且无提示 | 已改为**导入即连接**（启动时并发拉取全部 `remote.hosts`）；展开仅用于失败后手动重试 |
+| 缺陷：远程会话名全变成时间 | 远端 99 个会话里 0 个有 `session_info`，而列表只回传名称 → 侧栏退化成时间 | 已修复：同时回传首条用户消息前 8KB 并提取预览；真机 99/99 有预览 |
+| 缺陷：远程会话列表恒为空 | 默认目录 `$HOME/.pi/agent/sessions` 被单引号包裹导致远端不展开 → `exit 3` → 空列表 | 已修复（`quoteRemotePath` 支持 `$HOME`，实跑 `thinkpad` 得 99 条）；新增 1 例脚本断言 |
+| 缺陷：dmg 已授权本地网络仍连不上 | 产物是半签名 bundle（`Identifier=Electron`、`Info.plist=not bound`），TCC 认不出应用 | 已修复：`postPackage` 钩子用 `codesign --force --deep --sign -` 做 ad-hoc 重签，Identifier 变为 `com.picable.app`、Info.plist 已绑定、`codesign --verify --deep --strict` 通过；另设 `appBundleId` 稳定身份。dmg 已重出 |
+| 缺陷：dmg 版连不上 ssh | ① Finder 启动不继承 `SSH_AUTH_SOCK`（agent 里的密钥不可用）；② macOS 15+ 的本地网络权限没有 usage description，连接被静默拒绝 | 已修复：`ensureSshAgent()` 找回并验证 agent socket（`ssh-add -l` 退出码 0/1）；`forge.config.ts` 加 `NSLocalNetworkUsageDescription`（已确认打进 Info.plist）；已重出 dmg |
+| 缺陷：dmg 版报「找不到 pi」 | 从 Finder 启动的 macOS 应用不继承 shell PATH；dev（终端启动）正常 | 已修复：`ensureToolPath()` 在 bootstrap 最前面合并登录 shell PATH 与常见工具目录；模拟 `/usr/bin:/bin` 的用例能解析到 pi |
+| 缺陷：后端不可用时设置页打不开 | 预检失败分支只渲染错误页，齿轮点了没反应 | 已修复：该分支按 `view` 渲染 `SettingsNav` + `SettingsView` |
+| 对照 shadcn 文档的自查 | Tailwind v3 配置本身合规（darkMode/HSL 变量/borderRadius/keyframes/动画/tailwindcss-animate 都在）；缺 `components.json`，且布尔开关没用 shadcn 的 `switch` 而是手写 | 已补 `components.json`（v3 + `@renderer/*` 别名）；AGENTS §13 记下「开关优先用 shadcn switch」「手写类名先验证会生成」 |
+| 开关组件视觉 | 关态轨道偏灰、圆点位置依赖 `translate-x-4.5`（可能不生成） | 已修：轨道改 `bg-muted-foreground/30`，圆点改绝对定位 `left-0.5 ↔ left-[18px]`，开态圆点内加对勾；用 Chromium 截图核对浅/深两套主题 |
+| TPS 口径改为「最后一条消息」 | 原实现用「累计 token / 整轮耗时」，工具执行的空档进了分母，速度被压到个位数 | 已修复：按 `docs/json.md`（usage 是当前 response 的累计值）在每条助手消息 `message_start` 重置；改为 250ms 增量 + 指数平滑；结束时优先客户端耗时；图标换 `Gauge`、数值带 `t/s`（新增 5 例单测） |
+| 缺陷：切换引导/跟进后右下角提示不跟着变 | 提示写死成「会排队，不打断本轮」，与当前模式无关 | 已修复：提示按 `streamingMode` 分两句（立即引导 / 排队等结束）；文案键 `hintSteer` / `hintFollowUp` 替换旧的 `hintAppend` |
+| 工具执行期间保持贴底 | 输出增长只改卡片文本、不改 entries，跟随 effect 不触发，画面停在旧位置 | 已修复：`ResizeObserver` 观察内容高度，跟随态下自动滚到底 |
+| 输入框历史命令 | ↑/↓ 浏览本次运行内发送过的内容（含 `!command`），到边界停住 / 回到草稿，去连续重复、上限 100 条 | 已实现（4 例纯函数单测）；历史只存内存 |
+| 状态卡只显示连接态 | 生成 / 压缩文案移出状态卡，连接态只表示「与 Pi 是否连接」 | 已实现；**视觉待用户确认** |
+| 工作指示（输入框左上方） | 方形进度环（绕边框行走，对齐 Pi TUI）+ 28 句随机文案 + 金属光泽扫光；左边缘与输入框严格对齐；每轮换一句、不与上句重复；`prefers-reduced-motion` 下静态 | 已实现（4 例随机选择单测），**视觉待用户确认** |
+| 终端程序：检测已安装 | 设置 › 后端新增「检测已安装」下拉，只读扫描 `/Applications`、`~/Applications` 与 PATH，点选即写入 `backend.terminal` | 已实现（4 例单测；本机探测到 iTerm / Ghostty / Tabby），**视觉待用户确认** |
+| 状态卡改单行 | 连接态 + 吞吐 / 缓存 / 上下文占比 + 主题按钮压到一行（§7.9） | 已实现；typecheck 通过，**视觉待用户确认** |
+| 本地会话列表实时刷新 | 主进程 `fs.watch` 监控会话目录（防抖 600ms，只在文件集合变化时广播），渲染层收到即重扫 | 已实现（`pi:sessions-changed`）；滚动/流式期间不触发，避免重扫大文件 |
+| 远程列表定时刷新 | 30s 轮询、静默、页面不可见时跳过 | 已实现（§4.2） |
+| 缺陷：远程聊完一轮仍不进侧栏 | 刷新只在 `agent_start`（文件未落盘）触发；`agent_settled` 时文件可能还在 flush | 已修复：刷新签名带 `busy`，回合结束后延迟 1.2s 重扫；另按 `host:sessionFile` 补一次兜底刷新。真机 `ser` 验证：一轮对话后列表 28 → 29 且 cwd/预览正确 |
+| 缺陷：新建远程工作区后侧栏不显示 | 远程会话未落盘时列表里没有它，侧栏也没有补空组 → 看不到、也开不了第二个会话 | 已修复：侧栏接收活动运行时的 host/workspace/sessionFile，远程分区同样补空组并标当前 |
+| 缺陷：工具卡按钮显示 I-beam | `.selectable` 的 `cursor: text` 覆盖了按钮，复制按钮可被选中 | 已修复：全局 `button/a/[role=button]`（含 `.selectable` 内）强制 `cursor: pointer` + 不可选中；代码块外层 `select-none`，只有 `<pre>` 可选 |
+| 远程隐藏本机动作 | `MainHeader` 增加 `remote`：带 host 时不渲染文件夹 / 终端 / System Prompt，保留设置 | 通过（typecheck；dev 启动无报错，**视觉待用户确认**） |
 | 原型文件 | `docs/prototypes/*.svg` + `shoot.cjs` 已入仓，供后续对照 | 实现偏差时以 AGENTS.md 为准，并回写本文件 |
 
 ### 环境相关（非代码缺陷）
@@ -2269,7 +2371,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | `durationMs` 非公开契约字段 | 存在于实际消息中，类型声明里没有 | 已做防御性读取 + 客户端计时兜底 |
 | 历史会话无耗时 | 旧消息不带 `durationMs` | 历史工具卡片只显示「完成」 |
 | 主 chunk 仍 609KB | markdown 栈已拆出（753KB 懒加载） | 剩余为图标库与 radix；可再按路由拆 |
-| 打包发布未做 | 只有 `out/` 产物 | 分发需自行打包 |
+| 打包发布未做 | zip 与 dmg 已产出（M64，未签名未公证），无自动更新 | 对外分发还需 Apple 证书 + 公证 + 更新通道 |
 
 ## 4. 分支与发布记录
 
@@ -2277,6 +2379,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-06 | dmg 打包（M64）直接提交在 `feat/ssh-remote` 上，未单开特性分支：本次改动只有 `forge.config.ts` / `package.json` / 文档，但文档改动建立在 SSH 分支的 `PROGRESS.md` / `AGENTS.md` 现状之上（从 `develop` 切分支会造成大段上下文冲突），且 dmg 产物与 SSH 代码无耦合。验证口径不变（§16 双通道 + 三绿） | `feat/ssh-remote` |
 | 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |
 | 2026-11-30 | 从 `master`（`6f05406`）新建 `develop` 并推送；`feat/multi-runtime` 合入 `develop`（快进，M30 + M31 全部验收通过）；删除 `feat/multi-runtime` 本地与远端分支 | `develop` @ `30af80c` |
 | 2026-11-30 | 审查后修复（M32）与清理脚本合并进 `develop`，走 §15.5 发布门禁提升到 `master`：门禁逐条核对（M32 审查结论已入档 / `typecheck`+`test`+`package` 三绿 / 产物启动冒烟 / `PROGRESS`+`TODO` 已同步 / 用户明确同意） | `develop` @ 本次合并前提交 → `master` |

@@ -6,6 +6,7 @@
  */
 
 import { useSettings } from "@renderer/hooks/useSettings";
+import { Check } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -132,7 +133,11 @@ export function SegmentedControl<T extends string>({
 /**
  * 开关。
  *
- * 用原生 checkbox + 视觉切换，避免为两个布尔项引入额外依赖。
+ * 视觉完全由 `checked` 决定，两件东西同时变：
+ * - 轨道底色：关 = 中性灰（`bg-muted-foreground/30`），开 = 主色（`bg-primary`）；
+ * - 圆点位置：用**绝对定位的 left**（2px ↔ 18px）而不是 translate ——
+ *   `translate-x-4.5` 依赖 Tailwind 间距刻度，刻度里没有 4.5 时那条类不会生成，
+ *   圆点就永远停在左边（用户实测「开关拨不动」即由此而来）。显式像素值不会踩这个坑。
  *
  * @param props.checked 是否开启。
  * @param props.onChange 变更回调。
@@ -155,17 +160,23 @@ export function Toggle({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        "relative h-5 w-9 rounded-full transition-colors",
-        checked ? "bg-primary" : "bg-muted",
+        "relative h-5 w-9 shrink-0 rounded-full transition-colors",
+        // 关：更实一点的灰（`bg-muted` 在浅色下几乎和背景同色，看不出是个「关」）；
+        // 开：主色。两档的明度差在深浅两个主题里都成立。
+        checked ? "bg-primary" : "bg-muted-foreground/30",
         disabled && "cursor-not-allowed opacity-50",
       )}
     >
       <span
         className={cn(
-          "absolute top-0.5 size-4 rounded-full bg-background shadow transition-transform",
-          checked ? "translate-x-4.5" : "translate-x-0.5",
+          "pointer-events-none absolute top-0.5 grid size-4 place-items-center rounded-full bg-background shadow-sm transition-[left] duration-150",
+          checked ? "left-[18px]" : "left-0.5",
         )}
-      />
+      >
+        {/* 开态在圆点里放一个对勾：深色主题下「开」的轨道是浅色，只靠颜色容易被
+            读成「灰底 = 关」（用户实测的困惑就来自这里），对勾是主题无关的明确信号。 */}
+        {checked ? <Check className="size-2.5 text-foreground" strokeWidth={3} /> : null}
+      </span>
     </button>
   );
 }
