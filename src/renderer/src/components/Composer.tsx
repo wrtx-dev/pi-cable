@@ -308,6 +308,10 @@ export function Composer({
     setBusy(true);
     // 先清空输入框，让用户能立刻继续输入下一条。
     setValue("");
+    // 发送后退出历史浏览态：否则 `historyIndex` 停在中途，
+    // 下次按 ↑ 会原地不动（`navigateHistory` 从上一条继续）。
+    setHistoryIndex(null);
+    historyDraftRef.current = "";
     try {
       // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
       if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);

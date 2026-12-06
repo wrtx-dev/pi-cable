@@ -270,6 +270,13 @@ export class ConfigStore {
   /** 配置文件绝对路径。 */
   private readonly filePath: string;
 
+  /**
+   * 写入串行化：多个 `persist()` 并发时共用一个固定临时文件名会互相踩
+   * （一个 rename 成功、另一个 rename ENOENT）。用一个 Promise 链排队，
+   * 写盘次数不变、顺序确定。
+   */
+  private persistChain: Promise<void> = Promise.resolve();
+
   /** 备份文件绝对路径。 */
   private readonly backupPath: string;
 
@@ -438,7 +445,20 @@ export class ConfigStore {
    * 先写 `<file>.tmp` 再 `rename` 覆盖：POSIX 上 rename 是原子的，
    * 因此进程在任意时刻被杀都不会留下半截 JSON。
    */
-  private async persist(): Promise<void> {
+  private persist(): Promise<void> {
+    // 串行：`setLastWorkspace` 与用户在设置页保存可能同时触发（§9.2）。
+    const next = this.persistChain.then(() => this.writeToDisk());
+    // 链本身不能因为一次失败而永久拒绝，否则后续写入全部跳过。
+    this.persistChain = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * 真正落盘（由 `persist` 串行调用）。
+   *
+   * @throws 写入或改名失败时抛出，由调用方提示「保存失败」。
+   */
+  private async writeToDisk(): Promise<void> {
     const tempPath = `${this.filePath}.tmp`;
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(tempPath, `${JSON.stringify(this.settings, null, 2)}\n`, "utf-8");

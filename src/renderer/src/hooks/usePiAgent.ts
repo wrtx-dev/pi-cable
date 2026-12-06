@@ -474,8 +474,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     if (!bootedRef.current) setBooting(true);
     void load();
 
-    // 卸载（关闭该运行时的界面）不做清理：子进程由主进程管理，
-    // 后台会话要继续跑（§7.12）。
+    /*
+     * 切换运行时 / 卸载时把旧的一轮结果丢弃：快速点 A 再点 B 时，
+     * A 的 5 个 IPC 可能晚于 B 落地，若照收会把消息、会话与状态全部覆盖成 A 的
+     * （界面 activeId 是 B、内容却是 A）。
+     *
+     * 只作废**渲染层状态**，不碰子进程：后台会话要继续跑（§7.12）。
+     */
+    return () => {
+      cancelled = true;
+    };
   }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
 
   // ---- 订阅：会话事件 / 状态 / stderr ----

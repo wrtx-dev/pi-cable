@@ -196,6 +196,21 @@ export function ChatView({
     setVisible(PAGE_SIZE);
   }, [sessionKey]);
 
+  /**
+   * 上一次看到的条目数：非跟随态下用它把「窗口起点」钉在原地。
+   *
+   * 窗口是从尾部切的（`hidden = length - visible`），生成中每来一条新 entry，
+   * 起点就往后挪一格 —— 正在向上回看的用户会看到文字整体上跳、读到的那段被裁掉。
+   * 因此在非跟随态按「新增条数」把 `visible` 一起增大，起点保持不变。
+   */
+  const previousCountRef = useRef(entries.length);
+
+  useEffect(() => {
+    const delta = entries.length - previousCountRef.current;
+    previousCountRef.current = entries.length;
+    if (delta > 0 && !following) setVisible((previous) => previous + delta);
+  }, [entries.length, following]);
+
   const hidden = Math.max(0, entries.length - visible);
   const shown = hidden > 0 ? entries.slice(hidden) : entries;
 

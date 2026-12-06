@@ -9,7 +9,9 @@
  * 不做增量同步、不做文件系统抽象（本轮不需要，也更难保证正确）。
  */
 
+import { createWriteStream } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import {
   IGNORED_EXTENSIONS,
   looksBinary,
@@ -20,6 +22,15 @@ import {
 } from "./file-mentions";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
+
+/**
+ * 单条消息里最多展开几个远程 `@` 引用。
+ *
+ * 每个引用是一条独立 ssh（无法在保持越界校验的前提下合并成一条简单脚本），
+ * 20 个引用就是 20 次往返，`prompt` 会卡在那里、用户按停止也没有取消路径。
+ * 超出部分原样保留并记 `tooMany`（stderr 诊断里有说明）。
+ */
+const MAX_REMOTE_MENTIONS = 8;
 
 /** 列表条数上限（与本地补全一致，避免远端返回上万行）。 */
 const LIST_LIMIT = 4000;
@@ -168,21 +179,61 @@ export function listRemoteWorkspaceFiles(host: string, workspace: string): Promi
  * @param localPath 本地目标路径。
  * @throws 远端读取失败时抛出（由导出流程映射成可读错误）。
  */
-export async function copyRemoteFile(
+export function copyRemoteFile(
   host: string,
   remotePath: string,
   localPath: string,
 ): Promise<void> {
-  const result = await runSsh(host, `cat -- ${quoteRemotePath(remotePath)}`, {
-    // 会话文件可能几 MB，给足时间；超时仍会 SIGKILL，不会挂住界面。
-    timeoutMs: 120_000,
+  /*
+   * **流式**写盘：会话文件可能几十 MB，`cat` 到内存里再写会同时压三份
+   * （chunks 数组 + concat 的 Buffer + utf8 字符串），主进程可能被撑爆。
+   * 这里直接把 ssh 的 stdout 接到文件流。
+   */
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "ssh",
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, `cat -- ${quoteRemotePath(remotePath)}`],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const out = createWriteStream(localPath);
+    let stderr = "";
+    let settled = false;
+    const done = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      if (error) {
+        out.destroy();
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+
+    // 两端都要挂 error：写入失败（磁盘满 / 权限）与 ssh 断开都会触发，不挂会崩主进程。
+    out.on("error", (error) => done(error));
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf-8");
+    });
+    child.stdout.pipe(out);
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      done(new Error(`读取远端会话文件超时：${host}`));
+    }, 120_000);
+
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      done(new Error(error.message));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        out.end(() => done());
+        return;
+      }
+      done(new Error(summarizeSshError(stderr) || `${host}: exit ${code}`));
+    });
   });
-  if (result.spawnError !== undefined) throw new Error(result.spawnError);
-  if (result.timedOut) throw new Error(`读取远端会话文件超时：${host}`);
-  if (result.code !== 0) {
-    throw new Error(summarizeSshError(result.stderr) || `${host}: exit ${result.code}`);
-  }
-  await writeFile(localPath, result.stdout, "utf8");
 }
 
 /**
@@ -212,6 +263,8 @@ export async function expandRemoteFileMentions(
   let lastIndex = 0;
   let expanded = 0;
   let total = 0;
+  let attempted = 0;
+  const deadline = Date.now() + 30_000;
 
   for (const match of text.matchAll(MENTION_PATTERN)) {
     const [whole, lead, quoted, bare] = match;
@@ -227,6 +280,13 @@ export async function expandRemoteFileMentions(
       pieces.push(`@${reference}`);
       continue;
     }
+
+    if (attempted >= MAX_REMOTE_MENTIONS || Date.now() > deadline) {
+      skipped.push({ token: `@${reference}`, reason: "tooMany" });
+      pieces.push(`@${reference}`);
+      continue;
+    }
+    attempted += 1;
 
     const remotePath = `${workspace.replace(/\/+$/u, "")}/${reference}`;
     // 远端做一次 realpath 校验：workspace 里可能有过期的符号链接

@@ -76,7 +76,9 @@ export async function prepareRemoteWorkspace(
   // 只接受 `~/…`、`$HOME/…` 或绝对路径：相对路径会按远端的家目录落定，
   // 用户看到的目录与他以为的不是同一个（也绕过了 `.pi` 检查）。
   // `$HOME` 也要放行 —— 它是最常见的写法，拒掉会让用户莫名其妙（验收发现）。
-  if (!trimmed.startsWith("~") && !trimmed.startsWith("$HOME") && !trimmed.startsWith("/")) {
+  // 只接受这四种能被 `quoteRemotePath` 正确展开的形式；
+  // `~user/proj`、`$HOMEfoo` 这类会被当成**字面量**建出奇怪目录（评审发现）。
+  if (!/^(?:~|\$HOME)(?:\/|$)|^\//u.test(trimmed)) {
     return { ok: false, error: "请填写绝对路径、~/ 或 $HOME/ 开头的路径" };
   }
   // 换行会破坏远端脚本；含 NUL 更不可能是有意义的路径。
@@ -86,14 +88,34 @@ export async function prepareRemoteWorkspace(
   }
 
   const quoted = quoteRemotePath(trimmed);
+  /*
+   * 顺序很重要：**先判 .pi，再建目录**。
+   *
+   * 早先是 `mkdir -p` 之后才检查 `pwd -P`，于是 `~/work -> ~/.pi/agent` 这种
+   * 符号链接会让目录先被建进 Pi 的配置目录、随后才报错 —— 违反 §0.1 第 3 条。
+   * 现在先解析目标父目录的真实路径并判定，通过之后才创建。
+   */
+  const guard =
+    `target=${quoted}; parent=$(dirname -- "$target"); ` +
+    // `readlink -f` 不可用（老 BSD / busybox）时**直接失败**：
+    // 退回字面量比较等于让 .pi 守卫失效（评审发现）。
+    `real=$(readlink -f -- "$parent" 2>/dev/null) || exit 4; ` +
+    `case "$real" in */.pi|*/.pi/*) exit 6 ;; esac`;
   // `mkdir -p` 只在用户显式「创建」时执行；打开历史工作区时目录必须已存在。
   const script = create
-    ? `mkdir -p -- ${quoted} && cd ${quoted} && pwd -P`
-    : `cd ${quoted} && pwd -P`;
+    ? `${guard}; mkdir -p -- "$target" && cd "$target" && pwd -P`
+    : `${guard}; cd "$target" && pwd -P`;
 
   const result = await runSsh(host, script, { timeoutMs: 15_000 });
   if (result.spawnError !== undefined) return { ok: false, error: result.spawnError };
   if (result.timedOut) return { ok: false, error: `${host}: 创建目录超时` };
+  if (result.code === 4) {
+    return { ok: false, error: "无法解析远端目录的真实路径（缺少 readlink -f），已中止" };
+  }
+  if (result.code === 6) {
+    // 父目录解析后落在 Pi 的配置目录里（符号链接绕过）——不允许。
+    return { ok: false, error: "不能使用 Pi 自己的配置目录作为工作区" };
+  }
   if (result.code !== 0) {
     const detail = summarizeSshError(result.stderr);
     return { ok: false, error: detail === "" ? `${host}: 无法进入该目录` : detail };

@@ -92,6 +92,22 @@ function ThemeCycleButton({
 }
 
 /**
+ * 从消息列表末尾回溯「本轮缓存命中率」，不复制数组。
+ *
+ * @param entries 当前会话条目。
+ * @returns 命中结果；没有可用样本时为 null。
+ */
+function lastTurnCacheHitFromTail(entries: ChatEntry[]): ReturnType<typeof lastTurnCacheHit> {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (!entry) continue;
+    const hit = lastTurnCacheHit([entry.message]);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
  * 状态卡中的一格指标：图标 + 数值，整格作为悬停说明的命中区。
  *
  * @param props.icon 行首图标（固定 12px，不抢数值的注意力）。
@@ -166,7 +182,10 @@ export function StatusCard({
 
   // 本轮命中率：取最后一条带用量的助手消息，流式中随 `message_update` 更新。
   const turnHit = useMemo(
-    () => lastTurnCacheHit(entries.map((entry) => entry.message)),
+    () =>
+      // 只从**最后一条**开始回溯，且不复制数组：流式合帧每 33ms 换一次 entries
+      // 引用，`entries.map(...)` 会让 1800 条历史每帧重建一次数组（实测抖动）。
+      lastTurnCacheHitFromTail(entries),
     [entries],
   );
 
@@ -201,6 +220,14 @@ export function StatusCard({
         <span className="min-w-0 shrink truncate text-2xs">{headLabel}</span>
 
         {/* 2. 三项指标：吞吐 / 缓存命中 / 上下文占用（只显示占比）。 */}
+        {/* 压缩中：单行布局里用一个小胶囊追加在指标前（§7.9 要求可见）。 */}
+        {compacting ? (
+          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+            <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+            {t("status.compacting")}
+          </span>
+        ) : null}
+
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Metric
             // 图标换成仪表盘：↑ 箭头读起来像「上传」，与吞吐量的语义对不上。

@@ -25,6 +25,9 @@ export interface SshExecResult {
   spawnError?: string;
 }
 
+/** 单条远程命令收集的 stdout 上限（64MB）：超出即截断，避免吃满内存。 */
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
 /** 默认超时：一条远程命令不该拖太久。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -67,6 +70,7 @@ export function runSsh(
     // 解成 U+FFFD（中文文件 / 会话文件导出都会损坏）—— 评审发现。
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
 
     const finish = (result: SshExecResult): void => {
       if (settled) return;
@@ -82,12 +86,20 @@ export function runSsh(
     );
 
     child.stdout.on("data", (chunk: Buffer) => {
+      // 上限：本模块的输出会被拼成字符串交给调用方，无上限时一条 `cat` 大文件
+      // 就能把主进程内存吃满。超出部分丢弃并截断（调用方按需改用流式接口）。
+      if (stdoutBytes >= MAX_OUTPUT_BYTES) return;
       stdoutChunks.push(chunk);
+      stdoutBytes += chunk.length;
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderrChunks.push(chunk);
     });
 
+    // 同理：sshd 断开时写 stdin 会抛 EPIPE（异步），不监听就会崩掉主进程。
+    child.stdin.on("error", () => {
+      // 已在退出流程里：无需额外处理，失败通过 exit code / stderr 表达。
+    });
     // 远端脚本不需要 stdin，但保持管道打开会在某些 ssh 配置下等 EOF，这里主动关掉。
     if (options.stdin !== undefined) child.stdin.write(options.stdin);
     child.stdin.end();

@@ -259,27 +259,53 @@ export class SessionIndex {
     // 流式解码器保证跨块被切断的多字节字符能正确重组。
     const decoder = new TextDecoder("utf-8", { fatal: false });
     const buffer = Buffer.alloc(CHUNK_BYTES);
-    /** 尚未遇到换行符的残余文本。 */
-    let carry = "";
+
+    /*
+     * 未完成的一行用**分片数组**累积，只在遇到 LF 时 join 一次。
+     *
+     * 早先是 `carry += chunk` + 反复 indexOf：一条几十 MB 的单行 entry
+     * （大工具输出 / base64）会让每次 += 生成新字符串并展平，整体退化成 O(n²)
+     * —— 和 §6.2 在 `jsonl.ts` 里修过的是同一个坑，这里此前没跟上。
+     */
+    let carryParts: string[] = [];
+    /** 单行长度上限：超过就丢弃（解析不了，也不该把内存吃满）。 */
+    const MAX_LINE_CHARS = 64 * 1024 * 1024;
+    let carryLength = 0;
 
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, null);
       if (bytesRead === 0) break;
 
-      carry += decoder.decode(buffer.subarray(0, bytesRead), { stream: true });
+      const text = decoder.decode(buffer.subarray(0, bytesRead), { stream: true });
+      let start = 0;
+      for (;;) {
+        const newlineIndex = text.indexOf("\n", start);
+        if (newlineIndex === -1) {
+          const rest = text.slice(start);
+          if (rest !== "") {
+            carryParts.push(rest);
+            carryLength += rest.length;
+            if (carryLength > MAX_LINE_CHARS) {
+              // 超长单行：丢掉已累积部分，避免无界增长。
+              carryParts = [];
+              carryLength = 0;
+            }
+          }
+          break;
+        }
 
-      let newlineIndex = carry.indexOf("\n");
-      while (newlineIndex !== -1) {
-        const line = carry.slice(0, newlineIndex);
-        carry = carry.slice(newlineIndex + 1);
+        const head = text.slice(start, newlineIndex);
+        const line = carryParts.length > 0 ? carryParts.join("") + head : head;
+        carryParts = [];
+        carryLength = 0;
         applyLine(line, found);
-        newlineIndex = carry.indexOf("\n");
+        start = newlineIndex + 1;
       }
     }
 
     // 处理文件末尾没有换行符的最后一行。
-    carry += decoder.decode();
-    if (carry.trim() !== "") applyLine(carry, found);
+    const tail = carryParts.join("") + decoder.decode();
+    if (tail.trim() !== "") applyLine(tail, found);
 
     if (!found.header) return null;
     return { ...found.header, name: found.name, preview: found.preview };

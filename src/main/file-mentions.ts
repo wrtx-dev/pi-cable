@@ -205,7 +205,10 @@ export interface ExpandResult {
   /** 成功展开的文件数。 */
   expanded: number;
   /** 被跳过的 token 及原因，用于界面提示。 */
-  skipped: Array<{ token: string; reason: "outside" | "missing" | "tooLarge" | "binary" }>;
+  skipped: Array<{
+    token: string;
+    reason: "outside" | "missing" | "tooLarge" | "binary" | "tooMany";
+  }>;
 }
 
 /** 匹配 `@path` 或 `@"path with spaces"`；只认行首或空白之后的 token。 */

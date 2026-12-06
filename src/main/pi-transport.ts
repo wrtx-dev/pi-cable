@@ -247,6 +247,13 @@ export class LocalProcessTransport implements PiTransport {
     });
     this.child = child;
 
+    // stdin 必须挂 error 监听：子进程在我们「检查 writable → 写入」之间退出时，
+    // 内核会异步抛 EPIPE，未监听就是**未捕获异常**，直接崩溃整个主进程
+    // （实测：远端 ssh 断开 / pi 崩溃后按回车，200 次内必现）。
+    child.stdin.on("error", (error: Error) => {
+      this.appendStderr(`[stdin] ${error.message}\n`);
+    });
+
     // --- stdout：解码 JSONL 并分发记录 --------------------------------
     child.stdout.on("data", (chunk: Buffer) => {
       // 即使没有任何监听者也要持续排空，确保 OS 管道永不写满。

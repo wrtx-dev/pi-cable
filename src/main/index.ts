@@ -758,13 +758,40 @@ function registerRuntimeHandlers(): void {
    * @param host ssh 别名。
    * @returns 探测结果（失败时 `ok:false`）。
    */
+  /** 同一主机的探测进行中的 Promise：并发 `ensure` 只起一条 ssh。 */
+  const probeInflight = new Map<string, Promise<RemoteProbeResult>>();
+
   const probeHost = async (host: string): Promise<RemoteProbeResult> => {
     const cached = probeCache.get(host);
     const ttl = cached?.result.ok ? PROBE_TTL_MS : PROBE_FAIL_TTL_MS;
     if (cached && Date.now() - cached.at < ttl) return cached.result;
-    const result = await probeRemote(host);
-    probeCache.set(host, { at: Date.now(), result });
-    return result;
+
+    // 并发合并：连点两个远端会话时不该起两条 ssh（一路探测要 1–3s）。
+    const inflight = probeInflight.get(host);
+    if (inflight) return inflight;
+
+    const task = probeRemote(host)
+      .then((result) => {
+        probeCache.set(host, { at: Date.now(), result });
+        return result;
+      })
+      .finally(() => {
+        probeInflight.delete(host);
+      });
+    probeInflight.set(host, task);
+    return task;
+  };
+
+  /**
+   * 作废某台主机的探测缓存。
+   *
+   * 远端 `pi update` / 换安装路径后，缓存里的旧 `remotePiPath` 会让启动直接失败；
+   * 主进程在「远端启动失败」时调用它，下一次 `ensure` 就会重新探测。
+   *
+   * @param host ssh 别名。
+   */
+  const invalidateProbe = (host: string): void => {
+    probeCache.delete(host);
   };
 
   // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
@@ -822,7 +849,17 @@ function registerRuntimeHandlers(): void {
     },
   );
 
+  /**
+   * 最近一次 ensure 的序号。
+   *
+   * 用户快速点 A 再点 B 时，先发的 A 可能最后才完成（远端探测 1–3s）；
+   * 若按「谁最后返回谁写」，活动运行时会变成 A、`lastWorkspace` 也回写成 A。
+   * 只有序号仍是最新的那次才允许写这两个状态。
+   */
+  let ensureSeq = 0;
+
   ipcMain.handle(IPC_RUNTIME.ENSURE, async (_event, target: RuntimeTarget) => {
+    const seq = ++ensureSeq;
     // 远程目标不做本机的路径校验 / realpath / 建目录：那些都是「在本机」的规则，
     // 远端目录是否存在由 ssh 与远端 pi 自己决定（失败信息会从 stderr 回来）。
     // 但 **host 必须来自 ssh config 且是合法别名**：`ssh <host> …` 里以 `-` 开头的值
@@ -869,7 +906,11 @@ function registerRuntimeHandlers(): void {
         startRuntime,
       );
 
-    let result = await boot();
+    let result = await boot().catch((error: unknown) => {
+      // 远端启动失败多半是探测缓存里的路径过期了：作废它，下次重探。
+      if (host) invalidateProbe(host);
+      throw error;
+    });
     // 兜底：启动期间进程可能已经退出（带 `--session` 的会话文件被删、pi 崩掉），
     // 那种情况下 `ensure` 内部已经摘除了条目，这里用同一参数再试一次 ——
     // 否则界面会拿到一个不存在的 runtimeId，之后每条命令都报「运行时已结束」。
@@ -878,8 +919,11 @@ function registerRuntimeHandlers(): void {
     const { info, state } = result;
     // 路径没变时 `setLastWorkspace` 直接返回，不会每次都写盘（§9.2）。
     // 远端路径**不写**：`lastWorkspace` 是本机启动的决议输入（§7.10）。
-    if (!host) await store.setLastWorkspace(prepared.path);
-    activeRuntimeId = info.id;
+    // 只有最新一次 ensure 才能写活动状态（见 `ensureSeq`）。
+    if (seq === ensureSeq) {
+      if (!host) await store.setLastWorkspace(prepared.path);
+      activeRuntimeId = info.id;
+    }
     // 这里**不做** `acknowledge`：要等渲染层真的切过去（`set_active`）再解保护，
     // 否则一条迟到的 `set_active(旧)` 会把这个刚建好的运行时当成空闲回收掉。
     broadcast(IPC_RUNTIME_EVENT.INFO, info);

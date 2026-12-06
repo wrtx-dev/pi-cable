@@ -555,7 +555,7 @@ const zhCN = {
   "main.piStartNotFound":
     '无法启动 "pi"（{exe}）：可执行文件不在 PATH 上，或工作目录不存在。请检查安装，或在「设置 › 后端」核对可执行文件路径与工作目录。',
   "main.piExitedDuringStartup": "Pi 在启动阶段退出（code={code}）。{exe} 是可用的 Pi 安装吗？{stderr}",
-  "main.piExitedDuringStartupSignal": "Pi 在启动阶段退出（code={code}，signal={signal}）。{stderr}",
+  "main.piExitedDuringStartupSignal": "Pi 在启动阶段被信号终止（{signal}）。{stderr}",
   "main.transportAlreadyStarted": "传输层已经启动",
   "main.transportNotRunning": "Pi 进程未运行。",
   "main.cannotSend": "无法发送命令：Pi 进程未运行。",
@@ -1204,7 +1204,7 @@ const enUS: Record<MessageKey, string> = {
   "main.piStartNotFound":
     'Could not start "pi" ({exe}): the executable is not on PATH, or the working directory does not exist. Check the install, or verify both paths in Settings › Backend.',
   "main.piExitedDuringStartup": "Pi exited during startup (code={code}). Is {exe} a working Pi install? {stderr}",
-  "main.piExitedDuringStartupSignal": "Pi exited during startup (code={code}, signal={signal}). {stderr}",
+  "main.piExitedDuringStartupSignal": "Pi was terminated by a signal during startup ({signal}). {stderr}",
   "main.transportAlreadyStarted": "Transport already started",
   "main.transportNotRunning": "The Pi process is not running.",
   "main.cannotSend": "Cannot send a command: the Pi process is not running.",

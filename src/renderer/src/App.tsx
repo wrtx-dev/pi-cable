@@ -230,7 +230,12 @@ export function App(): JSX.Element {
     if (view !== "settings") return;
     /** Esc 返回对话（设置页没有需要 Esc 中断的运行）。 */
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setView("chat");
+      if (event.key !== "Escape") return;
+      // 对话框已经消费过 Esc（`defaultPrevented`），或页面上正开着对话框时，
+      // 不能再顺手把设置页也关掉 —— 否则「关弹窗」会连带退出设置（实测）。
+      if (event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      setView("chat");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

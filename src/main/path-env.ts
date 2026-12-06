@@ -16,6 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { delimiter } from "node:path";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -58,13 +59,15 @@ export function mergePathValues(parts: Array<string | undefined>): string {
   const result: string[] = [];
   for (const part of parts) {
     if (!part) continue;
-    for (const segment of part.split(":")) {
+    // 用 `path.delimiter`：Windows 是 `;`，硬编码 `:` 会把 `C:\…` 拆坏，
+    // 直接导致 system32 掉出 PATH（评审发现）。
+    for (const segment of part.split(delimiter)) {
       if (segment === "" || seen.has(segment)) continue;
       seen.add(segment);
       result.push(segment);
     }
   }
-  return result.join(":");
+  return result.join(delimiter);
 }
 
 /**
@@ -72,19 +75,19 @@ export function mergePathValues(parts: Array<string | undefined>): string {
  *
  * @returns 绝对路径列表。
  */
-function candidateDirs(): string[] {
+function candidateDirs(platform: NodeJS.Platform = process.platform): string[] {
   const home = homedir();
-  return [
+  const common = [
     // Pi 自己的启动器（自带 node），最可靠。
     join(home, ".pi", "agent", "bin"),
     join(home, ".local", "bin"),
     join(home, ".bun", "bin"),
     join(home, ".npm-global", "bin"),
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
-    "/usr/local/bin",
-    "/usr/local/sbin",
   ];
+  // POSIX 专属目录只在 macOS / Linux 加：Windows 上塞 `C:` 之外的分隔符
+  // 只会污染 PATH（review 指出的整类问题）。
+  if (platform === "win32") return common;
+  return [...common, "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"];
 }
 
 /**
