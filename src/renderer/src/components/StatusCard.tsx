@@ -11,7 +11,7 @@
  * 扩展 `setStatus` 文本有则追加一行。
  */
 
-import { Database, Gauge } from "lucide-react";
+import { Database, Gauge, Loader2, Server, ServerOff } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
 import { formatCompact, formatCompactShort } from "@renderer/lib/format";
@@ -30,19 +30,20 @@ import type { SessionStats, ThemeMode, TransportStatus } from "@shared/types";
  */
 function statusMeta(status: TransportStatus): {
   labelKey: import("@shared/i18n").MessageKey;
-  dotClass: string;
+  /** 图标颜色（同时用于图标本身，不再放文字）。 */
+  iconClass: string;
 } {
   switch (status.phase) {
     case "starting":
-      return { labelKey: "status.starting", dotClass: "bg-amber-500 animate-pulse-dot" };
+      return { labelKey: "status.starting", iconClass: "text-amber-500 animate-pulse" };
     case "ready":
-      return { labelKey: "status.ready", dotClass: "bg-emerald-500" };
+      return { labelKey: "status.ready", iconClass: "text-emerald-600 dark:text-emerald-400" };
     case "exited":
-      return { labelKey: "status.exited", dotClass: "bg-destructive" };
+      return { labelKey: "status.exited", iconClass: "text-destructive" };
     case "error":
-      return { labelKey: "status.error", dotClass: "bg-destructive" };
+      return { labelKey: "status.error", iconClass: "text-destructive" };
     default:
-      return { labelKey: "status.disconnected", dotClass: "bg-muted-foreground" };
+      return { labelKey: "status.disconnected", iconClass: "text-muted-foreground/50" };
   }
 }
 
@@ -151,7 +152,6 @@ export function StatusCard({
    * 两件事混在一行时，用户看到「生成中」就分不清连接是否正常。
    */
   const headLabel = t(meta.labelKey);
-  const headDot = meta.dotClass;
 
   const contextTitle = stats?.contextUsage
     ? t("status.ctxTitleWithUsage", {
@@ -164,39 +164,44 @@ export function StatusCard({
     : t("status.ctxTitle");
 
   return (
-    // 单行紧凑：连接态 + 三项指标 + 主题按钮全在一行。
-    // 220px 宽下必须靠「图标 + 短数值」表达，任何带单位的长文本都会把行撑爆
-    // （`531.7k/1M` 这类明细放在悬停提示与点击后的浮层里，不进这一行）。
-    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-2.5 py-1.5">
-      <div className="flex items-center gap-2">
-        {/* 1. 连接态（生成中 / 压缩中优先）+ 单键主题循环 */}
-        <span className={cn("size-1.5 shrink-0 rounded-full", headDot)} />
-        <span className="min-w-0 shrink truncate text-2xs">{headLabel}</span>
-
-        {/* 2. 三项指标：吞吐 / 缓存命中 / 上下文占用（只显示占比）。 */}
-        {/* 压缩中：单行布局里用一个小胶囊追加在指标前（§7.9 要求可见）。 */}
-        {compacting ? (
-          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-            <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-            {t("status.compacting")}
+    // 单行、四格**严格等宽**：连接态（彩色图标）/ 吞吐 / 缓存命中 / 上下文占用。
+    // 220px 宽下只放「图标 + 短数值」，长文本（tokens/window、费用）在 tooltip 与浮层里。
+    <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-1.5 py-1.5">
+      <div className="grid grid-cols-4 items-center gap-0.5">
+        {/* 1. 连接态：只用彩色图标（绿=就绪、琥珀=启动中、灰=未连接、红=退出/错误）。 */}
+        <Tooltip label={headLabel}>
+          <span
+            role="img"
+            aria-label={headLabel}
+            title={headLabel}
+            className="flex items-center justify-center"
+          >
+            {status.phase === "starting" ? (
+              <Loader2 className={cn("size-3.5", meta.iconClass)} />
+            ) : status.phase === "ready" ? (
+              <Server className={cn("size-3.5", meta.iconClass)} />
+            ) : (
+              <ServerOff className={cn("size-3.5", meta.iconClass)} />
+            )}
           </span>
-        ) : null}
+        </Tooltip>
 
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        {/* 2. 吞吐：仪表盘 + `48 t/s`。 */}
+        <div className="flex min-w-0 items-center justify-center">
           <Metric
-            // 图标换成仪表盘：↑ 箭头读起来像「上传」，与吞吐量的语义对不上。
             icon={<Gauge className="size-3 text-muted-foreground" />}
             label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
-            // 带单位 `t/s`：`48` 这种裸数字读者无法确认是 token 还是请求数。
-            // 结束后的值仍是估算（用 Pi 的 durationMs），保留 `~` 前缀。
             value={
               tokensPerSecond === null
                 ? "—"
-                : // 大数字压缩到 `1.2k`，否则 220px 里会把另外两项挤出去。
-                  `${streaming ? "" : "~"}${formatCompactShort(tokensPerSecond)} t/s`
+                : `${streaming ? "" : "~"}${formatCompactShort(tokensPerSecond)} t/s`
             }
             dim={tokensPerSecond === null}
           />
+        </div>
+
+        {/* 3. 缓存命中率。 */}
+        <div className="flex min-w-0 items-center justify-center">
           <Metric
             icon={<Database className="size-3 text-muted-foreground" />}
             label={
@@ -210,14 +215,17 @@ export function StatusCard({
             value={sessionHitText}
             dim={!sessionHit.reported}
           />
-          {/* 上下文占用：只显示占比，整格可点开明细浮层。 */}
+        </div>
+
+        {/* 4. 上下文占用：只显示占比，点击开明细浮层。 */}
+        <div className="flex min-w-0 items-center justify-center">
           <UsagePopover
             stats={stats}
             turnHit={turnHit}
             trigger={
               <button
                 type="button"
-                className="-my-0.5 flex min-w-0 items-center rounded px-0.5 py-0.5 transition-colors hover:bg-background/70"
+                className="flex min-w-0 items-center rounded px-0.5 py-0.5 transition-colors hover:bg-background/70"
                 title={contextTitle}
               >
                 <ContextUsage stats={stats} variant="percent" />
@@ -225,8 +233,15 @@ export function StatusCard({
             }
           />
         </div>
-
       </div>
+
+      {/* 压缩中：单行里用一行小字提示（不参与四格布局）。 */}
+      {compacting ? (
+        <div className="mt-1 flex items-center justify-center gap-1 text-2xs text-muted-foreground">
+          <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
+          {t("status.compacting")}
+        </div>
+      ) : null}
 
       {/* 3. 扩展 setStatus：有才占行（§7.11）。 */}
       {extensionStatuses.length > 0 ? (
