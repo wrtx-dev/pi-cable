@@ -40,6 +40,7 @@ import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusCard } from "@renderer/components/StatusCard";
 import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
 import { WelcomeView } from "@renderer/components/WelcomeView";
+import { WorkIndicator } from "@renderer/components/WorkIndicator";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
@@ -1536,6 +1537,11 @@ export function App(): JSX.Element {
                 compact={Boolean(extUi.drawer)}
               />
               )}
+
+              {/* 工作状态：输入框**外**的左上方（§7.1）。方形进度 + 随机一句 + 金属光泽。 */}
+              <div className="flex min-h-0 px-6">
+                <WorkIndicator active={chat.streaming || chat.compacting} />
+              </div>
 
               {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 在输入框上方，`belowEditor` 在下方
                   （协议里两种位置语义不同，不能都堆在上面）。两块都可压缩：窗口矮时先让位。 */}

@@ -170,15 +170,15 @@ export function StatusCard({
     [entries],
   );
 
-  // 连接态一行优先反映「有事情在跑」：生成中 / 压缩中比「就绪」更能解释当前状态。
-  const headLabel = compacting
-    ? t("status.compacting")
-    : streaming
-      ? t("status.generating")
-      : t(meta.labelKey);
-  const headDot = compacting || streaming
-    ? "bg-foreground animate-pulse-dot"
-    : meta.dotClass;
+  /*
+   * 连接态只回答一个问题：**现在能不能连上 Pi**（§7.9）。
+   *
+   * 「正在生成 / 压缩」本来是这里的文案，但它已经移到输入框左上方的工作指示
+   * （`WorkIndicator`）：那是「这一轮干得怎么样」，而状态卡属于「后端通不通」——
+   * 两件事混在一行时，用户看到「生成中」就分不清连接是否正常。
+   */
+  const headLabel = t(meta.labelKey);
+  const headDot = meta.dotClass;
 
   const contextTitle = stats?.contextUsage
     ? t("status.ctxTitleWithUsage", {

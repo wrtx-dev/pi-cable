@@ -120,7 +120,68 @@
     --code-type: 195 55% 65%;
   }
 
-  /* 代码块与行内代码无论出现在哪里都可选中（它们永远是内容）。 */
+  /*
+   * 工作状态指示（§7.1）：方形进度条 + 金属光泽文字。
+   * 动画都很轻：只在「有任务在跑」时出现，滚动填充 1.4s 一次，
+   * 文字光泽 3.2s 扫一遍。`prefers-reduced-motion` 下全部关掉（只留静止状态）。
+   */
+  @keyframes square-progress {
+    0% {
+      transform: translateX(-120%);
+    }
+    100% {
+      transform: translateX(320%);
+    }
+  }
+
+  @keyframes metal-sheen {
+    0% {
+      background-position: 120% 0;
+    }
+    100% {
+      background-position: -20% 0;
+    }
+  }
+
+  .square-progress {
+    animation: square-progress 1.4s ease-in-out infinite;
+  }
+
+  /*
+   * 金属光泽：用渐变裁到文字上，靠背景位移产生「扫光」。
+   * 颜色只取当前主题的 foreground / muted-foreground，不引入品牌色（§7.2）。
+   */
+  .metal-sheen {
+    background-image: linear-gradient(
+      100deg,
+      hsl(var(--muted-foreground)) 0%,
+      hsl(var(--muted-foreground)) 35%,
+      hsl(var(--foreground)) 48%,
+      hsl(var(--foreground) / 0.55) 52%,
+      hsl(var(--foreground)) 56%,
+      hsl(var(--muted-foreground)) 68%,
+      hsl(var(--muted-foreground)) 100%
+    );
+    background-size: 300% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    animation: metal-sheen 3.2s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .square-progress,
+    .metal-sheen {
+      animation: none;
+    }
+    /* 关掉动画后要保证文字仍可读：透明色 + 静态渐变在某些缩放下会发虚。 */
+    .metal-sheen {
+      color: hsl(var(--muted-foreground));
+      background-image: none;
+    }
+  }
+
+  /* 代码块与行内代码无论在哪里都可选中（它们永远是内容）。 */
   pre,
   code,
   kbd,
