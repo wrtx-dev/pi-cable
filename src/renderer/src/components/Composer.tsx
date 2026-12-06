@@ -666,7 +666,12 @@ export function Composer({
           </span>
           <span>
             {streaming
-              ? [escStops ? t("composer.hintStop") : "", t("composer.hintAppend")]
+              ? [
+                  escStops ? t("composer.hintStop") : "",
+                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
+                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
+                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : hasQueued(queue)
