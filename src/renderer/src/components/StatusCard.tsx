@@ -11,7 +11,7 @@
  * 扩展 `setStatus` 文本有则追加一行。
  */
 
-import { Database, Gauge, Monitor, Moon, Sun } from "lucide-react";
+import { Database, Gauge } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
 import { formatCompact, formatCompactShort } from "@renderer/lib/format";
@@ -44,51 +44,6 @@ function statusMeta(status: TransportStatus): {
     default:
       return { labelKey: "status.disconnected", dotClass: "bg-muted-foreground" };
   }
-}
-
-/** 主题循环顺序：浅色 → 深色 → 跟随系统（点击一次前进一格）。 */
-const THEME_CYCLE: ThemeMode[] = ["light", "dark", "system"];
-
-/**
- * 单键主题循环按钮。
- *
- * 与设置页「外观 › 主题」写同一份配置（`config.theme`），不存在两套真源（§7.2）。
- *
- * @param props.mode 当前主题模式。
- * @param props.onChange 切换回调。
- */
-function ThemeCycleButton({
-  mode,
-  onChange,
-}: {
-  mode: ThemeMode;
-  onChange: (mode: ThemeMode) => void;
-}): JSX.Element {
-  const { t } = useSettings();
-  const icon = mode === "light" ? Sun : mode === "dark" ? Moon : Monitor;
-  const Icon = icon;
-  const label =
-    mode === "light"
-      ? t("status.themeLight")
-      : mode === "dark"
-        ? t("status.themeDark")
-        : t("status.themeSystem");
-  const next = THEME_CYCLE[(THEME_CYCLE.indexOf(mode) + 1) % THEME_CYCLE.length];
-
-  return (
-    <Tooltip label={label}>
-      <button
-        type="button"
-        onClick={() => onChange(next)}
-        // 不要 aria-pressed：它是「循环到下一档」的动作按钮，
-        // 不是开关；读屏会把「跟随系统」说成「未按下的切换按钮」（评审发现）。
-        aria-label={label}
-        className="no-drag flex items-center gap-1.5 rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-      >
-        <Icon className="size-3.5" />
-      </button>
-    </Tooltip>
-  );
 }
 
 /**
@@ -171,9 +126,8 @@ export function StatusCard({
   entries: ChatEntry[];
   extensionStatuses: Array<{ key: string; text: string }>;
 }): JSX.Element {
-  const { settings, update, t } = useSettings();
+  const { t } = useSettings();
   const meta = statusMeta(status);
-  const theme = settings?.appearance.theme ?? "system";
 
   // 会话累计命中率：与上下文占用同源（`get_session_stats`）。
   // 没有缓存活动时显示 `—`（不是 0%），避免把「提供方不支持缓存」说成「全 miss」。
@@ -272,12 +226,6 @@ export function StatusCard({
           />
         </div>
 
-        <div className="-mr-1 flex shrink-0 items-center">
-          <ThemeCycleButton
-            mode={theme}
-            onChange={(mode) => void update({ appearance: { theme: mode } })}
-          />
-        </div>
       </div>
 
       {/* 3. 扩展 setStatus：有才占行（§7.11）。 */}

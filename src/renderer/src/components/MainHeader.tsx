@@ -13,9 +13,30 @@
  * （§7.10.1）—— Windows/Linux 是无边框窗口，没有系统按钮，缺了就无法关窗。
  */
 
-import { ArrowLeft, Braces, FolderOpen, PanelLeftClose, PanelLeftOpen, Settings, Terminal } from "lucide-react";
+import {
+  ArrowLeft,
+  Braces,
+  Check,
+  FolderOpen,
+  Languages,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  Sun,
+  Terminal,
+} from "lucide-react";
 import { useCallback } from "react";
 import { Tooltip } from "@renderer/components/ui/tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@renderer/components/ui/dropdown-menu";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
@@ -66,7 +87,9 @@ function WindowButton({
  * @param props.maximized 当前是否最大化，决定第二个按钮的图标与行为。
  */
 function WindowControls({ maximized }: { maximized: boolean }): JSX.Element {
-  const { t } = useSettings();
+  const { t, settings, update } = useSettings();
+  const theme = settings?.appearance.theme ?? "system";
+  const language = settings?.appearance.language ?? "system";
   return (
     <div className="flex shrink-0 items-stretch">
       <WindowButton label={t("window.minimize")} onClick={() => void window.windowApi.minimize()}>
@@ -192,7 +215,9 @@ export function MainHeader({
   onOpenTerminal: () => void;
   onOpenFolder: () => void;
 }): JSX.Element {
-  const { t } = useSettings();
+  const { t, settings, update } = useSettings();
+  const theme = settings?.appearance.theme ?? "system";
+  const language = settings?.appearance.language ?? "system";
   const windowState = useWindowState();
 
   // `windowState` 到位前不猜平台：未知时两边都不画，否则 macOS 首帧会闪出一排 `─ □ ✕`。
@@ -287,6 +312,79 @@ export function MainHeader({
                 </IconAction>
               </>
             )}
+
+            {/* 主题：从状态卡移到顶行（§7.5），以菜单形式给出三个明确的选项。 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("titlebar.theme")}
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
+                    "hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {theme === "dark" ? (
+                    <Moon className="size-4" />
+                  ) : theme === "light" ? (
+                    <Sun className="size-4" />
+                  ) : (
+                    <Monitor className="size-4" />
+                  )}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-40">
+                {(
+                  [
+                    ["light", t("settings.appearance.themeLight"), Sun],
+                    ["dark", t("settings.appearance.themeDark"), Moon],
+                    ["system", t("settings.appearance.themeSystem"), Monitor],
+                  ] as const
+                ).map(([value, label, Icon]) => (
+                  <DropdownMenuItem
+                    key={value}
+                    onSelect={() => void update({ appearance: { theme: value } })}
+                  >
+                    <Icon className="size-3.5" />
+                    <span className="flex-1">{label}</span>
+                    {theme === value ? <Check className="size-3.5" /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* 语言：与主题同样的菜单形态（§18）。 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("titlebar.language")}
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
+                    "hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <Languages className="size-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {(
+                  [
+                    ["system", t("settings.appearance.languageSystem")],
+                    ["zh-CN", t("settings.appearance.languageZh")],
+                    ["en-US", t("settings.appearance.languageEn")],
+                  ] as const
+                ).map(([value, label]) => (
+                  <DropdownMenuItem
+                    key={value}
+                    onSelect={() => void update({ appearance: { language: value } })}
+                  >
+                    <span className="flex-1">{label}</span>
+                    {language === value ? <Check className="size-3.5" /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
                 远端同样有，因此远程也保留。 */}
