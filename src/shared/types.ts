@@ -1346,6 +1346,16 @@ export interface SettingsOverride {
   envVar: string;
 }
 
+/** 一个可选的终端模拟器（设置页「终端程序」下拉用，§7.6）。 */
+export interface TerminalCandidate {
+  /** 稳定标识（`iTerm` / `gnome-terminal` …）。 */
+  id: string;
+  /** 展示名。 */
+  name: string;
+  /** 写入 `backend.terminal` 的值：`.app` 路径或可执行文件路径。 */
+  value: string;
+}
+
 /** `config:get` 的返回：配置本体 + 环境变量覆盖信息 + 生效语言。 */
 export interface ConfigSnapshot {
   /** 合并默认值后的完整配置。 */

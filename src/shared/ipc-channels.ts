@@ -190,6 +190,8 @@ export const IPC_WINDOW = {
  * 路径由主进程自己解析，渲染层**不传路径**，避免变成任意程序执行入口。
  */
 export const IPC_SYSTEM = {
+  /** 探测本机已安装的终端模拟器（设置页「终端程序」用）。 */
+  DETECT_TERMINALS: "system:detect-terminals",
   /** 在当前 workspace 打开系统终端。 */
   OPEN_TERMINAL: "system:open-terminal",
   /** 在当前 workspace 打开文件管理器。 */

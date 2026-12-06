@@ -68,6 +68,7 @@ import { isValidSshAlias, listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
 import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } from "./remote-files";
 import { ensureSshAgent, ensureToolPath } from "./path-env";
+import { detectTerminals } from "./terminal";
 import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
@@ -379,6 +380,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
   // ---- 快捷操作（§7.8）----
+  ipcMain.handle(IPC_SYSTEM.DETECT_TERMINALS, () => detectTerminals());
+
   ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () =>
     // 设置页的「打开终端时使用」原样传给 system-actions（不接受渲染层传参）。
     openTerminal(currentWorkspace(), store.current().backend.terminal),

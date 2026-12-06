@@ -2275,6 +2275,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 缺陷：dmg 版连不上 ssh | ① Finder 启动不继承 `SSH_AUTH_SOCK`（agent 里的密钥不可用）；② macOS 15+ 的本地网络权限没有 usage description，连接被静默拒绝 | 已修复：`ensureSshAgent()` 找回并验证 agent socket（`ssh-add -l` 退出码 0/1）；`forge.config.ts` 加 `NSLocalNetworkUsageDescription`（已确认打进 Info.plist）；已重出 dmg |
 | 缺陷：dmg 版报「找不到 pi」 | 从 Finder 启动的 macOS 应用不继承 shell PATH；dev（终端启动）正常 | 已修复：`ensureToolPath()` 在 bootstrap 最前面合并登录 shell PATH 与常见工具目录；模拟 `/usr/bin:/bin` 的用例能解析到 pi |
 | 缺陷：后端不可用时设置页打不开 | 预检失败分支只渲染错误页，齿轮点了没反应 | 已修复：该分支按 `view` 渲染 `SettingsNav` + `SettingsView` |
+| 终端程序：检测已安装 | 设置 › 后端新增「检测已安装」下拉，只读扫描 `/Applications`、`~/Applications` 与 PATH，点选即写入 `backend.terminal` | 已实现（4 例单测；本机探测到 iTerm / Ghostty / Tabby），**视觉待用户确认** |
 | 状态卡改单行 | 连接态 + 吞吐 / 缓存 / 上下文占比 + 主题按钮压到一行（§7.9） | 已实现；typecheck 通过，**视觉待用户确认** |
 | 本地会话列表实时刷新 | 主进程 `fs.watch` 监控会话目录（防抖 600ms，只在文件集合变化时广播），渲染层收到即重扫 | 已实现（`pi:sessions-changed`）；滚动/流式期间不触发，避免重扫大文件 |
 | 远程列表定时刷新 | 30s 轮询、静默、页面不可见时跳过 | 已实现（§4.2） |

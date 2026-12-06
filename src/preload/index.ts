@@ -49,6 +49,7 @@ import type {
   SessionStats,
   WorkspaceFileEntry,
   RemoteHostSessions,
+  TerminalCandidate,
   SessionSummary,
   SettingsSection,
   StartResult,
@@ -304,6 +305,8 @@ const workspaceApi: WorkspaceApi = {
  * 路径由主进程自己解析（§7.8、§10）。
  */
 const systemApi = {
+  detectTerminals: (): Promise<TerminalCandidate[]> =>
+    ipcRenderer.invoke(IPC_SYSTEM.DETECT_TERMINALS),
   openTerminal: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_TERMINAL),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_FOLDER),
 };

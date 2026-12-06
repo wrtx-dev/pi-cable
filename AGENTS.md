@@ -841,7 +841,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 后端 | `pi` 可执行路径（空 = 走 PATH） | 空 | 保存后需重启 Pi |
 | 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器与 `--session-dir` 在启动时定值；页面会显示待生效提示） |
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 立即用于**预填**「新建工作区」对话框与候选目录决议；不再参与启动自动开会话（§7.10.1） |
-| 后端 | 打开终端时使用的终端程序（空 = 自动探测） | 空 | **立即**（每次点击都重新读配置） |
+| 后端 | 打开终端时使用的终端程序（空 = 自动探测；可点「检测已安装」从下拉里选） | 空 | **立即**（每次点击都重新读配置） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
@@ -988,6 +988,10 @@ interface WorkspaceGroup {
   - `$TERMINAL` 也保留完整路径与参数（早前只取 basename，`/opt/ghostty/bin/ghostty` 会被丢掉）。
   - 已知终端的「指定工作目录」参数映射集中在 `main/terminal.ts`（含 `wt -d`），带单测。
 - 未设置时依次尝试：`ghostty` / `x-terminal-emulator` / `gnome-terminal` / `konsole` / `xfce4-terminal` / `kitty` / `alacritty` / `wezterm` / `foot` / `xterm`。
+- **设置页提供「检测已安装」**（`system:detect-terminals`）：只读扫描 macOS 的
+  `/Applications`、`~/Applications` 下的已知 `.app`，以及 PATH 里的已知可执行文件，
+  列出真实存在的终端；点一项就填进 `backend.terminal`（仍可手改）。
+  扫描只在用户点开下拉时执行，不随设置页加载跑；一个都没找到时提示可直接填路径。
 - 各终端的「指定工作目录」参数不同，按已知类型映射（`ghostty`、`gnome-terminal`、`alacritty` 用 `--working-directory=`、`konsole --workdir`、`kitty --directory`、`wezterm start --cwd`）。
 - `x-terminal-emulator` 是 Debian 的符号链接封装，参数是否成立取决于它指向的真实终端：先 `realpath` 解析，命中已知终端就用它的专用参数，否则用通用的 `-e sh -c 'cd <dir> && exec $SHELL'`。
 - macOS：`open -a Terminal <dir>`；Windows：`cmd /c start cmd /K cd /d <dir>`。
