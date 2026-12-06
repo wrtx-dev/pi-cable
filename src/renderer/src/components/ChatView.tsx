@@ -358,21 +358,40 @@ function CollapsedSection({
 }): JSX.Element {
   const { t } = useSettings();
   const stats = section.stats ?? { messages: 0, toolCalls: 0, thinking: 0 };
+
+  /*
+   * 有工具正在执行时，标题改成「正在执行：bash」——
+   * 折叠起来之后用户看不到工具卡，只看到一个静态的计数会以为卡住了。
+   */
+  const running = new Set<string>();
+  for (const entry of section.entries) {
+    const message = entry.message;
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block.type !== "toolCall") continue;
+      if (getToolRun(block.id)?.status === "running") running.add(block.name);
+    }
+  }
   const label =
-    stats.messages === 0
-      ? t("chat.collapsedGroupEmpty")
-      : t("chat.collapsedGroup", {
-          messages: String(stats.messages),
-          tools: String(stats.toolCalls),
-        });
+    running.size > 0
+      ? t("chat.collapsedRunning", { tools: [...running].join(" · ") })
+      : stats.messages === 0
+        ? t("chat.collapsedGroupEmpty")
+        : t("chat.collapsedGroup", {
+            messages: String(stats.messages),
+            tools: String(stats.toolCalls),
+          });
 
   return (
     <Collapsible>
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1 text-left text-2xs text-muted-foreground transition-colors hover:bg-muted"
+          className="flex w-full items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
         >
+          {running.size > 0 ? (
+            <span className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-foreground" />
+          ) : null}
           <span className="truncate">{label}</span>
         </button>
       </CollapsibleTrigger>

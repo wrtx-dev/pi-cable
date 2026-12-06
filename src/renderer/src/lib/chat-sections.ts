@@ -73,7 +73,7 @@ function hasText(entry: ChatEntry): boolean {
  *    只按规则 1 会让大多数 turn 完全不折叠 —— 用户看到的「没有折叠」即由此而来。
  *
  * @param turn 一个 turn 内的条目（不含 user 消息）。
- * @returns 分割点下标；找不到时 -1。
+ * @returns 分割点下标；空 turn 时 -1。
  */
 function findSplitIndex(turn: ChatEntry[]): number {
   const bothIndex = turn.findIndex(isSplitter);
@@ -82,7 +82,9 @@ function findSplitIndex(turn: ChatEntry[]): number {
     const entry = turn[index];
     if (entry && hasText(entry)) return index;
   }
-  return -1;
+  // 整轮都没有文本（例如「工具→工具→工具」的中间轮）：把最后一条当作可见的落点，
+  // 其余过程消息照样折叠起来 —— 否则这类 turn 一条都不会收（用户反馈「没全部折叠」）。
+  return turn.length > 0 ? turn.length - 1 : -1;
 }
 
 /**

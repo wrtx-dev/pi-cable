@@ -18,13 +18,18 @@ const tool = { type: "toolCall", id: "t1", name: "bash", arguments: {} };
 const thinking = { type: "thinking", thinking: "想想" };
 
 describe("splitIntoSections", () => {
-  it("没有分割点时逐条可见", () => {
+  it("整轮没有文本时：最后一条可见，其余过程消息折叠", () => {
+    // 真实会话里大量 turn 是「工具→工具→工具」：没有文本就没有天然结论，
+    // 此时把最后一条当落点，其余照样收起来（否则一条都不折叠）。
     const sections = splitIntoSections([
       entry("u1", "user", [text]),
       entry("a1", "assistant", [thinking]),
       entry("a2", "assistant", [tool]),
+      entry("a3", "assistant", [tool]),
     ]);
-    expect(sections.map((s) => s.kind)).toEqual(["visible", "visible", "visible"]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "collapsed", "visible"]);
+    expect(sections[1]?.entries.map((e) => e.key)).toEqual(["a1", "a2"]);
+    expect(sections[2]?.entries[0]?.key).toBe("a3");
   });
 
   it("文本+工具调用的消息作为分割点：前后各进一个折叠区", () => {

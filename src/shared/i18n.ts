@@ -105,6 +105,7 @@ const zhCN = {
   "chat.emptyDesc":
     "描述你想完成的任务，Pi 会读取文件、执行命令并给出改动。工具调用与文件差异都会实时展示在对话中。",
   "chat.collapsedGroup": "{messages} 条过程消息 · {tools} 次工具调用",
+  "chat.collapsedRunning": "正在执行：{tools}",
   "chat.collapsedGroupEmpty": "折叠的过程消息",
   "chat.loadingSession": "正在载入会话…",
   "chat.loadEarlier": "载入更早的 {n} 条",
@@ -762,6 +763,7 @@ const enUS: Record<MessageKey, string> = {
   "chat.emptyDesc":
     "Describe what you want done. Pi reads files, runs commands and proposes changes — tool calls and diffs stream into the conversation.",
   "chat.collapsedGroup": "{messages} process messages · {tools} tool calls",
+  "chat.collapsedRunning": "Running: {tools}",
   "chat.collapsedGroupEmpty": "Collapsed process messages",
   "chat.loadingSession": "Loading session…",
   "chat.loadEarlier": "Load {n} earlier",
