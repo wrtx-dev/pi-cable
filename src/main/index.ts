@@ -67,6 +67,7 @@ import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
 import { isValidSshAlias, listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
 import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } from "./remote-files";
+import { ensureToolPath } from "./path-env";
 import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
@@ -1240,6 +1241,10 @@ function registerRuntimeHandlers(): void {
  * @returns 无。
  */
 async function bootstrap(): Promise<void> {
+  // 必须在任何 `pi` / `ssh` 探测之前修好 PATH：从 Finder 启动的 macOS 应用
+  // 不继承 shell 的 PATH，dev（终端启动）能跑、dmg 报「找不到 pi」正是这个差异（§6.1）。
+  await ensureToolPath();
+
   const userDataDir = app.getPath("userData");
 
   // 系统 locale 交给 ConfigStore：语言设置为 system 时用它解析（§18）。

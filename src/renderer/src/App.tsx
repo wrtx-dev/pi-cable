@@ -1201,23 +1201,44 @@ export function App(): JSX.Element {
   }
 
   // 预检失败：不展示聊天界面，因为没有可用的后端。
+  // **但设置页必须能进**：用户就是在这里修 `pi` 路径 / 会话目录的 ——
+  // 把它一起挡住会让「找不到 pi」变成死局（用户实测：设置页打不开）。
   if (health && !health.ok) {
     return (
-      <div className="flex h-full flex-col bg-background text-foreground">
-        <MainHeader
-          view="chat"
-          sidebarCollapsed={false}
-          hasLeftColumn={false}
-          hasWorkspace={false}
-          onToggleSidebar={() => undefined}
-          onOpenSettings={() => setView("settings")}
-          onBackToChat={() => setView("chat")}
-          onInspectPrompt={() => undefined}
-          onOpenTerminal={() => undefined}
-          onOpenFolder={() => undefined}
-        />
-        <div className="flex-1">
-          <HealthError message={health.message} sessionDir={health.sessionDir} />
+      <div className="flex h-full bg-background text-foreground">
+        {view === "settings" ? (
+          <SettingsNav
+            platform={windowState?.platform}
+            active={settingsSection}
+            onChange={setSettingsSection}
+          />
+        ) : null}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <MainHeader
+            view={view}
+            sidebarCollapsed={view !== "settings"}
+            hasLeftColumn={view === "settings"}
+            hasWorkspace={false}
+            onToggleSidebar={() => setView(view === "settings" ? "chat" : "settings")}
+            onOpenSettings={() => setView("settings")}
+            onBackToChat={() => setView("chat")}
+            onInspectPrompt={() => undefined}
+            onOpenTerminal={() => undefined}
+            onOpenFolder={() => undefined}
+          />
+          <div className="flex min-h-0 flex-1 flex-col">
+            {view === "settings" ? (
+              <SettingsView
+                section={settingsSection}
+                models={controller.models}
+                thinkingLevels={controller.thinkingLevels}
+                session={session}
+                onRestartPi={restartPi}
+              />
+            ) : (
+              <HealthError message={health.message} sessionDir={health.sessionDir} />
+            )}
+          </div>
         </div>
       </div>
     );

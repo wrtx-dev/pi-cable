@@ -155,6 +155,7 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
       "remote-sessions.ts",
       "remote-workspace.ts",
       "remote-files.ts",
+      "path-env.ts",
     ]);
     const offenders = [...sources]
       .filter(([name]) => !allowed.has(name))

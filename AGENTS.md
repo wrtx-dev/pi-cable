@@ -384,6 +384,12 @@ pi-agent-gui/
 pi --mode rpc
 ```
 
+- **启动先修 PATH**（`path-env.ts` 的 `ensureToolPath()`，在任何探测之前）：
+  从 Finder / 启动台打开的 macOS 应用**不继承 shell 的 PATH**（只有
+  `/usr/bin:/bin:/usr/sbin:/sbin`），而 `pi` 常装在 `~/.pi/agent/bin`、Homebrew、
+  `~/.local/bin` 或 nvm 目录里 —— 于是「`npm start` 能跑、dmg 报找不到 pi」。
+  修法是把登录 shell（`$SHELL -ilc 'printf %s "$PATH"'`，3s 超时）的 PATH 与一组常见
+  工具目录合并前置进 `process.env.PATH`；只影响本进程与子进程，**不写任何配置文件**。
 - **刻意不带 `--no-session`**：该选项表示「内存会话、不持久化」（`docs/cli.md`），用了它 GUI 里新建的会话在子进程退出后就不存在，也无法在侧边栏列出/恢复，与 §2.1 的会话管理目标冲突。不带它时 Pi 每次启动都是新会话并自动落盘到 `<sessionDir>/<encoded-cwd>/`。
 - 工作目录优先取配置 `backend.cwd`；为空时用应用启动时的 cwd；两者都无则用进程 cwd。
   - 启动前必须校验该目录存在：`spawn` 在 cwd 不存在时同样报 ENOENT，不预检会被误判成「找不到 pi」，把用户引向错误方向。
@@ -806,6 +812,9 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 > 允许的 CLI 操作（`pi install/remove`、`pi mcp login/logout`）。
 
 - 入口：主区顶行的齿轮按钮；退出：顶行左侧「← 返回」或 `Esc`。
+- **后端不可用时设置页仍必须能进**：预检失败时页面只显示错误说明，但顶行齿轮与
+  设置导航照常工作 —— 用户正是在「后端」页里修 `pi` 路径与会话目录；
+  把设置一起挡住会让「找不到 pi」变成死局（打包版实测踩过）。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
 - 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP），右栏是表单；
   内容区最大宽度 ~640px，左栏宽 240px（与 chat 态一致，切换视图时列宽不跳）。
