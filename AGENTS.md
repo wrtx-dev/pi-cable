@@ -1872,6 +1872,16 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - **渲染进程禁止引用任何 Node 全局**（`process`、`Buffer`、`__dirname` 等）：沙箱下它们不存在，dev 模式会抛 `ReferenceError` 并整页白屏，而生产构建可能因 define 替换而不报错 —— 这类问题只在 dev 暴露。需要环境信息（家目录、cwd 等）一律由主进程通过 IPC 提供。
 - 渲染层必须有错误边界（`ErrorBoundary`）：未捕获的渲染异常在桌面应用里表现为白屏，用户既看不到原因也无法恢复。
 - shadcn/ui 组件放 `src/renderer/src/components/ui/`，用 `npx shadcn@latest add` 生成，保持可升级性。
+  - 仓库根目录有 `components.json`（v3 配置：`tailwind.config.js` + HSL 变量 + 我们的
+    `@renderer/*` 别名），CLI 因此能直接跑；**不要手写** `ui/` 下已有的组件。
+  - **布尔开关必须优先用 shadcn 的 `switch`**（Radix 版）：它的滑块是 flex 子元素
+    + `data-[state=checked]:translate-x-5`（合法刻度）。手写版曾用
+    `translate-x-4.5`（Tailwind 3.4 间距刻度里没有 4.5，类不生成）且滑块是
+    `absolute` 但没写 `left`（静态位置被按钮的 `text-align: center` 居中），
+    结果两态都停在中间 —— 用户看到的「关着但圆点在右边」即由此而来（§7.6）。
+  - 手写控件时，**每个 Tailwind 类都要确认会被生成**：拿不准就用
+    `npx tailwindcss -c tailwind.config.js -i src/renderer/src/styles/globals.css -o /tmp/tw.css`
+    生成一遍再 grep，别靠记忆（`translate-x-4.5` 就是这样漏掉的）。
 - IPC channel 常量集中在 `src/shared/ipc-channels.ts`，禁止硬编码字符串散落。
 - 对 RPC 协议代码，每个帧解析分支必须有明确注释并指向对应文档章节。
 
