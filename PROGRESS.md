@@ -2275,6 +2275,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 缺陷：dmg 版连不上 ssh | ① Finder 启动不继承 `SSH_AUTH_SOCK`（agent 里的密钥不可用）；② macOS 15+ 的本地网络权限没有 usage description，连接被静默拒绝 | 已修复：`ensureSshAgent()` 找回并验证 agent socket（`ssh-add -l` 退出码 0/1）；`forge.config.ts` 加 `NSLocalNetworkUsageDescription`（已确认打进 Info.plist）；已重出 dmg |
 | 缺陷：dmg 版报「找不到 pi」 | 从 Finder 启动的 macOS 应用不继承 shell PATH；dev（终端启动）正常 | 已修复：`ensureToolPath()` 在 bootstrap 最前面合并登录 shell PATH 与常见工具目录；模拟 `/usr/bin:/bin` 的用例能解析到 pi |
 | 缺陷：后端不可用时设置页打不开 | 预检失败分支只渲染错误页，齿轮点了没反应 | 已修复：该分支按 `view` 渲染 `SettingsNav` + `SettingsView` |
+| 工具执行期间保持贴底 | 输出增长只改卡片文本、不改 entries，跟随 effect 不触发，画面停在旧位置 | 已修复：`ResizeObserver` 观察内容高度，跟随态下自动滚到底 |
+| 输入框历史命令 | ↑/↓ 浏览本次运行内发送过的内容（含 `!command`），到边界停住 / 回到草稿，去连续重复、上限 100 条 | 已实现（4 例纯函数单测）；历史只存内存 |
 | 状态卡只显示连接态 | 生成 / 压缩文案移出状态卡，连接态只表示「与 Pi 是否连接」 | 已实现；**视觉待用户确认** |
 | 工作指示（输入框左上方） | 方形进度环（绕边框行走，对齐 Pi TUI）+ 28 句随机文案 + 金属光泽扫光；左边缘与输入框严格对齐；每轮换一句、不与上句重复；`prefers-reduced-motion` 下静态 | 已实现（4 例随机选择单测），**视觉待用户确认** |
 | 终端程序：检测已安装 | 设置 › 后端新增「检测已安装」下拉，只读扫描 `/Applications`、`~/Applications` 与 PATH，点选即写入 `backend.terminal` | 已实现（4 例单测；本机探测到 iTerm / Ghostty / Tabby），**视觉待用户确认** |

@@ -504,10 +504,33 @@ export function App(): JSX.Element {
     throw new Error(t("bash.blockedWhileStreaming"));
   }, [t]);
 
+  /**
+   * 历史发送记录（旧 → 新）：↑ / ↓ 在输入框里翻，含 `!command` 直接执行的命令。
+   *
+   * 只存在内存里（不落盘）：跨重启的历史属于「会话内容」，该由 Pi 的会话文件承载，
+   * 而不是应用另存一份（§9.2 不允许把业务数据塞 localStorage）。
+   */
+  const [promptHistory, setPromptHistory] = useState<string[]>([]);
+
+  /**
+   * 记录一条历史（去连续重复、上限 100 条）。
+   *
+   * @param text 用户提交的原文。
+   */
+  const recordHistory = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (trimmed === "") return;
+    setPromptHistory((previous) =>
+      previous[previous.length - 1] === trimmed ? previous : [...previous.slice(-99), trimmed],
+    );
+  }, []);
+
   const sendMessage = useCallback(
     async (text: string) => {
       const parsed = parseComposerInput(text);
       if (parsed.kind === "prompt") {
+        // 先记历史再发送：发送失败也能用 ↑ 取回来重发。
+        recordHistory(text);
         await controller.send(parsed.text);
         return;
       }
@@ -518,6 +541,8 @@ export function App(): JSX.Element {
       }
 
       const command = parsed.command;
+      // `!command` 与普通 prompt 共用同一份历史（用户要的就是「刚执行过什么」）。
+      recordHistory(text);
       setBash({ command, running: true });
       // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
       // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
@@ -1586,6 +1611,7 @@ export function App(): JSX.Element {
                 commands={controller.commands}
                 files={controller.files}
                 onAppAction={runAppAction}
+                history={promptHistory}
                 dense={Boolean(extUi.drawer)}
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。

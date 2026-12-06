@@ -119,6 +119,9 @@ export function ChatView({
   const scrollRef = useRef<HTMLDivElement>(null);
   /** 是否自动跟随底部；由用户滚动位置决定。 */
   const [following, setFollowing] = useState(true);
+  /** `following` 的 ref 版本：给 ResizeObserver 用，避免闭包拿到旧值。 */
+  const followingRef = useRef(following);
+  followingRef.current = following;
 
   /**
    * 滚动到底部。
@@ -145,6 +148,28 @@ export function ChatView({
   useEffect(() => {
     if (following) scrollToBottom("auto");
   }, [bash, compacting, entries, following, scrollToBottom]);
+
+  /**
+   * 内容高度增长时保持贴底（与 TUI 一致）。
+   *
+   * 为什么需要：工具执行的输出是**累计快照**（`tool_execution_update`），
+   * 它只改工具卡片内部的文本，不改变 `entries` 引用 —— 上面对 `entries` 的
+   * 跟随 effect 因此不会触发。结果就是「工具一直在输出，画面停在旧位置，
+   * 最新几行被顶到可视区之外」（用户实测）。用 `ResizeObserver` 观察内容高度变化，
+   * 跟随状态下就滚到底，不依赖某类事件。
+   */
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const content = scroller.firstElementChild;
+    if (!(content instanceof HTMLElement)) return;
+
+    const observer = new ResizeObserver(() => {
+      if (followingRef.current) scroller.scrollTo({ top: scroller.scrollHeight });
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   // 切换会话（消息数量骤变）时强制回到底部。
   useEffect(() => {
