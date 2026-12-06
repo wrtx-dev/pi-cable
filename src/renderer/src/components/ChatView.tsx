@@ -130,6 +130,8 @@ export function ChatView({
   const followingRef = useRef(following);
   followingRef.current = following;
 
+  const isEmpty = entries.length === 0;
+
   /**
    * 滚动到底部。
    *
@@ -138,15 +140,22 @@ export function ChatView({
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
     const element = scrollRef.current;
     if (!element) return;
+    programmaticUntilRef.current = performance.now() + 300;
     element.scrollTo({ top: element.scrollHeight, behavior });
   }, []);
 
   /**
    * 监听滚动，判断是否仍在底部。
    */
+  /** 程序化滚动的时间戳：期间忽略「用户滚上去了」的判定。 */
+  const programmaticUntilRef = useRef(0);
+
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    // 首屏 / 切会话后的测量回填会让 scrollHeight 短暂缩水，
+    // 那时距离底部会瞬间变大，若照收就会把 following 关掉、再也贴不回去（评审发现）。
+    if (performance.now() < programmaticUntilRef.current) return;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     setFollowing(distance <= BOTTOM_THRESHOLD_PX);
   }, []);
@@ -176,7 +185,9 @@ export function ChatView({
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+    // 空态与非空是两棵不同的根节点：首条消息发出后必须重新订阅，
+    // 否则工具输出增长不再贴底（评审发现）。
+  }, [isEmpty]);
 
   // 切换会话（消息数量骤变）时强制回到底部。
   useEffect(() => {
@@ -186,22 +197,8 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const isEmpty = entries.length === 0;
-
-  /**
-   * 初始只渲染最近多少条。
-   *
-   * 实测 1849 条历史会渲染出 2.2 万个 DOM 节点、切换耗时 1.4s；
-   * 一次只挂一屏（40 条）就够读，更早的内容按需加载（§12 性能）。
-   */
-  const PAGE_SIZE = 40;
-  const [visible, setVisible] = useState(PAGE_SIZE);
-
-  // 换会话（entries 被整体替换）时窗口重置，避免沿用上一会话的「已展开」状态。
+  /** 会话标识：虚拟列表的 key 与「切会话重测」都以它为界。 */
   const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
-  useEffect(() => {
-    setVisible(PAGE_SIZE);
-  }, [sessionKey]);
 
   /**
    * 分块：user 消息为 turn 边界，turn 内「文本 + 工具调用」的助手消息作为分割点，
@@ -222,9 +219,22 @@ export function ChatView({
     // 折叠区是一行标题；可见消息高度差异大，先给个估值，随后由 measureElement 校正。
     estimateSize: (index) => (sections[index]?.kind === "collapsed" ? 40 : 160),
     overscan: 6,
-    // key 随条目变化：切换会话时避免沿用旧的测量高度。
-    getItemKey: (index) => sections[index]?.key ?? index,
+    /*
+     * key 必须带会话前缀：`chat-state` 的条目 key 是自增的（切换会话后会从 1 重新
+     * 开始），只用一个 `entry-N` 会让 virtualizer 把上一个会话的测量高度套到新会话上
+     * —— 滚动条长度与实际内容不符、`scrollToBottom` 落点偏移（评审发现）。
+     */
+    getItemKey: (index) => `${sessionKey}:${sections[index]?.key ?? index}`,
   });
+
+  // 切会话：丢弃上一会话的测量缓存，否则未挂载行会沿用旧高度。
+  useEffect(() => {
+    virtualizer.measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  /** 折叠区的展开状态放在这里：虚拟列表会卸载视口外的行，组件内部状态会丢。 */
+  const [openSections, setOpenSections] = useState<Set<string>>(new Set());
 
   return (
     // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
@@ -296,12 +306,43 @@ export function ChatView({
                     {section.kind === "visible" ? (
                       <MessageItem entry={section.entries[0] as ChatEntry} getToolRun={getToolRun} />
                     ) : (
-                      <CollapsedSection section={section} getToolRun={getToolRun} />
+                      <CollapsedSection
+                        section={section}
+                        getToolRun={getToolRun}
+                        open={openSections.has(section.key)}
+                        onOpenChange={(next) =>
+                          setOpenSections((previous) => {
+                            const copy = new Set(previous);
+                            if (next) copy.add(section.key);
+                            else copy.delete(section.key);
+                            return copy;
+                          })
+                        }
+                      />
                     )}
                   </div>
                 );
               })}
             </div>
+
+            {/* 进行中的卡片：压缩 / 自动重试 / `!command` 结果。
+                它们不是消息流的一部分（`chat-state` 不产出对应 entry），
+                必须**始终**渲染在列表之后 —— 早先只放在空态分支里，
+                只要会话里有任意消息，这三类卡片就整块消失（评审发现）。 */}
+            {compacting ? <CompactionRunningCard /> : null}
+            {retry ? (
+              <RetryCard
+                retry={retry}
+                onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
+              />
+            ) : null}
+            {bash ? (
+              <BashCard
+                execution={bash}
+                onAbort={() => onAbortBash?.()}
+                onDismiss={() => onDismissBash?.()}
+              />
+            ) : null}
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}
@@ -352,9 +393,14 @@ export function ChatView({
 function CollapsedSection({
   section,
   getToolRun,
+  open,
+  onOpenChange,
 }: {
   section: ChatSection;
   getToolRun: (toolCallId: string) => ToolRun | undefined;
+  /** 受控展开态：虚拟列表会卸载视口外的行，组件内部状态会丢。 */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }): JSX.Element {
   const { t } = useSettings();
   const stats = section.stats ?? { messages: 0, toolCalls: 0, thinking: 0 };
@@ -383,7 +429,7 @@ function CollapsedSection({
           });
 
   return (
-    <Collapsible>
+    <Collapsible open={open} onOpenChange={onOpenChange}>
       <CollapsibleTrigger asChild>
         <button
           type="button"
