@@ -116,3 +116,27 @@ describe("splitIntoSections", () => {
     expect(splitIntoSections([])).toEqual([]);
   });
 });
+
+describe("内容卡片与 toolResult 的处理（复核补充）", () => {
+  it("!command 输出与压缩摘要是内容，不进折叠区", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      { key: "b1", streaming: false, message: { role: "bashExecution", command: "ls", output: "a" } as unknown as ChatEntry["message"] },
+      entry("a1", "assistant", [tool]),
+      entry("a2", "assistant", [text]),
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "visible", "collapsed", "visible"]);
+    expect(sections[1]?.entries[0]?.key).toBe("b1");
+  });
+
+  it("只剩 toolResult 的过程段不产生空行", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [text]),
+      { key: "r1", streaming: false, message: { role: "toolResult", toolCallId: "t1", content: [text] } as unknown as ChatEntry["message"] },
+      entry("a2", "assistant", [text]),
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "visible", "visible"]);
+    expect(sections.some((s) => s.entries[0]?.key === "r1")).toBe(false);
+  });
+});

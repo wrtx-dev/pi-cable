@@ -242,12 +242,6 @@ export function ChatView({
     getItemKey: (index) => `${sessionKey}:${sections[index]?.key ?? index}`,
   });
 
-  // 切会话：丢弃上一会话的测量缓存，否则未挂载行会沿用旧高度。
-  useEffect(() => {
-    virtualizer.measure();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey]);
-
   /**
    * 折叠区的展开状态放在这里：虚拟列表会卸载视口外的行，组件内部状态会丢。
    *
@@ -269,6 +263,14 @@ export function ChatView({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        // 用户一动手就结束程序化滚动的保护窗口：否则窗口内的上滚被静默忽略，
+        // 下一次内容增长又把人拽回底部（§7.1 语义）。
+        onWheel={() => {
+          programmaticUntilRef.current = 0;
+        }}
+        onTouchStart={() => {
+          programmaticUntilRef.current = 0;
+        }}
         className="h-full overflow-y-auto overflow-x-hidden"
       >
         {isEmpty ? (
@@ -312,7 +314,9 @@ export function ChatView({
                 if (!section) return null;
                 return (
                   <div
-                    key={section.key}
+                    // key 带会话前缀：切会话时强制重挂，`measureElement` 的
+                    // ResizeObserver 才会重新测量（`virtualizer.measure()` 只清缓存）。
+                    key={`${sessionKey}:${section.key}`}
                     data-index={row.index}
                     ref={virtualizer.measureElement}
                     style={{

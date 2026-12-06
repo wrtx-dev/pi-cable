@@ -101,11 +101,21 @@ export function splitIntoSections(entries: ChatEntry[]): ChatSection[] {
       return;
     }
     for (const entry of current) {
+      // `toolResult` 不渲染（并进工具卡片）：单独成行会留一个 12px 空档。
+      if (entry.message.role === "toolResult") continue;
       sections.push({ key: entry.key, kind: "visible", entries: [entry] });
     }
   };
 
   for (const entry of entries) {
+    // `bashExecution`（`!command` 输出）与 `compactionSummary`（压缩摘要）都是**内容**：
+    // 它们是给人看的卡片，绝不能被当作「过程」收进折叠区（§7.9 / §7.13）。
+    const role = entry.message.role;
+    if (role === "bashExecution" || role === "compactionSummary") {
+      flushProcess();
+      sections.push({ key: entry.key, kind: "visible", entries: [entry] });
+      continue;
+    }
     if (entry.message.role === "user") {
       // user 消息既是 turn 边界也是内容：先把上一段过程收尾，再让自己可见。
       flushProcess();
