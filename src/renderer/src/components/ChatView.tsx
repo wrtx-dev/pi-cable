@@ -130,6 +130,9 @@ export function ChatView({
   const followingRef = useRef(following);
   followingRef.current = following;
 
+  /** 会话标识：虚拟列表的 key、「切会话回底」与折叠态隔离都以它为界。 */
+  const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
+
   const isEmpty = entries.length === 0;
 
   /**
@@ -137,12 +140,18 @@ export function ChatView({
    *
    * @param behavior 滚动行为；新消息用 `smooth`，切会话用 `auto`。
    */
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-    const element = scrollRef.current;
-    if (!element) return;
-    programmaticUntilRef.current = performance.now() + 300;
-    element.scrollTo({ top: element.scrollHeight, behavior });
-  }, []);
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = "auto", options: { guard?: boolean } = {}) => {
+      const element = scrollRef.current;
+      if (!element) return;
+      // 只给**用户主动跳转**（切会话 / 回到底部）设保护窗口：
+      // 流式期间内容增长每帧都会跟随滚动，若也设窗口，用户向上滚动会被一直忽略、
+      // 每帧又被拉回底部（评审发现）。
+      if (options.guard) programmaticUntilRef.current = performance.now() + 300;
+      element.scrollTo({ top: element.scrollHeight, behavior });
+    },
+    [],
+  );
 
   /**
    * 监听滚动，判断是否仍在底部。
@@ -189,16 +198,22 @@ export function ChatView({
     // 否则工具输出增长不再贴底（评审发现）。
   }, [isEmpty]);
 
-  // 切换会话（消息数量骤变）时强制回到底部。
+  /*
+   * 切换会话（或首屏）强制回到底部。
+   *
+   * deps 必须是 `sessionKey`：ChatView 在切会话时不重挂（§7.6 要求保留滚动位置），
+   * 空 `[]` 只在 mount 跑一次，于是「在 A 里向上翻着，切到 B」会停在 B 的半截、
+   * 且不再自动回底（评审发现）。先 measure 再用真实高度定位。
+   */
   useEffect(() => {
+    virtualizer.measure();
     setFollowing(true);
-    scrollToBottom("auto");
-    // 仅在首次挂载时执行，后续由上面的跟随逻辑处理。
+    scrollToBottom("auto", { guard: true });
+    // `virtualizer` 每次渲染都是新对象，不能进依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sessionKey]);
 
-  /** 会话标识：虚拟列表的 key 与「切会话重测」都以它为界。 */
-  const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
+
 
   /**
    * 分块：user 消息为 turn 边界，turn 内「文本 + 工具调用」的助手消息作为分割点，
@@ -233,8 +248,14 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
 
-  /** 折叠区的展开状态放在这里：虚拟列表会卸载视口外的行，组件内部状态会丢。 */
+  /**
+   * 折叠区的展开状态放在这里：虚拟列表会卸载视口外的行，组件内部状态会丢。
+   *
+   * 键带会话前缀：`chat-state` 的 entry key 切会话后从 1 重新编号，
+   * 只存 `collapsed:3` 会让 A 里展开过的折叠区在 B 里自动展开（评审发现）。
+   */
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
+  const sectionOpenKey = (key: string): string => `${sessionKey}:${key}`;
 
   return (
     // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
@@ -309,12 +330,13 @@ export function ChatView({
                       <CollapsedSection
                         section={section}
                         getToolRun={getToolRun}
-                        open={openSections.has(section.key)}
+                        open={openSections.has(sectionOpenKey(section.key))}
                         onOpenChange={(next) =>
                           setOpenSections((previous) => {
                             const copy = new Set(previous);
-                            if (next) copy.add(section.key);
-                            else copy.delete(section.key);
+                            const id = sectionOpenKey(section.key);
+                            if (next) copy.add(id);
+                            else copy.delete(id);
                             return copy;
                           })
                         }
