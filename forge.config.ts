@@ -28,6 +28,22 @@ const config: ForgeConfig = {
     icon: resolve("resources/icons/icon"),
     // 运行时需要的静态资源（Linux 窗口图标走 BrowserWindow.icon，见 §7.5）。
     extraResource: [resolve("resources/icons")],
+    /*
+     * macOS 15+ 的「本地网络」隐私权限（§4.2）。
+     *
+     * 通过 ssh 连 `~/.ssh/config` 里的局域网主机（`192.168.0.x`、`thinkpad` 这类）
+     * 属于 Local Network 访问：没有 `NSLocalNetworkUsageDescription` 时系统要么不给
+     * 提示、要么直接拒绝，表现就是「打包版连不上 ssh，dev 版正常」（实测）。
+     * 这段文字会出现在系统弹窗与 设置 › 隐私与安全性 › 本地网络 的说明里。
+     *
+     * 说明：项目没有代码签名 / 公证（§11.1），未签名应用在部分系统版本上不会弹权限框，
+     * 需要在「设置 › 隐私与安全性 › 本地网络」里手动为 Pi Cable 打开开关。
+     */
+    extendInfo: {
+      NSLocalNetworkUsageDescription:
+        "Pi Cable 需要通过 SSH 连接你配置的远程 Pi 主机（通常在同一局域网内）。" +
+        "Pi Cable uses SSH to reach the remote Pi hosts you configured, usually on your local network.",
+    },
   },
   rebuildConfig: {},
   // 产物分两类（§11）：

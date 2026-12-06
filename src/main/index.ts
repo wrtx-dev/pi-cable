@@ -67,7 +67,7 @@ import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
 import { isValidSshAlias, listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
 import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } from "./remote-files";
-import { ensureToolPath } from "./path-env";
+import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
 import { openFolder, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
@@ -1244,6 +1244,8 @@ async function bootstrap(): Promise<void> {
   // 必须在任何 `pi` / `ssh` 探测之前修好 PATH：从 Finder 启动的 macOS 应用
   // 不继承 shell 的 PATH，dev（终端启动）能跑、dmg 报「找不到 pi」正是这个差异（§6.1）。
   await ensureToolPath();
+  // ssh-agent 的 socket 同样不继承（否则「终端能连、应用连不上」，§4.2）。
+  await ensureSshAgent();
 
   const userDataDir = app.getPath("userData");
 

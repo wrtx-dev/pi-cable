@@ -390,6 +390,14 @@ pi --mode rpc
   `~/.local/bin` 或 nvm 目录里 —— 于是「`npm start` 能跑、dmg 报找不到 pi」。
   修法是把登录 shell（`$SHELL -ilc 'printf %s "$PATH"'`，3s 超时）的 PATH 与一组常见
   工具目录合并前置进 `process.env.PATH`；只影响本进程与子进程，**不写任何配置文件**。
+- **同样要补 `SSH_AUTH_SOCK`**：Finder 启动的应用不继承 ssh-agent 的 socket，
+  私钥带口令、只加载在 agent 里时必然连不上。`ensureSshAgent()` 依次尝试
+  `launchctl getenv SSH_AUTH_SOCK` 与 `/private/tmp/com.apple.launchd.*/Listeners`，
+  并用 `ssh-add -l`（退出码 0/1 视为真 agent）验证后才写入环境。
+- **macOS 本地网络权限**：通过 ssh 连局域网主机属于 Local Network 访问，
+  打包时 `extendInfo.NSLocalNetworkUsageDescription` 必须存在（`forge.config.ts`），
+  否则系统不弹授权框、连接被静默拒绝 —— 「dev 能连、dmg 连不上」的另一种成因。
+  未签名构建在部分系统版本上仍需用户到「设置 › 隐私与安全性 › 本地网络」手动打开。
 - **刻意不带 `--no-session`**：该选项表示「内存会话、不持久化」（`docs/cli.md`），用了它 GUI 里新建的会话在子进程退出后就不存在，也无法在侧边栏列出/恢复，与 §2.1 的会话管理目标冲突。不带它时 Pi 每次启动都是新会话并自动落盘到 `<sessionDir>/<encoded-cwd>/`。
 - 工作目录优先取配置 `backend.cwd`；为空时用应用启动时的 cwd；两者都无则用进程 cwd。
   - 启动前必须校验该目录存在：`spawn` 在 cwd 不存在时同样报 ENOENT，不预检会被误判成「找不到 pi」，把用户引向错误方向。

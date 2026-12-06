@@ -16,6 +16,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -133,4 +134,108 @@ export async function ensureToolPath(): Promise<void> {
   // 顺序：登录 shell 的 PATH 在前（包含用户自己的工具链），
   // 其次是我们列出的常见目录，最后才是进程原有的 PATH。
   process.env.PATH = mergePathValues([fromShell ?? undefined, candidateDirs().join(":"), process.env.PATH]);
+}
+
+/**
+ * 补回 `SSH_AUTH_SOCK`（AGENTS.md §4.2）。
+ *
+ * 从 Finder 启动的应用**不继承** shell 的 `SSH_AUTH_SOCK`：ssh-agent 的 socket 属于
+ * 用户登录会话，只有终端里才有。于是「终端里 `ssh thinkpad` 免密可用，打包版却连不上」
+ * —— 尤其当私钥带口令、只加载在 agent 里时必然失败。
+ *
+ * 补救顺序：
+ * 1. `launchctl getenv SSH_AUTH_SOCK`（macOS 有时会把它登记在 launchd 环境里）；
+ * 2. 扫描 `/private/tmp/com.apple.launchd.*` 下的 `Listeners` 文件 —— macOS 的
+ *    ssh-agent 默认就用这个路径，名字是随机后缀，只能扫。
+ *
+ * @remarks 副作用：设置 `process.env.SSH_AUTH_SOCK`；只在它是空的时候动手，
+ * 不覆盖用户显式配置的值。
+ */
+export async function ensureSshAgent(): Promise<void> {
+  if ((process.env.SSH_AUTH_SOCK ?? "") !== "") return;
+  if (process.platform !== "darwin") return;
+
+  const fromLaunchctl = await readLaunchctlEnv("SSH_AUTH_SOCK");
+  // launchd 里登记的不一定是 ssh-agent（可能是别的 launchd 服务 socket）：
+  // 必须用 `ssh-add -l` 验一下（返回 0/1 = 是真 agent，2 = 连不上）。
+  if (fromLaunchctl && (await isSshAgent(fromLaunchctl))) {
+    process.env.SSH_AUTH_SOCK = fromLaunchctl;
+    return;
+  }
+
+  // `/private/tmp/com.apple.launchd.XXXX/Listeners`：第一个存在的就是 ssh-agent。
+  try {
+    const entries = await readdir("/private/tmp", { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith("com.apple.launchd.")) continue;
+      const candidate = join("/private/tmp", entry.name, "Listeners");
+      const exists = await stat(candidate).then(
+        (info) => info.isSocket() || info.isFile(),
+        () => false,
+      );
+      if (exists && (await isSshAgent(candidate))) {
+        process.env.SSH_AUTH_SOCK = candidate;
+        return;
+      }
+    }
+  } catch {
+    // 扫描失败就保持原样：用户仍可用磁盘上的私钥认证。
+  }
+}
+
+/**
+ * 判断一个 socket 是不是可用的 ssh-agent。
+ *
+ * @param socket socket 路径。
+ * @returns 是 agent 时 true。
+ */
+function isSshAgent(socket: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    // 退出码：0 = 有密钥，1 = agent 在但没密钥（都算可用），2+ = 连不上。
+    const child = spawn("/usr/bin/ssh-add", ["-l"], {
+      stdio: ["ignore", "ignore", "ignore"],
+      env: { ...process.env, SSH_AUTH_SOCK: socket },
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(false);
+    }, 2000);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 || code === 1);
+    });
+  });
+}
+
+/**
+ * 读取 `launchctl getenv <name>` 的值。
+ *
+ * @param name 环境变量名。
+ * @returns 值；未设置或命令失败时 null。
+ */
+function readLaunchctlEnv(name: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawn("/bin/launchctl", ["getenv", name], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(null);
+    }, 2000);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const value = Buffer.concat(chunks).toString("utf-8").trim();
+      resolve(value === "" ? null : value);
+    });
+  });
 }
