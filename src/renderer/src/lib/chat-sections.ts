@@ -49,6 +49,43 @@ function isSplitter(entry: ChatEntry): boolean {
 }
 
 /**
+ * 一条助手消息是否带非空文本（turn 的「结论」）。
+ *
+ * @param entry 会话条目。
+ * @returns 带文本时 true。
+ */
+function hasText(entry: ChatEntry): boolean {
+  const message = entry.message;
+  if (message.role !== "assistant") return false;
+  const content = message.content;
+  if (!Array.isArray(content)) return false;
+  return content.some((block) => block.type === "text" && block.text.trim() !== "");
+}
+
+/**
+ * 找一个 turn 的分割点。
+ *
+ * 规则优先级：
+ * 1. **同时带文本与工具调用**的助手消息（用户定义的规则，最常见的形态是
+ *    「说一句 → 立刻调工具」）；
+ * 2. 没有这种消息时，回退到**最后一条带文本**的助手消息（turn 的结论）。
+ *    实测真实会话里「both」只占约 9%（942 条工具消息 vs 97 条 both），
+ *    只按规则 1 会让大多数 turn 完全不折叠 —— 用户看到的「没有折叠」即由此而来。
+ *
+ * @param turn 一个 turn 内的条目（不含 user 消息）。
+ * @returns 分割点下标；找不到时 -1。
+ */
+function findSplitIndex(turn: ChatEntry[]): number {
+  const bothIndex = turn.findIndex(isSplitter);
+  if (bothIndex !== -1) return bothIndex;
+  for (let index = turn.length - 1; index >= 0; index -= 1) {
+    const entry = turn[index];
+    if (entry && hasText(entry)) return index;
+  }
+  return -1;
+}
+
+/**
  * 统计一批条目的可视化摘要（折叠区标题用）。
  *
  * @param entries 条目。
@@ -92,7 +129,7 @@ export function splitIntoSections(entries: ChatEntry[]): ChatSection[] {
     const current = turn;
     turn = [];
 
-    const splitIndex = current.findIndex(isSplitter);
+    const splitIndex = findSplitIndex(current);
     if (splitIndex === -1) {
       for (const entry of current) {
         sections.push({ key: entry.key, kind: "visible", entries: [entry] });
@@ -104,22 +141,26 @@ export function splitIntoSections(entries: ChatEntry[]): ChatSection[] {
     const splitter = current[splitIndex] as ChatEntry;
     const after = current.slice(splitIndex + 1);
 
-    if (before.length > 0) {
+    const beforeStats = summarizeEntries(before);
+    const afterStats = summarizeEntries(after);
+
+    // 纯文本的消息不该被收起来：折叠区的价值在于「过程」，不是「结论」。
+    if (before.length > 0 && beforeStats.toolCalls + beforeStats.thinking > 0) {
       sections.push({
         key: `collapsed:${before[0]?.key ?? "b"}:before`,
         kind: "collapsed",
         entries: before,
-        stats: summarizeEntries(before),
+        stats: beforeStats,
         side: "before",
       });
     }
     sections.push({ key: splitter.key, kind: "visible", entries: [splitter] });
-    if (after.length > 0) {
+    if (after.length > 0 && afterStats.toolCalls + afterStats.thinking > 0) {
       sections.push({
         key: `collapsed:${after[0]?.key ?? "a"}:after`,
         kind: "collapsed",
         entries: after,
-        stats: summarizeEntries(after),
+        stats: afterStats,
         side: "after",
       });
     }

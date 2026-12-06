@@ -82,3 +82,28 @@ describe("splitIntoSections", () => {
     expect(splitIntoSections([])).toEqual([]);
   });
 });
+
+describe("没有「文本+工具」消息时的回退（真实数据里占多数）", () => {
+  it("以最后一条带文本的消息为分割点：工具过程收进前面的折叠区", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [thinking]),
+      entry("a2", "assistant", [tool]),
+      entry("a3", "assistant", [tool]),
+      entry("a4", "assistant", [text]), // 结论
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "collapsed", "visible"]);
+    expect(sections[1]?.entries.map((e) => e.key)).toEqual(["a1", "a2", "a3"]);
+    expect(sections[1]?.stats).toMatchObject({ toolCalls: 2, thinking: 1 });
+    expect(sections[2]?.entries[0]?.key).toBe("a4");
+  });
+
+  it("纯文本的过程消息不会被折叠（折叠只针对工具与思考）", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [text]),
+      entry("a2", "assistant", [text]),
+    ]);
+    expect(sections.every((s) => s.kind === "visible")).toBe(true);
+  });
+});
