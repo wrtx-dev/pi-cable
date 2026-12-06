@@ -1,0 +1,84 @@
+/** turn 内消息分块的规则（AGENTS.md §7.3）。 */
+
+import { describe, expect, it } from "vitest";
+import { splitIntoSections } from "./chat-sections";
+import type { ChatEntry } from "./chat-state";
+
+/** 造一条消息条目。 */
+function entry(key: string, role: "user" | "assistant", blocks: Array<Record<string, unknown>>): ChatEntry {
+  return {
+    key,
+    streaming: false,
+    message: { role, content: blocks } as unknown as ChatEntry["message"],
+  };
+}
+
+const text = { type: "text", text: "结论" };
+const tool = { type: "toolCall", id: "t1", name: "bash", arguments: {} };
+const thinking = { type: "thinking", thinking: "想想" };
+
+describe("splitIntoSections", () => {
+  it("没有分割点时逐条可见", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [thinking]),
+      entry("a2", "assistant", [tool]),
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "visible", "visible"]);
+  });
+
+  it("文本+工具调用的消息作为分割点：前后各进一个折叠区", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [thinking]),
+      entry("a2", "assistant", [text, tool]), // 分割点
+      entry("a3", "assistant", [tool]),
+      entry("a4", "assistant", [text]),
+    ]);
+
+    expect(sections.map((s) => s.kind)).toEqual([
+      "visible",      // user
+      "collapsed",    // before
+      "visible",      // splitter
+      "collapsed",    // after
+    ]);
+    expect(sections[1]?.side).toBe("before");
+    expect(sections[1]?.entries.map((e) => e.key)).toEqual(["a1"]);
+    expect(sections[3]?.side).toBe("after");
+    expect(sections[3]?.entries.map((e) => e.key)).toEqual(["a3", "a4"]);
+  });
+
+  it("只有一侧有内容时不产生空折叠区", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [text, tool]),
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual(["visible", "visible"]);
+  });
+
+  it("折叠区统计工具调用与思考块数量", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [thinking, tool]),
+      entry("a2", "assistant", [tool]),
+      entry("a3", "assistant", [text, tool]),
+    ]);
+    expect(sections[1]?.stats).toEqual({ messages: 2, toolCalls: 2, thinking: 1 });
+  });
+
+  it("turn 之间互不影响（每个 turn 各自找分割点）", () => {
+    const sections = splitIntoSections([
+      entry("u1", "user", [text]),
+      entry("a1", "assistant", [text, tool]),
+      entry("u2", "user", [text]),
+      entry("a2", "assistant", [thinking]),
+    ]);
+    expect(sections.map((s) => s.kind)).toEqual([
+      "visible", "visible", "visible", "visible",
+    ]);
+  });
+
+  it("空输入返回空数组", () => {
+    expect(splitIntoSections([])).toEqual([]);
+  });
+});

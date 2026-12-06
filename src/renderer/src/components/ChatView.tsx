@@ -7,13 +7,20 @@
  */
 
 import { ArrowDown, Sparkles, Terminal } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
 import { BashCard, type BashExecution } from "@renderer/components/BashCard";
 import { RetryCard } from "@renderer/components/RetryCard";
 import { canCancelRetry } from "@renderer/lib/retry";
 import { MessageItem } from "@renderer/components/MessageItem";
 import type { ChatEntry, RetryState, ToolRun } from "@renderer/lib/chat-state";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@renderer/components/ui/collapsible";
+import { splitIntoSections, type ChatSection } from "@renderer/lib/chat-sections";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
@@ -197,36 +204,27 @@ export function ChatView({
   }, [sessionKey]);
 
   /**
-   * 上一次看到的条目数：非跟随态下用它把「窗口起点」钉在原地。
-   *
-   * 窗口是从尾部切的（`hidden = length - visible`），生成中每来一条新 entry，
-   * 起点就往后挪一格 —— 正在向上回看的用户会看到文字整体上跳、读到的那段被裁掉。
-   * 因此在非跟随态按「新增条数」把 `visible` 一起增大，起点保持不变。
+   * 分块：user 消息为 turn 边界，turn 内「文本 + 工具调用」的助手消息作为分割点，
+   * 两侧的过程消息各自收进一个折叠区（§7.3、`lib/chat-sections.ts`）。
    */
-  const previousCountRef = useRef(entries.length);
-
-  useEffect(() => {
-    const delta = entries.length - previousCountRef.current;
-    previousCountRef.current = entries.length;
-    if (delta > 0 && !following) setVisible((previous) => previous + delta);
-  }, [entries.length, following]);
-
-  const hidden = Math.max(0, entries.length - visible);
-  const shown = hidden > 0 ? entries.slice(hidden) : entries;
+  const sections = useMemo(() => splitIntoSections(entries), [entries]);
 
   /**
-   * 再往前加载一屏，并保持当前视口位置（否则内容会突然往下跳）。
+   * 虚拟列表：只渲染视口内的分块。
+   *
+   * 之前的做法是「只挂最近 40 条 + 手动载入更早」，窗口从尾部切，生成中会把
+   * 正在回看的内容整体顶走；虚拟列表按滚动位置渲染，这个矛盾自然消失，
+   * 也不再需要「载入更早」按钮。
    */
-  const loadEarlier = useCallback(() => {
-    const element = scrollRef.current;
-    const before = element?.scrollHeight ?? 0;
-    const offset = element?.scrollTop ?? 0;
-    setVisible((previous) => previous + PAGE_SIZE);
-    window.requestAnimationFrame(() => {
-      if (!element) return;
-      element.scrollTop = element.scrollHeight - before + offset;
-    });
-  }, []);
+  const virtualizer = useVirtualizer({
+    count: sections.length,
+    getScrollElement: () => scrollRef.current,
+    // 折叠区是一行标题；可见消息高度差异大，先给个估值，随后由 measureElement 校正。
+    estimateSize: (index) => (sections[index]?.kind === "collapsed" ? 40 : 160),
+    overscan: 6,
+    // key 随条目变化：切换会话时避免沿用旧的测量高度。
+    getItemKey: (index) => sections[index]?.key ?? index,
+  });
 
   return (
     // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
@@ -275,39 +273,35 @@ export function ChatView({
           </div>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
-          <div className="mx-auto w-full max-w-[46rem] space-y-3 px-6 py-4">
-            {/* 更早的消息按需展开：默认只挂最近一屏，避免上千条一起渲染。 */}
-            {hidden > 0 ? (
-              <button
-                type="button"
-                onClick={loadEarlier}
-                className="mx-auto flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {t("chat.loadEarlier", { n: Math.min(PAGE_SIZE, hidden) })}
-              </button>
-            ) : null}
-
-            {shown.map((entry) => (
-              <MessageItem key={entry.key} entry={entry} getToolRun={getToolRun} />
-            ))}
-
-            {/* 压缩进行中：在消息流末尾给一张卡片，用户能看见它什么时候结束。 */}
-            {compacting ? <CompactionRunningCard /> : null}
-            {/* 重试卡片跟在压缩卡片之后：两者都表示「这一轮还没真正结束」。 */}
-            {retry ? (
-              <RetryCard
-                retry={retry}
-                onCancel={onCancelRetry && canCancelRetry(retry) ? onCancelRetry : undefined}
-              />
-            ) : null}
-            {/* 直接执行的 shell 命令：与「这一轮是否结束」无关，单独一张卡。 */}
-            {bash ? (
-              <BashCard
-                execution={bash}
-                onAbort={() => onAbortBash?.()}
-                onDismiss={() => onDismissBash?.()}
-              />
-            ) : null}
+          <div className="mx-auto w-full max-w-[46rem] px-6 py-4">
+            {/* 虚拟列表：绝对定位 + measureElement 处理高度不定的消息。 */}
+            <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+              {virtualizer.getVirtualItems().map((row) => {
+                const section = sections[row.index];
+                if (!section) return null;
+                return (
+                  <div
+                    key={section.key}
+                    data-index={row.index}
+                    ref={virtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${row.start}px)`,
+                    }}
+                    className="pb-3"
+                  >
+                    {section.kind === "visible" ? (
+                      <MessageItem entry={section.entries[0] as ChatEntry} getToolRun={getToolRun} />
+                    ) : (
+                      <CollapsedSection section={section} getToolRun={getToolRun} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
 
             {/* 生成中时给底部留出一点呼吸空间。 */}
             {streaming ? <div className="h-2" /> : null}
@@ -344,5 +338,49 @@ export function ChatView({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * 折叠区：把 turn 内的过程消息（思考 / 连续工具调用）收起来。
+ *
+ * 默认收起、标题显示条数与工具调用数；展开后按原顺序渲染（内部消息仍各自可折叠）。
+ *
+ * @param props.section 分块（`kind === "collapsed"`）。
+ * @param props.getToolRun 读取工具执行状态。
+ */
+function CollapsedSection({
+  section,
+  getToolRun,
+}: {
+  section: ChatSection;
+  getToolRun: (toolCallId: string) => ToolRun | undefined;
+}): JSX.Element {
+  const { t } = useSettings();
+  const stats = section.stats ?? { messages: 0, toolCalls: 0, thinking: 0 };
+  const label =
+    stats.messages === 0
+      ? t("chat.collapsedGroupEmpty")
+      : t("chat.collapsedGroup", {
+          messages: String(stats.messages),
+          tools: String(stats.toolCalls),
+        });
+
+  return (
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex w-full items-center gap-1.5 rounded-md bg-muted/40 px-2 py-1 text-left text-2xs text-muted-foreground transition-colors hover:bg-muted"
+        >
+          <span className="truncate">{label}</span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2 space-y-3 border-l-2 border-border/60 pl-3">
+        {section.entries.map((entry) => (
+          <MessageItem key={entry.key} entry={entry} getToolRun={getToolRun} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
