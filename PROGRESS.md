@@ -2277,6 +2277,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 缺陷：后端不可用时设置页打不开 | 预检失败分支只渲染错误页，齿轮点了没反应 | 已修复：该分支按 `view` 渲染 `SettingsNav` + `SettingsView` |
 | 对照 shadcn 文档的自查 | Tailwind v3 配置本身合规（darkMode/HSL 变量/borderRadius/keyframes/动画/tailwindcss-animate 都在）；缺 `components.json`，且布尔开关没用 shadcn 的 `switch` 而是手写 | 已补 `components.json`（v3 + `@renderer/*` 别名）；AGENTS §13 记下「开关优先用 shadcn switch」「手写类名先验证会生成」 |
 | 开关组件视觉 | 关态轨道偏灰、圆点位置依赖 `translate-x-4.5`（可能不生成） | 已修：轨道改 `bg-muted-foreground/30`，圆点改绝对定位 `left-0.5 ↔ left-[18px]`，开态圆点内加对勾；用 Chromium 截图核对浅/深两套主题 |
+| TPS 口径改为「最后一条消息」 | 原实现用「累计 token / 整轮耗时」，工具执行的空档进了分母，速度被压到个位数 | 已修复：按 `docs/json.md`（usage 是当前 response 的累计值）在每条助手消息 `message_start` 重置；改为 250ms 增量 + 指数平滑；结束时优先客户端耗时；图标换 `Gauge`、数值带 `t/s`（新增 5 例单测） |
 | 缺陷：切换引导/跟进后右下角提示不跟着变 | 提示写死成「会排队，不打断本轮」，与当前模式无关 | 已修复：提示按 `streamingMode` 分两句（立即引导 / 排队等结束）；文案键 `hintSteer` / `hintFollowUp` 替换旧的 `hintAppend` |
 | 工具执行期间保持贴底 | 输出增长只改卡片文本、不改 entries，跟随 effect 不触发，画面停在旧位置 | 已修复：`ResizeObserver` 观察内容高度，跟随态下自动滚到底 |
 | 输入框历史命令 | ↑/↓ 浏览本次运行内发送过的内容（含 `!command`），到边界停住 / 回到草稿，去连续重复、上限 100 条 | 已实现（4 例纯函数单测）；历史只存内存 |

@@ -11,10 +11,10 @@
  * 扩展 `setStatus` 文本有则追加一行。
  */
 
-import { ArrowUpRight, Database, Monitor, Moon, Sun } from "lucide-react";
+import { Database, Gauge, Monitor, Moon, Sun } from "lucide-react";
 import { useMemo } from "react";
 import { ContextUsage, UsagePopover } from "@renderer/components/UsagePopover";
-import { formatCompact } from "@renderer/lib/format";
+import { formatCompact, formatCompactShort } from "@renderer/lib/format";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
@@ -203,9 +203,17 @@ export function StatusCard({
         {/* 2. 三项指标：吞吐 / 缓存命中 / 上下文占用（只显示占比）。 */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Metric
-            icon={<ArrowUpRight className="size-3 text-muted-foreground" />}
+            // 图标换成仪表盘：↑ 箭头读起来像「上传」，与吞吐量的语义对不上。
+            icon={<Gauge className="size-3 text-muted-foreground" />}
             label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
-            value={tokensPerSecond === null ? "—" : `${streaming ? "" : "~"}${tokensPerSecond}`}
+            // 带单位 `t/s`：`48` 这种裸数字读者无法确认是 token 还是请求数。
+            // 结束后的值仍是估算（用 Pi 的 durationMs），保留 `~` 前缀。
+            value={
+              tokensPerSecond === null
+                ? "—"
+                : // 大数字压缩到 `1.2k`，否则 220px 里会把另外两项挤出去。
+                  `${streaming ? "" : "~"}${formatCompactShort(tokensPerSecond)} t/s`
+            }
             dim={tokensPerSecond === null}
           />
           <Metric
