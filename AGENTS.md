@@ -1789,6 +1789,16 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 | 背景 | 用 `electron-installer-dmg` 自带的通用背景（白底 + 箭头，无品牌标识）；不另做一张 658×498 的位图 |
 | 签名 | **未签名、未公证**：仓库没有 Apple 开发者证书 |
 
+- **必须做一次 ad-hoc 重签**（`forge.config.ts` 的 `postPackage` 钩子执行
+  `codesign --force --deep --sign - <app>`）：不签时 Forge 产出的 bundle 是
+  `Identifier=Electron` + `Info.plist=not bound` 的半签名状态，macOS 的 TCC
+  （本地网络、屏幕录制等）无法把授权与这个应用对应起来 —— 表现为「设置 › 隐私与安全性 ›
+  本地网络 里已经允许 Pi Cable，应用仍然连不上 ssh」。重签后 `Identifier` 取
+  `appBundleId`（`com.picable.app`）、Info.plist 被绑定，`codesign --verify --deep` 通过。
+  - 不要用 Forge 的 `osxSign`：没有开发者证书时它 `security find-identity -v` 失败，
+    而 `continueOnError: true` 会让打包静默继续，产出的仍是半签名 bundle（实测）。
+  - ad-hoc 签名**不是**发行签名：仍不公证、不满足 Gatekeeper 的首次打开要求
+    （右键「打开」或 `xattr -dr com.apple.quarantine`）。
 - 首次打开被 Gatekeeper 拦时，右键「打开」即可；或在终端 `xattr -dr com.apple.quarantine "/Applications/Pi Cable.app"`。
 - `npm run make:dmg` 的 `--targets` **只能写 maker 名 `dmg`**，不能写包名 `@electron-forge/maker-dmg`：
   写包名时 Forge 找不到同名 maker，会退回 `{ name: <包名>, config: undefined }`，

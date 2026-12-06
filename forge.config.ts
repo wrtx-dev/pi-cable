@@ -23,6 +23,15 @@ const config: ForgeConfig = {
   packagerConfig: {
     // 打包后的目录名与应用名。`productName` 也写在这里，避免两者漂移（§17.1）。
     name: "Pi Cable",
+    /*
+     * 稳定的 bundle id（§11.1）。
+     *
+     * 不设时 Electron 默认用 `com.electron.<name>`，而 Forge 打包后**没有对 app
+     * bundle 重新签名**：`codesign -dv` 显示 `Identifier=Electron`、`Info.plist=not bound`。
+     * 这种不自洽的签名会让 macOS 的 TCC（本地网络 / 屏幕录制等）认不出这个应用 ——
+     * 即使「设置 › 隐私与安全性 › 本地网络」里已经打开 Pi Cable，连接仍被拒绝（实测）。
+     */
+    appBundleId: "com.picable.app",
     // 应用图标：darwin 取 icon.icns、win32 取 icon.ico、linux 取 icon.png（由 npm run icons 生成）。
     // 不配它的话，Dock 与「关于」面板都会显示 Electron 的默认图标。
     icon: resolve("resources/icons/icon"),
@@ -43,6 +52,31 @@ const config: ForgeConfig = {
       NSLocalNetworkUsageDescription:
         "Pi Cable 需要通过 SSH 连接你配置的远程 Pi 主机（通常在同一局域网内）。" +
         "Pi Cable uses SSH to reach the remote Pi hosts you configured, usually on your local network.",
+    },
+  },
+  hooks: {
+    /**
+     * macOS 打包后用 `codesign` 做一次 **ad-hoc 重签**（§11.1）。
+     *
+     * 为什么不用 Forge 的 `osxSign`：没有开发者证书时它内部执行
+     * `security find-identity -v` 后失败，而 `continueOnError: true` 让打包照常结束 ——
+     * 结果是一个「半签名」的 bundle：`Identifier=Electron`、`Info.plist=not bound`。
+     * 这种身份不自洽会让 macOS 的 TCC（本地网络等）认不出应用：
+     * 用户明明在「隐私与安全性 › 本地网络」里打开了 Pi Cable，连接仍被拒绝（实测）。
+     *
+     * `codesign --force --deep --sign - <app>` 是纯 ad-hoc 签名：不需要证书，
+     * 但会绑定 Info.plist、让 Identifier 取 `appBundleId`、并深度签名内部框架。
+     */
+    postPackage: async (_config, options) => {
+      if (options.platform !== "darwin") return;
+      const { execFile } = await import("node:child_process");
+      const { promisify } = await import("node:util");
+      const run = promisify(execFile);
+      for (const outputPath of options.outputPaths) {
+        const app = resolve(outputPath, "Pi Cable.app");
+        // `--deep` 会连带签内部 framework / helper；失败就让打包失败，不静默吞掉。
+        await run("codesign", ["--force", "--deep", "--sign", "-", app], { timeout: 180_000 });
+      }
     },
   },
   rebuildConfig: {},

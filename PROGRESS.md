@@ -2271,6 +2271,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 缺陷：启动后不连接已展开的远程主机 | 懒加载只挂在点击上，展开状态又会持久化 → 重启后停在「正在读取会话…」且无提示 | 已改为**导入即连接**（启动时并发拉取全部 `remote.hosts`）；展开仅用于失败后手动重试 |
 | 缺陷：远程会话名全变成时间 | 远端 99 个会话里 0 个有 `session_info`，而列表只回传名称 → 侧栏退化成时间 | 已修复：同时回传首条用户消息前 8KB 并提取预览；真机 99/99 有预览 |
 | 缺陷：远程会话列表恒为空 | 默认目录 `$HOME/.pi/agent/sessions` 被单引号包裹导致远端不展开 → `exit 3` → 空列表 | 已修复（`quoteRemotePath` 支持 `$HOME`，实跑 `thinkpad` 得 99 条）；新增 1 例脚本断言 |
+| 缺陷：dmg 已授权本地网络仍连不上 | 产物是半签名 bundle（`Identifier=Electron`、`Info.plist=not bound`），TCC 认不出应用 | 已修复：`postPackage` 钩子用 `codesign --force --deep --sign -` 做 ad-hoc 重签，Identifier 变为 `com.picable.app`、Info.plist 已绑定、`codesign --verify --deep --strict` 通过；另设 `appBundleId` 稳定身份。dmg 已重出 |
 | 缺陷：dmg 版连不上 ssh | ① Finder 启动不继承 `SSH_AUTH_SOCK`（agent 里的密钥不可用）；② macOS 15+ 的本地网络权限没有 usage description，连接被静默拒绝 | 已修复：`ensureSshAgent()` 找回并验证 agent socket（`ssh-add -l` 退出码 0/1）；`forge.config.ts` 加 `NSLocalNetworkUsageDescription`（已确认打进 Info.plist）；已重出 dmg |
 | 缺陷：dmg 版报「找不到 pi」 | 从 Finder 启动的 macOS 应用不继承 shell PATH；dev（终端启动）正常 | 已修复：`ensureToolPath()` 在 bootstrap 最前面合并登录 shell PATH 与常见工具目录；模拟 `/usr/bin:/bin` 的用例能解析到 pi |
 | 缺陷：后端不可用时设置页打不开 | 预检失败分支只渲染错误页，齿轮点了没反应 | 已修复：该分支按 `view` 渲染 `SettingsNav` + `SettingsView` |
