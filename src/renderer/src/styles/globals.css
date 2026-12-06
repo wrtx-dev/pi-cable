@@ -125,12 +125,13 @@
    * 动画都很轻：只在「有任务在跑」时出现，滚动填充 1.4s 一次，
    * 文字光泽 3.2s 扫一遍。`prefers-reduced-motion` 下全部关掉（只留静止状态）。
    */
-  @keyframes square-progress {
-    0% {
-      transform: translateX(-120%);
-    }
-    100% {
-      transform: translateX(320%);
+  /*
+   * 方形进度环（与 Pi TUI 同款观感）：高亮段绕方框四边走。
+   * 周长约 50（13.5 边长、rx 2.5），dash 8 + gap 42 正好一圈。
+   */
+  @keyframes square-orbit {
+    to {
+      stroke-dashoffset: -50;
     }
   }
 
@@ -143,8 +144,8 @@
     }
   }
 
-  .square-progress {
-    animation: square-progress 1.4s ease-in-out infinite;
+  .square-orbit {
+    animation: square-orbit 1.3s linear infinite;
   }
 
   /*
@@ -170,7 +171,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .square-progress,
+    .square-orbit,
     .metal-sheen {
       animation: none;
     }

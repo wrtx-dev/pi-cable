@@ -1538,9 +1538,13 @@ export function App(): JSX.Element {
               />
               )}
 
-              {/* 工作状态：输入框**外**的左上方（§7.1）。方形进度 + 随机一句 + 金属光泽。 */}
-              <div className="flex min-h-0 px-6">
-                <WorkIndicator active={chat.streaming || chat.compacting} />
+              {/* 工作状态：输入框**外**的左上方（§7.1）。
+                  外层刻意套用与 Composer 完全相同的 `px-6` + `max-w-[46rem]`，
+                  否则进度环的左边缘会比输入框偏几像素（用户实测发现）。 */}
+              <div className="px-6">
+                <div className="mx-auto w-full max-w-[46rem]">
+                  <WorkIndicator active={chat.streaming || chat.compacting} />
+                </div>
               </div>
 
               {/* 扩展用 setWidget 投放的文本块：`aboveEditor` 在输入框上方，`belowEditor` 在下方

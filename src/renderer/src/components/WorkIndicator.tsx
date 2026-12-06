@@ -2,7 +2,8 @@
  * 输入框左上方的工作状态指示（AGENTS.md §7.1）。
  *
  * 由两部分组成，缺一不可：
- * - **方形进度块**：一个圆角小方块里反复扫过的填充条，不需要知道百分比
+ * - **方形进度环**：对齐 Pi TUI 的做法 —— 一个圆角方框的**边框**上有一段高亮
+ *   绕着四边走（SVG `stroke-dasharray` + `stroke-dashoffset` 动画）。不需要百分比
  *   （Pi 不提供 token 进度），只表达「在跑」；
  * - **一句话**：每轮工作随机取一句（§`work-phrases`），文字上有金属光泽左右扫过
  *   （`--metal-sheen` 动画），让等待有生气但不抢眼。
@@ -38,16 +39,42 @@ export function WorkIndicator({ active }: { active: boolean }): JSX.Element | nu
   if (!active) return null;
 
   return (
-    <div className="flex items-center gap-2 px-1 pb-1.5" data-work-indicator="">
-      {/* 方形进度：内条反复从左扫到右（`square-progress` 动画，见 globals.css）。 */}
-      <span
+    // 左边缘与输入框卡片对齐：外层由 App 提供与 Composer 相同的 px-6 + max-w-[46rem]，
+    // 这里**不能再加水平内边距**（早先的 px-1 让它比输入框右移了 4px，用户实测发现）。
+    <div className="flex items-center gap-2 pb-1.5" data-work-indicator="">
+      {/* 方形进度环：高亮段绕方框四边走一圈（`.square-orbit`，见 globals.css）。
+          尺寸 14px，与输入框左侧留白同起点。 */}
+      <svg
         aria-hidden
-        className="relative grid size-3.5 shrink-0 place-items-center overflow-hidden rounded-[3px] bg-muted"
+        viewBox="0 0 16 16"
+        className="size-3.5 shrink-0 overflow-visible text-foreground"
+        fill="none"
       >
-        <span className="absolute inset-[2px] overflow-hidden rounded-[2px]">
-          <span className="square-progress block h-full w-1/3 rounded-[2px] bg-foreground/70" />
-        </span>
-      </span>
+        {/* 轨道：整圈弱色，保证「空」的时候也能看出这是个方框。 */}
+        <rect
+          x="1.25"
+          y="1.25"
+          width="13.5"
+          height="13.5"
+          rx="2.5"
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeWidth="1.6"
+        />
+        {/* 高亮段：dash 长度 8 / 间隙 42（周长约 50），靠 dashoffset 动画绕行。 */}
+        <rect
+          x="1.25"
+          y="1.25"
+          width="13.5"
+          height="13.5"
+          rx="2.5"
+          className="square-orbit"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeDasharray="8 42"
+        />
+      </svg>
 
       <span
         role="status"
