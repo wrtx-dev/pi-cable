@@ -2256,6 +2256,26 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 生产构建（§16.1） | `npm run package` + 直接启动产物 14s（`ELECTRON_ENABLE_LOGGING=1`） | 通过（打包成功；进程存活；无 `Uncaught`/`TypeError`/加载失败） |
 | 缺陷：`$HOME/...` 被路径校验误拒 | 验收用例 4 首次失败 → 修 → 重跑 | 已修复（`prepareRemoteWorkspace` 放行 `$HOME`）；新增 1 例回归用例 |
 
+### 性能专项评审（2026-12-07，全量代码）
+
+| 序 | 位置 | 问题 | 量级 | 状态 |
+|---|---|---|---|---|
+| 1 | `session-index.ts:226` | 会话文件任一变化就**整文件重扫**，正文行也 `JSON.parse`，而只需要头 + 尾 | 64MB 文件 64ms / 目录冷扫 569ms；活动会话每轮 150–200ms 主进程 CPU | 未修（需改增量扫描，见 TODO P1） |
+| 2 | `remote-sessions.ts:204` | 每个会话文件串行起约 10 个进程；30s 轮询还 `force` | 72 文件 0.8s，远端线性放大 → 易触 20s 超时 | 未修（合并成一次 awk + 加 TTL） |
+| 3 | `Markdown.tsx:112` | 流式消息每帧全量重解析 Markdown | 2 万字回答 ≈ 600 次全量解析 | 未修（节流到 120–150ms 或只解析尾块） |
+| 4 | `index.ts:1332` | watcher 为判断「文件集合变化」跑完整 `list()`；主进程侧无 inflight 合并 | 每轮额外 1–3 次全量扫描，与大文件并发解析两遍 | 未修（readdir + inflight 合并 + 限并发） |
+| 5 | `chat-sections.ts:43` | `splitIntoSections` 每帧全量重算，`hasText` 用 `trim()` 分配字符串 | 1800 条历史每帧数百 KB 分配 | **已修**：`hasText` 改 `/\S/.test`（本提交）；增量缓存未做 |
+| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | 未修（memo + 稳定回调） |
+| 7 | `remote-sessions.ts:210` | 预览每会话回传 8KB，JS 侧只用 120 字符 | 200 会话每次 1.6MB，每 30s 一次 | **已修**：远端截断到 512 字符 |
+| 8 | `MessageItem.tsx:210` | `MessageItem` 未 memo，未变化的行也重跑内容块构建 | 每帧 O(视口行 × 内容块) | **已修**：`memo(MessageItemInner)` |
+| 9 | `remote-files.ts:301` | 每个远程 `@` 起一条 ssh，串行 | 5 个引用 = 5 次握手（秒级） | 未修（合并成一条 ssh / ControlMaster） |
+| 10 | `pi-service.ts:1426` | `getSystemPrompt` 拿完整 entries 再过滤 | 64MB 会话数十 MB 峰值 | 未修（先过滤 system 条目） |
+
+历史优化点复查：`jsonl` O(n) 分帧、33ms 合帧、解析前节流、展示载荷裁剪、图片按需取回、
+虚拟列表、Markdown memo、health 30s 缓存、文件列表缓存、后台运行时不走 IPC —— 均仍在。
+唯一**部分回退**：§7.9 的「会话列表扫描合并」只做在渲染层，主进程侧（watcher / LIST_SESSIONS）
+没有 inflight 合并。
+
 ### 审查记录（§16.4）
 
 | 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |

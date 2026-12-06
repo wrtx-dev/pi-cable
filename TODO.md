@@ -92,6 +92,17 @@
 | 多主机 toast 覆盖 | 已修：批量连接聚合成「N 台主机 / M 个会话」，失败另给一条 |
 | 远端自定义 agentDir | 已修：脚本按 `PI_CODING_AGENT_DIR` 解析，否则 `$HOME/.pi/agent/sessions` |
 
+## P0 — 性能（评审 2026-12-07）
+
+| 项 | 说明 | 验证方式 |
+|---|---|---|
+| 会话扫描改增量 | `SessionIndex` 只读首行 + 末尾 64KB，不解析正文行（当前整文件解析，64MB 文件 64ms/次） | 用 64MB 会话测 `list()` 耗时，应接近 mtime 检查 |
+| 主进程扫描合并 | watcher 的 `readPaths` 改纯 readdir；`list()` 加 inflight 合并与并发上限 | 同一时刻并发两次 `list()` 只扫一次 |
+| Markdown 重解析节流 | 流式时 120–150ms 解析一次，帧间只追加纯文本 | 2 万字回答期间不出现长任务（performance 面板） |
+| Sidebar / StatusCard memo | 流式期间侧栏与状态卡不再每帧 reconcile | React DevTools Profiler 帧数对比 |
+| 远端列会话合并进程 | 把 stat/head/tail/grep 合成一次 awk；`sshSessions` 加 TTL，轮询不再 force | 200 会话耗时与 ssh 次数 |
+| 远程 @ 合并 ssh | 多个引用走一条脚本（带分隔符），或复用 ControlMaster | 5 个引用只起 1 条 ssh |
+
 ## P1 — 缺陷修复
 
 | 项 | 说明 | 验证方式 |

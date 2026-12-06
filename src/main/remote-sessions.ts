@@ -207,7 +207,9 @@ export function buildListSessionsScript(
     `  h=$(head -n 1 "$f" 2>/dev/null | tr -d '\\r\\n')`,
     `  n=$(tail -c 65536 "$f" 2>/dev/null | grep -a '"type":"session_info"' | tail -n 1 | tr -d '\\r\\n')`,
     // 首条用户消息：只取前 8KB（一条用户消息可能很长），压平在 JS 侧做。
-    `  u=$(grep -a -m1 '"role":"user"' "$f" 2>/dev/null | cut -c1-8192 | tr -d '\\r\\n')`,
+    // 只回传 512 字符：JS 侧最终只留 120，按 8KB 传会让 200 个会话每次多 1.6MB 流量
+    // （性能评审 #7）。
+    `  u=$(grep -a -m1 '"role":"user"' "$f" 2>/dev/null | cut -c1-512 | tr -d '\\r\\n')`,
     `  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$2" "$f" "$h" "$n" "$u"`,
     `done`,
   ].join("\n");

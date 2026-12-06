@@ -40,7 +40,9 @@ function hasText(entry: ChatEntry): boolean {
   if (message.role !== "assistant") return false;
   const content = message.content;
   if (!Array.isArray(content)) return false;
-  return content.some((block) => block.type === "text" && block.text.trim() !== "");
+  // `trim()` 会为每个文本块生成新字符串；流式期间这段逻辑每帧都跑，
+  // 改用不分配的正则判断（性能评审 #5）。
+  return content.some((block) => block.type === "text" && /\S/u.test(block.text));
 }
 
 /**
