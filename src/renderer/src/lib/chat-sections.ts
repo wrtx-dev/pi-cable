@@ -1,14 +1,18 @@
 /**
- * 把一个 turn 内的消息切成「可见」与「折叠」两类（AGENTS.md §7.3）。
+ * 把一个 turn 切成「可见消息」与「折叠的过程」两类（AGENTS.md §7.3）。
  *
- * 规则（由用户定义）：
- * - 以 user 消息为 turn 边界；
- * - turn 内若存在**同时带文本与工具调用**的助手消息，它就是分割点：
- *   它之前的消息进前一个折叠区、它之后的消息进后一个折叠区，它本身保持可见；
- * - 没有分割点时整轮原样可见（工具卡与思考块本身已各自可折叠）。
+ * 规则（2026-12-07 澄清后定稿）：
+ * - 以 user 消息切 turn；
+ * - **带文本输出的助手消息永远可见**（它就是给人看的内容，折叠掉等于丢信息）；
+ * - turn 内连续的「纯过程」消息（只有工具调用 / 思考，没有文本）收进一个折叠区；
+ * - 折叠区只对含工具调用或思考的区块生效；纯文本永远不会被折叠；
+ * - 没有文本消息的 turn（「工具→工具→工具」）整轮就是一个折叠区。
  *
- * 这样「读得懂的结论」留在外面，「中间过程」（思考、连续工具调用）被收起来，
- * 一屏能看到更多轮次，同时随时可以展开看细节。
+ * 早先的实现是「找一条带文本+工具调用的消息当分割点」，问题有二：
+ * 1. 分割点之后若还有带文本的消息，会被一起收进折叠区（用户实测「有工具调用
+ *    也有文本输出的也被折叠了」）；
+ * 2. 整轮没有文本的 turn 找不到分割点，一条都不折叠。
+ * 现在改为「按内容分类」而不是「按位置切分」，两个问题都不存在。
  */
 
 import type { ChatEntry } from "./chat-state";
@@ -23,36 +27,13 @@ export interface ChatSection {
   entries: ChatEntry[];
   /** 折叠区的统计（标题里显示）。 */
   stats?: { messages: number; toolCalls: number; thinking: number };
-  /** 折叠区的位置（在分割点之前 / 之后），用于文案。 */
-  side?: "before" | "after";
 }
 
 /**
- * 判断一条助手消息是否「同时有文本与工具调用」。
+ * 判断一条助手消息是否带非空文本输出。
  *
  * @param entry 会话条目。
- * @returns 同时具备两者时 true。
- */
-function isSplitter(entry: ChatEntry): boolean {
-  const message = entry.message;
-  if (message.role !== "assistant") return false;
-  const content = message.content;
-  if (!Array.isArray(content)) return false;
-  let hasText = false;
-  let hasTool = false;
-  for (const block of content) {
-    if (block.type === "text" && block.text.trim() !== "") hasText = true;
-    if (block.type === "toolCall") hasTool = true;
-    if (hasText && hasTool) return true;
-  }
-  return false;
-}
-
-/**
- * 一条助手消息是否带非空文本（turn 的「结论」）。
- *
- * @param entry 会话条目。
- * @returns 带文本时 true。
+ * @returns 带文本时 true（这类消息永远可见）。
  */
 function hasText(entry: ChatEntry): boolean {
   const message = entry.message;
@@ -60,31 +41,6 @@ function hasText(entry: ChatEntry): boolean {
   const content = message.content;
   if (!Array.isArray(content)) return false;
   return content.some((block) => block.type === "text" && block.text.trim() !== "");
-}
-
-/**
- * 找一个 turn 的分割点。
- *
- * 规则优先级：
- * 1. **同时带文本与工具调用**的助手消息（用户定义的规则，最常见的形态是
- *    「说一句 → 立刻调工具」）；
- * 2. 没有这种消息时，回退到**最后一条带文本**的助手消息（turn 的结论）。
- *    实测真实会话里「both」只占约 9%（942 条工具消息 vs 97 条 both），
- *    只按规则 1 会让大多数 turn 完全不折叠 —— 用户看到的「没有折叠」即由此而来。
- *
- * @param turn 一个 turn 内的条目（不含 user 消息）。
- * @returns 分割点下标；空 turn 时 -1。
- */
-function findSplitIndex(turn: ChatEntry[]): number {
-  const bothIndex = turn.findIndex(isSplitter);
-  if (bothIndex !== -1) return bothIndex;
-  for (let index = turn.length - 1; index >= 0; index -= 1) {
-    const entry = turn[index];
-    if (entry && hasText(entry)) return index;
-  }
-  // 整轮都没有文本（例如「工具→工具→工具」的中间轮）：把最后一条当作可见的落点，
-  // 其余过程消息照样折叠起来 —— 否则这类 turn 一条都不会收（用户反馈「没全部折叠」）。
-  return turn.length > 0 ? turn.length - 1 : -1;
 }
 
 /**
@@ -102,7 +58,6 @@ export function summarizeEntries(entries: ChatEntry[]): {
   let thinking = 0;
   for (const entry of entries) {
     const message = entry.message;
-    // 只有 assistant 消息带内容块数组（用户消息可能是纯字符串）。
     if (message.role !== "assistant") continue;
     const content = message.content;
     if (!Array.isArray(content)) continue;
@@ -122,62 +77,45 @@ export function summarizeEntries(entries: ChatEntry[]): {
  */
 export function splitIntoSections(entries: ChatEntry[]): ChatSection[] {
   const sections: ChatSection[] = [];
-  // 当前 turn 的累积。
-  let turn: ChatEntry[] = [];
+  /** 当前累积的「纯过程」消息。 */
+  let process: ChatEntry[] = [];
 
-  /** 收尾一个 turn：找分割点并按规则切块。 */
-  const flushTurn = (): void => {
-    if (turn.length === 0) return;
-    const current = turn;
-    turn = [];
-
-    const splitIndex = findSplitIndex(current);
-    if (splitIndex === -1) {
-      for (const entry of current) {
-        sections.push({ key: entry.key, kind: "visible", entries: [entry] });
-      }
+  /** 收尾一段过程消息：有工具/思考才折叠，否则逐条可见。 */
+  const flushProcess = (): void => {
+    if (process.length === 0) return;
+    const current = process;
+    process = [];
+    const stats = summarizeEntries(current);
+    if (stats.toolCalls + stats.thinking > 0) {
+      sections.push({
+        key: `collapsed:${current[0]?.key ?? "p"}`,
+        kind: "collapsed",
+        entries: current,
+        stats,
+      });
       return;
     }
-
-    const before = current.slice(0, splitIndex);
-    const splitter = current[splitIndex] as ChatEntry;
-    const after = current.slice(splitIndex + 1);
-
-    const beforeStats = summarizeEntries(before);
-    const afterStats = summarizeEntries(after);
-
-    // 纯文本的消息不该被收起来：折叠区的价值在于「过程」，不是「结论」。
-    if (before.length > 0 && beforeStats.toolCalls + beforeStats.thinking > 0) {
-      sections.push({
-        key: `collapsed:${before[0]?.key ?? "b"}:before`,
-        kind: "collapsed",
-        entries: before,
-        stats: beforeStats,
-        side: "before",
-      });
-    }
-    sections.push({ key: splitter.key, kind: "visible", entries: [splitter] });
-    if (after.length > 0 && afterStats.toolCalls + afterStats.thinking > 0) {
-      sections.push({
-        key: `collapsed:${after[0]?.key ?? "a"}:after`,
-        kind: "collapsed",
-        entries: after,
-        stats: afterStats,
-        side: "after",
-      });
+    for (const entry of current) {
+      sections.push({ key: entry.key, kind: "visible", entries: [entry] });
     }
   };
 
   for (const entry of entries) {
     if (entry.message.role === "user") {
-      // user 消息开启新的一轮：先把上一轮收尾，user 消息本身直接可见。
-      flushTurn();
+      // user 消息既是 turn 边界也是内容：先把上一段过程收尾，再让自己可见。
+      flushProcess();
       sections.push({ key: entry.key, kind: "visible", entries: [entry] });
       continue;
     }
-    turn.push(entry);
+    if (hasText(entry)) {
+      // 带文本的助手消息：可见，并切断过程折叠（前后各成一段）。
+      flushProcess();
+      sections.push({ key: entry.key, kind: "visible", entries: [entry] });
+      continue;
+    }
+    process.push(entry);
   }
-  flushTurn();
+  flushProcess();
 
   return sections;
 }
