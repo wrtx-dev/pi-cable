@@ -96,10 +96,10 @@
 
 | 项 | 说明 | 验证方式 |
 |---|---|---|
-| 会话扫描改增量 | `SessionIndex` 只读首行 + 末尾 64KB，不解析正文行（当前整文件解析，64MB 文件 64ms/次） | 用 64MB 会话测 `list()` 耗时，应接近 mtime 检查 |
-| 主进程扫描合并 | watcher 的 `readPaths` 改纯 readdir；`list()` 加 inflight 合并与并发上限 | 同一时刻并发两次 `list()` 只扫一次 |
+| ~~会话扫描改增量~~ | 已完成：只读首尾 64KB 窗口 + `list()` 8 并发上限 | 5MB 会话 1ms（临时用例验证，已删除） |
+| ~~watcher 只列目录~~ | 已完成：`readPaths` 改纯 readdir（`list()` 的 inflight 合并仍未做） | — |
 | Markdown 重解析节流 | 流式时 120–150ms 解析一次，帧间只追加纯文本 | 2 万字回答期间不出现长任务（performance 面板） |
-| Sidebar / StatusCard memo | 流式期间侧栏与状态卡不再每帧 reconcile | React DevTools Profiler 帧数对比 |
+| ~~Sidebar memo~~ | 已完成 `memo(Sidebar)`；**回调稳定化未做**（仍每次渲染新建箭头函数，memo 会失效） | Profiler 帧数对比 |
 | 远端列会话合并进程 | 把 stat/head/tail/grep 合成一次 awk；`sshSessions` 加 TTL，轮询不再 force | 200 会话耗时与 ssh 次数 |
 | 远程 @ 合并 ssh | 多个引用走一条脚本（带分隔符），或复用 ControlMaster | 5 个引用只起 1 条 ssh |
 

@@ -13,7 +13,7 @@
 
 import { watch } from "node:fs";
 import type { FSWatcher } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   BrowserWindow,
@@ -1328,10 +1328,30 @@ async function bootstrap(): Promise<void> {
     /** 已知的会话文件集合：只有集合变化才值得通知渲染层。 */
     let knownPaths: Set<string> | null = null;
 
-    /** 读取当前会话文件集合（只取路径，内容解析由 `SessionIndex` 的缓存负责）。 */
+    /**
+     * 读取当前会话文件集合。
+     *
+     * **只列目录**、不解析内容：这里只需要判断「新增 / 删除 / 改名」，
+     * 走 `sessionIndex.list()` 会把整轮解析都付一遍（性能评审 #4）。
+     */
     const readPaths = async (): Promise<Set<string>> => {
-      const sessions = await sessionIndex?.list();
-      return new Set((sessions ?? []).map((session) => session.path));
+      const paths = new Set<string>();
+      try {
+        const buckets = await readdir(root, { withFileTypes: true });
+        for (const bucket of buckets) {
+          if (bucket.isDirectory()) {
+            const inner = await readdir(`${root}/${bucket.name}`);
+            for (const name of inner) {
+              if (name.endsWith(".jsonl")) paths.add(`${root}/${bucket.name}/${name}`);
+            }
+          } else if (bucket.name.endsWith(".jsonl")) {
+            paths.add(`${root}/${bucket.name}`);
+          }
+        }
+      } catch {
+        // 目录被删 / 权限不足：当作空集合，下一轮再说。
+      }
+      return paths;
     };
 
     void readPaths().then((paths) => {

@@ -146,9 +146,14 @@ export class SessionIndex {
     }
 
     // 各会话文件互不依赖，并发解析以缩短首屏等待。
-    const summaries = (
-      await Promise.all(files.map((filePath) => this.readSummary(filePath)))
-    ).filter((item): item is SessionSummary => item !== null);
+    // 并发生控：几百个会话时 `Promise.all` 会同时打开几百个文件（EMFILE / 内存尖峰）。
+    const summaries: SessionSummary[] = [];
+    const CONCURRENCY = 8;
+    for (let index = 0; index < files.length; index += CONCURRENCY) {
+      const batch = files.slice(index, index + CONCURRENCY);
+      const results = await Promise.all(batch.map((filePath) => this.readSummary(filePath)));
+      for (const item of results) if (item !== null) summaries.push(item);
+    }
 
     // 缓存只增不删会让「已删除 / 已改名」的会话永远占着内存（每个条目还带解析结果）。
     // 扫描结束后把本轮没见到的路径清掉即可 —— 列表本来就是全量扫描。
@@ -230,7 +235,7 @@ export class SessionIndex {
     let handle: FileHandle | null = null;
     try {
       handle = await open(filePath, "r");
-      const parsed = await this.streamParse(handle);
+      const parsed = await this.streamParse(handle, fileStat.size);
       if (!parsed) return null;
 
       this.cache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
@@ -248,64 +253,43 @@ export class SessionIndex {
    * @param handle 已打开的文件句柄。
    * @returns 解析结果；首行不是有效的会话头时返回 null。
    */
-  private async streamParse(handle: FileHandle): Promise<ParsedSessionFile | null> {
-    // 用一个可变对象收集结果，避免闭包内对 `let` 赋值带来的类型收窄问题。
+  private async streamParse(
+    handle: FileHandle,
+    size: number,
+  ): Promise<ParsedSessionFile | null> {
+    /*
+     * 只读**首尾两个窗口**，不整文件解析。
+     *
+     * 需要的三样东西都在两端：header（首行）、首条用户消息（开头附近）、
+     * 最后一条 `session_info`（重命名是追加写，在文件末尾）。
+     * 原来的做法是把整个文件按行 `JSON.parse` —— 64MB 的会话要 64ms，
+     * 活动会话每轮刷新 2–3 次就是 150–200ms 主进程 CPU（性能评审 #1）。
+     */
     const found: { header: ParsedSessionFile | null; name?: string; preview?: string } = {
       header: null,
       name: undefined,
       preview: undefined,
     };
-
-    // 流式解码器保证跨块被切断的多字节字符能正确重组。
     const decoder = new TextDecoder("utf-8", { fatal: false });
-    const buffer = Buffer.alloc(CHUNK_BYTES);
+    const WINDOW = 64 * 1024;
 
-    /*
-     * 未完成的一行用**分片数组**累积，只在遇到 LF 时 join 一次。
-     *
-     * 早先是 `carry += chunk` + 反复 indexOf：一条几十 MB 的单行 entry
-     * （大工具输出 / base64）会让每次 += 生成新字符串并展平，整体退化成 O(n²)
-     * —— 和 §6.2 在 `jsonl.ts` 里修过的是同一个坑，这里此前没跟上。
-     */
-    let carryParts: string[] = [];
-    /** 单行长度上限：超过就丢弃（解析不了，也不该把内存吃满）。 */
-    const MAX_LINE_CHARS = 64 * 1024 * 1024;
-    let carryLength = 0;
-
-    for (;;) {
-      const { bytesRead } = await handle.read(buffer, 0, CHUNK_BYTES, null);
-      if (bytesRead === 0) break;
-
-      const text = decoder.decode(buffer.subarray(0, bytesRead), { stream: true });
-      let start = 0;
-      for (;;) {
-        const newlineIndex = text.indexOf("\n", start);
-        if (newlineIndex === -1) {
-          const rest = text.slice(start);
-          if (rest !== "") {
-            carryParts.push(rest);
-            carryLength += rest.length;
-            if (carryLength > MAX_LINE_CHARS) {
-              // 超长单行：丢掉已累积部分，避免无界增长。
-              carryParts = [];
-              carryLength = 0;
-            }
-          }
-          break;
-        }
-
-        const head = text.slice(start, newlineIndex);
-        const line = carryParts.length > 0 ? carryParts.join("") + head : head;
-        carryParts = [];
-        carryLength = 0;
-        applyLine(line, found);
-        start = newlineIndex + 1;
-      }
+    const headLength = Math.min(size, WINDOW);
+    if (headLength > 0) {
+      const head = Buffer.alloc(headLength);
+      await handle.read(head, 0, headLength, 0);
+      for (const line of decoder.decode(head).split("\n")) applyLine(line, found);
     }
 
-    // 处理文件末尾没有换行符的最后一行。
-    const tail = carryParts.join("") + decoder.decode();
-    if (tail.trim() !== "") applyLine(tail, found);
+    if (size > headLength) {
+      const tailLength = Math.min(size, WINDOW);
+      const tail = Buffer.alloc(tailLength);
+      await handle.read(tail, 0, tailLength, size - tailLength);
+      const lines = decoder.decode(tail).split("\n");
+      // 第一行可能是被窗口切断的残行，从第二行开始。
+      for (let index = 1; index < lines.length; index += 1) {
+        applyLine(lines[index] as string, found);
+      }
+    }
 
     if (!found.header) return null;
     return { ...found.header, name: found.name, preview: found.preview };

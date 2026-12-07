@@ -7,7 +7,7 @@
  */
 
 import { FolderPlus, Server } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { BrandBar } from "@renderer/components/BrandBar";
 import { MachineSection } from "@renderer/components/MachineSection";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
@@ -65,7 +65,7 @@ function readExpanded(): Set<string> {
  * @param props.platform 当前平台，品牌行据此给 macOS 红绿灯让位。
  * @param props.footer 左栏底部内容（状态卡），由 App 组装后传入。
  */
-export function Sidebar({
+function SidebarInner({
   sessions,
   session,
   workspace,
@@ -465,3 +465,9 @@ export function Sidebar({
     </aside>
   );
 }
+
+/**
+ * 记忆化导出：流式期间 App 每 33ms 重渲染一次，未变化的 props 不该让整棵
+ * 会话列表（含每条的 DropdownMenu）跟着 reconcile（性能评审 #6）。
+ */
+export const Sidebar = memo(SidebarInner);
