@@ -1503,26 +1503,48 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
     }
   });
 
-  void app.whenReady().then(async () => {
+  void app
+    .whenReady()
+    .then(async () => {
     await bootstrap();
 
     // macOS 下点击 Dock 图标且无窗口时重新创建窗口。
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
-  });
+    })
+    .catch((error: unknown) => {
+      // 启动阶段失败（配置损坏、目录打不开）此前会静默不建窗口 —— 用户只看到白屏。
+      const message = error instanceof Error ? error.message : String(error);
+      dialog.showErrorBox("Pi Cable 启动失败", message);
+      app.exit(1);
+    });
 
   // 除 macOS 外，关闭所有窗口即退出应用。
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
 
-  // 退出前停掉全部 Pi 子进程，避免留下一批孤儿进程。
-  app.on("before-quit", () => {
+  /**
+   * 退出前停掉全部 Pi 子进程，避免留下一批孤儿。
+   *
+   * 必须 `preventDefault` + await：`void disposeAll()` 之后进程立刻退出，
+   * 子进程的 SIGTERM 来不及发完就成了孤儿（评审第 1 轮 #2）。
+   * 3s 兜底：某个子进程赖着不退时不能让应用永远关不掉。
+   */
+  let quitting = false;
+  app.on("before-quit", (event) => {
     isQuitting = true;
     sessionsWatcher?.close();
     sessionsWatcher = null;
     if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
-    void runtimeManager?.disposeAll();
+    if (quitting || !runtimeManager) return;
+    quitting = true;
+    event.preventDefault();
+    const timer = setTimeout(() => app.exit(0), 3000);
+    void runtimeManager.disposeAll().finally(() => {
+      clearTimeout(timer);
+      app.quit();
+    });
   });
 }
