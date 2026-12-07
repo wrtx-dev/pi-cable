@@ -392,7 +392,9 @@ export function ChatView({
           type="button"
           onClick={() => {
             setFollowing(true);
-            scrollToBottom("smooth");
+            // 必须带 guard：平滑动画期间的 scroll 事件会把 following 判回 false，
+            // 按钮在动画中途闪回、并且期间到达的新内容不再跟随（评审第 1 轮 #1）。
+            scrollToBottom("smooth", { guard: true });
           }}
           className={cn(
             "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5",
