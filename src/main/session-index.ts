@@ -286,15 +286,17 @@ export class SessionIndex {
       if (found.preview !== undefined || headLength >= size) break;
     }
 
+    /** 尾窗口的原始行：用来判断「尾窗里到底有没有 session_info」。 */
+    let tailLines: string[] = [];
     if (size > headLength) {
       const tailLength = Math.min(size, WINDOW);
       const tail = Buffer.alloc(tailLength);
       const { bytesRead } = await handle.read(tail, 0, tailLength, size - tailLength);
       const lines = decoder.decode(tail.subarray(0, bytesRead)).split("\n");
-      // 第一行可能是被窗口切断的残行，从第二行开始。
-      for (let index = 1; index < lines.length; index += 1) {
-        applyLine(lines[index] as string, found);
-      }
+      // 第一行可能是被窗口切断的残行，但**也可能是完整行**（窗口边界正好落在
+      // 换行处）。`applyLine` 对解析失败的行直接忽略，所以从 0 开始更安全。
+      for (const line of lines) applyLine(line, found);
+      tailLines = lines;
     }
 
     /*
@@ -307,7 +309,9 @@ export class SessionIndex {
      * mtime+size 缓存吸收。
      */
     if (size > headLength + WINDOW) {
-      const tailHit = found.name !== undefined;
+      // 只看「名字是否已存在」会误判：头窗口里可能有一条**较早**的 session_info，
+      // 此时尾窗没命中也会跳过回退，于是重命名后的新名字永远读不到。
+      const tailHit = tailLines.some((line) => line.includes("session_info"));
       if (!tailHit) {
         const full = Buffer.alloc(size);
         const { bytesRead } = await handle.read(full, 0, size, 0);
