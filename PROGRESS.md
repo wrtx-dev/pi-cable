@@ -2276,6 +2276,12 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 唯一**部分回退**：§7.9 的「会话列表扫描合并」只做在渲染层，主进程侧（watcher / LIST_SESSIONS）
 没有 inflight 合并。
 
+### 事故记录
+
+| 日期 | 事件 | 处理 |
+|---|---|---|
+| 2026-12-07 | `git commit -m "…"` 的正文含反引号（`` `/` ``、`` `/trust` ``），被 shell 当命令替换执行，提交正文丢词 | 在特性分支 `--amend` 后用 `--force-with-lease` 重做 `develop` 的 merge 节点；树内容未变。随后把「重写 develop 提交信息」的四条约束写进 AGENTS §15.5（单人仓库 / 只改 message / 必须 force-with-lease / 当场核对并记录） |
+
 ### 审查记录（§16.4）
 
 | 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
