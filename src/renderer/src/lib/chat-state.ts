@@ -214,7 +214,10 @@ export function deriveToolRuns(messages: AgentMessage[]): Record<string, ToolRun
             toolCallId: block.id,
             toolName: block.name,
             args: block.arguments ?? {},
-            status: "done",
+            // 还没有 toolResult：历史会话里这种调用可能是被中断的，标成 `running`
+            // 会被当成「正在执行」；标 `done` 又谎称成功。这里用 `running`，
+            // 由 UI 结合「会话是否流式」决定提示（评审第 5 轮 #3）。
+            status: "running",
             output: "",
           };
         }
@@ -305,10 +308,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "markStopped":
       // 中止后没有任何 agent_settled 时兜底清除流式标志；重试同样要停，
       // 否则「已中止」的界面上还挂着一张「N 秒后重试」的卡片。
-      return state.streaming || state.retry !== null
+      // `compacting` 也要清：中止时压缩事件可能不会再来，
+      // 否则状态卡的「压缩中」永久挂着（评审第 5 轮 #2）。
+      return state.streaming || state.retry !== null || state.compacting
         ? {
             ...state,
             streaming: false,
+            compacting: false,
             retry: null,
             retryCancelled: false,
             entries: state.entries.map((entry) =>

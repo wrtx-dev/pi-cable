@@ -1702,6 +1702,18 @@ busy = streaming                                   // 正在生成
 - 新增动作必须同时补：`zhCN` / `enUS` 两份文案、单元测试（纯逻辑）、
   以及用真实 `pi` 子进程验证协议形状的冒烟用例（`pi-command-parity.smoke.test.ts`）。
 
+### 7.14 易犯的疏忽（评审反复踩到，写在这里避免再犯）
+
+| 疏忽 | 症状 | 正确做法 |
+|---|---|---|
+| **远端路径没带 `host`** | 用远端 workspace/sessionFile 调 `ensure`，却在本机起了一个 pi 进程 | 凡是从「活动运行时」派生的操作（新建会话 / 侧栏 `+` / 面板动作），`ensure` 必须带 `host`；`RuntimeTarget.host` 就是这个开关 |
+| **依赖数组漏项** | 回调里判断 `bash?.running` / `streaming`，依赖里没写 → 闭包拿旧值，判定失效（例如命令执行中允许了重载） | 回调里读到的每个可变值都要进依赖；宁可用 ref 也别漏 |
+| **`void` 掉 Promise** | `void onStop()` 失败时是 unhandled rejection，界面零反馈 | `void x().catch(() => undefined)`，或走统一的错误横幅 |
+| **无条件回填状态** | 发送失败 `setValue(text)` 把用户新敲的草稿抹掉 | 回填前判空（`setValue(cur => cur === "" ? text : cur)`） |
+| **`setState` 后不刷新派生数据** | 换模型后上下文窗口变了，状态卡仍用旧分母 | 改模型 / 切会话后补 `refreshStats()` |
+| **主进程解析不缓存 / 不设上限** | 每轮全量扫会话、`cat` 大文件进内存 | 首尾窗口 + TTL + 并发上限（§7.9 的性能表） |
+| **只修一处调用点** | 同一个 API 有多处调用（如「回到底部」），只改了一处 | 改完 `grep` 一遍该 API 的全部调用点 |
+
 ## 8. 状态管理（Renderer）
 
 三个 hook，职责互不重叠：
