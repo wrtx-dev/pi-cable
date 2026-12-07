@@ -2265,7 +2265,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 3 | `Markdown.tsx:112` | 流式消息每帧全量重解析 Markdown | 2 万字回答 ≈ 600 次全量解析 | **已修**：流式时最多每 140ms 解析一次（尾帧必达），约 150 次 |
 | 4 | `index.ts:1332` | watcher 为判断「文件集合变化」跑完整 `list()`；主进程侧无 inflight 合并 | 每轮额外 1–3 次全量扫描，与大文件并发解析两遍 | **已修**：watcher 改为纯 readdir 列目录；`list()` 加并发上限 |
 | 5 | `chat-sections.ts:43` | `splitIntoSections` 每帧全量重算，`hasText` 用 `trim()` 分配字符串 | 1800 条历史每帧数百 KB 分配 | **已修**：`hasText` 改 `/\S/.test`（本提交）；增量缓存未做 |
-| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | **memo 已加但目前不命中**：App 每帧新建 7 个内联回调 + `footer` 元素，浅比较必失败。稳定化见 TODO P0 |
+| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | **已修**：状态卡移出 Sidebar（改为左栏外层的兄弟节点），Sidebar 的比较函数忽略 `on*` 回调 —— 流式期间侧栏列表不再随 StatusCard 每帧重渲染 |
 | 7 | `remote-sessions.ts:210` | 预览每会话回传 8KB，JS 侧只用 120 字符 | 200 会话每次 1.6MB，每 30s 一次 | **已修**：远端截断到 512 字符 |
 | 8 | `MessageItem.tsx:210` | `MessageItem` 未 memo，未变化的行也重跑内容块构建 | 每帧 O(视口行 × 内容块) | **已修**：`memo(MessageItemInner)` |
 | 9 | `remote-files.ts:301` | 每个远程 `@` 起一条 ssh，串行 | 5 个引用 = 5 次握手（秒级） | 未修（合并成一条 ssh / ControlMaster） |

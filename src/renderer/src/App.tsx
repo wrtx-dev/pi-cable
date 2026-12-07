@@ -1338,7 +1338,9 @@ export function App(): JSX.Element {
           className={cn(
             // `flex` 必须写：只加宽度过渡会让 `<aside>` 退回内容高度，
             // 侧栏底部的状态卡就会被顶到列表下面（实图碰到过）。
-            "flex shrink-0 overflow-hidden transition-[width] duration-200 ease-out",
+            // `flex-col` 必须有：状态卡现在是侧栏的**兄弟节点**（同在左栏外层），
+            // 少了它两者会左右并排（性能评审 #6 的修复）。
+            "flex shrink-0 flex-col overflow-hidden transition-[width] duration-200 ease-out",
             sidebarCollapsed ? "w-0" : "w-60",
           )}
           aria-hidden={sidebarCollapsed}
@@ -1389,18 +1391,17 @@ export function App(): JSX.Element {
             onCloseRuntime={(path) => setClosingSession(path)}
             busy={switching}
             platform={platform}
-            // 状态卡由 App 组装：它需要 stats / streaming / 扩展状态，全是会话级数据。
-            footer={
-              <StatusCard
-                stats={controller.stats}
-                status={status}
-                streaming={chat.streaming}
-                compacting={chat.compacting}
-                tokensPerSecond={controller.tokensPerSecond}
-                entries={chat.entries}
-                extensionStatuses={extUi.statuses}
-              />
-            }
+          />
+          {/* 状态卡与侧栏**平级**（都在左栏外层）：放在 Sidebar 内部会让它每帧
+              新建的元素通过 props 击穿 memo（性能评审 #6）。 */}
+          <StatusCard
+            stats={controller.stats}
+            status={status}
+            streaming={chat.streaming}
+            compacting={chat.compacting}
+            tokensPerSecond={controller.tokensPerSecond}
+            entries={chat.entries}
+            extensionStatuses={extUi.statuses}
           />
         </div>
       )}
