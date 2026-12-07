@@ -469,5 +469,15 @@ function SidebarInner({
 /**
  * 记忆化导出：流式期间 App 每 33ms 重渲染一次，未变化的 props 不该让整棵
  * 会话列表（含每条的 DropdownMenu）跟着 reconcile（性能评审 #6）。
+ *
+ * 比较时**忽略 `on*` 回调**：App 里它们都是内联箭头函数，每帧引用都不同但语义不变。
+ * 数据 props（sessions / running / footer …）仍按引用比较，因此状态变了照常更新。
  */
-export const Sidebar = memo(SidebarInner);
+export const Sidebar = memo(SidebarInner, (prev, next) => {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  for (const key of keys) {
+    if (key.startsWith("on")) continue;
+    if (prev[key as keyof typeof prev] !== next[key as keyof typeof next]) return false;
+  }
+  return true;
+});

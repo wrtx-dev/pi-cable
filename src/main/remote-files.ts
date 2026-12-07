@@ -259,87 +259,142 @@ export async function expandRemoteFileMentions(
   const skipped: ExpandResult["skipped"] = [];
   if (!text.includes("@")) return { text, expanded: 0, skipped };
 
-  const pieces: string[] = [];
+  /*
+   * 按原文顺序收集「片段」：raw 是普通文本，job 是要远程读取的引用。
+   * 之前是边遍历边往 pieces 里塞，遇到需要并发的引用就得 pop 回来，
+   * 结果非引用的片段会被挤到最后（顺序错乱）。改成有序 segments 后再拼。
+   */
+  type Segment =
+    | { kind: "raw"; text: string }
+    | {
+        kind: "job";
+        token: string;
+        reference: string;
+        remotePath: string;
+      };
+  const segments: Segment[] = [];
   let lastIndex = 0;
   let expanded = 0;
   let total = 0;
   let attempted = 0;
   const deadline = Date.now() + 30_000;
+  const jobs: Array<Extract<Segment, { kind: "job" }>> = [];
 
   for (const match of text.matchAll(MENTION_PATTERN)) {
     const [whole, lead, quoted, bare] = match;
     const reference = quoted ?? bare ?? "";
     const start = (match.index ?? 0) + lead.length;
 
-    pieces.push(text.slice(lastIndex, start));
+    segments.push({ kind: "raw", text: text.slice(lastIndex, start) });
     lastIndex = start + whole.length - lead.length;
 
     // 越界判定只看字符串：远端路径不做本机 realpath。
     if (reference === "" || reference.startsWith("/") || reference.split("/").includes("..")) {
       skipped.push({ token: `@${reference}`, reason: "outside" });
-      pieces.push(`@${reference}`);
+      segments.push({ kind: "raw", text: `@${reference}` });
       continue;
     }
 
     if (attempted >= MAX_REMOTE_MENTIONS || Date.now() > deadline) {
       skipped.push({ token: `@${reference}`, reason: "tooMany" });
-      pieces.push(`@${reference}`);
+      segments.push({ kind: "raw", text: `@${reference}` });
       continue;
     }
     attempted += 1;
 
-    const remotePath = `${workspace.replace(/\/+$/u, "")}/${reference}`;
-    // 远端做一次 realpath 校验：workspace 里可能有过期的符号链接
-    // （克隆仓库里常见的 `link -> ~/.ssh/id_rsa`），只按字符串判 `..` 会漏（评审发现）。
-    // `head -c` 多取 1 字节：用来判断是否超过单文件上限，不必先取全量。
-    // 退出码约定：4 = 无法解析路径（无 readlink -f），5 = 逃出 workspace。
+    const job: Extract<Segment, { kind: "job" }> = {
+      kind: "job",
+      token: `@${reference}`,
+      reference,
+      remotePath: `${workspace.replace(/\/+$/u, "")}/${reference}`,
+    };
+    jobs.push(job);
+    segments.push(job);
+  }
+
+  segments.push({ kind: "raw", text: text.slice(lastIndex) });
+
+  /**
+   * 读取一个引用（越界校验 + 体积上限 + 二进制检测都在远端脚本里）。
+   *
+   * @param job 引用信息。
+   * @returns 展开结果；失败时给出跳过原因。
+   */
+  const readJob = async (
+    job: (typeof jobs)[number],
+  ): Promise<{ markdown?: string; skipped?: ExpandResult["skipped"][number]; total: number }> => {
     const script = [
       `root=$(readlink -f -- ${quoteRemotePath(workspace)} 2>/dev/null) || exit 4`,
-      `real=$(readlink -f -- ${quoteRemotePath(remotePath)} 2>/dev/null) || exit 4`,
+      `real=$(readlink -f -- ${quoteRemotePath(job.remotePath)} 2>/dev/null) || exit 4`,
       `case "$real" in "$root"/*) head -c ${MAX_FILE_BYTES + 1} -- "$real" ;; *) exit 5 ;; esac`,
     ].join("\n");
     const result = await runSsh(host, script, { timeoutMs: 20_000 });
     if (result.spawnError !== undefined || result.timedOut) {
-      skipped.push({ token: `@${reference}`, reason: "missing" });
-      pieces.push(`@${reference}`);
-      continue;
+      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
     }
     if (result.code === 5) {
-      skipped.push({ token: `@${reference}`, reason: "outside" });
-      pieces.push(`@${reference}`);
-      continue;
+      return { skipped: { token: job.token, reason: "outside" }, total: 0 };
     }
     if (result.code !== 0) {
-      skipped.push({ token: `@${reference}`, reason: "missing" });
-      pieces.push(`@${reference}`);
-      continue;
+      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
     }
-
     const buffer = Buffer.from(result.stdout, "utf8");
-    if (buffer.length > MAX_FILE_BYTES || total + buffer.length > MAX_TOTAL_BYTES) {
-      skipped.push({ token: `@${reference}`, reason: "tooLarge" });
-      pieces.push(`@${reference}`);
-      continue;
+    if (buffer.length === 0) {
+      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
+    }
+    if (buffer.length > MAX_FILE_BYTES) {
+      return { skipped: { token: job.token, reason: "tooLarge" }, total: 0 };
     }
     if (looksBinary(buffer)) {
-      skipped.push({ token: `@${reference}`, reason: "binary" });
-      pieces.push(`@${reference}`);
-      continue;
+      return { skipped: { token: job.token, reason: "binary" }, total: 0 };
     }
-    if (buffer.length === 0) {
-      // 远端路径不存在时 `2>/dev/null` + `head` 同样给 0 字节，按缺失处理。
-      skipped.push({ token: `@${reference}`, reason: "missing" });
-      pieces.push(`@${reference}`);
-      continue;
-    }
+    return {
+      markdown: `<file name="${job.remotePath}">\n${buffer.toString("utf-8").replace(/^\uFEFF/u, "")}\n</file>`,
+      total: buffer.length,
+    };
+  };
 
-    total += buffer.length;
-    expanded += 1;
-    pieces.push(
-      `<file name="${remotePath}">\n${buffer.toString("utf-8").replace(/^\uFEFF/u, "")}\n</file>`,
-    );
+  // 并发上限 3：再多会同时开太多 ssh，收益也不大；结果按登记顺序拼接。
+  const CONCURRENCY = 3;
+  const results: Array<Awaited<ReturnType<typeof readJob>> | null> = new Array(jobs.length).fill(null);
+  for (let index = 0; index < jobs.length; index += CONCURRENCY) {
+    const batch = jobs.slice(index, index + CONCURRENCY);
+    const batchResults = await Promise.all(batch.map((job) => readJob(job)));
+    batchResults.forEach((value, offset) => {
+      results[index + offset] = value;
+    });
   }
 
-  pieces.push(text.slice(lastIndex));
+  const rendered = new Map<string, { markdown?: string; token: string }>();
+  results.forEach((outcome, index) => {
+    const job = jobs[index];
+    if (!job) return;
+    rendered.set(job.token, { markdown: outcome?.markdown, token: job.token });
+  });
+
+  // 按原文顺序拼接：job 用读取结果（失败则保留原 token）。
+  const pieces: string[] = [];
+  for (const segment of segments) {
+    if (segment.kind === "raw") {
+      pieces.push(segment.text);
+      continue;
+    }
+    const outcome = rendered.get(segment.token);
+    const markdown = outcome?.markdown;
+    if (!markdown) {
+      pieces.push(segment.token);
+      continue;
+    }
+    if (total + Buffer.byteLength(markdown, "utf8") > MAX_TOTAL_BYTES) {
+      skipped.push({ token: segment.token, reason: "tooLarge" });
+      pieces.push(segment.token);
+      continue;
+    }
+    total += Buffer.byteLength(markdown, "utf8");
+    expanded += 1;
+    pieces.push(markdown);
+  }
+
   return { text: pieces.join(""), expanded, skipped };
 }
+
