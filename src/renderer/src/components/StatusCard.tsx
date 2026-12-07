@@ -171,7 +171,8 @@ export function StatusCard({
           内容用 `min-w-0` 截断而不是撑宽列（否则长数值会把均分挤歪）。 */}
       <div className="grid grid-cols-4 items-center">
         {/* 1. 连接态：只用彩色图标（绿=就绪、琥珀=启动中、灰=未连接、红=退出/错误）。 */}
-        <Tooltip label={headLabel}>
+        {/* `side="top"`：状态卡贴着窗口底部，向下弹会被窗口边缘裁掉（用户实测）。 */}
+        <Tooltip label={headLabel} side="top">
           <span
             role="img"
             aria-label={headLabel}
