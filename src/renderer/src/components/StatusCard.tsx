@@ -83,7 +83,7 @@ function Metric({
   dim?: boolean;
 }): JSX.Element {
   return (
-    <div className="flex min-w-0 items-center gap-1" title={label}>
+    <div className="flex min-w-0 items-center justify-center gap-1" title={label}>
       <span className={cn("flex size-3 shrink-0 items-center justify-center", dim && "opacity-50")}>
         {icon}
       </span>
@@ -167,14 +167,16 @@ export function StatusCard({
     // 单行、四格**严格等宽**：连接态（彩色图标）/ 吞吐 / 缓存命中 / 上下文占用。
     // 220px 宽下只放「图标 + 短数值」，长文本（tokens/window、费用）在 tooltip 与浮层里。
     <div className="mx-2.5 mb-2.5 shrink-0 rounded-lg bg-canvas-sunken px-1.5 py-1.5">
-      <div className="grid grid-cols-4 items-center gap-0.5">
+      {/* 四格**严格均分**：`grid-cols-4` + 无 gap，每格 `w-full` 并居中；
+          内容用 `min-w-0` 截断而不是撑宽列（否则长数值会把均分挤歪）。 */}
+      <div className="grid grid-cols-4 items-center">
         {/* 1. 连接态：只用彩色图标（绿=就绪、琥珀=启动中、灰=未连接、红=退出/错误）。 */}
         <Tooltip label={headLabel}>
           <span
             role="img"
             aria-label={headLabel}
             title={headLabel}
-            className="flex items-center justify-center"
+            className="flex w-full items-center justify-center"
           >
             {status.phase === "starting" ? (
               <Loader2 className={cn("size-3.5", meta.iconClass)} />
@@ -187,7 +189,7 @@ export function StatusCard({
         </Tooltip>
 
         {/* 2. 吞吐：仪表盘 + `48 t/s`。 */}
-        <div className="flex min-w-0 items-center justify-center">
+        <div className="flex w-full min-w-0 items-center justify-center">
           <Metric
             icon={<Gauge className="size-3 text-muted-foreground" />}
             label={streaming ? t("status.throughputTitleLive") : t("status.throughputTitleFinal")}
@@ -201,7 +203,7 @@ export function StatusCard({
         </div>
 
         {/* 3. 缓存命中率。 */}
-        <div className="flex min-w-0 items-center justify-center">
+        <div className="flex w-full min-w-0 items-center justify-center">
           <Metric
             icon={<Database className="size-3 text-muted-foreground" />}
             label={
@@ -218,7 +220,7 @@ export function StatusCard({
         </div>
 
         {/* 4. 上下文占用：只显示占比，点击开明细浮层。 */}
-        <div className="flex min-w-0 items-center justify-center">
+        <div className="flex w-full min-w-0 items-center justify-center">
           <UsagePopover
             stats={stats}
             turnHit={turnHit}
