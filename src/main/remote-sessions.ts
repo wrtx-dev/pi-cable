@@ -198,20 +198,41 @@ export function buildListSessionsScript(
       : [`d=${quoteRemotePath(sessionDir)}`];
 
   // 注意：只输出 6 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
+  /*
+   * 一次 awk 读完整文件，同时产出：header（首行）、最后一条 session_info、
+   * 首条用户消息里的 `"text":"…"` 片段（优先）或该行前 1KB（兜底）。
+   * 原来是 head|tr + tail|grep|tail|tr + grep|cut|tr 三条管道，每文件约 10 个进程；
+   * 200 个会话就是 2000 个进程，远端低配机上会触 20s 超时（性能评审 #2）。
+   * 匹配用不含引号的子串：多层转义在 JS 模板里容易被吞成空串，
+   * 而 index($0, "") 恒为真（曾把首行当成用户消息）。
+   */
+  const awkLines = [
+    `  meta=$(awk '`,
+    // 用 char(34) 拼出带引号的模式：shell / JS 两侧都不用处理转义。
+    // 之前用 index($0, "message") && index($0, "user") 会命中 **system 行**
+    //（系统提示里常出现 user 字样），预览取到的是系统消息、解析不出来。
+    `    BEGIN { q = sprintf("%c", 34); uq = q "role" q ":" q "user" q; sq = q "type" q ":" q "session_info" q }`,
+    `    NR == 1 { h = $0 }`,
+    `    index($0, sq) { n = $0 }`,
+    `    u == "" && index($0, uq) {`,
+    `      if (match($0, /"text":"[^"]{0,200}/)) u = substr($0, RSTART, RLENGTH)`,
+    `      else u = substr($0, 1, 1024)`,
+    `    }`,
+    `    END {`,
+    `      gsub(/[\\r\\n]/, "", h); gsub(/[\\r\\n]/, "", n); gsub(/[\\r\\n]/, "", u)`,
+    `      printf "%s\\t%s\\t%s", h, n, u`,
+    `    }' "$f" 2>/dev/null) || continue`,
+  ];
+
   return [
     ...dirLines,
-    `[ -d "$d" ] || exit 3`,
+    '[ -d "$d" ] || exit 3',
     `find "$d" -type f -name '*.jsonl' 2>/dev/null | while IFS= read -r f; do`,
     `  s=$(${statCommand}) || continue`,
-    `  set -- $s`,
-    `  h=$(head -n 1 "$f" 2>/dev/null | tr -d '\\r\\n')`,
-    `  n=$(tail -c 65536 "$f" 2>/dev/null | grep -a '"type":"session_info"' | tail -n 1 | tr -d '\\r\\n')`,
-    // 首条用户消息：只取前 8KB（一条用户消息可能很长），压平在 JS 侧做。
-    // 只回传 512 字符：JS 侧最终只留 120，按 8KB 传会让 200 个会话每次多 1.6MB 流量
-    // （性能评审 #7）。
-    `  u=$(grep -a -m1 '"role":"user"' "$f" 2>/dev/null | cut -c1-512 | tr -d '\\r\\n')`,
-    `  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$1" "$2" "$f" "$h" "$n" "$u"`,
-    `done`,
+    "  set -- $s",
+    ...awkLines,
+    "  printf '%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$2\" \"$f\" \"$meta\"",
+    "done",
   ].join("\n");
 }
 
