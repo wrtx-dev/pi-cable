@@ -715,9 +715,12 @@ export function App(): JSX.Element {
           if (workspace && !newSessionRef.current) {
             newSessionRef.current = true;
             newSessionSeqRef.current += 1;
+            // `host` 必须带上：活动运行时在远端时，新会话也要在**同一台机器**上，
+            // 否则会拿远端路径在本机起一个 pi 进程（评审第 3 轮 #1）。
             void runtimes
               .ensure({
                 workspace,
+                host: runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host,
                 freshKey: `${Date.now()}-${newSessionSeqRef.current}`,
               })
               .finally(() => {
@@ -734,7 +737,8 @@ export function App(): JSX.Element {
         }
       }
     },
-    [chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
+    // `bash` 必须在依赖里：重载 / 信任要判断「`!command` 正在跑」，漏了它判定会过期。
+    [bash, chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
   );
 
   /**
