@@ -1003,6 +1003,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         ]);
         setSession(nextState);
         setThinkingLevels(levels);
+        // 上下文窗口随模型变化：不刷新统计的话状态卡的「占用/窗口」会用旧分母。
+        void refreshStats();
       } catch (error) {
         // 切模型失败时下拉框会自己弹回旧值；不给提示用户只会以为「点不动」。
         reportError(error);
