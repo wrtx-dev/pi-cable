@@ -148,7 +148,6 @@ function SidebarInner({
   onCloseRuntime: (path: string) => void;
   busy: boolean;
   platform: string | undefined;
-  footer?: React.ReactNode;
 }): JSX.Element {
   const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
