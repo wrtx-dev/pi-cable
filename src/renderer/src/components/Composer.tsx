@@ -317,8 +317,10 @@ export function Composer({
       if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
       else await onSend(text);
     } catch {
-      // 发送失败时把文本还给用户，避免内容丢失。
-      setValue(text);
+      // 发送失败时把文本还给用户，避免内容丢失 —— 但**只在输入框仍为空时**回填：
+      // await 期间用户可能已经敲了新内容，无条件 setValue 会把新草稿整块抹掉
+      //（评审第 4 轮 #1）。
+      setValue((current) => (current === "" ? text : current));
     } finally {
       setBusy(false);
       // 提交后重新聚焦，保持连续输入的节奏。
@@ -420,7 +422,7 @@ export function Composer({
 
       if (event.key === "Escape" && streaming && escStops) {
         event.preventDefault();
-        void onStop();
+        void onStop().catch(() => undefined);
       }
     },
     [

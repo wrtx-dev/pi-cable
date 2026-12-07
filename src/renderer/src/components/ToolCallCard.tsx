@@ -102,7 +102,11 @@ function summarize(
  */
 function hasDiff(toolName: string, run: ToolRun): boolean {
   if (toolName !== "edit") return false;
-  return !!run.details;
+  // 只有真的带了 unified patch 才画差异区：`details` 存在但没有 patch
+  //（失败的 edit、其它详情结构）会渲染出一个空块并把参数区压到 max-h-24
+  //（评审第 4 轮 #3）。
+  const patch = (run.details as { patch?: unknown } | undefined)?.patch;
+  return typeof patch === "string" && patch.trim() !== "";
 }
 
 /**
