@@ -27,6 +27,7 @@ export type AppActionId =
   | "clone"
   | "tree"
   | "reload"
+  | "trust"
   | "sessionInfo"
   | "newSession"
   | "renameSession";
@@ -40,6 +41,7 @@ export type AppActionLabelKey =
   | "palette.actionClone"
   | "palette.actionTree"
   | "palette.actionReload"
+  | "palette.actionTrust"
   | "palette.actionSessionInfo"
   | "palette.actionNew"
   | "palette.actionRename";
@@ -76,6 +78,7 @@ export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLa
   { id: "clone", labelKey: "palette.actionClone" },
   { id: "tree", labelKey: "palette.actionTree" },
   { id: "reload", labelKey: "palette.actionReload" },
+  { id: "trust", labelKey: "palette.actionTrust" },
   { id: "sessionInfo", labelKey: "palette.actionSessionInfo" },
   { id: "newSession", labelKey: "palette.actionNew" },
   { id: "renameSession", labelKey: "palette.actionRename" },

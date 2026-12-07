@@ -677,6 +677,19 @@ export function App(): JSX.Element {
           });
           return;
         }
+        case "trust": {
+          // `/trust`：**重启进程并带 `--approve`**，让 Pi 信任项目本地文件
+          //（`.pi/` 下的扩展 / 技能 / 模板）。只影响本次运行，不写任何配置（§0）。
+          if (chat.streaming || chat.compacting || bash?.running || switching) {
+            setActionError(t("notice.reloadBlocked"));
+            return;
+          }
+          if (!runtimes.activeId) return;
+          void runtimes.reload(runtimes.activeId, { approve: true }).then((ok) => {
+            if (ok) showNotice(t("notice.trusted"));
+          });
+          return;
+        }
         case "tree":
           setTreeOpen(true);
           return;

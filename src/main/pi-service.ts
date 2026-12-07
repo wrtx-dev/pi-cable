@@ -241,7 +241,14 @@ export class PiService {
    * @throws 进程无法启动或初始快照获取失败时抛出。
    */
   async start(
-    options: { cwd?: string; host?: string; remotePiPath?: string; remotePathPrefix?: string } = {},
+    options: {
+      cwd?: string;
+      host?: string;
+      remotePiPath?: string;
+      remotePathPrefix?: string;
+      /** 追加到命令行的参数（`/trust` 的 `--approve`）。 */
+      extraCliArgs?: string[];
+    } = {},
   ): Promise<StartResult> {
     await this.stop();
 
@@ -256,6 +263,8 @@ export class PiService {
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = host ? [] : (await this.appendPromptArgs()).slice();
+    // 调用方追加的参数（`--approve` 等）：本地与远端都要带上。
+    extraArgs.push(...(options.extraCliArgs ?? []));
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；

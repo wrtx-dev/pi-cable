@@ -73,6 +73,8 @@ export interface EnsureRuntimeOptions {
   sessionFile?: string;
   /** 远程主机别名（`~/.ssh/config` 的 Host）；省略表示本机。 */
   host?: string;
+  /** 追加到 pi 命令行的参数（如 `/trust` 的 `--approve`）。 */
+  extraCliArgs?: string[];
   /** 远端 `pi` 的绝对路径（探测结果）；缺省时远端用裸 `pi`。 */
   remotePiPath?: string;
   /** 远端启动时前置到 PATH 的目录（让 nvm 装的 node 可见）。 */
