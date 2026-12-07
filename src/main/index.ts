@@ -1350,8 +1350,15 @@ async function bootstrap(): Promise<void> {
       try {
         const buckets = await readdir(root, { withFileTypes: true });
         for (const bucket of buckets) {
-          if (bucket.isDirectory()) {
-            const inner = await readdir(`${root}/${bucket.name}`);
+          // 目录与**指向目录的符号链接**都要进：`list()` 支持符号链接 bucket，
+          // 这里跳过会让这些会话的新增/改动永远不触发刷新（评审发现）。
+          const isDir = bucket.isDirectory()
+            ? true
+            : bucket.isSymbolicLink()
+              ? await stat(`${root}/${bucket.name}`).then((info) => info.isDirectory(), () => false)
+              : false;
+          if (isDir) {
+            const inner = await readdir(`${root}/${bucket.name}`).catch(() => [] as string[]);
             for (const name of inner) {
               if (name.endsWith(".jsonl")) paths.add(`${root}/${bucket.name}/${name}`);
             }

@@ -273,21 +273,47 @@ export class SessionIndex {
     const decoder = new TextDecoder("utf-8", { fatal: false });
     const WINDOW = 64 * 1024;
 
-    const headLength = Math.min(size, WINDOW);
-    if (headLength > 0) {
+    // 头窗口阶梯扩展：首条 system 消息（project_context / tools）可能有上百 KB，
+    // 固定 64KB 会把首条 user 消息挡在窗口外，预览直接丢失（实测 73 个会话里 17 个）。
+    let headLength = Math.min(size, WINDOW);
+    for (const limit of [WINDOW, 256 * 1024, 1024 * 1024]) {
+      headLength = Math.min(size, limit);
       const head = Buffer.alloc(headLength);
-      await handle.read(head, 0, headLength, 0);
-      for (const line of decoder.decode(head).split("\n")) applyLine(line, found);
+      const { bytesRead } = await handle.read(head, 0, headLength, 0);
+      for (const line of decoder.decode(head.subarray(0, bytesRead)).split("\n")) {
+        applyLine(line, found);
+      }
+      if (found.preview !== undefined || headLength >= size) break;
     }
 
     if (size > headLength) {
       const tailLength = Math.min(size, WINDOW);
       const tail = Buffer.alloc(tailLength);
-      await handle.read(tail, 0, tailLength, size - tailLength);
-      const lines = decoder.decode(tail).split("\n");
+      const { bytesRead } = await handle.read(tail, 0, tailLength, size - tailLength);
+      const lines = decoder.decode(tail.subarray(0, bytesRead)).split("\n");
       // 第一行可能是被窗口切断的残行，从第二行开始。
       for (let index = 1; index < lines.length; index += 1) {
         applyLine(lines[index] as string, found);
+      }
+    }
+
+    /*
+     * 尾部窗口没找到 `session_info`、且文件确实很大时，回退到全量扫描。
+     *
+     * 重命名是**追加一次**，但如果之后又追加了超过 64KB 的对话，
+     * 那条记录就落在「距头 > 头窗口、距尾 > 64KB」的空档里 —— 名字会丢
+     * 或退回旧名（实测 5 条命名会话里 4 条处于这种位置）。
+     * 只有这种「大文件且尾窗口没命中」的情况才付全量代价，且结果会被
+     * mtime+size 缓存吸收。
+     */
+    if (size > headLength + WINDOW) {
+      const tailHit = found.name !== undefined;
+      if (!tailHit) {
+        const full = Buffer.alloc(size);
+        const { bytesRead } = await handle.read(full, 0, size, 0);
+        for (const line of decoder.decode(full.subarray(0, bytesRead)).split("\n")) {
+          applyLine(line, found);
+        }
       }
     }
 

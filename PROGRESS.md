@@ -2260,12 +2260,12 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 序 | 位置 | 问题 | 量级 | 状态 |
 |---|---|---|---|---|
-| 1 | `session-index.ts:226` | 会话文件任一变化就**整文件重扫**，正文行也 `JSON.parse`，而只需要头 + 尾 | 64MB 文件 64ms / 目录冷扫 569ms；活动会话每轮 150–200ms 主进程 CPU | **已修**：只读首尾 64KB 窗口；`list()` 加 8 并发上限。实测 5MB 会话 1ms，名称/预览正确 |
+| 1 | `session-index.ts:226` | 会话文件任一变化就**整文件重扫**，正文行也 `JSON.parse`，而只需要头 + 尾 | 64MB 文件 64ms / 目录冷扫 569ms；活动会话每轮 150–200ms 主进程 CPU | **已修**：只读首尾窗口（头窗口按预览阶梯扩展到 1MB；尾部没命中 `session_info` 且文件很大时回退全量）；`list()` 8 并发上限 |
 | 2 | `remote-sessions.ts:204` | 每个会话文件串行起约 10 个进程；30s 轮询还 `force` | 72 文件 0.8s，远端线性放大 → 易触 20s 超时 | **部分修复**：主进程加 10s TTL 缓存（30s 轮询不再每次全量扫描）；每文件多进程合并成 awk 仍待做 |
 | 3 | `Markdown.tsx:112` | 流式消息每帧全量重解析 Markdown | 2 万字回答 ≈ 600 次全量解析 | **已修**：流式时最多每 140ms 解析一次（尾帧必达），约 150 次 |
 | 4 | `index.ts:1332` | watcher 为判断「文件集合变化」跑完整 `list()`；主进程侧无 inflight 合并 | 每轮额外 1–3 次全量扫描，与大文件并发解析两遍 | **已修**：watcher 改为纯 readdir 列目录；`list()` 加并发上限 |
 | 5 | `chat-sections.ts:43` | `splitIntoSections` 每帧全量重算，`hasText` 用 `trim()` 分配字符串 | 1800 条历史每帧数百 KB 分配 | **已修**：`hasText` 改 `/\S/.test`（本提交）；增量缓存未做 |
-| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | **部分修复**：`Sidebar` 加 `memo`；回调仍每次渲染新建，稳定化见 TODO |
+| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | **memo 已加但目前不命中**：App 每帧新建 7 个内联回调 + `footer` 元素，浅比较必失败。稳定化见 TODO P0 |
 | 7 | `remote-sessions.ts:210` | 预览每会话回传 8KB，JS 侧只用 120 字符 | 200 会话每次 1.6MB，每 30s 一次 | **已修**：远端截断到 512 字符 |
 | 8 | `MessageItem.tsx:210` | `MessageItem` 未 memo，未变化的行也重跑内容块构建 | 每帧 O(视口行 × 内容块) | **已修**：`memo(MessageItemInner)` |
 | 9 | `remote-files.ts:301` | 每个远程 `@` 起一条 ssh，串行 | 5 个引用 = 5 次握手（秒级） | 未修（合并成一条 ssh / ControlMaster） |
