@@ -63,7 +63,7 @@ function readExpanded(): Set<string> {
  * @param props.onNewInWorkspace 在指定工作区新建会话（组标题右侧的 + 按钮，§7.7）。
  * @param props.busy 正在切换 workspace 时禁用入口。
  * @param props.platform 当前平台，品牌行据此给 macOS 红绿灯让位。
- * @param props.footer 左栏底部内容（状态卡），由 App 组装后传入。
+
  */
 function SidebarInner({
   sessions,
@@ -85,7 +85,6 @@ function SidebarInner({
   onCloseRuntime,
   busy,
   platform,
-  footer,
 }: {
   sessions: SessionSummary[];
   session: SessionState | null;
@@ -331,8 +330,10 @@ function SidebarInner({
   );
 
   return (
-    // 左栏整列 canvas 灰：与主区的白只靠明度区分，不画 `border-r`（§7.2 三层明度）。
-    <aside className="flex w-60 shrink-0 flex-col bg-canvas">
+    // 只负责「栏内容」：宽度与 canvas 底色由 App 的外层 `<aside>` 提供，
+    // 状态卡也由 App 渲染在它**外面**（§7.9）—— 否则每帧新建的 StatusCard 元素
+    // 会通过 props 让这里的 memo 永远失效（性能评审 #6）。
+    <div className="flex min-h-0 flex-1 flex-col">
       <BrandBar platform={platform} />
 
       <div className="flex items-center gap-1 px-3 pb-2 pt-1">
@@ -430,9 +431,6 @@ function SidebarInner({
         )}
       </div>
 
-      {/* 左栏底部：状态卡（§7.9）。由 App 组装传入，侧栏只负责位置。 */}
-      {footer}
-
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent closeLabel={t("common.close")}>
           <DialogTitle>{t("sidebar.renameTitle")}</DialogTitle>
@@ -462,7 +460,7 @@ function SidebarInner({
           </form>
         </DialogContent>
       </Dialog>
-    </aside>
+    </div>
   );
 }
 
@@ -471,7 +469,7 @@ function SidebarInner({
  * 会话列表（含每条的 DropdownMenu）跟着 reconcile（性能评审 #6）。
  *
  * 比较时**忽略 `on*` 回调**：App 里它们都是内联箭头函数，每帧引用都不同但语义不变。
- * 数据 props（sessions / running / footer …）仍按引用比较，因此状态变了照常更新。
+ * 数据 props（sessions / running / activeRuntime …）仍按引用比较，状态变了照常更新。
  */
 export const Sidebar = memo(SidebarInner, (prev, next) => {
   const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
