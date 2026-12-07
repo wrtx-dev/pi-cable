@@ -1424,7 +1424,17 @@ export class PiService {
    */
   async getSystemPrompt(): Promise<SystemPromptView | null> {
     const data = await this.request<{ entries?: unknown[] }>("get_entries");
-    return buildSystemPromptView(data?.entries ?? []);
+    /*
+     * 先过滤再重放：`get_entries` 会把整条会话（含几十 MB 的工具结果）搬进内存，
+     * 而 system prompt 只来自 `role: "system"` 的消息。64MB 会话点「System Prompt」
+     * 会因此出现数十 MB 峰值与明显卡顿（性能评审 #10）。
+     */
+    const entries = (data?.entries ?? []).filter((entry) => {
+      if (entry === null || typeof entry !== "object") return false;
+      const record = entry as { type?: unknown; message?: { role?: unknown } };
+      return record.type === "message" && record.message?.role === "system";
+    });
+    return buildSystemPromptView(entries);
   }
 }
 

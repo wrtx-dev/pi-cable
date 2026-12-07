@@ -820,7 +820,9 @@ export function App(): JSX.Element {
         showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
       }
       try {
-        const result = await window.piApi.sshSessions(host);
+        // force：用户在界面上主动刷新 / 重命名 / 新会话落盘后要立刻看到变化，
+        // 不能被主进程的 10s TTL 挡住。
+        const result = await window.piApi.sshSessions(host, force);
         setRemoteSessions((previous) => ({ ...previous, [host]: result }));
         if (!silent) {
           showConnToast(

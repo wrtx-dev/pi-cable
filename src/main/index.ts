@@ -801,9 +801,11 @@ function registerRuntimeHandlers(): void {
   const remoteSessionsCache = new Map<string, { at: number; payload: unknown }>();
   const REMOTE_SESSIONS_TTL_MS = 10_000;
 
-  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string) => {
+  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string, force?: boolean) => {
     const cached = remoteSessionsCache.get(host);
-    if (cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) return cached.payload;
+    if (force !== true && cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) {
+      return cached.payload;
+    }
 
     // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
     try {

@@ -106,8 +106,8 @@ const piApi: PiApi = {
     };
   },
   sshHosts: (): Promise<string[]> => ipcRenderer.invoke(IPC.SSH_HOSTS),
-  sshSessions: (host: string): Promise<RemoteHostSessions> =>
-    ipcRenderer.invoke(IPC.SSH_SESSIONS, host),
+  sshSessions: (host: string, force?: boolean): Promise<RemoteHostSessions> =>
+    ipcRenderer.invoke(IPC.SSH_SESSIONS, host, force === true),
   sshPrepareWorkspace: (host: string, path: string, create?: boolean) =>
     ipcRenderer.invoke(IPC.SSH_PREPARE, host, path, create),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>

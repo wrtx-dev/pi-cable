@@ -2269,7 +2269,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 7 | `remote-sessions.ts:210` | 预览每会话回传 8KB，JS 侧只用 120 字符 | 200 会话每次 1.6MB，每 30s 一次 | **已修**：远端截断到 512 字符 |
 | 8 | `MessageItem.tsx:210` | `MessageItem` 未 memo，未变化的行也重跑内容块构建 | 每帧 O(视口行 × 内容块) | **已修**：`memo(MessageItemInner)` |
 | 9 | `remote-files.ts:301` | 每个远程 `@` 起一条 ssh，串行 | 5 个引用 = 5 次握手（秒级） | 未修（合并成一条 ssh / ControlMaster） |
-| 10 | `pi-service.ts:1426` | `getSystemPrompt` 拿完整 entries 再过滤 | 64MB 会话数十 MB 峰值 | 未修（先过滤 system 条目） |
+| 10 | `pi-service.ts:1426` | `getSystemPrompt` 拿完整 entries 再过滤 | 64MB 会话数十 MB 峰值 | **已修**：先过滤出 `role: "system"` 的条目再重放 |
 
 历史优化点复查：`jsonl` O(n) 分帧、33ms 合帧、解析前节流、展示载荷裁剪、图片按需取回、
 虚拟列表、Markdown memo、health 30s 缓存、文件列表缓存、后台运行时不走 IPC —— 均仍在。
