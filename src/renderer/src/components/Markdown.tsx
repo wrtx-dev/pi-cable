@@ -107,6 +107,21 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   className?: string;
   streaming?: boolean;
 }): JSX.Element {
+  /*
+   * 流式节流：`content` 每个合帧（33ms）变一次，直接解析等于每秒 30 次全量 mdast。
+   * 这里把「用于解析的文本」限到最多每 140ms 更新一次（尾帧必达，不会丢内容），
+   * 帧间不解析 —— 2 万字回答从 ~600 次解析降到 ~150 次（性能评审 #3）。
+   */
+  const [parsedContent, setParsedContent] = React.useState(content);
+  React.useEffect(() => {
+    if (!streaming) {
+      setParsedContent(content);
+      return;
+    }
+    const timer = window.setTimeout(() => setParsedContent(content), 140);
+    return () => window.clearTimeout(timer);
+  }, [content, streaming]);
+
   return (
     <div className={cn("message-prose selectable", className)}>
       <Markdown

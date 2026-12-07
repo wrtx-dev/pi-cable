@@ -797,7 +797,14 @@ function registerRuntimeHandlers(): void {
   // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
   ipcMain.handle(IPC.SSH_HOSTS, async () => (await listSshHosts()).hosts);
 
+  /** 远程会话列表的短 TTL 缓存：30s 轮询不该每次都付一遍扫描代价。 */
+  const remoteSessionsCache = new Map<string, { at: number; payload: unknown }>();
+  const REMOTE_SESSIONS_TTL_MS = 10_000;
+
   ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string) => {
+    const cached = remoteSessionsCache.get(host);
+    if (cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) return cached.payload;
+
     // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
     try {
       await assertKnownHost(host);
@@ -833,7 +840,9 @@ function registerRuntimeHandlers(): void {
       size: row.size,
     }));
 
-    return { host, ok: true, sessions };
+    const payload = { host, ok: true, sessions };
+    remoteSessionsCache.set(host, { at: Date.now(), payload });
+    return payload;
   });
 
   ipcMain.handle(
