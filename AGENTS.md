@@ -1663,6 +1663,7 @@ busy = streaming                                   // 正在生成
 | `/clone` | `clone` | `/` 面板「复制为新会话」 | 已实现 |
 | `/tree` | `get_tree`（只读） | `/` 面板「会话树」 | 已实现（只读 + 从消息分叉） |
 | `/reload` | 无单条命令：重启子进程并切回原会话会重读扩展 / 技能 / 模板 / 设置 | `/` 面板「重载资源」 | 已实现（重启进程） |
+| `/trust` | 同 `/reload`，但重启时追加 **`--approve`**（`pi --help`：Trust project-local files for this run） | `/` 面板「信任项目文件并重启」 | 已实现（仅本次运行生效，不写任何配置） |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
 | 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level`（反向无 RPC：取列表前一项 + `set_model` / `set_thinking_level`） | 快捷键 `Ctrl/Cmd+P`、`Shift+Ctrl/Cmd+P`、`Shift+Tab`、`Shift+Ctrl/Cmd+Tab` | 已实现 |
 | `!command`（bash 模式） | `bash`、`abort_bash` | 输入框以 `!` 开头 + 消息流里的结果卡片 | 已实现（无流式更新） |

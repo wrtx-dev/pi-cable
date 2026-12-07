@@ -652,6 +652,7 @@ function registerRuntimeHandlers(): void {
       host?: string;
       remotePiPath?: string;
       remotePathPrefix?: string;
+      extraCliArgs?: string[];
     },
   ): Promise<SessionState> => {
     // host 决定传输层：有它就走 `ssh <host> …`，否则本地子进程（§4.2）。
@@ -660,6 +661,7 @@ function registerRuntimeHandlers(): void {
       host: target.host,
       remotePiPath: target.remotePiPath,
       remotePathPrefix: target.remotePathPrefix,
+      extraCliArgs: target.extraCliArgs,
     });
     if (target.sessionFile) {
       const switched = await service.switchSession(target.sessionFile);
@@ -943,7 +945,9 @@ function registerRuntimeHandlers(): void {
     return { info, state };
   });
 
-  ipcMain.handle(IPC_RUNTIME.RELOAD, async (_event, runtimeId: string) => {
+  ipcMain.handle(
+    IPC_RUNTIME.RELOAD,
+    async (_event, runtimeId: string, options?: { approve?: boolean }) => {
     const entry = requireRuntime(runtimeId);
     const workspace = entry.workspace;
     const sessionFile = entry.sessionFile;
@@ -973,7 +977,16 @@ function registerRuntimeHandlers(): void {
     if (!prepared.ok) throw new Error(prepared.error);
 
     const { info, state } = await manager.ensure(
-      { workspace: prepared.path, sessionFile, freshKey, host, remotePiPath, remotePathPrefix },
+      {
+        workspace: prepared.path,
+        sessionFile,
+        freshKey,
+        host,
+        remotePiPath,
+        remotePathPrefix,
+        // `/trust`：用 `--approve` 重启，本次运行信任项目本地文件（不写任何配置）。
+        extraCliArgs: options?.approve === true ? ["--approve"] : undefined,
+      },
       startRuntime,
     );
     activeRuntimeId = info.id;

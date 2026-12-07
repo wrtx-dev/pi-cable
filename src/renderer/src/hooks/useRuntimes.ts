@@ -53,7 +53,7 @@ export interface RuntimesController {
    *
    * @returns 成功为 true；失败为 false（原因已写入错误横幅）。
    */
-  reload: (runtimeId: string) => Promise<boolean>;
+  reload: (runtimeId: string, options?: { approve?: boolean }) => Promise<boolean>;
   /** 清空错误提示。 */
   clearError: () => void;
 }
@@ -283,10 +283,10 @@ export function useRuntimes(): RuntimesController {
    * @param runtimeId 目标运行时。
    */
   const reload = useCallback(
-    async (runtimeId: string): Promise<boolean> => {
+    async (runtimeId: string, options?: { approve?: boolean }): Promise<boolean> => {
       const end = beginSwitching();
       try {
-        const { info } = await window.runtimeApi.reload(runtimeId);
+        const { info } = await window.runtimeApi.reload(runtimeId, options);
         // 进程换了，id 也换了：列表里替换掉旧条目并切到新的那个。
         setRuntimes((previous) => [
           ...previous.filter((item) => item.id !== runtimeId && item.id !== info.id),

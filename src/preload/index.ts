@@ -136,7 +136,8 @@ const runtimeApi: RuntimeApi = {
   list: (): Promise<RuntimeInfo[]> => ipcRenderer.invoke(IPC_RUNTIME.LIST),
   dispose: (runtimeId: string): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.DISPOSE, runtimeId),
-  reload: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId),
+  reload: (runtimeId: string, options?: { approve?: boolean }) =>
+    ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId, options),
   setActive: (runtimeId: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
 
