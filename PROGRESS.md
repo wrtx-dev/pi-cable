@@ -2256,6 +2256,26 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 生产构建（§16.1） | `npm run package` + 直接启动产物 14s（`ELECTRON_ENABLE_LOGGING=1`） | 通过（打包成功；进程存活；无 `Uncaught`/`TypeError`/加载失败） |
 | 缺陷：`$HOME/...` 被路径校验误拒 | 验收用例 4 首次失败 → 修 → 重跑 | 已修复（`prepareRemoteWorkspace` 放行 `$HOME`）；新增 1 例回归用例 |
 
+### 性能专项评审（2026-12-07，全量代码）
+
+| 序 | 位置 | 问题 | 量级 | 状态 |
+|---|---|---|---|---|
+| 1 | `session-index.ts:226` | 会话文件任一变化就**整文件重扫**，正文行也 `JSON.parse`，而只需要头 + 尾 | 64MB 文件 64ms / 目录冷扫 569ms；活动会话每轮 150–200ms 主进程 CPU | **已修**：只读首尾窗口（头窗口按预览阶梯扩展到 1MB；尾部没命中 `session_info` 且文件很大时回退全量）；`list()` 8 并发上限 |
+| 2 | `remote-sessions.ts:204` | 每个会话文件串行起约 10 个进程；30s 轮询还 `force` | 72 文件 0.8s，远端线性放大 → 易触 20s 超时 | **部分修复**：主进程加 10s TTL 缓存（30s 轮询不再每次全量扫描）；每文件多进程合并成 awk 仍待做 |
+| 3 | `Markdown.tsx:112` | 流式消息每帧全量重解析 Markdown | 2 万字回答 ≈ 600 次全量解析 | **已修**：流式时最多每 140ms 解析一次（尾帧必达），约 150 次 |
+| 4 | `index.ts:1332` | watcher 为判断「文件集合变化」跑完整 `list()`；主进程侧无 inflight 合并 | 每轮额外 1–3 次全量扫描，与大文件并发解析两遍 | **已修**：watcher 改为纯 readdir 列目录；`list()` 加并发上限 |
+| 5 | `chat-sections.ts:43` | `splitIntoSections` 每帧全量重算，`hasText` 用 `trim()` 分配字符串 | 1800 条历史每帧数百 KB 分配 | **已修**：`hasText` 改 `/\S/.test`（本提交）；增量缓存未做 |
+| 6 | `App.tsx:1337` / `Sidebar.tsx:68` | Sidebar 未 memo，流式期间每帧 reconcile 整棵会话列表 | 30fps × 数十条 | **memo 已加但目前不命中**：App 每帧新建 7 个内联回调 + `footer` 元素，浅比较必失败。稳定化见 TODO P0 |
+| 7 | `remote-sessions.ts:210` | 预览每会话回传 8KB，JS 侧只用 120 字符 | 200 会话每次 1.6MB，每 30s 一次 | **已修**：远端截断到 512 字符 |
+| 8 | `MessageItem.tsx:210` | `MessageItem` 未 memo，未变化的行也重跑内容块构建 | 每帧 O(视口行 × 内容块) | **已修**：`memo(MessageItemInner)` |
+| 9 | `remote-files.ts:301` | 每个远程 `@` 起一条 ssh，串行 | 5 个引用 = 5 次握手（秒级） | 未修（合并成一条 ssh / ControlMaster） |
+| 10 | `pi-service.ts:1426` | `getSystemPrompt` 拿完整 entries 再过滤 | 64MB 会话数十 MB 峰值 | **已修**：先过滤出 `role: "system"` 的条目再重放 |
+
+历史优化点复查：`jsonl` O(n) 分帧、33ms 合帧、解析前节流、展示载荷裁剪、图片按需取回、
+虚拟列表、Markdown memo、health 30s 缓存、文件列表缓存、后台运行时不走 IPC —— 均仍在。
+唯一**部分回退**：§7.9 的「会话列表扫描合并」只做在渲染层，主进程侧（watcher / LIST_SESSIONS）
+没有 inflight 合并。
+
 ### 审查记录（§16.4）
 
 | 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
@@ -2287,6 +2307,10 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 状态卡只显示连接态 | 生成 / 压缩文案移出状态卡，连接态只表示「与 Pi 是否连接」 | 已实现；**视觉待用户确认** |
 | 工作指示（输入框左上方） | 方形进度环（绕边框行走，对齐 Pi TUI）+ 28 句随机文案 + 金属光泽扫光；左边缘与输入框严格对齐；每轮换一句、不与上句重复；`prefers-reduced-motion` 下静态 | 已实现（4 例随机选择单测），**视觉待用户确认** |
 | 终端程序：检测已安装 | 设置 › 后端新增「检测已安装」下拉，只读扫描 `/Applications`、`~/Applications` 与 PATH，点选即写入 `backend.terminal` | 已实现（4 例单测；本机探测到 iTerm / Ghostty / Tabby），**视觉待用户确认** |
+| 评审（虚拟列表 / 折叠，§16.4） | `pi -p` 临时 subagent 只审 ChatView + chat-sections | 6 条：①压缩/重试/`!command` 卡片只在空态分支渲染（重写回归）；②virtualizer 的 key 跨会话重复；③测量回填让 following 被误关；④折叠态随虚拟化卸载丢失；⑤ResizeObserver 观察的节点被整棵替换；⑥每帧全量重分块 + 死代码 | ①②③④⑤⑥ 全部修复。复核（第二轮 subagent）确认 ①⑤ 已修，并指出三处残留：切换会话不回到底部（effect deps 是 `[]`）、300ms 保护窗口过宽导致生成中无法向上滚动、折叠态未按会话隔离 —— 均已修复；⑥ 的「按 turn 增量缓存」仍未做（性能优化，非缺陷） |
+| 消息虚拟列表 + turn 内过程折叠 | 虚拟列表（@tanstack/react-virtual）+ `splitIntoSections`；分割点优先「文本+工具调用」，否则回退到「最后一条带文本」的消息 | 已实现（7 例纯函数单测 / 415 例全绿）。规则定稿：**带文本的消息永远可见**（即使同时带工具调用），只有「纯过程」消息（仅工具/思考）折叠；整轮无文本时整轮成一个折叠区。标题 12.5px，运行中显示「正在执行：bash」；④ 条数统计原先含 `toolResult`（界面不渲染），导致「写 5 条、展开 2 条」→ 改为只统计会产出节点的条目。四轮调整的原因记在 AGENTS §7.3 |
+| 状态卡四等分 + 连接态改图标 | 连接态改为彩色图标（绿/琥珀/灰/红，文案进 tooltip），四格 `grid-cols-4` 严格等宽 | 已实现；typecheck / 418 例全绿；**视觉待用户确认** |
+| 主题 / 语言入口移到顶行 | 状态卡移除主题循环按钮；主区顶行新增主题菜单（浅色/深色/跟随系统）与语言菜单（跟随系统/简体中文/English），与设置页写同一份配置 | 已实现；typecheck / 418 例全绿；**视觉待用户确认** |
 | 状态卡改单行 | 连接态 + 吞吐 / 缓存 / 上下文占比 + 主题按钮压到一行（§7.9） | 已实现；typecheck 通过，**视觉待用户确认** |
 | 本地会话列表实时刷新 | 主进程 `fs.watch` 监控会话目录（防抖 600ms，只在文件集合变化时广播），渲染层收到即重扫 | 已实现（`pi:sessions-changed`）；滚动/流式期间不触发，避免重扫大文件 |
 | 远程列表定时刷新 | 30s 轮询、静默、页面不可见时跳过 | 已实现（§4.2） |

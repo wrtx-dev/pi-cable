@@ -13,7 +13,7 @@
 
 import { watch } from "node:fs";
 import type { FSWatcher } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
   BrowserWindow,
@@ -797,7 +797,16 @@ function registerRuntimeHandlers(): void {
   // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
   ipcMain.handle(IPC.SSH_HOSTS, async () => (await listSshHosts()).hosts);
 
-  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string) => {
+  /** 远程会话列表的短 TTL 缓存：30s 轮询不该每次都付一遍扫描代价。 */
+  const remoteSessionsCache = new Map<string, { at: number; payload: unknown }>();
+  const REMOTE_SESSIONS_TTL_MS = 10_000;
+
+  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string, force?: boolean) => {
+    const cached = remoteSessionsCache.get(host);
+    if (force !== true && cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) {
+      return cached.payload;
+    }
+
     // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
     try {
       await assertKnownHost(host);
@@ -833,7 +842,9 @@ function registerRuntimeHandlers(): void {
       size: row.size,
     }));
 
-    return { host, ok: true, sessions };
+    const payload = { host, ok: true, sessions };
+    remoteSessionsCache.set(host, { at: Date.now(), payload });
+    return payload;
   });
 
   ipcMain.handle(
@@ -1328,10 +1339,37 @@ async function bootstrap(): Promise<void> {
     /** 已知的会话文件集合：只有集合变化才值得通知渲染层。 */
     let knownPaths: Set<string> | null = null;
 
-    /** 读取当前会话文件集合（只取路径，内容解析由 `SessionIndex` 的缓存负责）。 */
+    /**
+     * 读取当前会话文件集合。
+     *
+     * **只列目录**、不解析内容：这里只需要判断「新增 / 删除 / 改名」，
+     * 走 `sessionIndex.list()` 会把整轮解析都付一遍（性能评审 #4）。
+     */
     const readPaths = async (): Promise<Set<string>> => {
-      const sessions = await sessionIndex?.list();
-      return new Set((sessions ?? []).map((session) => session.path));
+      const paths = new Set<string>();
+      try {
+        const buckets = await readdir(root, { withFileTypes: true });
+        for (const bucket of buckets) {
+          // 目录与**指向目录的符号链接**都要进：`list()` 支持符号链接 bucket，
+          // 这里跳过会让这些会话的新增/改动永远不触发刷新（评审发现）。
+          const isDir = bucket.isDirectory()
+            ? true
+            : bucket.isSymbolicLink()
+              ? await stat(`${root}/${bucket.name}`).then((info) => info.isDirectory(), () => false)
+              : false;
+          if (isDir) {
+            const inner = await readdir(`${root}/${bucket.name}`).catch(() => [] as string[]);
+            for (const name of inner) {
+              if (name.endsWith(".jsonl")) paths.add(`${root}/${bucket.name}/${name}`);
+            }
+          } else if (bucket.name.endsWith(".jsonl")) {
+            paths.add(`${root}/${bucket.name}`);
+          }
+        }
+      } catch {
+        // 目录被删 / 权限不足：当作空集合，下一轮再说。
+      }
+      return paths;
     };
 
     void readPaths().then((paths) => {

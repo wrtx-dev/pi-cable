@@ -10,7 +10,7 @@
  * `toolResult` 消息不产生气泡：它已由工具卡片承载。
  */
 
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, memo } from "react";
 import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
 import { CompactionSummaryCard } from "@renderer/components/CompactionCard";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
@@ -207,7 +207,7 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
  * @param props.entry 消息条目。
  * @param props.getToolRun 按工具调用 id 读取执行状态。
  */
-export function MessageItem({
+function MessageItemInner({
   entry,
   getToolRun,
 }: {
@@ -244,3 +244,10 @@ export function MessageItem({
       return null;
   }
 }
+
+/**
+ * 记忆化导出：虚拟列表里的行在 chat 状态每次变化时都会重渲染，
+ * 而未变化的行（entry 引用不变）不该重跑 content.map / Markdown / Suspense 构建
+ * （性能评审 #8）。
+ */
+export const MessageItem = memo(MessageItemInner);

@@ -953,7 +953,13 @@ export interface PiApi {
    *
    * @param host ssh 别名。
    */
-  sshSessions(host: string): Promise<RemoteHostSessions>;
+  /**
+   * 列出一台远程主机的历史会话。
+   *
+   * @param host ssh 别名。
+   * @param force 跳过 10s TTL 缓存（重命名 / 新建会话后的即时刷新用）。
+   */
+  sshSessions(host: string, force?: boolean): Promise<RemoteHostSessions>;
   /**
    * 读取**当前活动运行时**生效的 System Prompt。
    *

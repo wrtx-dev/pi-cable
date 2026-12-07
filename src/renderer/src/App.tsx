@@ -802,7 +802,7 @@ export function App(): JSX.Element {
    * @param silent 不弹 toast（定时刷新用，否则每 30s 闪一次提示）。
    */
   const loadHostSessions = useCallback(
-    async (host: string, force = false, silent = false) => {
+    async (host: string, force = false, silent = false, allowCache = false) => {
       if (loadingHosts.current.has(host)) {
         // 同一主机已有请求在飞：强制刷新不能丢，记下来等它结束再跑一轮。
         if (force) pendingForce.current.add(host);
@@ -820,7 +820,9 @@ export function App(): JSX.Element {
         showConnToast({ kind: "loading", message: t("ssh.connecting", { host }) });
       }
       try {
-        const result = await window.piApi.sshSessions(host);
+        // `allowCache` 为真时允许主进程 TTL 命中（定时轮询）；
+        // 否则（用户刷新 / 重命名 / 新会话落盘）强制重新扫描。
+        const result = await window.piApi.sshSessions(host, force && !allowCache);
         setRemoteSessions((previous) => ({ ...previous, [host]: result }));
         if (!silent) {
           showConnToast(
@@ -1014,7 +1016,9 @@ export function App(): JSX.Element {
     if (hosts.length === 0) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      for (const host of hosts) void loadHostSessionsRef.current(host, true, true);
+      // 轮询不 force：允许主进程 10s TTL 命中，否则每 30s 仍要全量 ssh 扫描。
+      // 渲染层自己的成功缓存仍要绕过（否则永远不更新），由 silent=true 区分提示。
+      for (const host of hosts) void loadHostSessionsRef.current(host, true, true, true);
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [settings?.remote.hosts]);
