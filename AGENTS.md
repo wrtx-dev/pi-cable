@@ -2096,7 +2096,26 @@ git switch develop && git merge --no-ff hotfix/<主题> && git push   # 必须�
 **禁止清单**
 
 - 禁止直接 commit / push 到 `master`、`develop`；这两个分支上新增的提交只能是合并节点。
-- 禁止对 `master`、`develop` 使用 `--force` / `--force-with-lease`。
+- 禁止对 `master` 使用 `--force` / `--force-with-lease`（任何情况，没有例外）。
+- 禁止对 `develop` 使用 `--force` / `--force-with-lease`，**唯一例外**见下一节。
+
+**`develop` 的唯一例外：重写提交信息（2026-12-07 补）**
+
+起因：一次 `git commit -m "…"` 的正文里含反引号（`` `/` ``、`` `/trust` ``），被 shell 当命令替换执行，
+提交正文被吃掉几个词；要修就得重写已合入 `develop` 的历史。
+
+允许「重写 `develop` 的**提交信息**」，但四条同时满足，缺一不可：
+
+1. **单人仓库**：确认没有其他协作者基于该 `develop` 继续工作（`git log --all --author` 自查）。
+2. **只改 message，不改内容**：`git commit --amend` 或重做 merge 节点；重写前后 `git diff` 必须为空，
+   树内容一个字节都不许变。
+3. **必须用 `--force-with-lease`**，绝不裸 `--force`：远端被别人更新时它会直接拒绝，不会覆盖。
+4. **重写后当场核对并记录**：`@{u}..HEAD` 为空、`git log origin/develop` 与本地一致、
+   工作区干净；并在 `PROGRESS.md` 的「已知问题 / 事故记录」里留一条（含原因、范围、结果）。
+
+仍然禁止的：改写 `develop` 的**提交内容**（改动文件）、合并记录被人引用后的重写、以及
+对 `master` 的任何 force 操作。写提交信息时优先用 `git commit -F <file>`（heredoc 用 `<<'EOF'`），
+避免 shell 把反引号 / `$` 展开 —— 这条规则本来就是那次事故换来的。
 - 禁止从 `master` 或另一个特性分支切特性分支。
 - 禁止让特性分支跨过两个里程碑还不合并（该拆或该合）。
 - 禁止让 `master` 与 `develop` 分叉（`master` 必须是 `develop` 的祖先）。
