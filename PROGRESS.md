@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M76：过程折叠区标题吸顶 + 收起回位）
+最后更新：2026-12-18（M77：过程展开时冻结贴底跟随，保持 scrollTop）
 
 ---
 
@@ -73,6 +73,7 @@
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
+| M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
 | M74 0.2.0 发布 | `package.json` 0.2.0 + 发布说明；合并 `develop` → `master`（`65a8b9c`），标签 `v0.2.0`；`release/*` 统一触发：`release/0.2.0` 打包通过（run 50119156647，macOS/Windows/MSIX/Linux 全绿）；修复 npm 10 lock、RPM 4.18 spec 工作目录、Linux CI 错误注解 | 已完成（首次产物在 Actions artifacts；随后由 M75 发布到 GitHub Release；未做 Apple 公证 / Windows 正式签名 / Store 上架） |
@@ -2674,6 +2675,18 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 打包版（`out/Pi Cable-darwin-arm64`，隔离 `--user-data-dir` + 合成 30 次 bash 会话）：展开后滚到 `scrollTop=700`，标题条 `getBoundingClientRect().top` = 44 = 滚动容器顶部；鼠标真实点击吸顶标题后状态变 closed，`scrollTop` 回到 66、标题条 top 仍为 44；截图确认吸顶条外观与内容滚动其下正常。
   - dev 通道（`electron-forge start` + CDP 9334）：相同流程结果一致（open 时 stickyTop=scrollerTop=44；点击收起后 scrollTop=66、triggerTopAfter=44）。
 
+
+### M77 过程折叠区展开时保持 scrollTop（2026-12-18）
+
+- 现象：展开过程分组时 `scrollTop` 会突然跳到最底部，手感不顺滑；根因是展开导致内容高度增长时，`ResizeObserver` 的贴底跟随仍生效（`following` 为真时直接 `scrollTo(scrollHeight)`），把用户刚点的标题条甩走。
+- 修复：
+  - `ChatView` 增加 `freezeFollowRef`：过程分组 `onOpenChange` 前先冻结，`ResizeObserver` 与 `entries` 跟随 effect 都跳过自动滚底；
+  - `settleFollowingAfterToggle` 用两层 `requestAnimationFrame` 等 `CollapsibleContent` 挂载与虚拟列表高度测量稳定，再按 `scrollHeight - scrollTop - clientHeight` 重新判定 `following`；
+  - 切会话/卸载时取消待执行的判定并解冻；折叠的标题回位 effect（M76）保持不变。
+- 验证（dev，CDP）：
+  - 短会话（折叠时 `scrollHeight 613 == clientHeight`，`following=true`）：展开后 rAF 采样 `scrollTop` 保持 `0`、标题条 `top=110` 不动；稳定后因内容超出视口显示「回到底部」；打包版（`--use-mock-keychain` 隔离测试）结果一致；
+  - 长会话：标题在 `top=240` 时展开，`scrollTop` 保持 `366`；滚到 `700` 时标题吸顶 `top=44`；收起后 `scrollTop=562`、标题仍在 `top=44`，不再被 ResizeObserver 拉回底部；打包版复测一致；
+  - `npm run lint` 通过；`npm test` 68 文件 / 514 例全绿；`npm run package` 通过。
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
