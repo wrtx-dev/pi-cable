@@ -133,6 +133,16 @@ export function ChatView({
   /** `following` 的 ref 版本：给 ResizeObserver 用，避免闭包拿到旧值。 */
   const followingRef = useRef(following);
   followingRef.current = following;
+  /**
+   * 手动展开/收起过程分组时冻结贴底跟随。
+   *
+   * 展开会瞬间增加大量高度；若不冻结，ResizeObserver 会立刻把视口拉到最底部，
+   * 用户点击的标题条被甩走（`scrollTop` 突跳）。展开/收起期间保持当前滚动位置，
+   * 等布局与虚拟列表测量稳定后再决定是否仍处于底部。
+   */
+  const freezeFollowRef = useRef(false);
+  /** 分组切换后的贴底判定 rAF（双层，等虚拟列表完成高度测量）。 */
+  const followSettleRafRef = useRef<number | null>(null);
 
   /** 会话标识：虚拟列表的 key、「切会话回底」与折叠态隔离都以它为界。 */
   const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
@@ -158,6 +168,32 @@ export function ChatView({
   );
 
   /**
+   * 过程分组切换后，等两帧再重新判定 `following`。
+   *
+   * 为什么不是立即判定：`CollapsibleContent` 挂载后的高度先变化，虚拟列表的
+   * ResizeObserver 还会再校正一次总高度；两层 rAF 能覆盖这两步，期间保持冻结，
+   * 避免「展开后自动跟到底部」的突跳。
+   */
+  const settleFollowingAfterToggle = useCallback(() => {
+    if (followSettleRafRef.current !== null) {
+      cancelAnimationFrame(followSettleRafRef.current);
+    }
+    freezeFollowRef.current = true;
+    followSettleRafRef.current = requestAnimationFrame(() => {
+      followSettleRafRef.current = requestAnimationFrame(() => {
+        followSettleRafRef.current = null;
+        freezeFollowRef.current = false;
+        const element = scrollRef.current;
+        if (!element) return;
+        const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+        const next = distance <= BOTTOM_THRESHOLD_PX;
+        followingRef.current = next;
+        setFollowing(next);
+      });
+    });
+  }, []);
+
+  /**
    * 监听滚动，判断是否仍在底部。
    */
   /** 程序化滚动的时间戳：期间忽略「用户滚上去了」的判定。 */
@@ -175,7 +211,7 @@ export function ChatView({
 
   // 内容增长时，仅在处于「跟随」状态才滚动，避免打断用户的回看。
   useEffect(() => {
-    if (following) scrollToBottom("auto");
+    if (following && !freezeFollowRef.current) scrollToBottom("auto");
   }, [bash, compacting, entries, following, scrollToBottom]);
 
   /**
@@ -194,7 +230,9 @@ export function ChatView({
     if (!(content instanceof HTMLElement)) return;
 
     const observer = new ResizeObserver(() => {
-      if (followingRef.current) scroller.scrollTo({ top: scroller.scrollHeight });
+      if (followingRef.current && !freezeFollowRef.current) {
+        scroller.scrollTo({ top: scroller.scrollHeight });
+      }
     });
     observer.observe(content);
     return () => observer.disconnect();
@@ -210,12 +248,29 @@ export function ChatView({
    * 且不再自动回底（评审发现）。先 measure 再用真实高度定位。
    */
   useEffect(() => {
+    if (followSettleRafRef.current !== null) {
+      cancelAnimationFrame(followSettleRafRef.current);
+      followSettleRafRef.current = null;
+    }
+    freezeFollowRef.current = false;
     virtualizer.measure();
     setFollowing(true);
     scrollToBottom("auto", { guard: true });
     // `virtualizer` 每次渲染都是新对象，不能进依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
+
+  // 卸载时清掉尚未执行的贴底判定，避免回调在空挂载后跑动。
+  useEffect(
+    () => () => {
+      if (followSettleRafRef.current !== null) {
+        cancelAnimationFrame(followSettleRafRef.current);
+        followSettleRafRef.current = null;
+      }
+      freezeFollowRef.current = false;
+    },
+    [],
+  );
 
 
 
@@ -254,6 +309,31 @@ export function ChatView({
    */
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
   const sectionOpenKey = (key: string): string => `${sessionKey}:${key}`;
+
+  /**
+   * 切换过程分组的展开态。
+   *
+   * 用户主动展开/收起时先冻结贴底跟随：展开会在当前滚动位置下方插入大量内容，
+   * 若继续跟随会把 `scrollTop` 瞬间拉到最底部，标题条被甩走、手感很突兀。
+   * 冻结后由 `settleFollowingAfterToggle` 在布局稳定后按真实距离恢复判定。
+   *
+   * @param sectionKey 分块 key。
+   * @param next 目标展开态。
+   */
+  const updateSectionOpen = useCallback(
+    (sectionKey: string, next: boolean) => {
+      freezeFollowRef.current = true;
+      setOpenSections((previous) => {
+        const copy = new Set(previous);
+        const id = `${sessionKey}:${sectionKey}`;
+        if (next) copy.add(id);
+        else copy.delete(id);
+        return copy;
+      });
+      settleFollowingAfterToggle();
+    },
+    [sessionKey, settleFollowingAfterToggle],
+  );
 
   return (
     // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
@@ -343,15 +423,7 @@ export function ChatView({
                         section={section}
                         getToolRun={getToolRun}
                         open={openSections.has(sectionOpenKey(section.key))}
-                        onOpenChange={(next) =>
-                          setOpenSections((previous) => {
-                            const copy = new Set(previous);
-                            const id = sectionOpenKey(section.key);
-                            if (next) copy.add(id);
-                            else copy.delete(id);
-                            return copy;
-                          })
-                        }
+                        onOpenChange={(next) => updateSectionOpen(section.key, next)}
                       />
                     )}
                   </div>
