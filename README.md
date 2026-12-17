@@ -135,7 +135,7 @@ npm run clean            # 清理 out/ 与 .vite/（构建产物与缓存，可�
 
 ### 自动打包（GitHub Actions）
 
-推送 `release` 或 `release/**` 分支会自动运行 `.github/workflows/release-package.yml`，在 GitHub Actions
+推送 `release/*` 分支（如 `release/0.2.0`）会自动运行 `.github/workflows/release-package.yml`，在 GitHub Actions
 的 Artifacts 中下载各平台产物：
 
 - **macOS**：`Pi Cable-<版本>-arm64.dmg` 与 zip
