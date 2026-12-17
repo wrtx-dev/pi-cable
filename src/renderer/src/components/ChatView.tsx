@@ -6,8 +6,8 @@
  * - 用户向上滚动查看历史时停止跟随，并显示「回到底部」按钮。
  */
 
-import { ArrowDown, Sparkles, Terminal } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ChevronRight, Sparkles, Terminal } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
 import { BashCard, type BashExecution } from "@renderer/components/BashCard";
 import { RetryCard } from "@renderer/components/RetryCard";
@@ -21,6 +21,7 @@ import {
   CollapsibleTrigger,
 } from "@renderer/components/ui/collapsible";
 import { splitIntoSections, type ChatSection } from "@renderer/lib/chat-sections";
+import { revealCollapsedHeaderScrollTop } from "@renderer/lib/chat-scroll";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
@@ -132,6 +133,16 @@ export function ChatView({
   /** `following` 的 ref 版本：给 ResizeObserver 用，避免闭包拿到旧值。 */
   const followingRef = useRef(following);
   followingRef.current = following;
+  /**
+   * 手动展开/收起过程分组时冻结贴底跟随。
+   *
+   * 展开会瞬间增加大量高度；若不冻结，ResizeObserver 会立刻把视口拉到最底部，
+   * 用户点击的标题条被甩走（`scrollTop` 突跳）。展开/收起期间保持当前滚动位置，
+   * 等布局与虚拟列表测量稳定后再决定是否仍处于底部。
+   */
+  const freezeFollowRef = useRef(false);
+  /** 分组切换后的贴底判定 rAF（双层，等虚拟列表完成高度测量）。 */
+  const followSettleRafRef = useRef<number | null>(null);
 
   /** 会话标识：虚拟列表的 key、「切会话回底」与折叠态隔离都以它为界。 */
   const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
@@ -157,6 +168,32 @@ export function ChatView({
   );
 
   /**
+   * 过程分组切换后，等两帧再重新判定 `following`。
+   *
+   * 为什么不是立即判定：`CollapsibleContent` 挂载后的高度先变化，虚拟列表的
+   * ResizeObserver 还会再校正一次总高度；两层 rAF 能覆盖这两步，期间保持冻结，
+   * 避免「展开后自动跟到底部」的突跳。
+   */
+  const settleFollowingAfterToggle = useCallback(() => {
+    if (followSettleRafRef.current !== null) {
+      cancelAnimationFrame(followSettleRafRef.current);
+    }
+    freezeFollowRef.current = true;
+    followSettleRafRef.current = requestAnimationFrame(() => {
+      followSettleRafRef.current = requestAnimationFrame(() => {
+        followSettleRafRef.current = null;
+        freezeFollowRef.current = false;
+        const element = scrollRef.current;
+        if (!element) return;
+        const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+        const next = distance <= BOTTOM_THRESHOLD_PX;
+        followingRef.current = next;
+        setFollowing(next);
+      });
+    });
+  }, []);
+
+  /**
    * 监听滚动，判断是否仍在底部。
    */
   /** 程序化滚动的时间戳：期间忽略「用户滚上去了」的判定。 */
@@ -174,7 +211,7 @@ export function ChatView({
 
   // 内容增长时，仅在处于「跟随」状态才滚动，避免打断用户的回看。
   useEffect(() => {
-    if (following) scrollToBottom("auto");
+    if (following && !freezeFollowRef.current) scrollToBottom("auto");
   }, [bash, compacting, entries, following, scrollToBottom]);
 
   /**
@@ -193,7 +230,9 @@ export function ChatView({
     if (!(content instanceof HTMLElement)) return;
 
     const observer = new ResizeObserver(() => {
-      if (followingRef.current) scroller.scrollTo({ top: scroller.scrollHeight });
+      if (followingRef.current && !freezeFollowRef.current) {
+        scroller.scrollTo({ top: scroller.scrollHeight });
+      }
     });
     observer.observe(content);
     return () => observer.disconnect();
@@ -209,12 +248,29 @@ export function ChatView({
    * 且不再自动回底（评审发现）。先 measure 再用真实高度定位。
    */
   useEffect(() => {
+    if (followSettleRafRef.current !== null) {
+      cancelAnimationFrame(followSettleRafRef.current);
+      followSettleRafRef.current = null;
+    }
+    freezeFollowRef.current = false;
     virtualizer.measure();
     setFollowing(true);
     scrollToBottom("auto", { guard: true });
     // `virtualizer` 每次渲染都是新对象，不能进依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
+
+  // 卸载时清掉尚未执行的贴底判定，避免回调在空挂载后跑动。
+  useEffect(
+    () => () => {
+      if (followSettleRafRef.current !== null) {
+        cancelAnimationFrame(followSettleRafRef.current);
+        followSettleRafRef.current = null;
+      }
+      freezeFollowRef.current = false;
+    },
+    [],
+  );
 
 
 
@@ -254,6 +310,31 @@ export function ChatView({
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
   const sectionOpenKey = (key: string): string => `${sessionKey}:${key}`;
 
+  /**
+   * 切换过程分组的展开态。
+   *
+   * 用户主动展开/收起时先冻结贴底跟随：展开会在当前滚动位置下方插入大量内容，
+   * 若继续跟随会把 `scrollTop` 瞬间拉到最底部，标题条被甩走、手感很突兀。
+   * 冻结后由 `settleFollowingAfterToggle` 在布局稳定后按真实距离恢复判定。
+   *
+   * @param sectionKey 分块 key。
+   * @param next 目标展开态。
+   */
+  const updateSectionOpen = useCallback(
+    (sectionKey: string, next: boolean) => {
+      freezeFollowRef.current = true;
+      setOpenSections((previous) => {
+        const copy = new Set(previous);
+        const id = `${sessionKey}:${sectionKey}`;
+        if (next) copy.add(id);
+        else copy.delete(id);
+        return copy;
+      });
+      settleFollowingAfterToggle();
+    },
+    [sessionKey, settleFollowingAfterToggle],
+  );
+
   return (
     // 平时给对话区留一个最小高度（窗口最矮 880×600 时也能看到两行）；
     // 有扩展提问抽屉时改为可压到 0 —— 那是「必须回答」的东西，让它先拿到空间。
@@ -265,6 +346,7 @@ export function ChatView({
     >
       <div
         ref={scrollRef}
+        data-chat-scroller=""
         onScroll={handleScroll}
         // 用户一动手就结束程序化滚动的保护窗口：否则窗口内的上滚被静默忽略，
         // 下一次内容增长又把人拽回底部（§7.1 语义）。
@@ -323,12 +405,14 @@ export function ChatView({
                     key={`${sessionKey}:${section.key}`}
                     data-index={row.index}
                     ref={virtualizer.measureElement}
+                    // 用 `top` 而不是 `transform: translateY(...)`：展开后的过程标题需要
+                    // `position: sticky` 吸附在滚动区顶部；被 transform 的祖先会成为新的
+                    // 定位基准，导致标题条随 row.start 偏移（实测吸附位置错位）。
                     style={{
                       position: "absolute",
-                      top: 0,
+                      top: row.start,
                       left: 0,
                       width: "100%",
-                      transform: `translateY(${row.start}px)`,
                     }}
                     className="pb-3"
                   >
@@ -339,15 +423,7 @@ export function ChatView({
                         section={section}
                         getToolRun={getToolRun}
                         open={openSections.has(sectionOpenKey(section.key))}
-                        onOpenChange={(next) =>
-                          setOpenSections((previous) => {
-                            const copy = new Set(previous);
-                            const id = sectionOpenKey(section.key);
-                            if (next) copy.add(id);
-                            else copy.delete(id);
-                            return copy;
-                          })
-                        }
+                        onOpenChange={(next) => updateSectionOpen(section.key, next)}
                       />
                     )}
                   </div>
@@ -437,6 +513,26 @@ function CollapsedSection({
 }): JSX.Element {
   const { t } = useSettings();
   const stats = section.stats ?? { messages: 0, toolCalls: 0, thinking: 0 };
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  /** 上一次的展开态：只在「展开 → 收起」时修正滚动位置。 */
+  const wasOpenRef = useRef(open);
+
+  useLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!wasOpen || open) return;
+    const trigger = triggerRef.current;
+    const scroller = trigger?.closest<HTMLElement>("[data-chat-scroller]");
+    if (!trigger || !scroller) return;
+    const triggerRect = trigger.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const next = revealCollapsedHeaderScrollTop(
+      scroller.scrollTop,
+      triggerRect.top,
+      scrollerRect.top,
+    );
+    if (next !== scroller.scrollTop) scroller.scrollTop = next;
+  }, [open]);
 
   /*
    * 有工具正在执行时，标题改成「正在执行：bash」——
@@ -462,16 +558,33 @@ function CollapsedSection({
           });
 
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
+    <Collapsible open={open} onOpenChange={onOpenChange} data-process-group="">
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
+          ref={triggerRef}
+          data-process-trigger=""
+          className={cn(
+            "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors",
+            open
+              ? "sticky top-0 z-20 bg-muted shadow-sm"
+              : "bg-muted/40 hover:bg-muted",
+          )}
         >
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 transition-transform",
+              open && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
           {running.size > 0 ? (
             <span className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-foreground" />
           ) : null}
-          <span className="truncate">{label}</span>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {open ? (
+            <span className="shrink-0 text-2xs">{t("chat.collapseGroup")}</span>
+          ) : null}
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2 space-y-3 border-l-2 border-border/60 pl-3">

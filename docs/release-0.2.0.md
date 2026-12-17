@@ -3,6 +3,7 @@
 发布分支：`release/0.2.0`
 标签：`v0.2.0`
 发布日期：2026-12-18
+GitHub Release：<https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0>
 
 ## 主要变更
 
@@ -64,5 +65,11 @@
 | `pi-cable-windows` | Squirrel Setup.exe + zip |
 | `pi-cable-windows-msix` | MSIX + 测试签名公钥 `.cer` |
 | `pi-cable-linux` | deb + rpm + zip |
+
+GitHub Release 附件（11 个）：
+
+- macOS：`Pi.Cable-0.2.0-arm64.dmg`、`Pi.Cable-darwin-arm64-0.2.0.zip`
+- Windows：`PiCableSetup.exe`、`Pi.Cable-win32-x64-0.2.0.zip`、`PiCable-0.2.0-full.nupkg`、`RELEASES`、`Pi.Cable-0.2.0-x64.msix`、`pi-cable-msix-cert.cer`
+- Linux：`pi-cable_0.2.0_amd64.deb`、`pi-cable-0.2.0-1.x86_64.rpm`、`Pi.Cable-linux-x64-0.2.0.zip`
 
 各资产的实际大小与 SHA-256 以 GitHub Release 页面显示的校验值为准。
