@@ -9,7 +9,14 @@ import type { CustomSshHost } from "../shared/types";
 import { isValidSshAlias } from "./ssh-config";
 
 /** 校验失败时指出哪个字段（调用方据此映射 i18n 文案）。 */
-export type CustomSshHostField = "name" | "hostname" | "port" | "username" | "identityFile";
+export type CustomSshHostField =
+  | "name"
+  | "hostname"
+  | "port"
+  | "username"
+  | "identityFile"
+  | "proxyJump"
+  | "hostKeyPolicy";
 
 /** 严格校验结果（保存 / 编辑时用）。 */
 export type ValidateCustomSshHostResult =
@@ -44,6 +51,25 @@ function isValidIdentityPath(value: string): boolean {
   if (/[\r\n\0]/u.test(value)) return false;
   // 绝对路径、`~/…` 或 Windows 盘符路径；相对路径会相对应用 cwd，容易指错文件。
   return value.startsWith("/") || value.startsWith("~/") || /^[A-Za-z]:[\\/]/u.test(value);
+}
+
+/**
+ * 跳板机地址（`-J` 的值）是否合法。
+ *
+ * 支持 `host` / `user@host` / `host:port` / 逗号分隔的多跳，但不能为空、
+ * 不能以 `-` 开头（会被 ssh 当成选项），也不能含空白或控制字符。
+ * 具体的主机名 / 端口解析交给 ssh 自己，这里只做安全边界。
+ */
+function isValidProxyJump(value: string): boolean {
+  if (value === "" || value.length > 1024) return false;
+  if (value.startsWith("-")) return false;
+  if (/[\s\u0000-\u001f\u007f]/u.test(value)) return false;
+  // 不允许空段（`,,`）/首尾逗号，且每一段都不能以 `-` 开头：
+  // `-J` 的值会按逗号拆成多跳，`ok,-oProxyCommand=...` 这种后段选项注入必须拒绝。
+  return value.split(",").every((segment) => {
+    const trimmed = segment.trim();
+    return trimmed !== "" && !trimmed.startsWith("-");
+  });
 }
 
 /**
@@ -93,6 +119,11 @@ export function normalizeCustomSshHost(raw: unknown): CustomSshHost | null {
   if (username !== "" && isValidUsername(username)) profile.username = username;
   const identity = typeof record.identityFile === "string" ? record.identityFile.trim() : "";
   if (identity !== "" && isValidIdentityPath(identity)) profile.identityFile = identity;
+  const proxyJump = typeof record.proxyJump === "string" ? record.proxyJump.trim() : "";
+  if (proxyJump !== "" && isValidProxyJump(proxyJump)) profile.proxyJump = proxyJump;
+  if (record.hostKeyPolicy === "accept-new" || record.hostKeyPolicy === "strict") {
+    profile.hostKeyPolicy = record.hostKeyPolicy;
+  }
   return profile;
 }
 
@@ -139,9 +170,29 @@ export function validateCustomSshHost(raw: unknown): ValidateCustomSshHostResult
     }
   }
 
+  let proxyJump: string | undefined;
+  if (record.proxyJump !== undefined && record.proxyJump !== null) {
+    if (typeof record.proxyJump !== "string") return { ok: false, field: "proxyJump" };
+    const trimmed = record.proxyJump.trim();
+    if (trimmed !== "") {
+      if (!isValidProxyJump(trimmed)) return { ok: false, field: "proxyJump" };
+      proxyJump = trimmed;
+    }
+  }
+
+  let hostKeyPolicy: CustomSshHost["hostKeyPolicy"];
+  if (record.hostKeyPolicy !== undefined && record.hostKeyPolicy !== null) {
+    if (record.hostKeyPolicy !== "accept-new" && record.hostKeyPolicy !== "strict") {
+      return { ok: false, field: "hostKeyPolicy" };
+    }
+    hostKeyPolicy = record.hostKeyPolicy;
+  }
+
   const profile: CustomSshHost = { name, hostname };
   if (port.value !== undefined) profile.port = port.value;
   if (username !== undefined) profile.username = username;
   if (identityFile !== undefined) profile.identityFile = identityFile;
+  if (proxyJump !== undefined) profile.proxyJump = proxyJump;
+  if (hostKeyPolicy !== undefined) profile.hostKeyPolicy = hostKeyPolicy;
   return { ok: true, profile };
 }

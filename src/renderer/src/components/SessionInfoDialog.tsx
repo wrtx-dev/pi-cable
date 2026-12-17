@@ -57,7 +57,7 @@ export function SessionInfoDialog({
   onRefresh: () => Promise<void>;
   onCopyError: () => void;
 }): JSX.Element {
-  const { t } = useSettings();
+  const { t, language } = useSettings();
   /** 正在刷新统计（打开后的首次拉取）。 */
   const [loading, setLoading] = useState(false);
   /** 刚刚复制过全文，用于按钮上的对勾。 */
@@ -82,9 +82,9 @@ export function SessionInfoDialog({
 
   // 流式期间 App 会持续重渲染：分区必须记忆化，否则每帧重建二十来个行对象。
   const sections = useMemo(() => {
-    const input: SessionInfoInput = { session, stats, workspace, homeDir };
+    const input: SessionInfoInput = { session, stats, workspace, homeDir, language };
     return buildSessionInfoSections(input, t);
-  }, [homeDir, session, stats, t, workspace]);
+  }, [homeDir, language, session, stats, t, workspace]);
 
   /**
    * 复制全文（便于把会话信息贴给别人）。

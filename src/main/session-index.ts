@@ -18,11 +18,8 @@
 import type { Dirent } from "node:fs";
 import { type FileHandle, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { SessionSummary } from "../shared/types";
-
-/** 流式读取的块大小。64KB 在系统调用次数与内存占用之间比较平衡。 */
-const CHUNK_BYTES = 64 * 1024;
 
 /**
  * 计算默认会话根目录。
@@ -41,6 +38,9 @@ export function defaultSessionRoot(): string {
   if (agentDir) return join(agentDir, "sessions");
   return join(homedir(), ".pi", "agent", "sessions");
 }
+
+/** cwd realpath 缓存的有效期：软链改向后最多延迟这么久生效。 */
+export const CWD_CACHE_TTL_MS = 30_000;
 
 /** 从会话文件内容中提取出的元数据。 */
 interface ParsedSessionFile {
@@ -73,13 +73,33 @@ export class SessionIndex {
    * 侧边栏按**字符串**用 cwd 分组，不归一就会多出一个空组、当前分组也不高亮。
    * 这里统一成 realpath；目录已不存在时原样保留（不让整条会话消失）。
    */
-  private readonly cwdCache = new Map<string, string>();
+  private readonly cwdCache = new Map<string, { value: string; at: number }>();
 
-  /** 解析结果缓存，键为文件路径。 */
+  /** 解析结果缓存，键为文件路径（摘要按需由原始 parsed 重建，cwd 软链变化可刷新）。 */
   private readonly cache = new Map<
     string,
     { mtimeMs: number; size: number; parsed: ParsedSessionFile }
   >();
+
+  /** 目录列表缓存：目录 mtime 未变时复用文件名列表，避免每次刷新都全量 readdir。 */
+  private readonly dirListings = new Map<string, { mtimeMs: number; names: string[] }>();
+
+  /**
+   * watcher 已知变化的文件（规范化绝对路径 → 递增版本）；list 时只重读这些文件。
+   *
+   * 版本号用于防止扫描期间新到的 watcher 事件被「读完旧内容后的清理」误删。
+   */
+  private readonly dirtyFiles = new Map<string, number>();
+
+  /** 是否由主进程文件监控驱动增量刷新（无 watcher 时保持全量 stat 校验）。 */
+  private watched = false;
+
+  /** watcher 丢失具体文件名时，下一次 list 全量校验（带版本号防止扫描中覆盖新标记）。 */
+  private fullRescan = false;
+  private fullRescanVersion = 0;
+
+  /** 同一轮并发 list 共享的扫描 Promise。 */
+  private inflightList: Promise<SessionSummary[]> | null = null;
 
   /**
    * @param rootDir 会话根目录，默认取 `defaultSessionRoot()`。
@@ -97,14 +117,67 @@ export class SessionIndex {
   }
 
   /**
+   * 标记某个文件已变化（由主进程 `fs.watch` 回调调用）。
+   *
+   * 只记脏路径，等下一次 `list()` 再 stat/解析；这样高频写入不会每次事件都读文件。
+   *
+   * @param filePath 变化的文件路径（watcher 给的相对/绝对路径，统一 resolve）。
+   */
+  markFileChanged(filePath: string): void {
+    // watcher 可能给相对 rootDir 的路径（`bucket/file.jsonl`），不能按进程 cwd 解析。
+    const resolved = resolve(this.rootDir, filePath);
+    this.dirtyFiles.set(resolved, (this.dirtyFiles.get(resolved) ?? 0) + 1);
+  }
+
+  /** watcher 没给出具体文件名时，要求下一次 `list()` 放弃缓存信任做全量校验。 */
+  markAllChanged(): void {
+    this.fullRescan = true;
+    this.fullRescanVersion += 1;
+  }
+
+  /**
+   * 由主进程在 `fs.watch` 成功/失败时调用。
+   *
+   * 只有 watcher 正常工作时才信任「未标脏的缓存条目」；watcher 不可用（例如
+   * 平台不支持 recursive）时退回逐文件 stat，保证列表与磁盘一致。
+   *
+   * @param active watcher 是否可用。
+   */
+  setWatched(active: boolean): void {
+    this.watched = active;
+    if (!active) {
+      this.dirListings.clear();
+      this.fullRescan = false;
+      this.dirtyFiles.clear();
+    }
+  }
+
+  /**
    * 列出全部已持久化会话，按时间倒序。
    *
    * 单个文件读取失败不会中断整体流程：损坏的会话被跳过，
    * 以免一个坏文件让侧边栏整体不可用。
    *
+   * 并发调用共享同一次扫描（`inflightList`）：watch / agent_settled / 切换运行时
+   * 可能几乎同时触发刷新，没必要各扫一遍。
+   *
    * @returns 会话摘要列表，新的在前。
    */
-  async list(): Promise<SessionSummary[]> {
+  list(): Promise<SessionSummary[]> {
+    if (this.inflightList) return this.inflightList;
+    const run = this.scan().finally(() => {
+      if (this.inflightList === run) this.inflightList = null;
+    });
+    this.inflightList = run;
+    return run;
+  }
+
+  /**
+   * 实际执行目录扫描与文件读取（见 `list()`）。
+   *
+   * @returns 会话摘要列表。
+   */
+  private async scan(): Promise<SessionSummary[]> {
     let entries: Dirent[];
     try {
       entries = await readdir(this.rootDir, { withFileTypes: true });
@@ -115,25 +188,24 @@ export class SessionIndex {
 
     /** 会话文件路径集合：根目录下的平铺文件 + 各子目录里的文件。 */
     const files: string[] = [];
+    const seenDirs = new Set<string>();
 
     // 情况一（默认布局）：<root>/<encoded-cwd>/<file>.jsonl
     // 同时接受指向目录的符号链接（用户可能把 sessions 挪到别的磁盘）。
     for (const entry of entries) {
       const entryPath = join(this.rootDir, entry.name);
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const isDir = await stat(entryPath).then(
-        (info) => info.isDirectory(),
-        () => false,
-      );
+      const isDir = entry.isDirectory()
+        ? true
+        : entry.isSymbolicLink()
+          ? await stat(entryPath).then(
+              (info) => info.isDirectory(),
+              () => false,
+            )
+          : false;
       if (!isDir) continue;
-
-      try {
-        const fileNames = await readdir(entryPath);
-        for (const name of fileNames) {
-          if (name.endsWith(".jsonl")) files.push(join(entryPath, name));
-        }
-      } catch {
-        // 单个目录不可读不影响其它目录。
+      seenDirs.add(entryPath);
+      for (const name of await this.listJsonlNames(entryPath)) {
+        files.push(join(entryPath, name));
       }
     }
 
@@ -145,14 +217,36 @@ export class SessionIndex {
       files.push(join(this.rootDir, entry.name));
     }
 
+    // 本轮快照：扫描期间新到的 watcher 事件必须留给下一轮，不能被本轮收尾误清。
+    const dirtySnapshot = new Map(this.dirtyFiles);
+    const fullRescanSnapshot = this.fullRescan;
+    const fullRescanVersionSnapshot = this.fullRescanVersion;
+
+    // watcher 明确报过的路径即使没出现在缓存的目录列表里（粗粒度 mtime 的文件系统上
+    // 新建文件可能不刷新目录 mtime）也要纳入本轮校验；不存在的路径会在 readSummary 里被跳过。
+    const fileSet = new Set(files);
+    const rootPrefix = `${resolve(this.rootDir)}${sep}`;
+    for (const dirty of dirtySnapshot.keys()) {
+      if (!fileSet.has(dirty) && dirty.startsWith(rootPrefix) && dirty.endsWith(".jsonl")) {
+        files.push(dirty);
+        fileSet.add(dirty);
+      }
+    }
+
     // 各会话文件互不依赖，并发解析以缩短首屏等待。
     // 并发生控：几百个会话时 `Promise.all` 会同时打开几百个文件（EMFILE / 内存尖峰）。
     const summaries: SessionSummary[] = [];
     const CONCURRENCY = 8;
+    const trustCache = this.watched && !fullRescanSnapshot;
     for (let index = 0; index < files.length; index += CONCURRENCY) {
       const batch = files.slice(index, index + CONCURRENCY);
-      const results = await Promise.all(batch.map((filePath) => this.readSummary(filePath)));
+      const results = await Promise.all(
+        batch.map((filePath) => this.readSummary(filePath, trustCache, dirtySnapshot)),
+      );
       for (const item of results) if (item !== null) summaries.push(item);
+    }
+    if (this.fullRescan && this.fullRescanVersion === fullRescanVersionSnapshot) {
+      this.fullRescan = false;
     }
 
     // 缓存只增不删会让「已删除 / 已改名」的会话永远占着内存（每个条目还带解析结果）。
@@ -160,6 +254,15 @@ export class SessionIndex {
     const seen = new Set(files);
     for (const cachedPath of this.cache.keys()) {
       if (!seen.has(cachedPath)) this.cache.delete(cachedPath);
+    }
+    const seenResolved = new Set([...seen].map((item) => resolve(item)));
+    for (const [dirty, version] of dirtySnapshot) {
+      if (!seenResolved.has(dirty) && this.dirtyFiles.get(dirty) === version) {
+        this.dirtyFiles.delete(dirty);
+      }
+    }
+    for (const dir of this.dirListings.keys()) {
+      if (!seenDirs.has(dir)) this.dirListings.delete(dir);
     }
 
     // 新的会话排在最前面；同一时间戳时用文件较大的排在前面，
@@ -170,6 +273,30 @@ export class SessionIndex {
     });
 
     return summaries;
+  }
+
+  /**
+   * 列出一个 bucket 目录下的 `.jsonl` 文件名（目录 mtime 未变时走缓存）。
+   *
+   * 只缓存**文件名列表**，文件内容变化仍由目录内文件 stat/脏路径驱动：
+   * 新增 / 删除 / 改名会更新目录 mtime，从而自动失效。
+   *
+   * @param dir bucket 目录绝对路径。
+   * @returns 以 `.jsonl` 结尾的文件名。
+   */
+  private async listJsonlNames(dir: string): Promise<string[]> {
+    const info = await stat(dir).catch(() => null);
+    if (!info || !info.isDirectory()) return [];
+    const cached = this.dirListings.get(dir);
+    if (cached && cached.mtimeMs === info.mtimeMs) return cached.names;
+    let names: string[] = [];
+    try {
+      names = (await readdir(dir)).filter((name) => name.endsWith(".jsonl"));
+    } catch {
+      // 单个目录不可读不影响其它目录。
+    }
+    this.dirListings.set(dir, { mtimeMs: info.mtimeMs, names });
+    return names;
   }
 
   /**
@@ -187,6 +314,48 @@ export class SessionIndex {
   }
 
   /**
+   * 把会话的 cwd 统一成物理路径（带 30s TTL 的缓存，避免每次刷新都 realpath 一遍）。
+   *
+   * @param parsed 解析结果（含 header.cwd）。
+   * @returns 替换 cwd 后的解析结果副本（不修改传入对象）。
+   */
+  private async canonical(parsed: ParsedSessionFile): Promise<ParsedSessionFile> {
+    if (parsed.cwd === "") return parsed;
+    const now = Date.now();
+    const hit = this.cwdCache.get(parsed.cwd);
+    if (hit && now - hit.at < CWD_CACHE_TTL_MS) return { ...parsed, cwd: hit.value };
+    const real = await realpath(parsed.cwd).catch(() => parsed.cwd);
+    // 缓存只按「不同 cwd 数量」增长（远小于会话数）；超限就整体清空，不做 LRU。
+    if (this.cwdCache.size > 1024) this.cwdCache.clear();
+    this.cwdCache.set(parsed.cwd, { value: real, at: now });
+    // 返回副本：缓存里保留**原始** cwd，软链改向时还能重新解析。
+    return { ...parsed, cwd: real };
+  }
+
+  /**
+   * 由原始解析结果构造返回给调用方的摘要（会按需重新解析 cwd 物理路径）。
+   *
+   * @param filePath 会话文件路径。
+   * @param mtimeMs 文件 mtime。
+   * @param size 文件大小。
+   * @param parsed 缓存的解析结果（存原始 cwd）。
+   * @returns 会话摘要。
+   */
+  private async summaryFor(
+    filePath: string,
+    mtimeMs: number,
+    size: number,
+    parsed: ParsedSessionFile,
+  ): Promise<SessionSummary> {
+    return {
+      path: filePath,
+      size,
+      updatedAt: new Date(mtimeMs).toISOString(),
+      ...(await this.canonical(parsed)),
+    };
+  }
+
+  /**
    * 读取并解析一个会话文件，命中缓存时直接返回。
    *
    * 采用**流式全量扫描**而不是固定窗口读取：会话名的 `session_info` 记录
@@ -195,52 +364,66 @@ export class SessionIndex {
    * 且未变化的文件会被缓存跳过。
    *
    * @param filePath 会话文件的绝对路径。
+   * @param trustCache watcher 模式信任未标脏的缓存摘要。
+   * @param dirtySnapshot 本轮扫描开始时的脏文件版本快照。
    * @returns 会话摘要；文件损坏或缺少有效 header 时返回 null。
    */
-  /**
-   * 把会话的 cwd 统一成物理路径（缓存结果，避免每次刷新都 realpath 一遍）。
-   *
-   * @param parsed 解析结果（含 header.cwd）。
-   * @returns 字段被就地替换后的同一对象（便于展开合并）。
-   */
-  private async canonical(parsed: ParsedSessionFile): Promise<ParsedSessionFile> {
-    if (parsed.cwd === "") return parsed;
-    const hit = this.cwdCache.get(parsed.cwd);
-    if (hit) return { ...parsed, cwd: hit };
-    const real = await realpath(parsed.cwd).catch(() => parsed.cwd);
-    // 缓存只按「不同 cwd 数量」增长（远小于会话数）；超限就整体清空，不做 LRU。
-    if (this.cwdCache.size > 1024) this.cwdCache.clear();
-    this.cwdCache.set(parsed.cwd, real);
-    // 返回副本：缓存里保留**原始** cwd，软链改向时还能重新解析。
-    return { ...parsed, cwd: real };
-  }
+  private async readSummary(
+    filePath: string,
+    trustCache = false,
+    dirtySnapshot?: Map<string, number>,
+  ): Promise<SessionSummary | null> {
+    const resolved = resolve(filePath);
+    const cached = this.cache.get(filePath);
+    const sourceDirty = dirtySnapshot ?? this.dirtyFiles;
+    const dirtyVersion = sourceDirty.get(resolved);
+    if (trustCache && cached && dirtyVersion === undefined) {
+      return this.summaryFor(filePath, cached.mtimeMs, cached.size, cached.parsed);
+    }
 
-  private async readSummary(filePath: string): Promise<SessionSummary | null> {
+    /**
+     * 只在扫描开始时的脏版本未变时才清除；扫描期间到达的新事件保留给下一轮。
+     *
+     * @param version 本轮看到的脏版本（clean 时为 undefined，此时无需清理）。
+     */
+    const clearDirty = (version: number | undefined): void => {
+      if (version !== undefined && this.dirtyFiles.get(resolved) === version) {
+        this.dirtyFiles.delete(resolved);
+      }
+    };
+
     let fileStat;
     try {
       fileStat = await stat(filePath);
     } catch {
+      this.cache.delete(filePath);
+      clearDirty(dirtyVersion);
       return null;
     }
 
-    // `updatedAt` 用文件 mtime：它只在真有内容写入时变（用户发消息 / Pi 追加记录），
-    // 单纯「切到这条会话」不会改它 —— 侧边栏因此不会因为切换而重排（§7.7）。
-    const updatedAt = new Date(fileStat.mtimeMs).toISOString();
-
-    const cached = this.cache.get(filePath);
     if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
-      return { path: filePath, size: fileStat.size, updatedAt, ...(await this.canonical(cached.parsed)) };
+      clearDirty(dirtyVersion);
+      return this.summaryFor(filePath, cached.mtimeMs, cached.size, cached.parsed);
     }
 
     let handle: FileHandle | null = null;
     try {
       handle = await open(filePath, "r");
       const parsed = await this.streamParse(handle, fileStat.size);
-      if (!parsed) return null;
+      if (!parsed) {
+        clearDirty(dirtyVersion);
+        return null;
+      }
 
-      this.cache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
-      return { path: filePath, size: fileStat.size, updatedAt, ...(await this.canonical(parsed)) };
+      this.cache.set(filePath, {
+        mtimeMs: fileStat.mtimeMs,
+        size: fileStat.size,
+        parsed,
+      });
+      clearDirty(dirtyVersion);
+      return this.summaryFor(filePath, fileStat.mtimeMs, fileStat.size, parsed);
     } catch {
+      clearDirty(dirtyVersion);
       return null;
     } finally {
       await handle?.close();
@@ -362,8 +545,9 @@ function applyLine(
   // `session_info` 保存用户设置的显示名。重命名会追加新记录，
   // 因此以最后一条为准（docs/session-format.md "Session metadata"）。
   if (entry.type === "session_info") {
-    if (typeof entry.name === "string" && entry.name.trim() !== "") {
-      found.name = entry.name;
+    if (typeof entry.name === "string") {
+      // 空名表示清除之前的显示名（不能继续沿用旧名假装仍然命名着）。
+      found.name = entry.name.trim() === "" ? undefined : entry.name;
     }
     return;
   }

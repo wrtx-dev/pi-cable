@@ -67,7 +67,7 @@ export function UsagePopover({
   turnHit: CacheHit | null;
   trigger: React.ReactNode;
 }): JSX.Element {
-  const { t } = useSettings();
+  const { t, language } = useSettings();
   const context = stats?.contextUsage;
   // 会话累计命中率与状态栏同源，分母含缓存写入（见 lib/cache-stats.ts）。
   const sessionHit = usageCacheHit(stats?.tokens);
@@ -120,7 +120,7 @@ export function UsagePopover({
 
             <div className="my-2 border-t border-border" />
             <StatRow label={t("usage.total")} value={formatCompact(stats.tokens.total)} />
-            <StatRow label={t("usage.cost")} value={formatCost(stats.cost)} />
+            <StatRow label={t("usage.cost")} value={formatCost(stats.cost, language)} />
 
             <div className="my-2 border-t border-border" />
             <StatRow

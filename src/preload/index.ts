@@ -13,8 +13,6 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   IPC,
   IPC_CONFIG,
-  IPC_EXT_UI,
-  IPC_EVENT,
   IPC_RUNTIME,
   IPC_RUNTIME_EVENT,
   IPC_INSPECT,
@@ -28,32 +26,17 @@ import {
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
 import type {
-  AgentMessage,
   AppSettingsPatch,
   ConfigApi,
   ConfigSnapshot,
   HealthReport,
-  ModelInfo,
   PiApi,
-  PiSessionEvent,
-  PromptDisposition,
-  QueuedDisposition,
-  SessionState,
-  ExtensionUiDialogRequest,
   RuntimeApi,
   RuntimeInfo,
   RuntimeTarget,
-  ExtensionUiRequest,
-  ExtensionUiResponse,
-  CompactSummary,
-  PiCommandInfo,
-  SessionStats,
-  WorkspaceFileEntry,
   RemoteHostSessions,
   TerminalCandidate,
   SessionSummary,
-  SettingsSection,
-  StartResult,
   SystemPromptView,
   McpApi,
   PiMcpProbeResult,
@@ -63,7 +46,6 @@ import type {
   PiSkillsView,
   SkillsApi,
   SshApi,
-  TransportStatus,
   WindowApi,
   WindowState,
   WorkspaceApi,
@@ -232,8 +214,6 @@ const configApi: ConfigApi = {
   get: (): Promise<ConfigSnapshot> => ipcRenderer.invoke(IPC_CONFIG.GET),
   set: (patch: AppSettingsPatch): Promise<ConfigSnapshot> =>
     ipcRenderer.invoke(IPC_CONFIG.SET, patch),
-  reset: (section: SettingsSection): Promise<ConfigSnapshot> =>
-    ipcRenderer.invoke(IPC_CONFIG.RESET, section),
   onChanged: (listener: (snapshot: ConfigSnapshot) => void): (() => void) =>
     subscribe<ConfigSnapshot>(IPC_PUSH.CONFIG_CHANGED, listener),
 };
@@ -322,6 +302,7 @@ const sshApi: SshApi = {
   list: () => ipcRenderer.invoke(IPC_SSH.LIST),
   save: (input) => ipcRenderer.invoke(IPC_SSH.SAVE, input),
   remove: (name) => ipcRenderer.invoke(IPC_SSH.REMOVE, name),
+  test: (input) => ipcRenderer.invoke(IPC_SSH.TEST, input),
   pickIdentityFile: () => ipcRenderer.invoke(IPC_SSH.PICK_IDENTITY),
 };
 

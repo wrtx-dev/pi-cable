@@ -100,6 +100,13 @@ describe("共享格式化（lib/format、lib/utils）", () => {
     expect(formatCost(Number.NaN)).toBe("—");
   });
 
+  it("费用按界面语言输出货币符号（Intl.NumberFormat）", () => {
+    expect(formatCost(0.0123, "en-US")).toBe("$0.0123");
+    expect(formatCost(0.0123, "zh-CN")).toBe("US$0.0123");
+    expect(formatCost(0, "zh-CN")).toBe("US$0.00");
+    expect(formatCost(0.00001, "zh-CN")).toBe("< US$0.0001");
+  });
+
   it("路径把家目录缩成 ~，其它位置原样", () => {
     expect(tilde("/home/me/project", "/home/me")).toBe("~/project");
     expect(tilde("/home/me", "/home/me")).toBe("~");

@@ -27,7 +27,6 @@ import type {
   SessionState,
   SessionStats,
   SessionSummary,
-  StartResult,
   TransportStatus,
   WorkspaceFileEntry,
 } from "@shared/types";
@@ -46,6 +45,9 @@ import {
   updateThroughput,
   type ThroughputState,
 } from "@renderer/lib/throughput";
+
+/** `!command` 实时输出最多保留的尾部字符数（与主进程文本块裁剪上限一致）。 */
+const BASH_LIVE_LIMIT = 64 * 1024;
 
 /** `window` 上由 preload 注入的桥接对象。 */
 declare global {
@@ -100,6 +102,8 @@ export interface PiAgentController {
   booting: boolean;
   /** 正在载入历史会话（切换 session 的轻量提示）。 */
   loadingSession: boolean;
+  /** 当前 `!command` 的实时输出（`bash_execution_update` 累加；结束后以最终结果为准）。 */
+  bashLive: string;
   /** stderr 诊断文本尾部。 */
   stderrTail: string;
 
@@ -223,29 +227,6 @@ export interface PiAgentController {
 }
 
 /**
- * 把一个 `start()` 结果应用到各项状态上。
- *
- * 启动与重启走同一条路径，避免两处逻辑分叉。
- *
- * @param result `start()` 或 `restart()` 的返回值。
- * @param apply 各状态的设置函数集合。
- */
-async function applyStartResult(
-  result: StartResult,
-  apply: {
-    resetChat: (messages: StartResult["messages"]) => void;
-    setSession: (state: SessionState) => void;
-    setModels: (models: ModelInfo[]) => void;
-    setThinkingLevels: (levels: string[]) => void;
-  },
-): Promise<void> {
-  apply.resetChat(result.messages);
-  apply.setSession(result.state);
-  apply.setModels(result.models);
-  apply.setThinkingLevels(result.thinkingLevels);
-}
-
-/**
  * 绑定一个运行时（一个 Pi 子进程），暴露它的状态与操作。
  *
  * 多运行时（§7.12）下，界面同一时刻只显示一个运行时，但**其他运行时继续在
@@ -265,13 +246,6 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [commands, setCommands] = useState<PiCommandInfo[]>([]);
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
-  /**
-   * 是否已经执行过启动序列。
-   *
-   * StrictMode 会双跑 effect，而启动会 spawn 子进程：不加这层守卫，
-   * dev 下每次挂载都会先起一个再杀掉一个，留下多余会话文件。
-   */
-  const bootStartedRef = useRef(false);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
   /**
@@ -283,7 +257,20 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const bootedRef = useRef(false);
   /** 正在载入历史会话（切换 session 的轻量提示，不卸载对话区）。 */
   const [loadingSession, setLoadingSession] = useState(false);
+  /**
+   * 当前 `!command` 的实时输出。
+   *
+   * 只保留尾部一段（与单个文本块裁剪上限一致）：Pi 的 `bash_execution_update`
+   * 流的是全部输出，长命令（如 `!yes`）不能把渲染进程内存撑爆；最终结果仍以
+   * `bash` 响应里的权威 `output` 为准。
+   */
+  const [bashLive, setBashLive] = useState("");
   const [stderrTail, setStderrTail] = useState("");
+
+  // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（App 会清空卡片）。
+  useEffect(() => {
+    setBashLive("");
+  }, [runtimeId]);
 
   /**
    * 是否有分叉 / 复制在途。
@@ -501,6 +488,15 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
+        case "bash_execution_update": {
+          if (event.delta === "") break;
+          setBashLive((previous) => {
+            const next = previous + event.delta;
+            return next.length > BASH_LIVE_LIMIT ? next.slice(-BASH_LIVE_LIMIT) : next;
+          });
+          break;
+        }
+
         case "message_start": {
           // 用户刚发出消息：会话文件被写入，侧边栏顺序应立刻反映这次活动。
           // 注意**切换会话不会触发这里**，所以列表不会因为点一下而重排（§7.7）。
@@ -785,6 +781,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       if (runtimeId === "") {
         return { output: "", cancelled: false, truncated: false, error: "no-runtime" };
       }
+      // 新命令开始：实时输出清零（上一条的尾部不能混进这条）。
+      setBashLive("");
       try {
         return await window.runtimeApi.runBash(runtimeId, command);
       } catch (error) {
@@ -1152,6 +1150,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       tokensPerSecond: throughput.tokensPerSecond,
       booting,
       loadingSession,
+      bashLive,
       stderrTail,
       send,
       steer,
@@ -1173,7 +1172,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       cycleModel,
       cycleThinkingLevel: cycleThinking,
       refreshSessions,
-      
+
       refreshStats,
       clearError,
       getToolRun,
@@ -1196,6 +1195,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       throughput.tokensPerSecond,
       booting,
       loadingSession,
+      bashLive,
       stderrTail,
       send,
       steer,
@@ -1222,18 +1222,4 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       getToolRun,
     ],
   );
-}
-
-/**
- * 取路径的父目录。
- *
- * 只在比较「会话文件是否属于同一个 workspace 桶」时使用，
- * 因此不需要处理 Windows 反斜杠之外的特殊情况。
- *
- * @param path 绝对路径。
- * @returns 父目录路径。
- */
-function parentDirectory(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index === -1 ? path : path.slice(0, index);
 }

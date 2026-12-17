@@ -14,7 +14,7 @@
 import { watch } from "node:fs";
 import type { FSWatcher } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import {
   BrowserWindow,
   app,
@@ -25,7 +25,6 @@ import {
 import {
   IPC,
   IPC_CONFIG,
-  IPC_EXT_UI,
   IPC_INSPECT,
   IPC_MCP,
   IPC_PI_SETTINGS,
@@ -41,9 +40,9 @@ import {
 import type {
   AppSettingsPatch,
   ExtensionUiResponse,
+  RemoteHostSessions,
   RuntimeTarget,
   SessionState,
-  SettingsSection,
 } from "../shared/types";
 import { checkWritableTargetReal } from "./pi-agent-config";
 import { ConfigStore, resolveBackend } from "./config-store";
@@ -67,10 +66,15 @@ import { RuntimeManager } from "./runtime-manager";
 import { probeRemote, type RemoteProbeResult } from "./ssh-probe";
 import { isValidSshAlias, listSshHosts } from "./ssh-config";
 import { listRemoteSessions } from "./remote-sessions";
-import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } from "./remote-files";
+import {
+  copyRemoteFile,
+  expandRemoteFileMentions,
+  invalidateRemoteFileList,
+  listRemoteWorkspaceFiles,
+} from "./remote-files";
 import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
-import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
+import { prepareRemoteWorkspace } from "./remote-workspace";
 import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
@@ -78,7 +82,8 @@ import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
 import { validateCustomSshHost } from "./ssh-connections";
 import { SshCredentialStore, ensureSshAskpassHelper } from "./ssh-credentials";
-import { configureSshTargets } from "./ssh-targets";
+import { configureSshTargets, resolveSshTargetFrom } from "./ssh-targets";
+import { runSshTarget, summarizeSshError } from "./ssh-exec";
 import { attachWindowState, readState } from "./window-controls";
 
 /**
@@ -331,7 +336,6 @@ function registerIpcHandlers(): void {
   // ---- 配置（§9.2）----
   ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
   ipcMain.handle(IPC_CONFIG.SET, (_event, patch: AppSettingsPatch) => store.update(patch));
-  ipcMain.handle(IPC_CONFIG.RESET, (_event, section: SettingsSection) => store.reset(section));
 
   // ---- 窗口控制（§7.5）----
   /**
@@ -768,20 +772,30 @@ function registerRuntimeHandlers(): void {
   const probeCache = new Map<string, { at: number; result: RemoteProbeResult }>();
   const PROBE_TTL_MS = 5 * 60_000;
   const PROBE_FAIL_TTL_MS = 30_000;
+  const PROBE_FAIL_MAX_TTL_MS = 5 * 60_000;
 
-  /**
-   * 取得一台远端主机的探测结果（带缓存）。
-   *
-   * @param host ssh 别名。
-   * @returns 探测结果（失败时 `ok:false`）。
-   */
+  /** 失败主机探测次数：失败时按 30s→60s→…→5min 退避，避免大量离线主机每 30s 都重连。 */
+  const probeFailures = new Map<string, number>();
+
   /** 同一主机的探测进行中的 Promise：并发 `ensure` 只起一条 ssh。 */
   const probeInflight = new Map<string, Promise<RemoteProbeResult>>();
 
-  const probeHost = async (host: string): Promise<RemoteProbeResult> => {
+  /**
+   * 取得一台远端主机的探测结果（带缓存与失败退避）。
+   *
+   * @param host ssh 别名。
+   * @param force 用户显式重试时绕过缓存（失败退避也绕过）。
+   * @returns 探测结果（失败时 `ok:false`）。
+   */
+  const probeHost = async (host: string, force = false): Promise<RemoteProbeResult> => {
     const cached = probeCache.get(host);
-    const ttl = cached?.result.ok ? PROBE_TTL_MS : PROBE_FAIL_TTL_MS;
-    if (cached && Date.now() - cached.at < ttl) return cached.result;
+    const failures = probeFailures.get(host) ?? 0;
+    const failTtl = Math.min(
+      PROBE_FAIL_TTL_MS * 2 ** Math.min(failures, 4),
+      PROBE_FAIL_MAX_TTL_MS,
+    );
+    const ttl = cached?.result.ok ? PROBE_TTL_MS : failTtl;
+    if (!force && cached && Date.now() - cached.at < ttl) return cached.result;
 
     // 并发合并：连点两个远端会话时不该起两条 ssh（一路探测要 1–3s）。
     const inflight = probeInflight.get(host);
@@ -790,6 +804,8 @@ function registerRuntimeHandlers(): void {
     const task = probeRemote(host)
       .then((result) => {
         probeCache.set(host, { at: Date.now(), result });
+        if (result.ok) probeFailures.delete(host);
+        else probeFailures.set(host, Math.min(failures + 1, 4));
         return result;
       })
       .finally(() => {
@@ -809,14 +825,28 @@ function registerRuntimeHandlers(): void {
    */
   const invalidateProbe = (host: string): void => {
     probeCache.delete(host);
+    probeFailures.delete(host);
   };
 
   // ---- 远程主机（§4.2）：只读发现 + 列表，不提供任何写操作 ----
   ipcMain.handle(IPC.SSH_HOSTS, async () => (await listSshHosts()).hosts);
 
   /** 远程会话列表的短 TTL 缓存：30s 轮询不该每次都付一遍扫描代价。 */
-  const remoteSessionsCache = new Map<string, { at: number; payload: unknown }>();
+  const remoteSessionsCache = new Map<string, { at: number; payload: RemoteHostSessions }>();
   const REMOTE_SESSIONS_TTL_MS = 10_000;
+  /**
+   * 同一主机的会话列表请求并发合并：启动批量加载 / 轮询 / 手动刷新不各自起 ssh。
+   *
+   * `force` 任务不与非 force 轮询共用；`generation` 保证主机配置变化后不会拼到旧任务。
+   */
+  const remoteSessionsInflight = new Map<
+    string,
+    { generation: number; force: boolean; task: Promise<RemoteHostSessions> }
+  >();
+  /** 自定义主机配置版本：编辑 / 删除后在飞旧请求不能把旧结果写回缓存。 */
+  const remoteSessionsGeneration = new Map<string, number>();
+  /** 每台主机最近启动的请求序号：多个并存任务中只有最新请求可以写缓存。 */
+  const remoteSessionsEpoch = new Map<string, number>();
 
   /**
    * 自定义 SSH 主机管理（§4.2）。
@@ -828,8 +858,13 @@ function registerRuntimeHandlers(): void {
    */
   const invalidateHostCaches = (host: string): void => {
     probeCache.delete(host);
+    probeFailures.delete(host);
     probeInflight.delete(host);
     remoteSessionsCache.delete(host);
+    remoteSessionsInflight.delete(host);
+    remoteSessionsGeneration.set(host, (remoteSessionsGeneration.get(host) ?? 0) + 1);
+    // 自定义主机换了地址 / 端口 / 凭据时，旧主机的远程文件列表也要作废。
+    invalidateRemoteFileList(host);
   };
 
   /**
@@ -850,15 +885,44 @@ function registerRuntimeHandlers(): void {
         return tm("main.sshUsernameInvalid");
       case "identityFile":
         return tm("main.sshIdentityInvalid");
+      case "proxyJump":
+        return tm("main.sshProxyJumpInvalid");
+      case "hostKeyPolicy":
+        return tm("main.sshHostKeyPolicyInvalid");
       default:
         return tm("main.sshConnectionInvalid");
     }
+  };
+
+  /**
+   * 解析密码 / 口令字段：字符串非空=设置/替换、null=清除、undefined/空串=保持。
+   * 超长、换行或 NUL 一律拒绝（askpass 逐行输出，含换行会把口令截断）。
+   */
+  const parseSecretInput = (
+    raw: unknown,
+    invalidKey: "main.sshPasswordInvalid" | "main.sshPassphraseInvalid",
+  ):
+    | { ok: true; change: string | null | undefined }
+    | { ok: false; error: string } => {
+    if (raw === undefined) return { ok: true, change: undefined };
+    if (raw === null) return { ok: true, change: null };
+    if (typeof raw !== "string") return { ok: false, error: tm("main.sshConnectionInvalid") };
+    if (raw.length > 4096) return { ok: false, error: tm(invalidKey) };
+    if (/[\r\n\0]/u.test(raw)) return { ok: false, error: tm(invalidKey) };
+    return { ok: true, change: raw === "" ? undefined : raw };
+  };
+
+  /** 把安全存储的失败映射成可读文案。 */
+  const secretErrorText = (error: unknown): string => {
+    const detail = error instanceof Error ? error.message : String(error);
+    return detail === "SSH_SECRET_UNAVAILABLE" ? tm("main.sshSecretUnavailable") : detail;
   };
 
   ipcMain.handle(IPC_SSH.LIST, () =>
     store.current().remote.customHosts.map((profile) => ({
       ...profile,
       hasPassword: sshCredentials?.has(profile.name) === true,
+      hasPassphrase: sshCredentials?.hasPassphrase(profile.name) === true,
     })),
   );
 
@@ -882,6 +946,7 @@ function registerRuntimeHandlers(): void {
       const input = rawInput as {
         profile?: unknown;
         password?: unknown;
+        passphrase?: unknown;
         editing?: unknown;
       };
       const validation = validateCustomSshHost(input.profile);
@@ -905,38 +970,43 @@ function registerRuntimeHandlers(): void {
         }
       }
 
-      // password: 字符串非空=设置/替换；null=清除；undefined/空串=保持不变。
-      let passwordChange: string | null | undefined;
-      if (input.password === null) passwordChange = null;
-      else if (typeof input.password === "string") {
-        if (input.password.length > 4096) {
-          return { ok: false as const, error: tm("main.sshConnectionInvalid") };
-        }
-        if (/[\r\n\0]/u.test(input.password)) {
-          return { ok: false as const, error: tm("main.sshPasswordInvalid") };
-        }
-        passwordChange = input.password === "" ? undefined : input.password;
-      } else if (input.password !== undefined) {
-        return { ok: false as const, error: tm("main.sshConnectionInvalid") };
-      }
+      const passwordParsed = parseSecretInput(input.password, "main.sshPasswordInvalid");
+      if (!passwordParsed.ok) return { ok: false as const, error: passwordParsed.error };
+      const passphraseParsed = parseSecretInput(input.passphrase, "main.sshPassphraseInvalid");
+      if (!passphraseParsed.ok) return { ok: false as const, error: passphraseParsed.error };
+      const passwordChange = passwordParsed.change;
+      const passphraseChange = passphraseParsed.change;
 
       const previousPassword = sshCredentials?.get(profile.name);
-      if (passwordChange !== undefined) {
+      const previousPassphrase = sshCredentials?.getPassphrase(profile.name);
+      const restoreSecrets = async (): Promise<void> => {
+        if (!sshCredentials) return;
+        try {
+          if (previousPassword === undefined) await sshCredentials.delete(profile.name);
+          else await sshCredentials.set(profile.name, previousPassword);
+          if (previousPassphrase === undefined) await sshCredentials.deletePassphrase(profile.name);
+          else await sshCredentials.setPassphrase(profile.name, previousPassphrase);
+        } catch {
+          // 回滚失败不覆盖原始错误。
+        }
+      };
+
+      if (passwordChange !== undefined || passphraseChange !== undefined) {
         if (!sshCredentials) {
           return { ok: false as const, error: tm("main.sshSecretUnavailable") };
         }
         try {
           if (passwordChange === null) await sshCredentials.delete(profile.name);
-          else await sshCredentials.set(profile.name, passwordChange);
+          else if (typeof passwordChange === "string") {
+            await sshCredentials.set(profile.name, passwordChange);
+          }
+          if (passphraseChange === null) await sshCredentials.deletePassphrase(profile.name);
+          else if (typeof passphraseChange === "string") {
+            await sshCredentials.setPassphrase(profile.name, passphraseChange);
+          }
         } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          return {
-            ok: false as const,
-            error:
-              detail === "SSH_SECRET_UNAVAILABLE"
-                ? tm("main.sshSecretUnavailable")
-                : detail,
-          };
+          await restoreSecrets();
+          return { ok: false as const, error: secretErrorText(error) };
         }
       }
 
@@ -946,19 +1016,107 @@ function registerRuntimeHandlers(): void {
       try {
         await store.update({ remote: { customHosts: next } });
       } catch (error) {
-        // 配置写入失败时回滚刚改的密码，避免两者不一致。
-        if (passwordChange !== undefined && sshCredentials) {
-          try {
-            if (previousPassword === undefined) await sshCredentials.delete(profile.name);
-            else await sshCredentials.set(profile.name, previousPassword);
-          } catch {
-            // 回滚失败不覆盖原始错误。
-          }
+        // 配置写入失败时回滚刚改的密码 / 口令，避免两者不一致。
+        if (passwordChange !== undefined || passphraseChange !== undefined) {
+          await restoreSecrets();
         }
         throw error;
       }
       invalidateHostCaches(profile.name);
       return { ok: true as const, name: profile.name };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  ipcMain.handle(IPC_SSH.TEST, async (_event, rawInput: unknown) => {
+    try {
+      if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
+        return { ok: false as const, error: tm("main.sshConnectionInvalid") };
+      }
+      const input = rawInput as {
+        profile?: unknown;
+        password?: unknown;
+        passphrase?: unknown;
+        editing?: unknown;
+      };
+      const validation = validateCustomSshHost(input.profile);
+      if (!validation.ok) {
+        return { ok: false as const, error: customHostErrorFor(validation.field) };
+      }
+      const profile = validation.profile;
+      const editing = input.editing === true;
+
+      /**
+       * 测试连接时的凭据决议：
+       * - 填了非空字符串：用本次输入；
+       * - 显式 null：按「清除」测试，不回退到已保存值；
+       * - 留空 / 未传且正在编辑：沿用已保存值；新建则无。
+       */
+      const resolveTestSecret = (
+        raw: unknown,
+        saved: string | undefined,
+        invalidKey: "main.sshPasswordInvalid" | "main.sshPassphraseInvalid",
+      ):
+        | { ok: true; value: string | undefined }
+        | { ok: false; error: string } => {
+        if (raw === null) return { ok: true, value: undefined };
+        if (raw === undefined || raw === "") {
+          return { ok: true, value: editing ? saved : undefined };
+        }
+        const parsed = parseSecretInput(raw, invalidKey);
+        if (!parsed.ok) return parsed;
+        return { ok: true, value: typeof parsed.change === "string" ? parsed.change : undefined };
+      };
+
+      const password = resolveTestSecret(
+        input.password,
+        editing ? sshCredentials?.get(profile.name) : undefined,
+        "main.sshPasswordInvalid",
+      );
+      if (!password.ok) return { ok: false as const, error: password.error };
+      const passphrase = resolveTestSecret(
+        input.passphrase,
+        editing ? sshCredentials?.getPassphrase(profile.name) : undefined,
+        "main.sshPassphraseInvalid",
+      );
+      if (!passphrase.ok) return { ok: false as const, error: passphrase.error };
+
+      const target = resolveSshTargetFrom(
+        profile.name,
+        [profile],
+        () => password.value,
+        () => passphrase.value,
+      );
+      const result = await runSshTarget(target, "uname -s 2>/dev/null || printf ok", {
+        timeoutMs: 8000,
+        connectTimeoutSec: 8,
+      });
+      if (result.timedOut) {
+        return { ok: false as const, error: tm("main.sshTestTimeout", { seconds: 8 }) };
+      }
+      if (result.spawnError) {
+        return {
+          ok: false as const,
+          error: tm("main.sshTestFailed", { detail: result.spawnError }),
+        };
+      }
+      if (result.code !== 0) {
+        const detail =
+          summarizeSshError(result.stderr) ||
+          summarizeSshError(result.stdout) ||
+          `exit ${result.code ?? "?"}`;
+        return { ok: false as const, error: tm("main.sshTestFailed", { detail }) };
+      }
+      const info = result.stdout
+        .split(/\r?\n/u)
+        .map((line) => line.trim())
+        .filter((line) => line !== "")
+        .pop();
+      return { ok: true as const, info: info ?? "ok" };
     } catch (error) {
       return {
         ok: false as const,
@@ -976,10 +1134,38 @@ function registerRuntimeHandlers(): void {
       if (!existing.some((item) => item.name === rawName)) {
         return { ok: false as const, error: tm("main.sshHostNotFound", { name: rawName }) };
       }
-      await store.update({
-        remote: { customHosts: existing.filter((item) => item.name !== rawName) },
-      });
-      await sshCredentials?.delete(rawName);
+      const previousPassword = sshCredentials?.get(rawName);
+      const previousPassphrase = sshCredentials?.getPassphrase(rawName);
+
+      // 先删凭据：失败时保留主机配置，避免「主机已删但加密凭据残留」且无法重试清理。
+      if (sshCredentials) {
+        try {
+          await sshCredentials.deleteAll(rawName);
+        } catch (error) {
+          return { ok: false as const, error: secretErrorText(error) };
+        }
+      }
+
+      try {
+        await store.update({
+          remote: { customHosts: existing.filter((item) => item.name !== rawName) },
+        });
+      } catch (error) {
+        // 配置写入失败时尽力恢复刚才删除的凭据，避免两者不一致。
+        if (sshCredentials) {
+          try {
+            if (previousPassword !== undefined) {
+              await sshCredentials.set(rawName, previousPassword);
+            }
+            if (previousPassphrase !== undefined) {
+              await sshCredentials.setPassphrase(rawName, previousPassphrase);
+            }
+          } catch {
+            // 回滚失败不覆盖原始错误。
+          }
+        }
+        throw error;
+      }
       invalidateHostCaches(rawName);
       return { ok: true as const, name: rawName };
     } catch (error) {
@@ -990,51 +1176,77 @@ function registerRuntimeHandlers(): void {
     }
   });
 
-  ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string, force?: boolean) => {
-    const cached = remoteSessionsCache.get(host);
-    if (force !== true && cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) {
-      return cached.payload;
-    }
+  ipcMain.handle(
+    IPC.SSH_SESSIONS,
+    async (_event, host: string, force?: boolean): Promise<RemoteHostSessions> => {
+      const cached = remoteSessionsCache.get(host);
+      if (force !== true && cached && Date.now() - cached.at < REMOTE_SESSIONS_TTL_MS) {
+        return cached.payload;
+      }
 
-    // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
-    try {
-      await assertKnownHost(host);
-    } catch (error) {
-      return {
-        host,
-        ok: false,
-        sessions: [],
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
+      const generation = remoteSessionsGeneration.get(host) ?? 0;
+      const forceScan = force === true;
+      const existing = remoteSessionsInflight.get(host);
+      if (existing && existing.generation === generation && (!forceScan || existing.force)) {
+        return existing.task;
+      }
 
-    const probe = await probeHost(host);
-    if (!probe.ok) {
-      return { host, ok: false, sessions: [], error: probe.error ?? tm("main.sshUnreachable") };
-    }
+      const epoch = (remoteSessionsEpoch.get(host) ?? 0) + 1;
+      remoteSessionsEpoch.set(host, epoch);
+      let task: Promise<RemoteHostSessions>;
+      task = (async (): Promise<RemoteHostSessions> => {
+        // 渲染层传来的 host 不可信：只允许 ssh config 里真实存在、且字符集合法的别名。
+        try {
+          await assertKnownHost(host);
+        } catch (error) {
+          return {
+            host,
+            ok: false,
+            sessions: [],
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
 
-    const listed = await listRemoteSessions(host, probe.os);
-    if (!listed.ok) {
-      return { host, ok: false, sessions: [], error: listed.error ?? tm("main.sshUnreachable") };
-    }
+        // 用户显式刷新（force）可绕过失败探测退避；30s 轮询走缓存。
+        const probe = await probeHost(host, forceScan);
+        if (!probe.ok) {
+          return { host, ok: false, sessions: [], error: probe.error ?? tm("main.sshUnreachable") };
+        }
 
-    // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
-    const sessions = listed.rows.map((row) => ({
-      path: row.path,
-      id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
-      cwd: row.cwd ?? "",
-      timestamp: new Date(row.updatedAt).toISOString(),
-      updatedAt: new Date(row.updatedAt).toISOString(),
-      name: row.name,
-      // 远端绝大多数会话没有 session_info，靠首条用户消息预览作为标签（§7.7）。
-      preview: row.preview,
-      size: row.size,
-    }));
+        const listed = await listRemoteSessions(host, probe.os);
+        if (!listed.ok) {
+          return { host, ok: false, sessions: [], error: listed.error ?? tm("main.sshUnreachable") };
+        }
 
-    const payload = { host, ok: true, sessions };
-    remoteSessionsCache.set(host, { at: Date.now(), payload });
-    return payload;
-  });
+        // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
+        const sessions = listed.rows.map((row) => ({
+          path: row.path,
+          id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
+          cwd: row.cwd ?? "",
+          timestamp: new Date(row.updatedAt).toISOString(),
+          updatedAt: new Date(row.updatedAt).toISOString(),
+          name: row.name,
+          // 远端绝大多数会话没有 session_info，靠首条用户消息预览作为标签（§7.7）。
+          preview: row.preview,
+          size: row.size,
+        }));
+
+        const payload: RemoteHostSessions = { host, ok: true, sessions };
+        if (
+          (remoteSessionsGeneration.get(host) ?? 0) === generation &&
+          remoteSessionsEpoch.get(host) === epoch
+        ) {
+          remoteSessionsCache.set(host, { at: Date.now(), payload });
+        }
+        return payload;
+      })().finally(() => {
+        if (remoteSessionsInflight.get(host)?.task === task) remoteSessionsInflight.delete(host);
+      });
+
+      remoteSessionsInflight.set(host, { generation, force: forceScan, task });
+      return task;
+    },
+  );
 
   ipcMain.handle(
     IPC.SSH_PREPARE,
@@ -1201,13 +1413,6 @@ function registerRuntimeHandlers(): void {
     if (activeRuntimeId === runtimeId) activeRuntimeId = null;
     broadcast(IPC_RUNTIME_EVENT.INFO, { id: runtimeId, closed: true as const });
   });
-
-  // ---- 会话级命令：全部按 runtimeId 路由 ----
-  /** 薄封装：取运行时并调用其服务。 */
-  const withRuntime = <T>(
-    runtimeId: string,
-    run: (service: PiService) => Promise<T> | T,
-  ): Promise<T> | T => run(requireRuntime(runtimeId).service);
 
   /**
    * 发送前展开 `@路径`（§7.1）。
@@ -1519,6 +1724,7 @@ async function bootstrap(): Promise<void> {
   configureSshTargets({
     customHosts: () => configStore?.current().remote.customHosts ?? [],
     passwordFor: (host) => sshCredentials?.get(host),
+    passphraseFor: (host) => sshCredentials?.getPassphrase(host),
     askpassPath,
   });
 
@@ -1587,7 +1793,7 @@ async function bootstrap(): Promise<void> {
       knownPaths = paths;
     });
 
-    // 事件本身很密集（一次写入多次触发），600ms 合并。
+    // 事件本身很密集（一次写入多次触发），600ms 合并广播。
     const schedule = (): void => {
       if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
       sessionsBroadcastTimer = setTimeout(() => {
@@ -1605,14 +1811,26 @@ async function bootstrap(): Promise<void> {
       }, 600);
     };
 
+    // 每次原始事件都尽早标脏：即使内容变化不广播（流式写盘很密），
+    // 后续 `agent_settled` / 手动刷新调用 `list()` 时也能只重读变化的文件。
+    const onWatchEvent = (_eventType: string, filename: string | Buffer | null): void => {
+      if (!sessionIndex) return;
+      if (filename === null) sessionIndex.markAllChanged();
+      else sessionIndex.markFileChanged(join(root, filename.toString()));
+      schedule();
+    };
+
     try {
-      sessionsWatcher = watch(root, { recursive: true }, schedule);
+      sessionsWatcher = watch(root, { recursive: true }, onWatchEvent);
+      sessionIndex?.setWatched(true);
       sessionsWatcher.on("error", () => {
         sessionsWatcher?.close();
         sessionsWatcher = null;
+        sessionIndex?.setWatched(false);
       });
     } catch {
       sessionsWatcher = null;
+      sessionIndex?.setWatched(false);
     }
   };
   startSessionWatcher();

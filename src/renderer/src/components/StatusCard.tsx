@@ -5,10 +5,10 @@
  * 因此**宽度固定**（侧栏 240 − 两侧 10），不再需要「窄窗口隐藏某项」那套断点。
  * 侧栏折叠时整卡隐藏。
  *
- * 结构（两行，见 §7.9）：
- * 1. 连接态（生成中 / 压缩中时替换） + 右侧单键主题循环；
- * 2. 吞吐 · 缓存命中率 · 上下文占用 三格并排（上下文那格可点开明细浮层）；
- * 扩展 `setStatus` 文本有则追加一行。
+ * 结构（见 §7.9）：
+ * 1. 单行四格等宽：连接态（彩色图标）· 吞吐 · 缓存命中率 · 上下文占用
+ *    （上下文那格可点开明细浮层；主题 / 语言入口在主区顶行，§7.5）；
+ * 2. 压缩中提示与扩展 `setStatus` 文本有则追加行。
  */
 
 import { Database, Gauge, Loader2, Server, ServerOff } from "lucide-react";
@@ -20,7 +20,7 @@ import { useSettings } from "@renderer/hooks/useSettings";
 import { formatCacheHit, lastTurnCacheHit, usageCacheHit } from "@renderer/lib/cache-stats";
 import type { ChatEntry } from "@renderer/lib/chat-state";
 import { cn } from "@renderer/lib/utils";
-import type { SessionStats, ThemeMode, TransportStatus } from "@shared/types";
+import type { SessionStats, TransportStatus } from "@shared/types";
 
 /**
  * 连接状态对应的文案与圆点配色。

@@ -44,6 +44,10 @@ describe("buildRemoteFileListScript", () => {
   it("路径里的单引号被转义", () => {
     expect(buildRemoteFileListScript("/a'b")).toContain(`'/a'\\''b'`);
   });
+
+  it("带 -xdev 不跨文件系统挂载点", () => {
+    expect(buildRemoteFileListScript("/w")).toContain("find . -xdev -maxdepth 6");
+  });
 });
 
 describe("脚本实跑（本机 sh）", () => {

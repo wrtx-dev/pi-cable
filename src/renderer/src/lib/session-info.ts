@@ -52,6 +52,8 @@ export interface SessionInfoInput {
   workspace?: string;
   /** 用于把路径缩写为 `~` 的家目录。 */
   homeDir?: string;
+  /** 界面语言（用于格式化费用等 locale 相关数字）；省略按英文。 */
+  language?: string;
 }
 
 /** 缺值占位符：与状态栏的约定一致（不写 0，避免把「未知」读成「零」）。 */
@@ -68,7 +70,7 @@ export function buildSessionInfoSections(
   input: SessionInfoInput,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): SessionInfoSection[] {
-  const { session, stats, workspace, homeDir } = input;
+  const { session, stats, workspace, homeDir, language } = input;
   const model = session?.model;
   const context = stats?.contextUsage;
 
@@ -168,7 +170,7 @@ export function buildSessionInfoSections(
         id: "cost",
         label: t("sessionInfo.cost"),
         // 未知费用显示占位符：`formatCost` 只把真正的 0 写成 $0.00。
-        value: stats ? formatCost(stats.cost) : EMPTY,
+        value: stats ? formatCost(stats.cost, language) : EMPTY,
       },
     ],
   };

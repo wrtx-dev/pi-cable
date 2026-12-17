@@ -18,9 +18,6 @@ import { cn } from "@renderer/lib/utils";
 /** 提示与触发元素之间的间距。 */
 const OFFSET_PX = 6;
 
-/** 视口内边距，避免贴边裁切。 */
-const VIEWPORT_PADDING = 8;
-
 interface Placement {
   /** 提示框左上角坐标（fixed 定位）。 */
   left: number;

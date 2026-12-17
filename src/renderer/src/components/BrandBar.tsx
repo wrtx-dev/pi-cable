@@ -12,9 +12,6 @@
 import iconUrl from "../../../../resources/icon.svg?url";
 import { cn } from "@renderer/lib/utils";
 
-/** macOS 红绿灯占用的**高度**（含上下留白），用于让品牌行落在它下面。 */
-const MAC_TRAFFIC_LIGHT_HEIGHT = 44;
-
 /**
  * 应用标记。
  *

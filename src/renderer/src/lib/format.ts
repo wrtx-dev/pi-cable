@@ -32,16 +32,42 @@ export function formatCompactShort(value: number): string {
   return formatCompact(value).replace(/\.0(?=[kM])/u, "");
 }
 
+/** 金额格式化器缓存：同一 locale + 小数位复用 Intl.NumberFormat 实例。 */
+const costFormatters = new Map<string, Intl.NumberFormat>();
+
 /**
- * 格式化为美元金额。
+ * 取（或创建）指定 locale 的美元货币格式化器。
+ *
+ * @param locale 界面语言（`zh-CN` / `en-US`）；省略按英文。
+ * @param fractionDigits 小数位数（0 用 2 位，正数用 4 位）。
+ * @returns `Intl.NumberFormat` 实例。
+ */
+function costFormatter(locale: string | undefined, fractionDigits: number): Intl.NumberFormat {
+  const resolvedLocale = locale ?? "en-US";
+  const key = `${resolvedLocale}|${fractionDigits}`;
+  const cached = costFormatters.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(resolvedLocale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+  costFormatters.set(key, formatter);
+  return formatter;
+}
+
+/**
+ * 格式化为美元金额（按当前语言输出货币符号 / 分隔符）。
  *
  * @param value 美元数；`null` / `undefined` / 非有限值表示「未知」。
- * @returns 例如 `$0.0237`；极小时显示 `< $0.0001`；未知时显示 `—`。
+ * @param locale 界面语言；省略按英文格式。
+ * @returns 例如 `$0.0237` / `US$0.0237`；极小时显示 `< …0.0001`；未知时显示 `—`。
  */
-export function formatCost(value: number | null | undefined): string {
-  // 未知与「真的是 0」必须区分：未知显示占位符，0 才是 $0.00。
+export function formatCost(value: number | null | undefined, locale?: string): string {
+  // 未知与「真的是 0」必须区分：未知显示占位符，0 才是货币零值。
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  if (value <= 0) return "$0.00";
-  if (value < 0.0001) return "< $0.0001";
-  return `$${value.toFixed(4)}`;
+  if (value <= 0) return costFormatter(locale, 2).format(0);
+  if (value < 0.0001) return `< ${costFormatter(locale, 4).format(0.0001)}`;
+  return costFormatter(locale, 4).format(value);
 }

@@ -37,6 +37,14 @@ const SECONDARY_BUTTON = cn(
   "transition-colors hover:bg-accent",
 );
 
+/** 选项 DOM id：aria-activedescendant 指向当前高亮项（每次只有一条当前问题）。 */
+function optionId(index: number): string {
+  return `ext-ui-option-${index}`;
+}
+
+/** 题干标题的固定 id：抽屉与 listbox 用 aria-labelledby 关联它。 */
+const QUESTION_TITLE_ID = "ext-ui-question-title";
+
 /** 翻页按钮样式。 */
 const PAGER_BUTTON = cn(
   "flex size-5 items-center justify-center rounded text-muted-foreground",
@@ -56,31 +64,46 @@ function OptionList({
   highlight,
   onPick,
   listRef,
+  labelledBy,
 }: {
   options: string[];
   highlight: number;
   onPick: (value: string) => void;
   listRef: React.RefObject<HTMLDivElement>;
+  labelledBy: string;
 }): JSX.Element {
+  const active = Math.min(Math.max(highlight, 0), Math.max(options.length - 1, 0));
   return (
-    <div ref={listRef} className="mt-2 space-y-1">
+    <div
+      ref={listRef}
+      role="listbox"
+      tabIndex={0}
+      aria-labelledby={labelledBy}
+      aria-activedescendant={options.length > 0 ? optionId(active) : undefined}
+      // 键盘焦点落在 listbox 上，高亮由 aria-activedescendant 指向子选项；
+      // 子选项本身不可聚焦，鼠标按下也不抢焦点，避免点击后方向键失效。
+      className="mt-2 space-y-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
+    >
       {options.map((option, index) => (
-        <button
+        <div
           key={`${index}-${option.slice(0, 16)}`}
-          type="button"
+          id={optionId(index)}
+          role="option"
+          aria-selected={index === active}
           // 键盘上下移动时要能把它滚进可视区（题干区整体滚动，见下方 effect）。
           data-option-index={index}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(option)}
           // 高亮项加边框与底色：键盘操作时用户需要看到「回车会选哪个」。
           className={cn(
-            "w-full rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-            index === highlight
+            "w-full cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+            index === active
               ? "border-ring bg-accent text-accent-foreground"
               : "border-border hover:border-ring hover:bg-accent/60",
           )}
         >
           <span className="block whitespace-pre-wrap break-words">{option}</span>
-        </button>
+        </div>
       ))}
     </div>
   );
@@ -106,6 +129,7 @@ function ChoiceList({
   multi,
   onToggle,
   listRef,
+  labelledBy,
 }: {
   options: ChoiceOption[];
   selected: string[];
@@ -113,9 +137,19 @@ function ChoiceList({
   multi: boolean;
   onToggle: (key: string) => void;
   listRef: React.RefObject<HTMLDivElement>;
+  labelledBy: string;
 }): JSX.Element {
+  const active = Math.min(Math.max(highlight, 0), Math.max(options.length - 1, 0));
   return (
-    <div ref={listRef} className="mt-2 space-y-1">
+    <div
+      ref={listRef}
+      role="listbox"
+      tabIndex={0}
+      aria-multiselectable={multi ? true : undefined}
+      aria-labelledby={labelledBy}
+      aria-activedescendant={options.length > 0 ? optionId(active) : undefined}
+      className="mt-2 space-y-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
+    >
       {options.map((option, index) => {
         const checked = selected.includes(option.key);
         const Marker = multi
@@ -126,15 +160,17 @@ function ChoiceList({
             ? CircleDot
             : Circle;
         return (
-          <button
+          <div
             key={`${option.key}-${option.label.slice(0, 12)}`}
-            type="button"
+            id={optionId(index)}
+            role="option"
+            aria-selected={checked}
             data-option-index={index}
-            aria-pressed={multi ? checked : undefined}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onToggle(option.key)}
             className={cn(
-              "flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-              index === highlight
+              "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+              index === active
                 ? "border-ring bg-accent text-accent-foreground"
                 : "border-border hover:border-ring hover:bg-accent/60",
             )}
@@ -149,7 +185,7 @@ function ChoiceList({
               {option.key}
             </span>
             <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{option.label}</span>
-          </button>
+          </div>
         );
       })}
     </div>
@@ -184,24 +220,33 @@ export function ExtensionUiDrawer({
   const question = drawer?.request ?? null;
   const questionId = question?.id ?? null;
 
-  // 换题就重置草稿与高亮，并让输入框接管焦点（选择题则聚焦容器）。
+  // 换题就重置草稿与高亮（只依赖题目 id：同一题内输入不应被重置）。
   useEffect(() => {
     if (!question) return;
     setHighlight(0);
     setSelectedKeys([]);
     setManual(false);
     setDraft(question.method === "editor" ? (question.prefill ?? "") : "");
-    if (question.method === "input" || question.method === "editor") {
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [questionId]);
+
+  // 焦点管理：文本题聚焦输入框；选择题 / 编号选项聚焦 listbox，
+  // 这样 aria-activedescendant 与 ↑↓ / Enter 键盘操作始终有正确的焦点容器。
+  useEffect(() => {
+    if (!question) return;
+    const isText = question.method === "input" || question.method === "editor";
+    const numbered = question.method === "input" && parseNumberedOptions(question.title) !== null;
+    if (isText && (!numbered || manual)) {
       const element = textareaRef.current;
       if (element) {
         element.focus();
         const end = element.value.length;
         element.setSelectionRange(end, end);
       }
+      return;
     }
-    // 只依赖题目 id：同一题内输入不应被重置。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [questionId]);
+    listRef.current?.focus();
+  }, [questionId, manual]);
 
   // 键盘移动高亮后把它滚进可视区：题干区是整体滚动的，
   // 选项多、抽屉矮时高亮项会跑到可视区外，用户看不到「回车会选哪个」（实测）。
@@ -245,6 +290,14 @@ export function ExtensionUiDrawer({
       previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key],
     );
   };
+  /** 点击编号选项：单选按 §7.11「点击即提交」，多选只切换勾选。 */
+  const clickChoice = (key: string): void => {
+    if (!multi) {
+      respondDrawer(key);
+      return;
+    }
+    toggleChoice(key);
+  };
   const submitChoice = (): void => {
     const keys = multi ? orderedSelection : selectedKeys.slice(0, 1);
     if (keys.length === 0) return;
@@ -259,9 +312,19 @@ export function ExtensionUiDrawer({
    * @param event 键盘事件。
    */
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    // 输入法组词中的按键（回车确认候选、Esc 取消候选）不能触发提交/取消。
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       cancelDrawer();
+      return;
+    }
+    // 底部操作 / 翻页 / 手动输入等按钮的按键会冒泡到外层：不能拦截它们的
+    // Enter / 空格（否则聚焦「取消」按 Enter 会误提交高亮选项）。
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest("button, a, [role='button']")
+    ) {
       return;
     }
     // ---- 编号选项（input 题干自带列表）：↑↓ 移动、空格勾选、Enter 提交 ----
@@ -324,6 +387,9 @@ export function ExtensionUiDrawer({
    * @param event 键盘事件。
    */
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    // 中文 / 日文等输入法组词期间，Enter 用于确认候选词，不能提交半成品草稿；
+    // 组词中按 Esc 只应取消候选，不应取消整个扩展请求。
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       cancelDrawer();
@@ -412,7 +478,10 @@ export function ExtensionUiDrawer({
             窗口矮 + 标题很长时，如果把滚动放在选项列表上，列表会被压成 0 高 ——
             用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
         <div className="selectable min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
-          <p className="whitespace-pre-wrap break-words text-xs font-medium">
+          <p
+            id={QUESTION_TITLE_ID}
+            className="whitespace-pre-wrap break-words text-xs font-medium"
+          >
             {(choiceSet && !manual ? choiceSet.intro : "") ||
               question.title ||
               t("extUi.untitled")}
@@ -424,6 +493,7 @@ export function ExtensionUiDrawer({
               highlight={highlight}
               onPick={respondDrawer}
               listRef={listRef}
+              labelledBy={QUESTION_TITLE_ID}
             />
           ) : choiceMode && choiceSet ? (
             <>
@@ -432,8 +502,9 @@ export function ExtensionUiDrawer({
                 selected={selectedKeys}
                 highlight={highlight}
                 multi={multi}
-                onToggle={toggleChoice}
+                onToggle={clickChoice}
                 listRef={listRef}
+                labelledBy={QUESTION_TITLE_ID}
               />
               <div className="mt-2 flex items-center gap-2 text-2xs text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate font-mono">

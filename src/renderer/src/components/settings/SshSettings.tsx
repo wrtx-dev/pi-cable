@@ -121,7 +121,9 @@ export function SshSettings({
       setCustomViews(list);
       setLoadError(null);
     } catch (cause) {
-      setCustomViews(configuredCustom.map((item) => ({ ...item, hasPassword: false })));
+      setCustomViews(
+        configuredCustom.map((item) => ({ ...item, hasPassword: false, hasPassphrase: false })),
+      );
       setLoadError(readableIpcError(cause));
     }
   }, [configuredCustom]);
@@ -160,7 +162,7 @@ export function SshSettings({
 
   const views =
     customViews ??
-    configuredCustom.map((item) => ({ ...item, hasPassword: false }));
+    configuredCustom.map((item) => ({ ...item, hasPassword: false, hasPassphrase: false }));
 
   return (
     <div>
@@ -257,6 +259,11 @@ export function SshSettings({
                         {profile.hasPassword
                           ? t("settings.ssh.passwordSaved")
                           : t("settings.ssh.passwordNone")}
+                      </span>
+                      <span>
+                        {profile.hasPassphrase
+                          ? t("settings.ssh.passphraseSaved")
+                          : t("settings.ssh.passphraseNone")}
                       </span>
                       {profile.identityFile ? (
                         <span className="min-w-0 truncate font-mono" title={profile.identityFile}>

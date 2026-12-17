@@ -23,7 +23,6 @@ import type {
   AppSettingsPatch,
   ConfigSnapshot,
   SettingsOverride,
-  SettingsSection,
 } from "../shared/types";
 
 /** 配置文件在 userData 下的文件名。 */
@@ -435,22 +434,6 @@ export class ConfigStore {
     await this.persist();
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
-  }
-
-  /**
-   * 把某一分类重置为默认值。
-   *
-   * @param section 要重置的分类。
-   * @returns 更新后的快照。
-   */
-  async reset(section: SettingsSection): Promise<ConfigSnapshot> {
-    const defaults = defaultSettings();
-    this.settings = { ...this.settings, [section]: defaults[section] };
-    setMainLanguage(this.language());
-    await this.persist();
-    const snapshot = this.snapshot();
-    for (const listener of this.listeners) listener(snapshot);
-    return snapshot;
   }
 
   /**
