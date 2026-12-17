@@ -1337,6 +1337,9 @@ export function App(): JSX.Element {
                 models={controller.models}
                 thinkingLevels={controller.thinkingLevels}
                 session={session}
+                remoteHosts={remoteSummaries}
+                onManageRemoteHosts={() => setHostsDialogOpen(true)}
+                onRetryRemote={(host) => void loadHostSessions(host, true)}
                 onRestartPi={restartPi}
               />
             ) : (
@@ -1732,6 +1735,9 @@ export function App(): JSX.Element {
             models={controller.models}
             thinkingLevels={controller.thinkingLevels}
             session={session}
+            remoteHosts={remoteSummaries}
+            onManageRemoteHosts={() => setHostsDialogOpen(true)}
+            onRetryRemote={(host) => void loadHostSessions(host, true)}
             onRestartPi={restartPi}
           />
         ) : null}

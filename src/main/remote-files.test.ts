@@ -6,11 +6,16 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildRemoteFileListScript, parseRemoteFileList } from "./remote-files";
+import {
+  buildRemoteFileListScript,
+  buildRemoteMentionBatchScript,
+  parseRemoteFileList,
+  parseRemoteMentionBatch,
+} from "./remote-files";
 
 describe("parseRemoteFileList", () => {
   it("去掉 ./ 前缀、排序", () => {
@@ -60,4 +65,62 @@ describe("脚本实跑（本机 sh）", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("buildRemoteMentionBatchScript / parseRemoteMentionBatch", () => {
+  it("解析逐行结果：ok / missing / outside / tooLarge，越界索引忽略", () => {
+    const stdout = [
+      "R\t0\tok\taGVsbG8=",
+      "R\t1\tmissing\t",
+      "R\t9\toutside\t",
+      "R\t2\ttooLarge\t",
+      "garbage",
+      "",
+    ].join("\n");
+    const results = parseRemoteMentionBatch(stdout, 4);
+    expect(results[0]).toEqual({ status: "ok", data: "aGVsbG8=" });
+    expect(results[1]).toEqual({ status: "missing" });
+    expect(results[2]).toEqual({ status: "tooLarge" });
+    expect(results[3]).toEqual({ status: "missing" });
+  });
+
+  it("批量脚本包含根目录守卫与按索引输出", () => {
+    const script = buildRemoteMentionBatchScript("/w", ["/w/a.ts", "/w/b.ts"]);
+    expect(script).toContain("readlink -f -- '/w'");
+    expect(script).toContain("exit 4");
+    expect(script).toContain("printf 'R\\t0\\tok\\t%s\\n'");
+    expect(script).toContain("printf 'R\\t1\\tok\\t%s\\n'");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "一条脚本批量读取：正常文件 / 缺失 / 越界符号链接 / 超限",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "pi-cable-mention-batch-"));
+      const outside = mkdtempSync(join(tmpdir(), "pi-cable-mention-outside-"));
+      try {
+        writeFileSync(join(dir, "a.ts"), "const a = 1;\n");
+        writeFileSync(join(dir, "big.txt"), Buffer.alloc(256 * 1024 + 1, 97));
+        writeFileSync(join(outside, "secret.txt"), "secret");
+        symlinkSync(join(outside, "secret.txt"), join(dir, "link.txt"));
+
+        const paths = ["a.ts", "missing.ts", "big.txt", "link.txt"].map(
+          (name) => `${dir}/${name}`,
+        );
+        const stdout = execFileSync("sh", ["-c", buildRemoteMentionBatchScript(dir, paths)], {
+          encoding: "utf-8",
+        });
+        const results = parseRemoteMentionBatch(stdout, paths.length);
+        expect(results[0]?.status).toBe("ok");
+        expect(Buffer.from(results[0]?.data ?? "", "base64").toString("utf-8")).toBe(
+          "const a = 1;\n",
+        );
+        expect(results[1]?.status).toBe("missing");
+        expect(results[2]?.status).toBe("tooLarge");
+        expect(results[3]?.status).toBe("outside");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
 });

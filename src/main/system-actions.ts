@@ -10,14 +10,21 @@
  */
 
 import { spawn } from "node:child_process";
-import { access, realpath, stat } from "node:fs/promises";
+import { access, chmod, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { shell } from "electron";
 import { tm } from "./i18n";
+import { isValidSshAlias } from "./ssh-config";
 import {
   defaultTerminalLaunch,
   knownTerminalArgs,
+  knownTerminalCommandArgs,
+  remoteTerminalArgv,
   resolveConfiguredTerminal,
+  resolveConfiguredTerminalCommand,
+  shellQuote,
   splitCommand,
   type TerminalLaunch,
 } from "./terminal";
@@ -81,6 +88,14 @@ async function isExecutable(bin: string): Promise<boolean> {
  */
 function launchDetached(bin: string, args: string[], cwd?: string): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    /** 只结算一次，避免 spawn 事件与异步 error 互相覆盖。 */
+    const finish = (error: string | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(error);
+    };
+
     try {
       const child = spawn(bin, args, {
         // 不继承 stdio：终端自己接管界面，我们不需要也不应该读它的输出。
@@ -93,13 +108,23 @@ function launchDetached(bin: string, args: string[], cwd?: string): Promise<stri
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
-      child.once("error", (error) => resolve(tm("main.termLaunchFailed", { bin, detail: error.message })));
-
-      // unref 后主进程不会因这个子进程而保持存活。
-      child.unref();
-      resolve(null);
+      // 必须等真正的 `spawn` 事件再结算成功：之前同步 `resolve(null)` 会把
+      // ENOENT 等异步失败吞掉，界面表现为「点了没反应」却没有任何错误。
+      child.once("error", (error) =>
+        finish(tm("main.termLaunchFailed", { bin, detail: error.message })),
+      );
+      child.once("spawn", () => {
+        // unref 后主进程不会因这个子进程而保持存活。
+        child.unref();
+        finish(null);
+      });
     } catch (error) {
-      resolve(tm("main.termLaunchFailed", { bin, detail: error instanceof Error ? error.message : String(error) }));
+      finish(
+        tm("main.termLaunchFailed", {
+          bin,
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
     }
   });
 }
@@ -204,6 +229,126 @@ export async function openTerminal(dir: string, configured = ""): Promise<string
   const fallback = defaultTerminalLaunch(process.platform, dir);
   if (fallback) return runLaunch(fallback);
 
+  return tm("main.termNotFound");
+}
+
+/**
+ * 在 macOS 上用临时 `.command` 脚本经 `open -a` 运行一条命令。
+ *
+ * 为什么用脚本：`open -a Terminal` 只能传目录，没有统一的「在指定终端里执行 argv」
+ * 语法（.app 由用户配置，可能是 Terminal / iTerm / Ghostty）。`.command` 文件是
+ * macOS 终端应用的通用入口；脚本放在 0700 的临时目录、只含一行 `exec ssh …`，
+ * 60 秒后自动清理，不触碰 Pi 的配置目录（§0、§7.8）。
+ *
+ * @param app 终端应用（`.app` 路径或应用名，如 `Terminal`）。
+ * @param extraArgs 用户为终端配置的额外参数。
+ * @param argv 要执行的命令 argv。
+ * @returns 成功返回 null；失败返回可读原因。
+ */
+async function launchMacCommandScript(
+  app: string,
+  extraArgs: string[],
+  argv: string[],
+): Promise<string | null> {
+  let dir: string | null = null;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "pi-cable-remote-term-"));
+    const script = join(dir, "open.command");
+    await writeFile(script, `#!/bin/sh\nexec ${argv.map(shellQuote).join(" ")}\n`, {
+      encoding: "utf8",
+      mode: 0o700,
+    });
+    await chmod(script, 0o700);
+    const error = await launchDetached("open", ["-a", app, ...extraArgs, script]);
+    if (error) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return error;
+    }
+    const cleanupDir = dir;
+    const timer = setTimeout(() => {
+      void rm(cleanupDir, { recursive: true, force: true }).catch(() => undefined);
+    }, 60_000);
+    timer.unref();
+    return null;
+  } catch (cause) {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    return tm("main.remoteTerminalScriptFailed", {
+      detail: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+}
+
+/**
+ * 在当前远程会话的 workspace 打开系统终端（§7.8）。
+ *
+ * 安全边界与 `openTerminal` 一致：host 与 workspace 由主进程从活动运行时读取，
+ * 不接受渲染层传参；host 再过一次 `isValidSshAlias`；argv 以独立参数交给终端。
+ * `ssh -t` 进入远端 workspace 并启动登录 shell；未知终端返回可读错误（无法可靠传命令）。
+ *
+ * @param host 远程主机别名（来自活动运行时）。
+ * @param dir 远端 workspace 绝对路径（来自活动运行时）。
+ * @param configured 设置页 `backend.terminal`。
+ * @returns 成功返回 null；失败返回可读错误。
+ */
+export async function openRemoteTerminal(
+  host: string,
+  dir: string,
+  configured = "",
+): Promise<string | null> {
+  if (!isValidSshAlias(host)) return tm("main.sshHostInvalid", { host });
+  if (dir.trim() === "") return tm("main.termDirMissing", { path: dir });
+  const argv = remoteTerminalArgv(host, dir);
+
+  if (process.platform === "darwin") {
+    const requested = configured.trim() || process.env.TERMINAL?.trim() || "";
+    if (requested !== "") {
+      const parsed = splitCommand(requested);
+      if (parsed?.file.endsWith(".app")) {
+        return launchMacCommandScript(parsed.file, parsed.args, argv);
+      }
+      const launch = resolveConfiguredTerminalCommand("darwin", requested, argv);
+      if (launch) return runLaunch(launch);
+      return tm("main.remoteTerminalUnsupported", {
+        terminal: parsed?.file ?? requested,
+      });
+    }
+    return launchMacCommandScript("Terminal", [], argv);
+  }
+
+  if (configured.trim() !== "") {
+    const launch = resolveConfiguredTerminalCommand(process.platform, configured, argv);
+    if (launch) return runLaunch(launch);
+    return tm("main.remoteTerminalUnsupported", {
+      terminal: splitCommand(configured)?.file ?? configured,
+    });
+  }
+
+  const envTerminal = process.env.TERMINAL?.trim() ?? "";
+  if (envTerminal !== "") {
+    const launch = resolveConfiguredTerminalCommand(process.platform, envTerminal, argv);
+    if (launch) return runLaunch(launch);
+    return tm("main.remoteTerminalUnsupported", {
+      terminal: splitCommand(envTerminal)?.file ?? envTerminal,
+    });
+  }
+
+  if (process.platform === "win32") {
+    const wt = knownTerminalCommandArgs("wt");
+    if (wt && (await isExecutable("wt"))) return runLaunch({ file: "wt", args: wt(argv) });
+    return tm("main.remoteTerminalUnsupported", { terminal: "cmd" });
+  }
+
+  // Linux / 其他 POSIX：与 openTerminal 相同的候选顺序；每个已知终端都有命令映射。
+  for (const bin of AUTO_TERMINALS) {
+    if (!(await isExecutable(bin))) continue;
+    const real = await resolveRealPath(bin);
+    const realMapper = real ? knownTerminalCommandArgs(real) : undefined;
+    if (real && realMapper && !real.endsWith(`/${bin}`)) {
+      return runLaunch({ file: real, args: realMapper(argv) });
+    }
+    const mapper = knownTerminalCommandArgs(bin);
+    if (mapper) return runLaunch({ file: bin, args: mapper(argv) });
+  }
   return tm("main.termNotFound");
 }
 

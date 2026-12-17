@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-06（M64 已出 dmg 自测包；界面双通道验收与未做动效仍在 P0）
+> 最后更新：2026-12-17（M66 SSH 完善；真实终端窗口等 P0 人工验收仍在）
 
 ## P0 — 落实「不侵入 Pi」红线（AGENTS.md §0）
 
@@ -36,7 +36,6 @@
 | 渲染异常兜底 | 错误边界只在代码里存在，没有人为抛错的证据 | 临时让某个组件 `throw`，确认显示错误页而不是白屏 |
 | 界面重构双通道验收（M62） | `typecheck` / `test` / `package` 已绿，但**没有起真实会话**看一条完整对话（工具卡、diff、状态卡数值排布），也没跑打包产物；深色模式只截图看过一次 | ① `npm start` 起一次真实会话发一条带 `edit` 的 prompt，核对工具卡/diff/状态卡；② 切深色截图核对两列对比度；③ 在允许未签名构建的环境启动打包产物 |
 | 空态 → 底部停靠动效（M62 未做） | 空会话时输入框居中是**直接切换**，没有 220ms 过渡；`flex justify-center` 无法直接过渡，需要额外的位置动画方案 | 实现后用录屏或逐帧截图确认过渡存在 |
-| 机器分区折叠动效（M62 未做） | `MachineSection` 目前是条件渲染、无高度过渡（工作区分组已有） | 接 SSH 后一并补，或提前用 grid-rows 过渡 |
 | 渲染层写 `lastWorkspace` 被拒 | 主进程在 `config:set` 里剥离该字段，但没有端到端证据 | DevTools 调 `window.configApi.set({ backend: { lastWorkspace: "/tmp" } })`，应被忽略且 `config.json` 不变 |
 
 ## P0 — SSH 远程（M63）
@@ -75,6 +74,7 @@
 | 重命名刷新 | 重命名远程会话 → 侧栏立即更新（不重启） |
 | 导出 `.jsonl` | `/` 面板导出 → 本地文件完整 |
 | `/reload` | 远程会话重载后仍在侧栏、可继续对话 |
+| 远程终端真实窗口（M66） | 在远程会话点 `⌨`：macOS Terminal / 已配置 `.app` 应打开新窗口并停在远端 workspace（自动化已用假 `open` / 假 kitty 验证脚本权限与 argv，但未真实点开窗口）；Linux 各已知终端同理 |
 
 
 | 项 | 说明 | 验证方式 |
@@ -100,8 +100,6 @@
 | ~~watcher 只列目录~~ | 已完成：`readPaths` 改纯 readdir（`list()` 的 inflight 合并仍未做） | — |
 | Markdown 重解析节流 | 流式时 120–150ms 解析一次，帧间只追加纯文本 | 2 万字回答期间不出现长任务（performance 面板） |
 | ~~Sidebar memo~~ | 已完成 `memo(Sidebar)`；**回调稳定化未做**（仍每次渲染新建箭头函数，memo 会失效） | Profiler 帧数对比 |
-| 远端列会话合并进程 | 把 stat/head/tail/grep 合成一次 awk；`sshSessions` 加 TTL，轮询不再 force | 200 会话耗时与 ssh 次数 |
-| 远程 @ 合并 ssh | 多个引用走一条脚本（带分隔符），或复用 ControlMaster | 5 个引用只起 1 条 ssh |
 
 ## P1 — 缺陷修复
 
@@ -126,6 +124,7 @@
 | `$TERMINAL` 绝对路径被丢弃 | `system-actions.ts:195-200` 只取 basename 查 PATH，绝对路径与带参数的写法都被忽略（§7.8） |
 | 5 个模块缺单测 | `system-prompt.ts`（段重放）、`config-store.ts`（normalize/merge）、`display-payload.ts`、`throughput.ts`、`pi-runtime-settings.ts` |
 | 无 lint / format 门禁 | 无 eslint / prettier；`noUnusedLocals: false` 使上两类问题能长期存在 |
+| SSH 完善（M66）独立评审补做 | 2026-12-17 的 reviewer 子代理与 `pi -p` 两次只读评审调用均超时（无输出）；M66 已做实现者逐文件自查 + 435 例单测，待评审服务恢复后补一次独立 review（重点 `remote-files.ts` 批量脚本、`system-actions.ts` 远程终端、`remote-sessions.ts` awk 脚本） |
 
 ## P2 — 多语言收尾
 
@@ -172,7 +171,6 @@
 
 | 项 | 说明 |
 |---|---|
-| SSH 传输 | `SshTransport` 实现 + 远程目标管理 UI（接口已预留，§4.2） |
 | 文件树 / 项目选择器 | chat-first 之外的第二种布局 |
 | 会话树分支导航 | `/tree` 只读已实现；切换分支所需 RPC 尚不存在 |
 | 图片输入、语音输入 | 协议支持 `images` 字段，界面未做 |

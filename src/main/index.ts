@@ -70,7 +70,7 @@ import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } fr
 import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
 import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
-import { openFolder, openTerminal } from "./system-actions";
+import { openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
@@ -382,10 +382,16 @@ function registerIpcHandlers(): void {
   // ---- 快捷操作（§7.8）----
   ipcMain.handle(IPC_SYSTEM.DETECT_TERMINALS, () => detectTerminals());
 
-  ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () =>
+  ipcMain.handle(IPC_SYSTEM.OPEN_TERMINAL, () => {
     // 设置页的「打开终端时使用」原样传给 system-actions（不接受渲染层传参）。
-    openTerminal(currentWorkspace(), store.current().backend.terminal),
-  );
+    // 远程活动运行时：终端里 `ssh -t <host>` 进入远端 workspace（§7.8）；
+    // host / workspace 都从主进程活动运行时取，同样不接受渲染层传参。
+    const active = activeRuntimeId ? runtimeManager?.get(activeRuntimeId) : undefined;
+    if (active?.host) {
+      return openRemoteTerminal(active.host, active.workspace, store.current().backend.terminal);
+    }
+    return openTerminal(currentWorkspace(), store.current().backend.terminal);
+  });
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
 
   // ---- 图片：按引用取回被裁剪的 base64（§7.9 性能）----

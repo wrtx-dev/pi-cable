@@ -67,6 +67,9 @@ const WRITE_ALLOWED = new Set([
   "workspace.ts",
   // 远程 `.jsonl` 导出：内容来自远端，但落盘在本机用户选择的目标（§4.2）。
   "remote-files.ts",
+  // 远程终端在系统临时目录写 0700 的 `.command` 脚本（60s 后删除）；
+  // 只执行 `ssh -t`，不触碰 Pi 的配置/会话目录（§7.8）。
+  "system-actions.ts",
 ]);
 
 describe("红线守卫（§0：不侵入 Pi）", () => {

@@ -56,6 +56,81 @@ export function shellQuote(value: string): string {
 }
 
 /**
+ * 已知终端「直接运行一条命令」的参数映射（远程终端用，§7.8）。
+ *
+ * 与上面的「指定工作目录」表分开：各终端运行命令的语法不一致
+ * （`-e` / `--` / 位置参数 / `start --`），写错会表现为「终端打开了但什么都没跑」。
+ */
+const KNOWN_COMMAND_ARGS: Record<string, (argv: string[]) => string[]> = {
+  ghostty: (argv) => ["-e", ...argv],
+  "gnome-terminal": (argv) => ["--", ...argv],
+  konsole: (argv) => ["-e", ...argv],
+  "xfce4-terminal": (argv) => ["-x", ...argv],
+  kitty: (argv) => argv,
+  alacritty: (argv) => ["-e", ...argv],
+  wezterm: (argv) => ["start", "--", ...argv],
+  foot: (argv) => argv,
+  footclient: (argv) => argv,
+  tilix: (argv) => ["-e", ...argv],
+  terminator: (argv) => ["-x", ...argv],
+  xterm: (argv) => ["-e", ...argv],
+  "x-terminal-emulator": (argv) => ["-e", ...argv],
+  wt: (argv) => ["new-tab", "--", ...argv],
+};
+
+/**
+ * 按可执行文件名取「运行命令」参数构造器。
+ *
+ * @param bin 可执行文件名或路径。
+ * @returns 参数构造器；未知终端返回 undefined（远程终端会给出可读错误）。
+ */
+export function knownTerminalCommandArgs(
+  bin: string,
+): ((argv: string[]) => string[]) | undefined {
+  return KNOWN_COMMAND_ARGS[baseName(bin).toLowerCase()];
+}
+
+/**
+ * 构造远程终端要执行的 `ssh -t` argv。
+ *
+ * 只在远端 shell 里 `cd` 到当前 workspace 再启动登录 shell；ssh 参数作为独立
+ * argv 传给终端，不经过本机 shell。workspace 用单引号转义，防止远端命令注入。
+ *
+ * @param host 已校验的 ssh 别名。
+ * @param workspace 远端 POSIX 路径。
+ * @returns 可直接交给终端运行的 argv（首项为 `ssh`）。
+ */
+export function remoteTerminalArgv(host: string, workspace: string): string[] {
+  // 绝对 POSIX 路径以 `/` 开头，不需要 `--`（部分远端 sh 的 cd 不支持该选项）。
+  const remoteCommand = `cd ${shellQuote(workspace)} && exec "\${SHELL:-/bin/sh}" -l`;
+  return ["ssh", "-t", host, remoteCommand];
+}
+
+/**
+ * 解析「配置的终端命令 + 要运行的 argv」→ 终端启动参数。
+ *
+ * macOS 的 `.app` 需要由调用方用临时 `.command` 脚本走 `open -a`，这里返回 null；
+ * 未知终端无法可靠传命令，也返回 null（调用方负责给出可读错误）。
+ *
+ * @param platform 目标平台。
+ * @param configured 设置页 `backend.terminal` 的原始字符串。
+ * @param argv 要运行的命令 argv。
+ * @returns 终端启动命令；空设置 / 未知 / `.app` 时返回 null。
+ */
+export function resolveConfiguredTerminalCommand(
+  platform: NodeJS.Platform,
+  configured: string,
+  argv: string[],
+): TerminalLaunch | null {
+  const parsed = splitCommand(configured);
+  if (!parsed) return null;
+  if (platform === "darwin" && parsed.file.endsWith(".app")) return null;
+  const mapper = knownTerminalCommandArgs(parsed.file);
+  if (!mapper) return null;
+  return { file: parsed.file, args: [...parsed.args, ...mapper(argv)] };
+}
+
+/**
  * 取路径的末段（用于匹配已知终端表）。
  *
  * @param bin 可执行文件名或路径。

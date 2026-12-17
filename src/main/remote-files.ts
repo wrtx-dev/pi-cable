@@ -236,6 +236,100 @@ export function copyRemoteFile(
   });
 }
 
+/** 批量读取远程 `@` 引用时单个文件的状态。 */
+export type RemoteMentionStatus = "ok" | "missing" | "outside" | "tooLarge";
+
+/** 批量读取后一个引用的结果。 */
+export interface RemoteMentionOutcome {
+  /** 读取结果类别。 */
+  status: RemoteMentionStatus;
+  /** `ok` 时的 base64 内容（不含换行）。 */
+  data?: string;
+}
+
+/**
+ * 构造一次性读取多个远程 `@` 引用的 shell 脚本。
+ *
+ * 为什么合并：每个引用一条 ssh 时，8 个引用就是 8 次握手（秒级）；
+ * 合并成一条 ssh，输出用 `R\t<index>\t<status>\t<base64>` 逐行区分，
+ * 单个文件失败只影响它自己（不会让整批退出）。
+ * 安全边界与单文件版一致：先 `readlink -f` 规范化 root 与目标，必须落在 root 内；
+ * 只读前 `MAX_FILE_BYTES + 1` 字节判断体积，超限不传内容。
+ *
+ * @param workspace 远端 workspace 绝对路径。
+ * @param remotePaths 要读取的远端绝对路径（按索引与结果对应）。
+ * @returns 可直接交给 `ssh <host> <script>` 的字符串。
+ */
+export function buildRemoteMentionBatchScript(workspace: string, remotePaths: string[]): string {
+  const lines = [
+    `root=$(readlink -f -- ${quoteRemotePath(workspace)} 2>/dev/null) || exit 4`,
+  ];
+  remotePaths.forEach((remotePath, index) => {
+    lines.push(
+      `real=$(readlink -f -- ${quoteRemotePath(remotePath)} 2>/dev/null)`,
+      'if [ -z "$real" ]; then',
+      `  printf 'R\\t${index}\\tmissing\\t\\n'`,
+      'else',
+      '  case "$real" in "$root"/*)',
+      `    n=$(head -c ${MAX_FILE_BYTES + 1} -- "$real" 2>/dev/null | wc -c | tr -d '[:space:]')`,
+      '    if [ -z "$n" ] || [ "$n" -eq 0 ]; then',
+      `      printf 'R\\t${index}\\tmissing\\t\\n'`,
+      `    elif [ "$n" -gt ${MAX_FILE_BYTES} ]; then`,
+      `      printf 'R\\t${index}\\ttooLarge\\t\\n'`,
+      '    else',
+      '      data=$(base64 < "$real" 2>/dev/null | tr -d \'\\r\\n\')',
+      '      if [ -z "$data" ]; then',
+      `        printf 'R\\t${index}\\tmissing\\t\\n'`,
+      '      else',
+      `        printf 'R\\t${index}\\tok\\t%s\\n' "$data"`,
+      '      fi',
+      '    fi',
+      '    ;;',
+      '  *)',
+      `    printf 'R\\t${index}\\toutside\\t\\n'`,
+      '    ;;',
+      '  esac',
+      'fi',
+    );
+  });
+  lines.push("exit 0");
+  return lines.join("\n");
+}
+
+/**
+ * 解析批量 `@` 脚本输出。
+ *
+ * @param stdout 脚本标准输出。
+ * @param count 期望的引用数量。
+ * @returns 与引用索引对齐的结果数组（缺失/无法解析的项按 `missing` 处理）。
+ */
+export function parseRemoteMentionBatch(
+  stdout: string,
+  count: number,
+): RemoteMentionOutcome[] {
+  const results: RemoteMentionOutcome[] = Array.from({ length: count }, () => ({
+    status: "missing" as const,
+  }));
+  const validStatus = new Set<RemoteMentionStatus>(["ok", "missing", "outside", "tooLarge"]);
+
+  for (const rawLine of stdout.split(/\r?\n/u)) {
+    if (rawLine === "") continue;
+    const parts = rawLine.split("\t");
+    if (parts.length < 3 || parts[0] !== "R") continue;
+    const index = Number(parts[1]);
+    if (!Number.isInteger(index) || index < 0 || index >= count) continue;
+    const status = parts[2] as RemoteMentionStatus;
+    if (!validStatus.has(status)) continue;
+    if (status === "ok") {
+      const data = parts.slice(3).join("\t").trim();
+      results[index] = data === "" ? { status: "missing" } : { status: "ok", data };
+      continue;
+    }
+    results[index] = { status };
+  }
+  return results;
+}
+
 /**
  * 把 `@路径` 引用换成 `<file name="…">内容</file>`（远端版本）。
  *
@@ -243,6 +337,8 @@ export function copyRemoteFile(
  * 而本机版本依赖 `stat` / `readFile`，对远端 workspace 必然失败，结果就是
  * `@a.ts` 被原样发给模型、静默失效（评审发现）。
  *
+ * 一批引用**只起一条 ssh**（`buildRemoteMentionBatchScript`）：旧实现并发 3 路、
+ * 每个引用仍各一次握手，8 个引用在跨城连接上要等好几秒。
  * 安全与限额沿用本机规则：拒绝绝对路径与 `..`（不能借 `@` 读远端任意文件）、
  * 单文件 256KB、合计 512KB、二进制靠 NUL 检测。
  *
@@ -259,11 +355,6 @@ export async function expandRemoteFileMentions(
   const skipped: ExpandResult["skipped"] = [];
   if (!text.includes("@")) return { text, expanded: 0, skipped };
 
-  /*
-   * 按原文顺序收集「片段」：raw 是普通文本，job 是要远程读取的引用。
-   * 之前是边遍历边往 pieces 里塞，遇到需要并发的引用就得 pop 回来，
-   * 结果非引用的片段会被挤到最后（顺序错乱）。改成有序 segments 后再拼。
-   */
   type Segment =
     | { kind: "raw"; text: string }
     | {
@@ -271,14 +362,15 @@ export async function expandRemoteFileMentions(
         token: string;
         reference: string;
         remotePath: string;
+        index: number;
       };
   const segments: Segment[] = [];
+  const jobs: Array<Extract<Segment, { kind: "job" }>> = [];
   let lastIndex = 0;
   let expanded = 0;
   let total = 0;
   let attempted = 0;
   const deadline = Date.now() + 30_000;
-  const jobs: Array<Extract<Segment, { kind: "job" }>> = [];
 
   for (const match of text.matchAll(MENTION_PATTERN)) {
     const [whole, lead, quoted, bare] = match;
@@ -307,6 +399,7 @@ export async function expandRemoteFileMentions(
       token: `@${reference}`,
       reference,
       remotePath: `${workspace.replace(/\/+$/u, "")}/${reference}`,
+      index: jobs.length,
     };
     jobs.push(job);
     segments.push(job);
@@ -314,63 +407,53 @@ export async function expandRemoteFileMentions(
 
   segments.push({ kind: "raw", text: text.slice(lastIndex) });
 
-  /**
-   * 读取一个引用（越界校验 + 体积上限 + 二进制检测都在远端脚本里）。
-   *
-   * @param job 引用信息。
-   * @returns 展开结果；失败时给出跳过原因。
-   */
-  const readJob = async (
-    job: (typeof jobs)[number],
-  ): Promise<{ markdown?: string; skipped?: ExpandResult["skipped"][number]; total: number }> => {
-    const script = [
-      `root=$(readlink -f -- ${quoteRemotePath(workspace)} 2>/dev/null) || exit 4`,
-      `real=$(readlink -f -- ${quoteRemotePath(job.remotePath)} 2>/dev/null) || exit 4`,
-      `case "$real" in "$root"/*) head -c ${MAX_FILE_BYTES + 1} -- "$real" ;; *) exit 5 ;; esac`,
-    ].join("\n");
-    const result = await runSsh(host, script, { timeoutMs: 20_000 });
-    if (result.spawnError !== undefined || result.timedOut) {
-      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
+  // 整批一次 ssh；失败时所有引用按 missing 保留原 token（不吞用户输入）。
+  const batch: RemoteMentionOutcome[] =
+    jobs.length === 0
+      ? []
+      : await (async () => {
+          const script = buildRemoteMentionBatchScript(
+            workspace,
+            jobs.map((job) => job.remotePath),
+          );
+          const result = await runSsh(host, script, { timeoutMs: 30_000 });
+          if (result.spawnError !== undefined || result.timedOut || result.code !== 0) {
+            return jobs.map(() => ({ status: "missing" as const }));
+          }
+          return parseRemoteMentionBatch(result.stdout, jobs.length);
+        })();
+
+  /** 把索引对应的读取结果转成 markdown 或跳过原因。 */
+  const rendered = new Map<number, string>();
+  for (const job of jobs) {
+    const outcome = batch[job.index];
+    if (!outcome || outcome.status !== "ok" || !outcome.data) {
+      const reason = outcome?.status === "outside"
+        ? "outside"
+        : outcome?.status === "tooLarge"
+          ? "tooLarge"
+          : "missing";
+      skipped.push({ token: job.token, reason });
+      continue;
     }
-    if (result.code === 5) {
-      return { skipped: { token: job.token, reason: "outside" }, total: 0 };
-    }
-    if (result.code !== 0) {
-      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
-    }
-    const buffer = Buffer.from(result.stdout, "utf8");
+    const buffer = Buffer.from(outcome.data, "base64");
     if (buffer.length === 0) {
-      return { skipped: { token: job.token, reason: "missing" }, total: 0 };
+      skipped.push({ token: job.token, reason: "missing" });
+      continue;
     }
     if (buffer.length > MAX_FILE_BYTES) {
-      return { skipped: { token: job.token, reason: "tooLarge" }, total: 0 };
+      skipped.push({ token: job.token, reason: "tooLarge" });
+      continue;
     }
     if (looksBinary(buffer)) {
-      return { skipped: { token: job.token, reason: "binary" }, total: 0 };
+      skipped.push({ token: job.token, reason: "binary" });
+      continue;
     }
-    return {
-      markdown: `<file name="${job.remotePath}">\n${buffer.toString("utf-8").replace(/^\uFEFF/u, "")}\n</file>`,
-      total: buffer.length,
-    };
-  };
-
-  // 并发上限 3：再多会同时开太多 ssh，收益也不大；结果按登记顺序拼接。
-  const CONCURRENCY = 3;
-  const results: Array<Awaited<ReturnType<typeof readJob>> | null> = new Array(jobs.length).fill(null);
-  for (let index = 0; index < jobs.length; index += CONCURRENCY) {
-    const batch = jobs.slice(index, index + CONCURRENCY);
-    const batchResults = await Promise.all(batch.map((job) => readJob(job)));
-    batchResults.forEach((value, offset) => {
-      results[index + offset] = value;
-    });
+    rendered.set(
+      job.index,
+      `<file name="${job.remotePath}">\n${buffer.toString("utf-8").replace(/^\uFEFF/u, "")}\n</file>`,
+    );
   }
-
-  const rendered = new Map<string, { markdown?: string; token: string }>();
-  results.forEach((outcome, index) => {
-    const job = jobs[index];
-    if (!job) return;
-    rendered.set(job.token, { markdown: outcome?.markdown, token: job.token });
-  });
 
   // 按原文顺序拼接：job 用读取结果（失败则保留原 token）。
   const pieces: string[] = [];
@@ -379,8 +462,7 @@ export async function expandRemoteFileMentions(
       pieces.push(segment.text);
       continue;
     }
-    const outcome = rendered.get(segment.token);
-    const markdown = outcome?.markdown;
+    const markdown = rendered.get(segment.index);
     if (!markdown) {
       pieces.push(segment.token);
       continue;
@@ -397,4 +479,3 @@ export async function expandRemoteFileMentions(
 
   return { text: pieces.join(""), expanded, skipped };
 }
-

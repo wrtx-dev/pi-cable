@@ -78,18 +78,24 @@ describe("parseRemoteSessionRows", () => {
 describe("buildListSessionsScript", () => {
   it("macOS 用 BSD stat 方言", () => {
     const script = buildListSessionsScript("/s", "Darwin");
-    expect(script).toContain("stat -f '%m %z'");
+    expect(script).toContain("stat -f '%m %z %N'");
     expect(script).not.toContain("stat -c");
   });
 
   it("Linux 用 GNU stat 方言", () => {
     const script = buildListSessionsScript("/s", "Linux");
-    expect(script).toContain("stat -c '%Y %s'");
+    expect(script).toContain("stat -c '%Y %s %n'");
     expect(script).not.toContain("stat -f");
   });
 
   it("目录不存在时以 3 退出（上层当作空列表，不报错）", () => {
     expect(buildListSessionsScript("/s", "Linux")).toContain("|| exit 3");
+  });
+
+  it("批量 stat + 单个 awk：每文件不再各起 stat/awk 进程", () => {
+    const script = buildListSessionsScript("/s", "Linux");
+    expect(script).toContain("-exec stat -c '%Y %s %n' {} +");
+    expect(script.split("| awk '")).toHaveLength(2);
   });
 
   it("目录路径里的单引号被转义，不会拆坏脚本", () => {
@@ -147,6 +153,38 @@ describe("listSessions 脚本实跑（本机 sh）", () => {
       expect(rows[0]?.updatedAt).toBeGreaterThan(0);
       // 预览来自首条用户消息（远端没有 session_info 时的显示标签）。
       expect(rows[0]?.preview).toBe("hi");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("一次列出多个文件，路径含空格也能解析", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-cable-remote-multi-"));
+    try {
+      const bucket = join(dir, "my sessions");
+      mkdirSync(bucket);
+      for (const [name, text, cwd] of [
+        ["one.jsonl", "第一条", "/p1"],
+        ["two.jsonl", "第二条", "/p2"],
+      ] as const) {
+        writeFileSync(
+          join(bucket, name),
+          [
+            JSON.stringify({ type: "session", version: 3, cwd }),
+            JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text }] } }),
+            "",
+          ].join("\n"),
+        );
+      }
+
+      const os = process.platform === "darwin" ? "Darwin" : "Linux";
+      const stdout = execFileSync("sh", ["-c", buildListSessionsScript(bucket, os)], {
+        encoding: "utf-8",
+      });
+      const rows = parseRemoteSessionRows(stdout);
+      expect(rows).toHaveLength(2);
+      expect(rows.map((row) => row.cwd).sort()).toEqual(["/p1", "/p2"]);
+      expect(rows.map((row) => row.preview).sort()).toEqual(["第一条", "第二条"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

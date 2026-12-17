@@ -178,10 +178,19 @@ export function buildListSessionsScript(
   sessionDir: string | undefined,
   os: string | undefined,
 ): string {
+  /*
+   * 不要拆成「每文件 stat + awk」两段：99 个会话会 spawn 近 200 个远端进程，
+   * 低配机上会逼近 20s 超时（性能评审 #2）。改成：
+   * - find 用 `-exec stat … {} +` 把路径**批量**交给一次或几次 stat；
+   * - 整份输出交给**一个** awk 进程：逐行读 metadata（mtime size path），
+   *   再用 `getline < path` 读该文件的会话头 / 最后一条 session_info / 首条用户消息。
+   * 进程数从 2N 降到 find + 少量 stat + awk（≈3）。
+   * stat 方言随探测到的 OS 切换（BSD 用 `-f`，GNU 用 `-c`）。
+   */
   const statCommand =
     os === "Darwin" || os === "FreeBSD" || os === "OpenBSD"
-      ? `stat -f '%m %z' "$f" 2>/dev/null`
-      : `stat -c '%Y %s' "$f" 2>/dev/null`;
+      ? `stat -f '%m %z %N'`
+      : `stat -c '%Y %s %n'`;
 
   // 目录决议：
   // 1. 显式传入（未来接入「远端自定义会话目录」时用）；
@@ -197,42 +206,43 @@ export function buildListSessionsScript(
         ]
       : [`d=${quoteRemotePath(sessionDir)}`];
 
-  // 注意：只输出 6 段；任何一段含换行都会破坏 TSV，所以 JSON 都先删换行。
   /*
-   * 一次 awk 读完整文件，同时产出：header（首行）、最后一条 session_info、
-   * 首条用户消息里的 `"text":"…"` 片段（优先）或该行前 1KB（兜底）。
-   * 原来是 head|tr + tail|grep|tail|tr + grep|cut|tr 三条管道，每文件约 10 个进程；
-   * 200 个会话就是 2000 个进程，远端低配机上会触 20s 超时（性能评审 #2）。
-   * 匹配用不含引号的子串：多层转义在 JS 模板里容易被吞成空串，
-   * 而 index($0, "") 恒为真（曾把首行当成用户消息）。
+   * 单进程 awk：从 stdin 读 stat 的 `<mtime> <size> <path>`，路径允许含空格
+   * （只按前两个空格切分），再打开文件扫元数据。
+   * - 用 char(34) 拼出带引号的模式，避免多层转义；
+   * - 匹配用户消息只认 `"role":"user"`，避免命中 system 行（旧实现踩过）；
+   * - 输出仍保持 6 段 TSV：mtime / size / path / header / session_info / userLine。
    */
-  const awkLines = [
-    `  meta=$(awk '`,
-    // 用 char(34) 拼出带引号的模式：shell / JS 两侧都不用处理转义。
-    // 之前用 index($0, "message") && index($0, "user") 会命中 **system 行**
-    //（系统提示里常出现 user 字样），预览取到的是系统消息、解析不出来。
-    `    BEGIN { q = sprintf("%c", 34); uq = q "role" q ":" q "user" q; sq = q "type" q ":" q "session_info" q }`,
-    `    NR == 1 { h = $0 }`,
-    `    index($0, sq) { n = $0 }`,
-    `    u == "" && index($0, uq) {`,
-    `      if (match($0, /"text":"[^"]{0,200}/)) u = substr($0, RSTART, RLENGTH)`,
-    `      else u = substr($0, 1, 1024)`,
-    `    }`,
-    `    END {`,
-    `      gsub(/[\\r\\n]/, "", h); gsub(/[\\r\\n]/, "", n); gsub(/[\\r\\n]/, "", u)`,
-    `      printf "%s\\t%s\\t%s", h, n, u`,
-    `    }' "$f" 2>/dev/null) || continue`,
-  ];
+  const awkProgram = [
+    'BEGIN { q = sprintf("%c", 34); uq = q "role" q ":" q "user" q; sq = q "type" q ":" q "session_info" q }',
+    "{",
+    '  p1 = index($0, " ");',
+    "  if (p1 == 0) next;",
+    "  m = substr($0, 1, p1 - 1); rest = substr($0, p1 + 1);",
+    '  p2 = index(rest, " ");',
+    "  if (p2 == 0) next;",
+    "  sz = substr(rest, 1, p2 - 1); f = substr(rest, p2 + 1);",
+    '  h = ""; n = ""; u = "";',
+    "  while ((getline line < f) > 0) {",
+    '    if (h == "") h = line;',
+    "    if (index(line, sq)) n = line;",
+    '    if (u == "" && index(line, uq)) {',
+    '      if (match(line, /"text":"[^"]{0,200}/)) u = substr(line, RSTART, RLENGTH);',
+    "      else u = substr(line, 1, 1024);",
+    "    }",
+    "  }",
+    "  close(f);",
+    '  gsub(/[\\r\\n]/, "", h); gsub(/[\\r\\n]/, "", n); gsub(/[\\r\\n]/, "", u);',
+    '  printf "%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n", m, sz, f, h, n, u;',
+    "}",
+  ].join("\n");
 
   return [
     ...dirLines,
     '[ -d "$d" ] || exit 3',
-    `find "$d" -type f -name '*.jsonl' 2>/dev/null | while IFS= read -r f; do`,
-    `  s=$(${statCommand}) || continue`,
-    "  set -- $s",
-    ...awkLines,
-    "  printf '%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$2\" \"$f\" \"$meta\"",
-    "done",
+    `find "$d" -type f -name '*.jsonl' 2>/dev/null -exec ${statCommand} {} + 2>/dev/null | awk '`,
+    awkProgram,
+    "'",
   ].join("\n");
 }
 

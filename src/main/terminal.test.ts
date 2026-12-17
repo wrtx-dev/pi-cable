@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   baseName,
   knownTerminalArgs,
+  knownTerminalCommandArgs,
+  remoteTerminalArgv,
   resolveConfiguredTerminal,
+  resolveConfiguredTerminalCommand,
   shellQuote,
   splitCommand,
 } from "./terminal";
@@ -92,5 +95,38 @@ describe("resolveConfiguredTerminal", () => {
 describe("shellQuote", () => {
   it("转义单引号", () => {
     expect(shellQuote("/a'b")).toBe(`'/a'\\''b'`);
+  });
+});
+
+describe("远程终端命令参数", () => {
+  it("构造 ssh -t argv，并对 workspace 里的单引号转义", () => {
+    expect(remoteTerminalArgv("thinkpad", "/srv/apps/api")).toEqual([
+      "ssh",
+      "-t",
+      "thinkpad",
+      'cd \'/srv/apps/api\' && exec "${SHELL:-/bin/sh}" -l',
+    ]);
+    expect(remoteTerminalArgv("thinkpad", "/a\'b")[3]).toBe(
+      'cd \'/a\'\\\'\'b\' && exec "${SHELL:-/bin/sh}" -l',
+    );
+  });
+
+  it("已知终端映射运行命令参数，未知终端返回 undefined", () => {
+    const argv = ["ssh", "-t", "h", "cmd"];
+    expect(knownTerminalCommandArgs("ghostty")?.(argv)).toEqual(["-e", ...argv]);
+    expect(knownTerminalCommandArgs("kitty")?.(argv)).toEqual(argv);
+    expect(knownTerminalCommandArgs("gnome-terminal")?.(argv)).toEqual(["--", ...argv]);
+    expect(knownTerminalCommandArgs("unknown-term")).toBeUndefined();
+  });
+
+  it("解析配置的终端 + 命令；.app 与未知终端返回 null 交给调用方处理", () => {
+    const argv = ["ssh", "-t", "h", "cmd"];
+    expect(resolveConfiguredTerminalCommand("linux", "kitty -1", argv)).toEqual({
+      file: "kitty",
+      args: ["-1", ...argv],
+    });
+    expect(resolveConfiguredTerminalCommand("darwin", "/Applications/Ghostty.app", argv)).toBeNull();
+    expect(resolveConfiguredTerminalCommand("linux", "my-term", argv)).toBeNull();
+    expect(resolveConfiguredTerminalCommand("linux", "", argv)).toBeNull();
   });
 });

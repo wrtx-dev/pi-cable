@@ -878,6 +878,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器与 `--session-dir` 在启动时定值；页面会显示待生效提示） |
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 立即用于**预填**「新建工作区」对话框与候选目录决议；不再参与启动自动开会话（§7.10.1） |
 | 后端 | 打开终端时使用的终端程序（空 = 自动探测；可点「检测已安装」从下拉里选） | 空 | **立即**（每次点击都重新读配置） |
+| 后端 | 远程主机（已导入主机列表、连接状态 / 错误与重试、搜索筛选管理对话框） | 空 | **立即**（管理对话框保存后自动连接；失败行可就地重试；具体见 §7.10.1） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
@@ -928,7 +929,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 数据来源：本机一台 + **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，§4.2）。
   不做主机增删改，也不在应用里存凭据 —— 用户沿用自己已有的 ssh 配置。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
-- 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏。
+- 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
+- 远程主机连接失败时，分区内显示错误原因与就地「重试」按钮（重发 `sshSessions`，不等 30s 轮询）。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
 - 分区排序：本机置顶，其余按最近活动时间倒序。
 - 折叠状态持久化到 `localStorage`，键 `pi-gui-machine-expanded`（存「已展开」集合，同工作区规则）。
@@ -1010,8 +1012,8 @@ interface WorkspaceGroup {
 
 | 操作 | 入口 | 行为 |
 |---|---|---|
-| 在当前 workspace 打开终端 | 主区顶行右侧的 `⌨` 图标 | 用系统终端打开 workspace 目录 |
-| 在文件管理器中打开 | 主区顶行右侧的 `🗀` 图标 | `shell.openPath(workspace)` |
+| 在当前 workspace 打开终端 | 主区顶行右侧的 `⌨` 图标 | 本机：用系统终端打开 workspace 目录；**远程**：用系统终端执行 `ssh -t <host> 'cd … && exec $SHELL -l'`（host 与远端 workspace 由主进程从活动运行时读取） |
+| 在文件管理器中打开 | 主区顶行右侧的 `🗀` 图标 | 本机 `shell.openPath(workspace)`；**远程不渲染**（本机文件管理器打不开远端目录） |
 | 查看 System Prompt | 主区顶行右侧的 `{}` 图标 | 打开展开式弹窗，可分段查看、复制全文 |
 
 - **「复制 workspace 路径」已移除**：顶行只留两个真动作 + `{}` + 设置（§7.5）。
@@ -1041,6 +1043,22 @@ interface WorkspaceGroup {
 - macOS：`open -a Terminal <dir>`；Windows：`cmd /c start cmd /K cd /d <dir>`。
 - 终端进程 **detached + unref**，不继承 Pi 子进程的 stdio，不能阻塞应用退出。
 - 失败时把错误文本反馈给渲染层，不得静默失败。
+
+**远程终端（`⌨` 在远程会话保留）**
+
+- 入口与安全边界：`system:open-terminal` **仍不接受渲染层参数**；主进程查活动运行时条目，
+  有 `host` 时取运行时的 `host` 与远端 `workspace`（`isValidSshAlias` 再校验一次），
+  拼出 argv `["ssh", "-t", host, "cd '<workspace>' && exec \"${SHELL:-/bin/sh}\" -l"]`
+  以**独立参数**交给终端，不经 shell 拼接；工作区单引号转义（`shellQuote`）。
+- 终端程序解析沿用设置页 `backend.terminal` → `$TERMINAL` → 已知终端探测：
+  - 已知 CLI 终端映射「运行命令」参数（`ghostty -e`、`gnome-terminal --`、`konsole -e`、
+    `xfce4-terminal -x`、`kitty` 位置参数、`alacritty -e`、`wezterm start --`、`foot` 位置参数、
+    `tilix -e`、`terminator -x`、`xterm -e`、`x-terminal-emulator -e`、`wt new-tab --`）；
+  - macOS 的 `.app`（含默认 `Terminal.app`）：在临时目录写一个 `0700` 的 `.command` 脚本
+    （内容只含 `exec ssh …`）并用 `open -a <app> <script>` 启动，60 秒后清理；
+  - 未知终端无法可靠传命令：返回可读错误（不静默、不硬塞参数）；
+  - 本机目录打开的旧路径保持不变。
+- 远程终端脱离主进程（detached + unref）；ssh 退出不影响会话，关掉终端也不影响 Pi 子进程。
 
 **System Prompt 的来源与还原**
 
@@ -1810,7 +1828,7 @@ busy = streaming                                   // 正在生成
   | `window.runtimeApi` | 会话级命令（全部带 `runtimeId`）：prompt / steer / abort / 消息 / 统计 / 压缩 / 扩展 UI 应答，以及 `onEvent` / `onStatus` / `onStderr` / `onRuntime` / `onExtensionUi` 订阅 |
   | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
   | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
-  | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8） |
+  | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8）；终端按活动运行时自动走本机目录或远程 `ssh -t` |
   | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
   | `window.piSettingsApi` | Pi 自身设置 / Provider / 运行时开关（§19） |
   | `window.skillsApi` | 技能列表、开关、安装/卸载（§20.1） |
