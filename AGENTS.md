@@ -268,6 +268,9 @@ interface PiTransport {
 
 ```
 pi-agent-gui/
+├─ .github/
+│  └─ workflows/
+│     └─ release-package.yml # release 分支自动打包（macOS / Windows / Linux + MSIX，§11.2）
 ├─ AGENTS.md            # 需求与规范（本文件）
 ├─ PROGRESS.md          # 进度追踪：里程碑、验收记录、已知问题（§14）
 ├─ TODO.md              # 待办事项：按优先级排列的下一步
@@ -279,7 +282,8 @@ pi-agent-gui/
 ├─ vite.renderer.config.ts# 渲染层构建配置
 ├─ resources/
 │  ├─ icon.svg           # 图标设计源文件（唯一可编辑入口）
-│  └─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
+│  ├─ icons/             # 生成的位图：icon-{16..512}.png、icon.png、icon.ico
+│  └─ msix/Assets/       # MSIX / Store 清单图标（由 icons:msix 从 icon 源生成）
 ├─ .vite/                 # Forge 的 Vite 插件产物（已 gitignore）
 ├─ docs/
 │  ├─ screenshots/       # README 用的界面截图（chat / extension-ui / confirm / settings）
@@ -1900,8 +1904,10 @@ npm start                # Electron Forge 开发模式（Vite dev server + HMR�
 npm run dev              # 同 npm start（别名）
 npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
 npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
-npm run make             # 在 package 基础上产出 zip 与 macOS dmg（out/make，§11.1）
+npm run make             # 在 package 基础上产出当前平台安装包（out/make，§11.1 / §11.2）
 npm run make:dmg          # 只产 dmg（`--targets dmg`）
+npm run icons:msix        # 重新生成 resources/msix/Assets 下的清单图标
+npm run package:msix      # Windows 上把 Forge 打包目录封装成 MSIX（需 Windows SDK MakeAppx）
 npm run typecheck        # tsc --noEmit 全量类型检查
 npm run lint             # 格式卫生检查（LF/无 Tab/无行尾空白/末尾换行）+ tsc（含未用检查）
 npm run format:check     # 仅格式卫生检查（scripts/check-format.mjs）
@@ -1962,6 +1968,39 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   写包名时 Forge 找不到同名 maker，会退回 `{ name: <包名>, config: undefined }`，
   结果是**配置被静默丢弃**（实测产出 UDZO + Electron 默认卷图标）。
 - dmg 只在 macOS 上可产（appdmg 依赖 `hdiutil`）；其它平台 `npm run make` 只出 zip。
+
+### 11.2 GitHub Actions 发行打包（release 分支自动触发）
+
+`.github/workflows/release-package.yml` 在 **push 到 `release` 或 `release/**` 分支**时自动运行
+（也保留 `workflow_dispatch` 手动触发）：
+
+| Job | Runner | 产物 |
+|---|---|---|
+| `validate` | `ubuntu-latest` | `npm ci` + `npm run lint` + `npm test` 门禁 |
+| `package-macos` | `macos-latest` | `out/make/dmg/**/*.dmg`、`out/make/zip/darwin/**/*.zip` |
+| `package-windows` | `windows-latest` | Squirrel `PiCableSetup.exe`（含 `.nupkg` / `RELEASES`）、Windows zip、**MSIX**（`out/make/msix/**/*.msix`，并附签名公钥 `.cer`） |
+| `package-linux` | `ubuntu-latest` | `out/make/deb/**/*.deb`、`out/make/rpm/**/*.rpm`、Linux zip |
+
+- 三个打包 Job 都依赖 `validate`；`npm run make` 按当前平台选择 Forge makers：
+  `MakerZIP`（三平台）+ `MakerDMG`（darwin）+ `MakerSquirrel`（win32）+
+  `MakerDeb` / `MakerRpm`（linux）。Linux runner 需先装 `rpm` / `fakeroot`（工作流已包含）。
+- **MSIX**（Windows 专属）：
+  - `scripts/package-msix.mjs` 把 `out/Pi Cable-win32-x64/` 复制到 `out/msix/stage-x64/`，
+    写入 `AppxManifest.xml`（Desktop Bridge `EntryPoint="Windows.FullTrustApplication"` +
+    `rescap:Capability runFullTrust`），调用 Windows SDK 的 `makeappx.exe pack` 产出 MSIX；
+    本地可 `npm run package:msix -- --stage-only --package-dir <dir>` 只校验 staging / 清单；
+  - 清单图标由 `npm run icons:msix` 从 `resources/icons/icon-512.png` 生成到 `resources/msix/Assets`
+    （StoreLogo 50×50 / Square44x44Logo / Square150x150Logo），仓库已提交；
+  - 签名证书：仓库 secrets `WINDOWS_CERT_PFX_BASE64` + `WINDOWS_CERT_PASSWORD` 时使用正式证书
+    （`MSIX_PUBLISHER` 自动取证书 Subject）；未配置时 CI 用一次性自签名证书（Subject `CN=Pi Cable`）
+    并在产物中附上公钥 `.cer` 供测试机信任。可用仓库变量 `MSIX_IDENTITY_NAME` 覆盖 Identity Name
+    （默认 `com.picable.app`）；`scripts/sign-msix.ps1` 调用 SDK `signtool.exe` 签名并校验
+    `AppxManifest.xml` / `AppxSignature.p7x` 条目。
+  - MSIX 的 `MakeAppx` / `signtool` 依赖 Windows SDK（`windows-latest` runner 自带）；其它平台不会执行 MSIX。
+- 工作流产物均用 `actions/upload-artifact` 上传（保留 14 天），不自动创建 GitHub Release。
+- **签名边界**：macOS dmg/zip 仍为 ad-hoc 重签（未公证），Squirrel Setup 未签名；只有配置了仓库
+  secrets 后 MSIX 才使用正式证书。正式发布/上架仍见 §11.1、`docs/beta-and-microsoft-store-readiness.md`。
+
 
 ## 12. 未来扩展（本轮不做）
 

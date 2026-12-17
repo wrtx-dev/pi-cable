@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-17（M71 后：P1/P2 已清空，P3 仅剩需人工的母语者终审与新增语言）
+> 最后更新：2026-12-18（M73 后：GitHub Actions 三平台打包 + Windows MSIX 已配置）
 
 ## P0 — 人工验收未覆盖（代码已实现，自动化无法替代）
 
@@ -78,7 +78,7 @@
 |---|---|
 | macOS 签名 / 公证 | 当前未签名未公证，首次需右键打开；若要分发需开发者证书 + notarize |
 | 自动更新 | 依赖发布渠道 |
-| 其他平台安装包 | 目前 Forge `package` + zip（三平台）+ macOS dmg；Linux AppImage/deb、Windows NSIS、`.desktop` / WM Class 对齐未做 |
+| 其他平台安装包 | GitHub Actions `release` 分支打包已配置（Windows Squirrel Setup + MSIX、Linux deb/rpm + zip、macOS dmg + zip）；**首次 release 分支实跑验证**、Windows Store 提交/签名与 Linux AppImage/桌面集成仍未完成 |
 | 发行渠道 | 未做商店上架 / 发布流程 |
 
 ## P6 — 功能扩展（AGENTS.md §12，非本轮 MVP）
