@@ -2001,7 +2001,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
     （默认 `com.picable.app`）；`scripts/sign-msix.ps1` 调用 SDK `signtool.exe` 签名并校验
     `AppxManifest.xml` / `AppxSignature.p7x` 条目。
   - MSIX 的 `MakeAppx` / `signtool` 依赖 Windows SDK（`windows-latest` runner 自带）；其它平台不会执行 MSIX。
-- 工作流产物均用 `actions/upload-artifact` 上传（保留 14 天），不自动创建 GitHub Release。
+- 工作流产物用 `actions/upload-artifact` 上传（保留 14 天）；`publish-release` job 汇总三平台 artifacts 后通过 GitHub CLI 自动发布到 GitHub Releases 页面：标签为 `v<package.json version>`（已存在则更新 notes 并 `--clobber` 上传资产；不存在则以 `GITHUB_SHA` 建 tag），notes 优先取 `docs/release-<version>.md`。
 - **签名边界**：macOS dmg/zip 仍为 ad-hoc 重签（未公证），Squirrel Setup 未签名；只有配置了仓库
   secrets 后 MSIX 才使用正式证书。正式发布/上架仍见 §11.1、`docs/beta-and-microsoft-store-readiness.md`。
 

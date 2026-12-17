@@ -142,6 +142,8 @@ npm run clean            # 清理 out/ 与 .vite/（构建产物与缓存，可�
 - **Windows**：Squirrel 安装器 `PiCableSetup.exe`、zip，以及 **MSIX**（`out/make/msix/**`，附测试签名公钥 `.cer`）
 - **Linux**：`.deb`、`.rpm` 与 zip
 
+所有产物同时自动发布到 GitHub Releases 页面（标签 `v<package.json version>`，发布说明取 `docs/release-<version>.md`，不存在时使用自动生成说明）；重复推送同一 `release/*` 分支会更新同一 Release 的产物。
+
 MSIX 默认使用 CI 自签证书；配置仓库 secrets `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` 后改用正式证书
 （可用 `vars.MSIX_IDENTITY_NAME` 覆盖 Identity Name）。详见 `AGENTS.md` §11.2。
 

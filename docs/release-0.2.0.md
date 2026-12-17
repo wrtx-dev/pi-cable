@@ -56,11 +56,13 @@
 
 ## 发布产物
 
-由 GitHub Actions Run [`50119156647`](https://github.com/wrtx-dev/pi-cable/actions/runs/50119156647)（`release/0.2.0`）产出：
+由 GitHub Actions 在 `release/0.2.0` 分支自动构建并发布到 GitHub Releases（标签 `v0.2.0`）：
 
-| Artifact | 大小 | SHA-256 |
-|---|---|---|
-| `pi-cable-macos`（dmg + zip） | 236 MB | `e363d10e2636bfdad9f7c9d7c3f704fe5d7488db1f4713e2da6f647949fb113c` |
-| `pi-cable-windows`（Squirrel Setup + zip） | 412 MB | `7528415b4c6ceed20d7cbc92fd018f1cbffc4d6a9ceb3778e011fbc282e043cd` |
-| `pi-cable-windows-msix`（MSIX + 公钥 .cer） | 145 MB | `8a929a380bc0fcdc48bcd5f32fc60c4484610c967e354b344c7a5d52e7844fb7` |
-| `pi-cable-linux`（deb + rpm + zip） | 310 MB | `13f7b6ceec98331d8d96eed2eca51f5a81254bbf119f5351f195d6eb440fabad` |
+| Artifact | 内容 |
+|---|---|
+| `pi-cable-macos` | dmg + zip |
+| `pi-cable-windows` | Squirrel Setup.exe + zip |
+| `pi-cable-windows-msix` | MSIX + 测试签名公钥 `.cer` |
+| `pi-cable-linux` | deb + rpm + zip |
+
+各资产的实际大小与 SHA-256 以 GitHub Release 页面显示的校验值为准。
