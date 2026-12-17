@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M73：GitHub Actions release 分支自动打包 + Windows MSIX）
+最后更新：2026-12-18（M74：0.2.0 发布到 master + release/0.2.0 打包通过）
 
 ---
 
@@ -72,7 +72,8 @@
 | M66 SSH 完善 | 设置页远程主机管理（搜索/状态/重试）、远程会话终端（`ssh -t`）、远程 `@` 合并单次 ssh、远程会话列表合并进程、机器分区折叠过渡与失败就地重试（§4.2、§7.6、§7.7、§7.8） | 已完成（真实终端窗口见 TODO P0 人工项） |
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
-| M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（远端 Windows/Linux runner 首次实际构建待触发 release 分支验证） |
+| M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
+| M74 0.2.0 发布 | `package.json` 0.2.0 + 发布说明；合并 `develop` → `master`（`65a8b9c`），标签 `v0.2.0`；`release/*` 统一触发：`release/0.2.0` 打包通过（run 50119156647，macOS/Windows/MSIX/Linux 全绿）；修复 npm 10 lock、RPM 4.18 spec 工作目录、Linux CI 错误注解 | 已完成（产物仅 GitHub Actions artifacts；未做 Apple 公证 / Windows 正式签名 / Store 上架） |
 | M72 子代理复审修复 | 子代理只读复审发现 13 项（3 High / 6 Medium / 4 Low）：抽屉按键冒泡与 IME、single-choice 点击提交、runtime moveTo 远端路径、reuse 竞态、SessionIndex dirty/fullRescan/cwd/空名校验、formatCost locale 缓存、SSH_SESSIONS in-flight、coalescer 无 id 合并、SSH 删除凭据回滚；逐项单独修复 + 独立子代理复核全部通过（§7.5、§7.9、§7.11、§9.1） | 已完成（67 文件 / 511 例全绿） |
 | M71 P3 可处理项 | 扩展抽屉 `listbox` / `option` + `aria-activedescendant` 与焦点管理；费用按界面语言 `Intl.NumberFormat`（USD）；全局 reduced-motion / high-contrast / forced-colors 规则；自绘窗口按钮焦点环、方向键/Home/End 遍历与高对比边界；英文措辞自动审校与小修（§7.2.1、§7.5、§7.11、§18.3） | 已完成（英文母语者终审与新增语言留 TODO P3） |
 | M70 P2 性能与技术债清理 | `SessionIndex` 并发合并 + watcher 增量刷新 + 目录 mtime 缓存；渲染层设置/对话框按需分包（主 chunk 484→402KB）；远程文件列表 LRU/失效/-xdev；远程会话大文件 head/tail 窗口；自定义主机轮询错峰 + 批量并发 4 + 探测失败退避 + 会话请求合并 | 已完成 | `!command` 实时输出；空态输入框 220ms 停靠过渡；移除无 UI 的配置重置通道；`RuntimeManager.ensure` 复用并发竞态；严格未用检查 + 零依赖格式门禁；补 5 个模块单测；自定义 SSH 密钥口令 / ProxyJump / 主机键策略 / 测试连接；用户消息可选中复制；README/AGENTS 漂移校正；`pi -p` 独立评审修复 3 项（§4.2、§7.1.1、§7.6、§7.9、§7.13、§11） | 已完成（真实主机高级字段见 TODO P0） |
@@ -2626,6 +2627,23 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | Windows/Linux 实际构建 | `package-windows` / `package-linux` 需 GitHub runner（MakeAppx/signtool/rpmbuild/Squirrel）；本地只有 mac 环境无法运行 | 未验证（首次 release 分支运行确认） |
 
 
+### M74 0.2.0 发布与 CI 修复（2026-12-18）
+
+- 版本 `0.2.0`：`package.json` / `package-lock.json` 更新，新增 `docs/release-0.2.0.md`。
+- 分支动作：`develop` (`c1fe4d2`) → `master` (`65a8b9c`) 发布合并；tag `v0.2.0`；`release/0.2.0` 从 master 创建并触发工作流。
+- 首次 release 运行失败定位与修复：
+  1. `validate` 的 `npm ci` 失败：本地 npm 11 生成的 lock 缺少 `@electron-forge/multi-logger` 嵌套的 `@types/react@19.3.4`；改用 npm 10 重建 lock（`npx npm@10.9.2 install --package-lock-only`），npm 10/11 `ci --dry-run` 均通过。
+  2. `release` 触发范围按用户要求统一为 `release/*`（如 `release/0.2.0`），不再匹配裸 `release` / `release/**`。
+  3. Linux `npm run make` 失败：`rpmbuild` 4.18 的 `%mkbuilddir` 将 `%install` 的 cwd 切到 `BUILD/pi-cable-0.2.0-build`，默认 spec 的 `cp usr/*` 找不到文件（`cp: cannot stat 'usr/*'`）；新增 `resources/rpm/spec.ejs` 从 `%{topdir}/BUILD/usr/*` 复制，并在 `MakerRpm` 配置注入。
+  4. 诊断期间为 Linux 打包步骤增加失败时写入 Actions error annotation 的包装（便于无日志权限排查）。
+- 最终 CI Run **50119156647**（`release/0.2.0` @ `65a8b9c`）：所有 job 成功，4 个 artifacts：
+  - `pi-cable-macos`（236 MB，sha256 `e363d10e2636bfdad9f7c9d7c3f704fe5d7488db1f4713e2da6f647949fb113c`）
+  - `pi-cable-windows`（412 MB，sha256 `7528415b4c6ceed20d7cbc92fd018f1cbffc4d6a9ceb3778e011fbc282e043cd`）
+  - `pi-cable-windows-msix`（145 MB，sha256 `8a929a380bc0fcdc48bcd5f32fc60c4484610c967e354b344c7a5d52e7844fb7`）
+  - `pi-cable-linux`（310 MB，sha256 `13f7b6ceec98331d8d96eed2eca51f5a81254bbf119f5351f195d6eb440fabad`）
+- 说明：macOS dmg/zip 仍为 ad-hoc 重签未公证；Windows Squirrel 未签名、MSIX 使用 CI 自签证书（未配置 secrets 时）；Microsoft Store 上架仍未满足（见 `docs/beta-and-microsoft-store-readiness.md`）；P0 人工验收项保留在 `TODO.md`。
+
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2816,6 +2834,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-18 | **发布 0.2.0**：合并 `develop`（`c1fe4d2`）到 `master`（`--no-ff`，发布合并节点 `65a8b9c`）并推送；打 `v0.2.0` 标签；创建/推送 `release/0.2.0` 触发 GitHub Actions **Run 50119156647**（`validate` + `package-macos` + `package-windows` + `package-linux` 全 success），产出 artifacts：`pi-cable-macos`（236MB，sha256 `e363d10e…`）、`pi-cable-windows`（412MB，sha256 `7528415b…`）、`pi-cable-windows-msix`（145MB，sha256 `8a929a38…`）、`pi-cable-linux`（310MB，sha256 `13f7b6ce…`）。发布前修复：npm 10 lock 同步（`@types/react@19.3.4`）、Linux CI 错误注解捕获、RPM 4.18 `%mkbuilddir` spec 源路径（`resources/rpm/spec.ejs`）；`release/*` 触发条件统一。门禁：lint / test 67 文件 511 例 / package 通过，本地 mac `npm run make` + MSIX stage-only 通过；初版 tag 在失败 run 后于修复提交上重打（尚未对外分发）。 | `develop` @ `c1fe4d2` → `master` @ `65a8b9c`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |
 | 2026-12-17 | 图标改版（M67）：工作区当时被另一会话切到 `feat/ssh-custom-hosts` 且有未提交改动，因此从 `develop`（`338a8d2`）在其他目录建 `git worktree` 开 `feat/icon-refresh` 完成改动与验证，`--no-ff` 合回 `develop` 并推送；不触碰那个工作区 | `feat/icon-refresh` → `develop` |
 | 2026-12-06 | dmg 打包（M64）直接提交在 `feat/ssh-remote` 上，未单开特性分支：本次改动只有 `forge.config.ts` / `package.json` / 文档，但文档改动建立在 SSH 分支的 `PROGRESS.md` / `AGENTS.md` 现状之上（从 `develop` 切分支会造成大段上下文冲突），且 dmg 产物与 SSH 代码无耦合。验证口径不变（§16 双通道 + 三绿） | `feat/ssh-remote` |
