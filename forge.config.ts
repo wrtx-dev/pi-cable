@@ -16,7 +16,7 @@
 import { resolve } from "node:path";
 import { MakerDeb } from "@electron-forge/maker-deb";
 import { MakerDMG } from "@electron-forge/maker-dmg";
-import { MakerRpm } from "@electron-forge/maker-rpm";
+import { MakerRpm, type MakerRpmConfig } from "@electron-forge/maker-rpm";
 import { MakerSquirrel } from "@electron-forge/maker-squirrel";
 import { MakerZIP } from "@electron-forge/maker-zip";
 import { VitePlugin } from "@electron-forge/plugin-vite";
@@ -147,7 +147,10 @@ const config: ForgeConfig = {
           icon: resolve("resources/icons/icon.png"),
           categories: ["Development", "Utility"],
           bin: "Pi Cable",
-        },
+          // electron-installer-redhat 运行时支持 specTemplate，但类型声明未列出。
+          // 自定义模板修正 rpm 4.18 下 `cp -r usr/*` 取错 cwd 的问题（见模板注释）。
+          specTemplate: resolve("resources/rpm/spec.ejs"),
+        } as MakerRpmConfig["options"],
       },
       ["linux"],
     ),

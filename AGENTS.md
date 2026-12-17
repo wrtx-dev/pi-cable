@@ -1981,6 +1981,10 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 | `package-windows` | `windows-latest` | Squirrel `PiCableSetup.exe`（含 `.nupkg` / `RELEASES`）、Windows zip、**MSIX**（`out/make/msix/**/*.msix`，并附签名公钥 `.cer`） |
 | `package-linux` | `ubuntu-latest` | `out/make/deb/**/*.deb`、`out/make/rpm/**/*.rpm`、Linux zip |
 
+- Linux RPM 使用 `resources/rpm/spec.ejs` 自定义模板：`electron-installer-redhat` 把应用放在
+  `%{_topdir}/BUILD/usr`，而 rpm 4.18 的 `%mkbuilddir` 会把 `%install` 工作目录切到
+  `BUILD/<name>-<version>-build`，默认模板的 `cp usr/*` 会失败；自定义模板改从
+  `%{_topdir}/BUILD/usr/*` 复制。
 - 三个打包 Job 都依赖 `validate`；`npm run make` 按当前平台选择 Forge makers：
   `MakerZIP`（三平台）+ `MakerDMG`（darwin）+ `MakerSquirrel`（win32）+
   `MakerDeb` / `MakerRpm`（linux）。Linux runner 需先装 `rpm` / `fakeroot`（工作流已包含）。
