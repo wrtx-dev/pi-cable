@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M77：过程展开时冻结贴底跟随，保持 scrollTop）
+最后更新：2026-12-18（M78：0.2.1 发布并自动上线 GitHub Release）
 
 ---
 
@@ -73,6 +73,7 @@
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
+| M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2687,6 +2688,15 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 短会话（折叠时 `scrollHeight 613 == clientHeight`，`following=true`）：展开后 rAF 采样 `scrollTop` 保持 `0`、标题条 `top=110` 不动；稳定后因内容超出视口显示「回到底部」；打包版（`--use-mock-keychain` 隔离测试）结果一致；
   - 长会话：标题在 `top=240` 时展开，`scrollTop` 保持 `366`；滚到 `700` 时标题吸顶 `top=44`；收起后 `scrollTop=562`、标题仍在 `top=44`，不再被 ResizeObserver 拉回底部；打包版复测一致；
   - `npm run lint` 通过；`npm test` 68 文件 / 514 例全绿；`npm run package` 通过。
+
+### M78 0.2.1 发布（2026-12-18）
+
+- 版本号：`package.json` / `package-lock.json` 从 `0.2.0` 升到 `0.2.1`（patch），新增 `docs/release-0.2.1.md`（过程折叠区吸顶 + 展开保持 scrollTop 两项优化，`npm run lint`、`npm test` 68 文件 / 514 例、`npm run package` 通过）。
+- 分支动作：`chore/release-v0.2.1` 合入 `develop`（`79f1f50`）；`develop` `--no-ff` 合入 `master`（`ab46db6`，发布合并节点）；打 annotated tag `v0.2.1`；创建并推送 `release/0.2.1` 触发工作流。
+- CI 发布：Run **50138919493**（`release/0.2.1` @ `ab46db6`）`validate` / `package-macos` / `package-windows` / `package-linux` / `publish-release` 全 success；GitHub Release <https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.1> 已上线（`draft=false`、`prerelease=false`、11 个资产）。
+  - 首次 Run 50137926822 的 `package-macos` 因 GitHub macOS arm64 runner 容量排队（其余 job 已完成），按 M75 记录的方式删除并重建 `release/0.2.1` 重新触发后成功。
+  - 资产：`Pi.Cable-0.2.1-arm64.dmg`（124,333,474 B，sha256 `06cf1a99…`）、`Pi.Cable-darwin-arm64-0.2.1.zip`（123,478,203 B）、`PiCableSetup.exe`（143,231,488 B）、`Pi.Cable-win32-x64-0.2.1.zip`（147,370,705 B）、`PiCable-0.2.1-full.nupkg`（142,309,473 B）、`RELEASES`（78 B）、`Pi.Cable-0.2.1-x64.msix`（152,552,479 B）、`pi-cable-msix-cert.cer`（762 B）、`pi-cable_0.2.1_amd64.deb`（93,095,560 B）、`pi-cable-0.2.1-1.x86_64.rpm`（103,332,226 B）、`Pi.Cable-linux-x64-0.2.1.zip`（128,671,301 B）；GitHub API 已核对全部 digest，Release 页面与 dmg 下载链接均返回 HTTP 200。
+- 已知限制沿用 0.2.0：macOS dmg/zip 为 ad-hoc 重签未公证；Windows Squirrel 未签名、MSIX 为 CI 自签证书；Microsoft Store 仍未满足上架条件；P0 人工验收项保留在 `TODO.md`。
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2878,6 +2888,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-18 | **发布 0.2.1（M78）**：`chore/release-v0.2.1` 版本号升到 0.2.1 并合入 `develop`（`79f1f50`），`develop` 合入 `master`（`ab46db6`）；打 tag `v0.2.1`；`release/0.2.1` 触发 **Run 50138919493**（validate + 三平台打包 + publish-release 全 success），GitHub Release `v0.2.1` 自动上线（11 个资产）。首次 run 50137926822 因 macOS arm64 runner 容量排队取消，重建 release 分支重试成功。 | `develop` @ `79f1f50` → `master` @ `ab46db6`，tag `v0.2.1`，branch `release/0.2.1` |
 | 2026-12-18 | **0.2.0 发布到 GitHub Releases（M75）**：新增 `publish-release` job 并合并到 `master`（`27bc3a5`）；重打 tag `v0.2.0`；`release/0.2.0` 重建触发 **Run 50126382413**，全部 job success；GitHub Release `v0.2.0` 上线（11 个资产），`publish-release` 自动创建 Release 并上传全部平台安装包与 MSIX 证书公钥。 | `develop` @ `4d93dd9` → `master` @ `27bc3a5`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-18 | **发布 0.2.0**：合并 `develop`（`c1fe4d2`）到 `master`（`--no-ff`，发布合并节点 `65a8b9c`）并推送；打 `v0.2.0` 标签；创建/推送 `release/0.2.0` 触发 GitHub Actions **Run 50119156647**（`validate` + `package-macos` + `package-windows` + `package-linux` 全 success），产出 artifacts：`pi-cable-macos`（236MB，sha256 `e363d10e…`）、`pi-cable-windows`（412MB，sha256 `7528415b…`）、`pi-cable-windows-msix`（145MB，sha256 `8a929a38…`）、`pi-cable-linux`（310MB，sha256 `13f7b6ce…`）。发布前修复：npm 10 lock 同步（`@types/react@19.3.4`）、Linux CI 错误注解捕获、RPM 4.18 `%mkbuilddir` spec 源路径（`resources/rpm/spec.ejs`）；`release/*` 触发条件统一。门禁：lint / test 67 文件 511 例 / package 通过，本地 mac `npm run make` + MSIX stage-only 通过；初版 tag 在失败 run 后于修复提交上重打（尚未对外分发）。 | `develop` @ `c1fe4d2` → `master` @ `65a8b9c`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |
