@@ -53,3 +53,16 @@
 - Microsoft Store 上架尚未满足：见 `docs/beta-and-microsoft-store-readiness.md`（Windows 运行时适配、
   Store 合规材料与人工 QA 仍需单独里程碑）。
 - `TODO.md` P0 中真实远端主机、真实 OAuth / `pi install` 联网等人工验收项仍需按环境验收。
+
+## 发布产物
+
+由 GitHub Actions 在 `release/0.2.0` 分支自动构建并发布到 GitHub Releases（标签 `v0.2.0`）：
+
+| Artifact | 内容 |
+|---|---|
+| `pi-cable-macos` | dmg + zip |
+| `pi-cable-windows` | Squirrel Setup.exe + zip |
+| `pi-cable-windows-msix` | MSIX + 测试签名公钥 `.cer` |
+| `pi-cable-linux` | deb + rpm + zip |
+
+各资产的实际大小与 SHA-256 以 GitHub Release 页面显示的校验值为准。
