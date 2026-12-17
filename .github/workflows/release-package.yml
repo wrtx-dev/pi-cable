@@ -146,3 +146,56 @@ jobs:
             out/make/deb/**/*.deb
             out/make/rpm/**/*.rpm
             out/make/zip/linux/**/*.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - package-macos
+      - package-windows
+      - package-linux
+    if: github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish release assets to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}"
+          mapfile -t assets < <(find release-assets -type f ! -name '.DS_Store' -print | sort)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error title=No release assets::没有找到可上传的构建产物"
+            exit 1
+          fi
+          echo "Release tag: ${tag}; assets: ${#assets[@]}"
+          printf '  %s\n' "${assets[@]}"
+          notes_file="docs/release-${version}.md"
+          notes_args=(--generate-notes)
+          if [ -f "$notes_file" ]; then
+            notes_args=(--notes-file "$notes_file")
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [ -f "$notes_file" ]; then
+              gh release edit "$tag" --title "Pi Cable ${version}" --notes-file "$notes_file"
+            fi
+            gh release upload "$tag" "${assets[@]}" --clobber
+          elif git ls-remote --tags origin "refs/tags/${tag}" | grep -q "refs/tags/${tag}$"; then
+            gh release create "$tag" "${assets[@]}" \
+              --title "Pi Cable ${version}" \
+              "${notes_args[@]}"
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "Pi Cable ${version}" \
+              "${notes_args[@]}"
+          fi
