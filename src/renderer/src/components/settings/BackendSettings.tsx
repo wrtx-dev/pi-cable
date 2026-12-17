@@ -5,7 +5,7 @@
  * 用户改到一半不会立刻打断正在跑的会话。
  */
 
-import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Loader2, RefreshCw, Server } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   SettingRow,
@@ -27,17 +27,27 @@ import { cn } from "@renderer/lib/utils";
 import type {
   BackendSettings as BackendSettingsModel,
   HealthReport,
+  RemoteHostSummary,
   TerminalCandidate,
 } from "@shared/types";
 
 /**
  * 后端设置表单。
  *
+ * @param props.remoteHosts 已导入远程主机的连接状态（来自 App 的 remoteSummaries）。
+ * @param props.onManageRemoteHosts 打开「选择远程主机」对话框。
+ * @param props.onRetryRemote 重试 / 刷新某台远程主机。
  * @param props.onRestartPi 保存后重启 Pi 子进程。
  */
 export function BackendSettings({
   onRestartPi,
+  remoteHosts,
+  onManageRemoteHosts,
+  onRetryRemote,
 }: {
+  remoteHosts: RemoteHostSummary[];
+  onManageRemoteHosts: () => void;
+  onRetryRemote: (host: string) => void;
   onRestartPi: () => Promise<void>;
 }): JSX.Element {
   const { settings, update, isOverridden, t } = useSettings();
@@ -353,6 +363,95 @@ export function BackendSettings({
       {error ? (
         <p className="mt-2 text-2xs leading-relaxed text-destructive">{error}</p>
       ) : null}
+
+      {/* 远程主机管理（§7.6、§7.10.1）：与 Pi 进程配置不同，连接状态实时变化，
+          这里直接读 App 的 remoteSummaries；失败行就地重试（不等 30s 轮询）。 */}
+      <SettingsGroup
+        title={t("settings.backend.remoteGroup")}
+        description={t("settings.backend.remoteGroupDesc")}
+      />
+      <div data-remote-hosts-settings="">
+        {remoteHosts.length === 0 ? (
+          <div className="rounded-lg bg-muted/40 px-3 py-2.5">
+            <p className="text-xs font-medium">{t("settings.backend.remoteEmpty")}</p>
+            <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
+              {t("settings.backend.remoteEmptyDesc")}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {remoteHosts.map((item) => {
+              const loading = item.loading === true || (item.ok !== true && item.ok !== false);
+              const failed = item.ok === false;
+              return (
+                <div
+                  key={item.host}
+                  data-remote-host-row={item.host}
+                  data-remote-host-state={loading ? "loading" : failed ? "error" : "ok"}
+                  className="flex items-start gap-2 rounded-md bg-muted/50 px-2.5 py-2"
+                >
+                  <Server className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="truncate font-mono text-xs font-medium">{item.host}</span>
+                      {loading ? (
+                        <span className="flex items-center gap-1 text-2xs text-muted-foreground">
+                          <Loader2 className="size-3 shrink-0 animate-spin" />
+                          {t("remoteHosts.statusLoading")}
+                        </span>
+                      ) : failed ? (
+                        <span className="flex items-center gap-1 text-2xs text-destructive/90">
+                          <AlertTriangle className="size-3 shrink-0" />
+                          {t("welcome.remoteFailed", {
+                            host: item.host,
+                            error: item.error ?? t("main.sshUnreachable"),
+                          })}
+                        </span>
+                      ) : (
+                        <span className="text-2xs text-muted-foreground">
+                          {t("remoteHosts.sessionCount", { count: item.sessions?.length ?? 0 })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {loading ? null : (
+                    <button
+                      type="button"
+                      onClick={() => onRetryRemote(item.host)}
+                      aria-label={t("remoteHosts.refresh", { host: item.host })}
+                      title={t("remoteHosts.refresh", { host: item.host })}
+                      data-retry-remote-host={item.host}
+                      className={cn(
+                        "grid h-7 shrink-0 place-items-center rounded px-1.5 text-2xs font-medium transition-colors",
+                        "hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                        failed ? "text-destructive" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {failed ? t("remoteHosts.retry") : <RefreshCw className="size-3.5" />}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onManageRemoteHosts}
+            data-manage-remote-hosts=""
+          >
+            {t("settings.backend.manageRemoteHosts")}
+          </Button>
+          {remoteHosts.length === 0 ? (
+            <span className="text-2xs leading-relaxed text-muted-foreground">
+              {t("settings.backend.remoteEmptyDesc")}
+            </span>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

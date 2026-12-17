@@ -410,9 +410,21 @@ function SidebarInner({
                 }}
               >
                 {machine.error ? (
-                  <p className="px-2 py-1.5 text-2xs leading-relaxed text-destructive/80">
-                    {machine.error}
-                  </p>
+                  <div className="flex items-start gap-1.5 px-2 py-1.5" data-machine-error={machine.host ?? ""}>
+                    <p className="min-w-0 flex-1 selectable text-2xs leading-relaxed text-destructive/80">
+                      {machine.error}
+                    </p>
+                    {machine.host && onRefreshMachine ? (
+                      <button
+                        type="button"
+                        onClick={() => onRefreshMachine(machine.host as string)}
+                        data-machine-retry={machine.host}
+                        className="shrink-0 rounded px-1 text-2xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        {t("remoteHosts.retry")}
+                      </button>
+                    ) : null}
+                  </div>
                 ) : machine.loading ? (
                   <p className="px-2 py-1.5 text-2xs text-muted-foreground">
                     {t("sidebar.remoteLoading")}

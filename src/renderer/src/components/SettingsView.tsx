@@ -17,7 +17,7 @@ import { InteractionSettings } from "@renderer/components/settings/InteractionSe
 import { ModelSettings } from "@renderer/components/settings/ModelSettings";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
 import { useSettings } from "@renderer/hooks/useSettings";
-import type { ModelInfo, SessionState } from "@shared/types";
+import type { ModelInfo, RemoteHostSummary, SessionState } from "@shared/types";
 
 /**
  * 设置页。
@@ -25,6 +25,9 @@ import type { ModelInfo, SessionState } from "@shared/types";
  * @param props.models 可用模型，供「默认模型」下拉使用。
  * @param props.thinkingLevels 可用思考等级。
  * @param props.session 当前会话状态，用于展示当前实际生效值。
+ * @param props.remoteHosts 已导入远程主机的连接状态（后端页远程管理区）。
+ * @param props.onManageRemoteHosts 打开远程主机选择对话框。
+ * @param props.onRetryRemote 重试 / 刷新某台远程主机。
  * @param props.onRestartPi 重启 Pi 子进程（让后端类设置生效）。
  */
 export function SettingsView({
@@ -32,6 +35,9 @@ export function SettingsView({
   models,
   thinkingLevels,
   session,
+  remoteHosts,
+  onManageRemoteHosts,
+  onRetryRemote,
   onRestartPi,
 }: {
   /** 当前选中的分类（由 App 与左栏导航共享）。 */
@@ -39,6 +45,9 @@ export function SettingsView({
   models: ModelInfo[];
   thinkingLevels: string[];
   session: SessionState | null;
+  remoteHosts: RemoteHostSummary[];
+  onManageRemoteHosts: () => void;
+  onRetryRemote: (host: string) => void;
   onRestartPi: () => Promise<void>;
 }): JSX.Element {
   const { t } = useSettings();
@@ -51,7 +60,12 @@ export function SettingsView({
         <div className="mx-auto w-full max-w-[640px]">
           {active === "appearance" ? <AppearanceSettings /> : null}
           {active === "backend" ? (
-            <BackendSettings onRestartPi={onRestartPi} />
+            <BackendSettings
+              onRestartPi={onRestartPi}
+              remoteHosts={remoteHosts}
+              onManageRemoteHosts={onManageRemoteHosts}
+              onRetryRemote={onRetryRemote}
+            />
           ) : null}
           {active === "model" ? (
             <ModelSettings

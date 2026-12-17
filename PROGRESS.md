@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-17（M65：起始页改版 B2 + 远程工作区）
+最后更新：2026-12-17（M66：SSH 完善）
 
 ---
 
@@ -69,6 +69,7 @@
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 | M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
 | M65 起始页改版（B2） | 欢迎页改为「继续上次会话 + 最近工作区（本机与已导入远程主机混排，2×2 取前 4）+ 新建工作区」；机器徽标与远程完整 POSIX 路径；顶栏保留设置入口；新建工作区对话框支持选择目标主机（§7.10、§7.10.1） | 已完成 |
+| M66 SSH 完善 | 设置页远程主机管理（搜索/状态/重试）、远程会话终端（`ssh -t`）、远程 `@` 合并单次 ssh、远程会话列表合并进程、机器分区折叠过渡与失败就地重试（§4.2、§7.6、§7.7、§7.8） | 已完成（真实终端窗口见 TODO P0 人工项） |
 
 ## 2. 验收记录
 
@@ -2279,6 +2280,66 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 低：缺 M65 进度与验收/评审记录（§14/§16/§15.5 门禁） | 本节 + 里程碑 M65 + 上述验收记录补齐 |
 
 > 清理：测试用的临时会话目录 / 临时 userData / 假 ssh 脚本均位于 `/tmp/pc-welcome-ui`、`/tmp/pc-welcome-dev2`，测试结束已删除；测试启动的子进程已结束。
+
+### M66 SSH 完善（§4.2、§7.6、§7.7、§7.8）
+
+**需求**：补齐三段 SSH 体验：① 远程主机管理（设置页可管理/搜索/看连接状态/重试）与远程会话的
+系统终端入口；② 批量 SSH 性能（`@` 引用一条 ssh 读完、远程会话列表减少每文件进程）；
+③ 连接稳定性与交互（失败就地重试、机器分区折叠高度过渡）。
+
+**改动**
+
+- 设置页远端管理：`BackendSettings` 新增「远程主机」组，读取 `App` 的 `remoteSummaries` 展示
+  连接中 / 已连接会话数 / 失败原因，失败行带「重试」、成功行带刷新按钮；「管理远程主机…」打开
+  `RemoteHostsDialog`。对话框新增搜索框（别名子串过滤，无匹配提示）与「已选 N 台」计数。
+  侧栏机器分区错误态增加就地「重试」按钮（不等 30s 轮询）。
+- 远程终端：`MainHeader` 远程会话仍隐藏 `🗀 打开文件夹`，但保留 `⌨`（tooltip
+  「在远程主机打开终端」）；`system:open-terminal` 主进程按活动运行时自动分流 —— 远程用
+  `openRemoteTerminal(host, workspace, configured)`：host/workspace 均来自主进程运行时
+  （不接受渲染层传参），host 再过 `isValidSshAlias`，argv 为
+  `ssh -t <host> "cd '<workspace>' && exec \"${SHELL:-/bin/sh}\" -l"`（单引号转义）。
+  已知 CLI 终端映射运行命令参数；macOS `.app` 写 0700 临时 `.command` 脚本（60s 清理）经
+  `open -a` 启动；未知终端返回可读错误。`launchDetached` 改为等 `spawn` 事件再判成功，
+  异步 `ENOENT` 不再被吞掉。`redline.test.ts` 把 `system-actions.ts` 加入写允许清单并注明临时脚本用途。
+- 批量 `@`：`remote-files.ts` 新增 `buildRemoteMentionBatchScript` / `parseRemoteMentionBatch`，
+  `expandRemoteFileMentions` 把最多 8 个引用合成**一次** ssh：脚本按索引输出
+  `R\t<idx>\t<ok|missing|tooLarge|outside>\t<base64>`，仍先 `readlink -f` 校验 root 内、
+  单文件 256KB / 合计 512KB / 二进制跳过，失败引用保留原 token。
+- 远程会话列表：`buildListSessionsScript` 改为 `find … -exec stat … {} + | awk '…'`：
+  批量 stat 方言（BSD `-f '%m %z %N'` / GNU `-c '%Y %s %n'`）+ **单个** awk 进程用
+  `getline < file` 读取每个会话的 header / 最后一条 `session_info` / 首条用户消息；
+  每文件进程数从 2 降到合计约 3（find + 少量 stat + awk）。
+- 机器分区：`MachineSection` 折叠改为 `grid-template-rows: 0fr ↔ 1fr` 150ms 过渡，
+  折叠后仍挂载并 `inert` 禁用焦点（与工作区分组一致，§7.2.1）。
+- 文档/文案：`AGENTS.md` §7.6 / §7.7 / §7.8 / §10 同步；中英字典新增键并移除旧
+  `welcome.remoteRetry`（统一用 `remoteHosts.retry`）。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 设置页远程主机管理 | 隔离 `--user-data-dir` + 假 ssh（`thinkpad` 成功 1 条会话 / `ser` 失败）+ 假 pi：设置 › 后端显示两行 —— `thinkpad:ok`「1 个会话」、`ser:error`「ser 未连接：…」+ 重试 + 刷新按钮；点设置页重试，假 ssh 日志调用数 8→9 | 通过 |
+| 主机搜索对话框 | 点「管理远程主机…」打开对话框：初始列出 5 个 Host（含真实 `~/.ssh/config` 别名）+「已选 2 台」；输入 `think` 后仅剩 `thinkpad`；输入 `zzzz` 显示「没有匹配的主机」；清空可恢复 | 通过 |
+| 侧栏失败就地重试 | 远程运行时建立后侧栏机器分区为 `本机 / thinkpad / ser`；`ser` 分区错误态含 `data-machine-retry="ser"`，点击后假 ssh 日志调用数 17→19 | 通过 |
+| 机器分区折叠过渡 | CDP 读回：初始 `grid-template-rows:0fr` / 高 0 / `inert=true` / transition `0.15s`；点击展开 `1fr` / 高 82.1 / `inert=false`；再点收起回到 `0fr` / 高 0 / `inert=true` | 通过 |
+| 远程会话终端入口与安全 | 假 ssh + 假 pi 建立 `thinkpad` 远程运行时：header 按钮为「折叠侧边栏 / **在远程主机打开终端** / 查看 System Prompt / 设置 / 主题 / 界面语言」，无「在文件管理器中打开」；`window.systemApi.openTerminal()` 返回 null | 通过 |
+| 远程终端 argv（CLI 终端） | 临时配置 `backend.terminal=/tmp/…/fake-kitty/kitty`，点 `⌨`：假 kitty 记录 argv = `ssh` `-t` `thinkpad` `cd '/srv/apps/api-gateway' && exec "${SHELL:-/bin/sh}" -l`（`cd --` 已去掉，兼容更多远端 sh） | 通过 |
+| 远程终端 macOS `.app` 路径 | 临时配置 `backend.terminal=/Applications/FakeTerm.app` + 假 `open`：记录 `open -a /Applications/FakeTerm.app /tmp/…/open.command`；脚本权限 `-rwx------`，内容 `#!/bin/sh\nexec 'ssh' '-t' 'thinkpad' 'cd …'` | 通过 |
+| 远程终端纯逻辑 | `terminal.test.ts` 新增 3 例：`remoteTerminalArgv` 单引号转义、已知终端命令映射、`resolveConfiguredTerminalCommand`（kitty -1 / .app→null / 未知→null） | 通过 |
+| 批量 `@` 单 ssh | `remote-files.test.ts` 新增 3 例：输出解析（ok/missing/outside/tooLarge/越界索引）；脚本含 root 守卫与按索引输出；本机 sh 实跑一条脚本读取正常/缺失/256KB+ 超限/符号链接越界 4 种情况，正常内容 base64 还原一致 | 通过 |
+| 远程会话列表合并进程 | `remote-sessions.test.ts` 断言脚本含 `-exec stat … {} +` 且只有 1 个 `| awk '`；本机 sh 实跑多文件（目录名含空格）列出 2 条，cwd/预览正确；旧 7 例解析用例全绿 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm test` 55 文件 / 435 例全绿；`npm run package` 成功 | 通过 |
+| dev 通道 | `npx electron-forge start -- --user-data-dir=/tmp/pc-ssh-ui/userdata --remote-debugging-port=9228` + 假 SSH/Pi：`http://localhost:5173/` 欢迎页（2 个工作区）、进入远程运行时（`本机 / thinkpad / ser`）、header「在远程主机打开终端」、点击后假 kitty 记录正确 argv、无运行时异常 | 通过 |
+| 生产通道 | `out/Pi Cable-darwin-arm64/Pi Cable.app` 直接启动（端口 9227）：欢迎页混排、远程主卡进入对话、远程终端（.app 与 CLI 两种配置）、设置页远程主机状态/重试、搜索对话框、折叠过渡全部按上述记录核对 | 通过 |
+| 真实 GUI 终端窗口 | 自动化只验证到 `open -a`/`kitty` 的 argv 与临时脚本；真实 Terminal/iTerm/GUI 窗口未人工点开 | 未验证（已记 `TODO.md` P0 人工项） |
+
+**评审记录**
+
+- ① `pi_subagent`（reviewer，只读）调用超时（600s，无输出）；② 改用 `pi -p` 只读评审同样超时。
+  本轮改为实现者逐文件自查并补单测，自查覆盖：批量脚本的 root 越界 / 符号链接 / 超限 / 二进制 /
+  单总大小上限 / base64 解码、`remote-sessions` 的 POSIX sh + BSD/GNU stat 与路径含空格、
+  `OPEN_TERMINAL` 只取活动运行时 host/workspace、macOS `.command` 的 0700 权限与单引号转义、
+  redline 写文件白名单理由、inert 焦点隔离。补做独立评审记在 `TODO.md` P1.2（评审服务恢复后）。
 
 ## 3. 已知问题
 

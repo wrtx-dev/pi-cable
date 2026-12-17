@@ -204,9 +204,9 @@ export function MainHeader({
   /**
    * 当前运行时是否在远程主机上（§4.2）。
    *
-   * 远程时隐藏「打开文件夹 / 打开终端 / System Prompt」：前两个操作的是**本机**
-   * 路径（会打开一个不存在的目录），第三个读的是本机 agent 目录的入口。
-   * 远程会话的详情改由侧栏与后续的主机面板承载。
+   * 远程时只隐藏「打开文件夹」：本机文件管理器打不开远端目录。
+   * 「打开终端」保留（主进程自动以 `ssh -t <host>` 进入远端当前 workspace，§7.8），
+   * System Prompt 也保留（`get_entries` 走当前远程运行时，本来就可用）。
    */
   remote?: boolean;
   onToggleSidebar: () => void;
@@ -298,27 +298,25 @@ export function MainHeader({
           </IconAction>
         ) : (
           <>
-            {/* 文件夹 / 终端操作的是**本机**路径：远程会话里点了只会打开一个
-                不存在的目录，因此不渲染（§4.2）。 */}
+            {/* 文件夹操作的是本机路径：远程会话里点了只会打开一个不存在的目录，
+                因此不渲染（§4.2、§7.8）。终端在远程保留：主进程自动走 `ssh -t`。 */}
             {remote ? null : (
-              <>
-                <IconAction
-                  label={t("workspace.openFolder")}
-                  disabled={!hasWorkspace}
-                  onClick={onOpenFolder}
-                >
-                  <FolderOpen className="size-4" />
-                </IconAction>
-
-                <IconAction
-                  label={t("workspace.openTerminal")}
-                  disabled={!hasWorkspace}
-                  onClick={onOpenTerminal}
-                >
-                  <Terminal className="size-4" />
-                </IconAction>
-              </>
+              <IconAction
+                label={t("workspace.openFolder")}
+                disabled={!hasWorkspace}
+                onClick={onOpenFolder}
+              >
+                <FolderOpen className="size-4" />
+              </IconAction>
             )}
+
+            <IconAction
+              label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
+              disabled={!hasWorkspace}
+              onClick={onOpenTerminal}
+            >
+              <Terminal className="size-4" />
+            </IconAction>
 
             {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
                 远端同样有，因此远程也保留。 */}

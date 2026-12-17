@@ -378,7 +378,7 @@ export function WelcomeView({
                     onClick={() => onRetryRemote(item.host)}
                     className="shrink-0 rounded px-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
-                    {t("welcome.remoteRetry")}
+                    {t("remoteHosts.retry")}
                   </button>
                 </p>
               ))}

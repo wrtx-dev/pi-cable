@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@renderer/components/ui/dialog";
 import { Button } from "@renderer/components/ui/button";
+import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
 
 /**
@@ -44,12 +45,16 @@ export function RemoteHostsDialog({
   const { t } = useSettings();
   const [draft, setDraft] = useState<string[]>(selected);
   const [busy, setBusy] = useState(false);
+  /** 搜索词：主机多时（ssh config 常几十项）只按别名子串过滤。 */
+  const [query, setQuery] = useState("");
 
-  // 每次打开都以「当前配置」为准：上一次未保存的勾选不应留下来（与压缩框同规则）。
+  // 每次打开都以「当前配置」为准：上一次未保存的勾选与搜索词不应留下来
+  // （与压缩框同规则）。
   useEffect(() => {
     if (!open) return;
     setDraft(selected);
     setBusy(false);
+    setQuery("");
   }, [open, selected]);
 
   /**
@@ -68,6 +73,10 @@ export function RemoteHostsDialog({
 
   // 展示集合 = ssh 配置里的主机 + 已导入但配置里已不存在的（后者标灰，提示失效）。
   const all = [...(hosts ?? []), ...draft.filter((host) => !(hosts ?? []).includes(host))];
+  const keyword = query.trim().toLowerCase();
+  const visible = keyword === ""
+    ? all
+    : all.filter((host) => host.toLowerCase().includes(keyword));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -75,7 +84,22 @@ export function RemoteHostsDialog({
         <DialogTitle>{t("remoteHosts.title")}</DialogTitle>
         <DialogDescription>{t("remoteHosts.hint")}</DialogDescription>
 
-        <div className="mt-3 max-h-64 overflow-y-auto rounded-md bg-muted/40 p-1">
+        <div className="mt-3 flex items-center gap-2">
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("remoteHosts.searchPlaceholder")}
+            aria-label={t("remoteHosts.searchPlaceholder")}
+            spellCheck={false}
+            className="h-8 flex-1 font-mono text-xs"
+            data-remote-hosts-search=""
+          />
+          <span className="shrink-0 text-2xs text-muted-foreground" data-remote-hosts-selected="">
+            {t("remoteHosts.selectedCount", { count: draft.length })}
+          </span>
+        </div>
+
+        <div className="mt-2 max-h-64 overflow-y-auto rounded-md bg-muted/40 p-1">
           {error ? (
             <p className="px-2 py-3 text-2xs leading-relaxed text-destructive selectable">{error}</p>
           ) : hosts === null ? (
@@ -84,8 +108,12 @@ export function RemoteHostsDialog({
             <p className="px-2 py-3 text-2xs leading-relaxed text-muted-foreground">
               {t("remoteHosts.empty")}
             </p>
+          ) : visible.length === 0 ? (
+            <p className="px-2 py-3 text-2xs leading-relaxed text-muted-foreground">
+              {t("remoteHosts.noMatch")}
+            </p>
           ) : (
-            all.map((host) => {
+            visible.map((host) => {
               const missing = !(hosts ?? []).includes(host);
               return (
                 <label

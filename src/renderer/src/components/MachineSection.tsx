@@ -1,7 +1,7 @@
 /**
  * 机器分区（AGENTS.md §7.7）。
  *
- * 会话列表的第三层已经够用，但一旦接入远程主机（§4.2 的 `SshTransport` 预留），
+ * 会话列表的第三层已经够用，但接入远程主机（§4.2 的 `SshTransport`）后，
  * 就必须回答「这条会话跑在哪台机器上」。这里用**可折叠的分区标题**承载机器维度：
  * 机器只占一行，工作区仍然是平的二级条目，240px 宽度下不再多一层缩进。
  *
@@ -9,6 +9,7 @@
  */
 
 import { ChevronDown, ChevronRight, Laptop, Plus, RefreshCw, Server } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -54,6 +55,15 @@ export function MachineSection({
   const Chevron = open ? ChevronDown : ChevronRight;
 
   const Icon = remote ? Server : Laptop;
+
+  /**
+   * 折叠后内容仍挂载以保留高度过渡；用 `inert` 把隐藏子树移出 Tab 顺序
+   * （否则键盘焦点会落到看不见的会话条目上）。
+   */
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bodyRef.current?.toggleAttribute("inert", !open);
+  }, [open]);
 
   return (
     // 分区之间用「细线 + 更大留白」分层：机器名是**分组标题**，不是同级条目。
@@ -124,11 +134,18 @@ export function MachineSection({
       ) : null}
       </div>
 
-      {/* 折叠是条件渲染、**没有高度过渡**（与工作区分组不同）：
-          机器分区只在多机时出现，目前还没接 SSH，先保持简单；
-          未做项记在 PROGRESS.md 的已知问题里。 */}
-      {/* 子层缩进 4px：机器名与文件夹/会话之间的层级因此一眼可辨。 */}
-      {open ? <div className="pl-1">{children}</div> : null}
+      {/* 展开 / 收起高度过渡（§7.2.1）：与工作区分组一致用 grid-template-rows
+          0fr ↔ 1fr；折叠后仍挂载并用 `inert` 禁用焦点（§7.7）。 */}
+      <div
+        className="grid transition-[grid-template-rows] duration-150 ease-out"
+        style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
+        aria-hidden={!open}
+      >
+        <div ref={bodyRef} className="min-h-0 overflow-hidden">
+          {/* 子层缩进 4px：机器名与文件夹/会话之间的层级因此一眼可辨。 */}
+          <div className="pl-1">{children}</div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -46,6 +46,7 @@ const zhCN = {
 
   // ---- 工作区菜单 ----
   "workspace.openTerminal": "在终端中打开",
+  "workspace.openRemoteTerminal": "在远程主机打开终端",
   "workspace.openFolder": "在文件管理器中打开",
   "workspace.copyPath": "复制路径",
   "workspace.copiedPath": "已复制路径",
@@ -79,6 +80,12 @@ const zhCN = {
   "remoteHosts.save": "保存",
   "remoteHosts.button": "选择远程主机",
   "remoteHosts.refresh": "刷新 {host} 的会话",
+  "remoteHosts.searchPlaceholder": "搜索主机别名…",
+  "remoteHosts.noMatch": "没有匹配的主机",
+  "remoteHosts.selectedCount": "已选 {count} 台",
+  "remoteHosts.retry": "重试",
+  "remoteHosts.statusLoading": "正在连接…",
+  "remoteHosts.sessionCount": "{count} 个会话",
   "sidebar.remoteLoading": "正在读取会话…",
   "remoteWorkspace.title": "在 {host} 上新建工作区",
   "remoteWorkspace.hint": "输入远端目录路径；目录不存在时会自动创建。",
@@ -363,7 +370,6 @@ const zhCN = {
   "welcome.newWorkspaceDesc":
     "本机或已导入的远程主机 · 选一个目录（不存在会创建），在它里面开一个新会话",
   "welcome.remoteFailed": "{host} 未连接：{error}",
-  "welcome.remoteRetry": "重试",
 
   // ---- 设置页 ----
   "settings.overriddenByEnv": "已被环境变量 {name} 覆盖，此处的设置不生效",
@@ -410,6 +416,11 @@ const zhCN = {
   "settings.backend.terminal": "打开终端时使用",
   "settings.backend.terminalDesc": "标题栏「打开终端」用的程序；空表示自动（$TERMINAL → 已知终端）。支持带参数与绝对路径，macOS 可填 .app 路径。",
   "settings.backend.terminalPlaceholder": "如 ghostty / kitty -1 / /Applications/Ghostty.app",
+  "settings.backend.remoteGroup": "远程主机",
+  "settings.backend.remoteGroupDesc": "从 ~/.ssh/config 导入的主机；连接状态与重试在这里管理，会话列表每 30 秒静默刷新。",
+  "settings.backend.remoteEmpty": "还没有导入远程主机",
+  "settings.backend.remoteEmptyDesc": "从 ~/.ssh/config 里选择要显示的 Host 别名（只影响本应用，不修改 ssh 配置）。",
+  "settings.backend.manageRemoteHosts": "管理远程主机…",
   "settings.backend.cwdDesc": "默认工作目录：会预填到「新建工作区」对话框，并作为启动时的候选目录。启动不会自动在那里开会话（留空表示应用启动时的目录）。",
   "settings.backend.cwdPlaceholder": "留空使用启动目录",
   "settings.backend.save": "保存",
@@ -605,6 +616,8 @@ const zhCN = {
   "main.termDirMissing": "目录不存在：{path}",
   "main.termLaunchFailed": "启动 {bin} 失败：{detail}",
   "main.termNotFound": "未找到可用的终端模拟器（可设置 $TERMINAL 指定）",
+  "main.remoteTerminalUnsupported": "当前设置的终端无法执行远程命令：{terminal}（请改用已知终端或 .app）",
+  "main.remoteTerminalScriptFailed": "创建远程终端脚本失败：{detail}",
 
   "main.appendPromptSaveFailed": "保存附加系统指令失败：{detail}",
   "main.defaultModelFailed": "应用默认模型失败：{detail}",
@@ -720,6 +733,7 @@ const enUS: Record<MessageKey, string> = {
   "window.close": "Close",
 
   "workspace.openTerminal": "Open in terminal",
+  "workspace.openRemoteTerminal": "Open terminal on remote host",
   "workspace.openFolder": "Open in file manager",
   "workspace.copyPath": "Copy path",
   "workspace.copiedPath": "Path copied",
@@ -752,6 +766,12 @@ const enUS: Record<MessageKey, string> = {
   "remoteHosts.save": "Save",
   "remoteHosts.button": "Choose remote hosts",
   "remoteHosts.refresh": "Refresh sessions on {host}",
+  "remoteHosts.searchPlaceholder": "Search host aliases…",
+  "remoteHosts.noMatch": "No matching hosts",
+  "remoteHosts.selectedCount": "{count} selected",
+  "remoteHosts.retry": "Retry",
+  "remoteHosts.statusLoading": "Connecting…",
+  "remoteHosts.sessionCount": "{count} sessions",
   "sidebar.remoteLoading": "Loading sessions…",
   "remoteWorkspace.title": "New workspace on {host}",
   "remoteWorkspace.hint": "Enter a directory path on the remote host; it is created if missing.",
@@ -1028,7 +1048,6 @@ const enUS: Record<MessageKey, string> = {
   "welcome.newWorkspaceDesc":
     "Local or an imported remote host · pick a folder (created if missing), then start a new session in it",
   "welcome.remoteFailed": "{host} unavailable: {error}",
-  "welcome.remoteRetry": "Retry",
 
   "settings.overriddenByEnv": "Overridden by the {name} environment variable; this field has no effect",
   "settings.nav.appearance": "Appearance",
@@ -1075,6 +1094,11 @@ const enUS: Record<MessageKey, string> = {
   "settings.backend.terminal": "Open terminal with",
   "settings.backend.terminalDesc": "Program used by the title-bar \"Open terminal\" action. Empty means auto ($TERMINAL, then known terminals). Accepts arguments and absolute paths; on macOS you can point at a .app.",
   "settings.backend.terminalPlaceholder": "e.g. ghostty / kitty -1 / /Applications/Ghostty.app",
+  "settings.backend.remoteGroup": "Remote hosts",
+  "settings.backend.remoteGroupDesc": "Hosts imported from ~/.ssh/config, with connection status and retry; session lists refresh silently every 30s.",
+  "settings.backend.remoteEmpty": "No remote hosts imported",
+  "settings.backend.remoteEmptyDesc": "Pick Host aliases from ~/.ssh/config; this only affects this app and leaves your ssh config untouched.",
+  "settings.backend.manageRemoteHosts": "Manage remote hosts…",
   "settings.backend.cwdPlaceholder": "Empty = launch directory",
   "settings.backend.save": "Save",
   "settings.backend.probe": "Test",
@@ -1269,6 +1293,8 @@ const enUS: Record<MessageKey, string> = {
   "main.termDirMissing": "Directory does not exist: {path}",
   "main.termLaunchFailed": "Failed to launch {bin}: {detail}",
   "main.termNotFound": "No terminal emulator found (set $TERMINAL to choose one)",
+  "main.remoteTerminalUnsupported": "The configured terminal cannot run a remote command: {terminal} (use a known terminal or .app)",
+  "main.remoteTerminalScriptFailed": "Could not prepare the remote terminal script: {detail}",
 
   "main.appendPromptSaveFailed": "Failed to save the additional system prompt: {detail}",
   "main.defaultModelFailed": "Failed to apply the default model: {detail}",
