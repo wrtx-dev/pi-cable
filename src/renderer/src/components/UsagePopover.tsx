@@ -5,7 +5,7 @@
  * 避免把状态栏塞成仪表盘。
  */
 
-import { Gauge } from "lucide-react";
+
 import * as React from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -14,44 +14,15 @@ import {
   formatCacheHit,
   usageCacheHit,
 } from "@renderer/lib/cache-stats";
+import {
+  CONTEXT_RING_RADIUS,
+  contextRingDash,
+  contextRingTone,
+  ringCircumference,
+} from "@renderer/lib/context-ring";
+import { formatCompact, formatCompactShort, formatCost } from "@renderer/lib/format";
 import { cn } from "@renderer/lib/utils";
 import type { SessionStats } from "@shared/types";
-
-/**
- * 把数字压缩成便于阅读的形式。
- *
- * @param value 原始数值。
- * @returns 例如 `62.4k`、`1.2M`。
- */
-export function formatCompact(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(Math.round(value));
-}
-
-/**
- * 紧凑但去掉多余的 `.0`（`200.0k` → `200k`、`1.0M` → `1M`）。
- *
- * 状态栏里 `tokens/window` 会同时出现两个数字，保留 `.0` 既占宽又噪声。
- *
- * @param value 原始数值。
- * @returns 例如 `200k`、`1M`、`5.3k`。
- */
-export function formatCompactShort(value: number): string {
-  return formatCompact(value).replace(/\.0(?=[kM])/u, "");
-}
-
-/**
- * 格式化为美元金额。
- *
- * @param value 美元数。
- * @returns 例如 `$0.0237`；极小时显示 `< $0.0001`。
- */
-function formatCost(value: number): string {
-  if (value <= 0) return "$0.00";
-  if (value < 0.0001) return "< $0.0001";
-  return `$${value.toFixed(4)}`;
-}
 
 /**
  * 一行统计项。
@@ -189,27 +160,100 @@ export function UsagePopover({
 }
 
 /**
- * 上下文占用：图标 + `tokens/window`（如 `5.3k/1M`）。
+ * 上下文占用的圆形进度环。
  *
- * 为什么不用进度条（用户明确要求）：进度条只给「大概多少」，
- * 而这里真正要判断的是「还剩多少可用」，具体数字比一根 3px 的条更有信息量；
- * 状态栏也省下宽度给其它指标。
+ * 相比仪表盘图标，圆环本身就能读出「用了多少」：弧长 = 百分比。
+ * 颜色沿用阈值（<70 中性 / ≥70 预警 / ≥90 危险），`percent` 为 null（刚压缩完）
+ * 时只画底色轨道，与状态栏的 `—` 对应。
  *
- * 颜色阈值（§7.9）保留在数字上：< 70% 中性，70–89% 预警，≥ 90% 危险，
- * 这样丢掉进度条也不会丢掉「快满了」的提示。
+ * @param props.percent 占用百分比（0–100）；null 表示暂无有效用量。
+ */
+function ContextRing({
+  percent,
+  small = false,
+}: {
+  percent: number | null;
+  /** 状态卡里与缓存图标同尺寸（12px）；浮层里保持 16px。 */
+  small?: boolean;
+}): JSX.Element {
+  const radius = CONTEXT_RING_RADIUS;
+  const circumference = ringCircumference(radius);
+  const dash = contextRingDash(percent, circumference);
+
+  const tone =
+    contextRingTone(percent) === "danger"
+      ? "text-destructive"
+      : contextRingTone(percent) === "warning"
+        ? "text-amber-500"
+        : contextRingTone(percent) === "empty"
+          ? "text-foreground/30"
+          : "text-foreground/70";
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={cn("shrink-0", small ? "size-3" : "size-4")}
+      aria-hidden
+      data-context-ring={
+        percent === null || !Number.isFinite(percent)
+          ? "empty"
+          : Math.round(Math.min(100, Math.max(0, percent)))
+      }
+    >
+      {/* 底色轨道：未占用部分始终可见，空会话时只剩这一圈。 */}
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        className="text-border"
+      />
+      {/* 已占用弧：从 12 点方向顺时针。 */}
+      <circle
+        cx="8"
+        cy="8"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray={`${dash} ${circumference}`}
+        transform="rotate(-90 8 8)"
+        className={cn("transition-[stroke-dasharray] duration-300", tone)}
+      />
+    </svg>
+  );
+}
+
+/**
+ * 上下文占用：**圆形进度环** + `tokens/window`（如 `5.3k/1M`）。
+ *
+ * 用环而不是横向进度条（用户明确要求）：环只占 14px，却同时表达了「占比」与
+ * 「还剩多少」，比一根 3px 的条更省宽度；数字仍然保留，用来读具体值。
+ *
+ * 颜色阈值（§7.9）：< 70% 中性，70–89% 预警，≥ 90% 危险 —— 环与数字共用同一套。
  *
  * @param props.stats 会话统计。
  */
 export function ContextUsage({
   stats,
+  variant = "full",
 }: {
   stats: SessionStats | null;
+  /**
+   * `full` 显示 `tokens/window`（历史用法）；
+   * `percent` 只显示占比（状态卡用）—— 三格并排时 `531.7k/1M` 太长，
+   * 视觉上比另外两项重一截，占比才是这一格真正要回答的问题。
+   */
+  variant?: "full" | "percent";
 }): JSX.Element {
   const context = stats?.contextUsage;
   const percent = context?.percent ?? null;
 
   /**
-   * 依据占用比例选择颜色（进度条没了，颜色就承担阈值提示）。
+   * 数字的颜色跟随同一套阈值（环用弧长表达「多少」，数字用颜色提示「危不危险」）。
    *
    * @param value 百分比；null 表示刚压缩完、暂无有效用量。
    * @returns Tailwind 文本颜色类名。
@@ -223,15 +267,23 @@ export function ContextUsage({
 
   const tone = toneClass(percent);
 
+  const compact = variant === "percent";
+
   return (
-    <span className="flex items-center gap-1">
-      <Gauge className={cn("size-3.5 shrink-0", tone)} />
-      <span className={cn("font-mono tabular-nums", tone)}>
-        {context === undefined
-          ? "—"
-          : context.tokens === null
-            ? `—/${formatCompactShort(context.contextWindow)}`
-            : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
+    // percent 变体与状态卡里的其它两格完全同量级：12px 图标 + 11px 等宽数字
+    // （缓存那格是 `size-3` + `text-2xs`，视觉上就协调了）。
+    <span className={cn("flex items-center", compact ? "gap-1" : "gap-1.5")}>
+      <ContextRing percent={percent} small={compact} />
+      <span className={cn("font-mono tabular-nums", compact && "text-2xs", tone)}>
+        {variant === "percent"
+          ? percent === null
+            ? "—"
+            : `${Math.round(percent)}%`
+          : context === undefined
+            ? "—"
+            : context.tokens === null
+              ? `—/${formatCompactShort(context.contextWindow)}`
+              : `${formatCompactShort(context.tokens)}/${formatCompactShort(context.contextWindow)}`}
       </span>
     </span>
   );

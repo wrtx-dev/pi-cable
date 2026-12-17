@@ -1,0 +1,58 @@
+<svg width="1180" height="560" viewBox="0 0 1180 560" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif; fill: #1C1C20; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      .muted { fill: #5F5F69; }
+      .dim { fill: #A2A2AB; }
+      .stroke { stroke: #5A5A63; stroke-width: 1.4; fill: none; stroke-linecap: round; }
+      .stroke-dim { stroke: #9A9AA4; stroke-width: 1.3; fill: none; stroke-linecap: round; }
+    </style>
+    <filter id="sh-focus" x="-10%" y="-40%" width="120%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="12" flood-color="#241f17" flood-opacity="0.14" />
+    </filter>
+  </defs>
+
+  <rect width="1180" height="560" fill="#FFFFFF" />
+
+  <rect x="222" y="20" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <text x="236" y="42" font-size="12" class="mono muted">$_</text>
+  <text x="258" y="42" font-size="12" class="mono">bash</text>
+  <text x="292" y="42" font-size="12" class="mono" fill="#3A3A42">npm run typecheck</text>
+  <text x="936" y="42" font-size="11" text-anchor="end" class="mono dim">2s</text>
+
+  <rect x="222" y="60" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <path d="M238 73 l4 -4 l4 4" class="stroke-dim" />
+  <text x="258" y="82" font-size="12.5" class="muted">思考过程</text>
+  <text x="936" y="82" font-size="11" text-anchor="end" class="mono dim">387 字</text>
+
+  <!-- ================= 方案 D：弱默认 / 强聚焦 ================= -->
+  <text x="222" y="126" font-size="11" letter-spacing="0.08em" class="dim">默认（几乎融进背景：无边框，只有一层淡淡的内嵌底）</text>
+  <rect x="222" y="138" width="736" height="96" rx="12" fill="#F7F6F4" />
+  <text x="248" y="176" font-size="14" fill="#A8A8B0">向 Pi 描述你的任务…</text>
+  <rect x="244" y="196" width="74" height="16" rx="4" fill="#ECEBE9" />
+  <text x="281" y="207.5" font-size="9" text-anchor="middle" class="mono" fill="#7A7A82">OPENCODE-GO</text>
+  <text x="326" y="208" font-size="12.5" fill="#7A7A82">DeepSeek V4.1 Flash</text>
+  <path d="M456 201 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M485 195 L476 206 H482 L479 213 L489 201 H483 Z" fill="#9A9AA2" />
+  <text x="492" y="208" font-size="12.5" fill="#7A7A82">高</text>
+  <path d="M510 201 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M926 216 v-14 M920 208 l6 -6 l6 6" class="stroke-dim" stroke-width="1.5" />
+
+  <text x="222" y="288" font-size="11" letter-spacing="0.08em" class="dim">聚焦（浮成白卡 + 左侧 2px 强调条 + 光晕）</text>
+  <rect x="222" y="300" width="736" height="96" rx="12" fill="#FFFFFF" stroke="#8C8A85" stroke-width="1" filter="url(#sh-focus)" />
+  <rect x="216" y="294" width="748" height="108" rx="16" fill="none" stroke="#8C8A85" stroke-width="3" opacity="0.16" />
+  <rect x="222" y="312" width="2" height="72" rx="1" fill="#1C1C20" />
+  <text x="252" y="338" font-size="14" fill="#6F6F78">向 Pi 描述你的任务…</text>
+  <rect x="248" y="358" width="74" height="16" rx="4" fill="#EDEDF0" />
+  <text x="285" y="369.5" font-size="9" text-anchor="middle" class="mono" fill="#5A5A63">OPENCODE-GO</text>
+  <text x="330" y="370" font-size="12.5" fill="#3A3A42">DeepSeek V4.1 Flash</text>
+  <path d="M460 363 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M489 357 L480 368 H486 L483 375 L493 363 H487 Z" fill="#5A5A63" />
+  <text x="496" y="370" font-size="12.5" fill="#3A3A42">高</text>
+  <path d="M514 363 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M926 378 v-14 M920 370 l6 -6 l6 6" class="stroke-dim" stroke-width="1.5" />
+
+  <text x="222" y="440" font-size="11" class="dim">默认态刻意「退到背景里」；一旦聚焦，白底 + 描边 + 光晕 + 左侧竖条四件事同时发生。</text>
+  <text x="222" y="462" font-size="11" class="dim">聚焦前后反差最大，「现在在哪儿打字」最不需要猜。</text>
+</svg>

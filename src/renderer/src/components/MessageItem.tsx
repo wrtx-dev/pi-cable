@@ -10,11 +10,12 @@
  * `toolResult` 消息不产生气泡：它已由工具卡片承载。
  */
 
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, memo } from "react";
 import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
 import { CompactionSummaryCard } from "@renderer/components/CompactionCard";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
+import { imageMarkerText } from "@renderer/lib/image-marker";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 
@@ -117,12 +118,12 @@ function AssistantBubble({
               key={`text-${index}`}
               fallback={
                 // 首帧先给纯文本占位：Markdown 分块加载完成后自动替换，避免闪空。
-                <div className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed">
-                  {block.text}
+                <div className="whitespace-pre-wrap break-words text-[length:var(--font-size-message,0.9375rem)] leading-relaxed">
+                  {imageMarkerText(block.text, t)}
                 </div>
               }
             >
-              <MarkdownContent content={block.text} />
+              <MarkdownContent content={block.text} streaming={isLastBlockStreaming(index)} />
             </Suspense>
             {/* 主进程裁剪过载荷时说明一下，避免用户以为内容真的只有这么点。 */}
             {block.truncated ? (
@@ -149,7 +150,7 @@ function AssistantBubble({
       {streaming && message.content.length === 0 ? (
         <div className="flex items-center gap-1.5 py-2 text-xs text-muted-foreground">
           <span className="size-1.5 animate-pulse-dot rounded-full bg-foreground" />
-          正在生成…
+          {t("chat.generating")}
         </div>
       ) : null}
 
@@ -206,7 +207,7 @@ function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element
  * @param props.entry 消息条目。
  * @param props.getToolRun 按工具调用 id 读取执行状态。
  */
-export function MessageItem({
+function MessageItemInner({
   entry,
   getToolRun,
 }: {
@@ -243,3 +244,10 @@ export function MessageItem({
       return null;
   }
 }
+
+/**
+ * 记忆化导出：虚拟列表里的行在 chat 状态每次变化时都会重渲染，
+ * 而未变化的行（entry 引用不变）不该重跑 content.map / Markdown / Suspense 构建
+ * （性能评审 #8）。
+ */
+export const MessageItem = memo(MessageItemInner);

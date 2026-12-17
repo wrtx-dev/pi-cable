@@ -1,0 +1,140 @@
+<svg width="1180" height="820" viewBox="0 0 1180 820" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; fill: #1C1C20; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .muted { fill: #5F5F69; }
+      .meta { fill: #8C8C96; }
+      .dim { fill: #A2A2AB; }
+      .stroke { stroke: #5A5A63; stroke-width: 1.4; fill: none; stroke-linecap: round; }
+      .stroke-dim { stroke: #9A9AA4; stroke-width: 1.3; fill: none; stroke-linecap: round; }
+    </style>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2129" />
+      <stop offset="1" stop-color="#0B0E12" />
+    </linearGradient>
+    <filter id="sh-pill" x="-30%" y="-60%" width="160%" height="220%">
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#241f17" flood-opacity="0.10" />
+    </filter>
+    <filter id="sh-composer" x="-10%" y="-40%" width="120%" height="200%">
+      <feDropShadow dx="0" dy="2" stdDeviation="6" flood-color="#241f17" flood-opacity="0.10" />
+    </filter>
+  </defs>
+
+  <rect width="1180" height="820" fill="#F5F4F1" />
+  <rect x="240" y="0" width="940" height="820" fill="#FFFFFF" />
+
+  <!-- 左列：红绿灯 → 品牌 → 新建工作区 -->
+  <circle cx="14" cy="20" r="5.5" fill="#FF5F57" />
+  <circle cx="34" cy="20" r="5.5" fill="#FEBC2E" />
+  <circle cx="54" cy="20" r="5.5" fill="#28C840" />
+
+  <g transform="translate(16 40)">
+    <rect width="24" height="24" rx="6" fill="url(#brand)" />
+    <rect x="4" y="13" width="8" height="8" rx="2" fill="#E9E4D8" />
+    <path d="M8 13 C7 10 9 7 12 6 C15 5 18 7 19 10" stroke="#E9E4D8" stroke-width="1.8" fill="none" stroke-linecap="round" />
+  </g>
+  <text x="48" y="56" font-size="15.5" font-weight="600" letter-spacing="0">Pi Cable</text>
+
+  <line x1="17" y1="90" x2="27" y2="90" class="stroke" />
+  <line x1="22" y1="85" x2="22" y2="95" class="stroke" />
+  <text x="40" y="94" font-size="12" fill="#55555E">新建工作区</text>
+  <rect x="206" y="80" width="14" height="5.5" rx="1.5" class="stroke-dim" />
+  <rect x="206" y="87.5" width="14" height="5.5" rx="1.5" class="stroke-dim" />
+
+  <!-- 机器分区 → 工作区 → 会话；新建会话尚未落盘，作为占位项 -->
+  <path d="M17 122 l4 4 l4 -4" class="stroke-dim" />
+  <text x="31" y="128" font-size="11" font-weight="600" letter-spacing="0.06em" fill="#6E6E78">本机</text>
+  <text x="228" y="128" font-size="11" text-anchor="end" class="dim mono">13</text>
+
+  <path d="M18 150 l4 4 l4 -4" class="stroke-dim" />
+  <path d="M34 147 h5 l2 2 h5 v8 h-12 z" class="stroke-dim" />
+  <text x="54" y="156" font-size="12.5" font-weight="500" fill="#26262B">shop</text>
+  <text x="228" y="156" font-size="11" text-anchor="end" class="dim mono">1</text>
+
+  <rect x="8" y="170" width="224" height="38" rx="6" fill="#FFFFFF" filter="url(#sh-pill)" />
+  <circle cx="21" cy="189" r="2.6" fill="#9A9AA4" />
+  <text x="33" y="187" font-size="12.5" font-weight="500">新会话</text>
+  <text x="33" y="200" font-size="11" class="dim">刚刚</text>
+  <circle cx="208" cy="189" r="1.3" fill="#9A9AA4" />
+  <circle cx="214" cy="189" r="1.3" fill="#9A9AA4" />
+  <circle cx="220" cy="189" r="1.3" fill="#9A9AA4" />
+
+  <path d="M18 225 l4 4 l4 -4" class="stroke-dim" transform="rotate(-90 22 227)" />
+  <path d="M34 222 h5 l2 2 h5 v8 h-12 z" class="stroke-dim" />
+  <text x="54" y="231" font-size="12.5" fill="#3A3A42">percho</text>
+  <text x="196" y="231" font-size="11" text-anchor="end" class="dim mono">12</text>
+
+  <path d="M17 258 l4 4 l4 -4" class="stroke-dim" />
+  <text x="31" y="264" font-size="11" font-weight="600" font-family="ui-monospace, Menlo, monospace" letter-spacing="0.02em" fill="#6E6E78">build-box</text>
+  <text x="94" y="264" font-size="9.5" letter-spacing="0.1em" fill="#A2A2AB">SSH</text>
+  <text x="228" y="264" font-size="11" text-anchor="end" class="dim mono">7</text>
+
+  <path d="M18 278 l4 4 l4 -4" class="stroke-dim" transform="rotate(-90 22 280)" />
+  <path d="M34 275 h5 l2 2 h5 v8 h-12 z" class="stroke-dim" />
+  <text x="54" y="284" font-size="12.5" fill="#3A3A42">api</text>
+  <text x="186" y="284" font-size="10" text-anchor="end" font-family="ui-monospace, Menlo, monospace" fill="#A2A2AB">build-box</text>
+  <text x="228" y="284" font-size="11" text-anchor="end" class="dim mono">5</text>
+
+  <path d="M18 306 l4 4 l4 -4" class="stroke-dim" transform="rotate(-90 22 308)" />
+  <path d="M34 303 h5 l2 2 h5 v8 h-12 z" class="stroke-dim" />
+  <text x="54" y="312" font-size="12.5" fill="#3A3A42">web</text>
+  <text x="186" y="312" font-size="10" text-anchor="end" font-family="ui-monospace, Menlo, monospace" fill="#A2A2AB">build-box</text>
+  <text x="228" y="312" font-size="11" text-anchor="end" class="dim mono">2</text>
+
+  <path d="M18 340 l4 4 l4 -4" class="stroke-dim" transform="rotate(-90 22 342)" />
+  <text x="31" y="346" font-size="11" font-weight="600" font-family="ui-monospace, Menlo, monospace" letter-spacing="0.02em" fill="#6E6E78">gpu-02</text>
+  <text x="82" y="346" font-size="9.5" letter-spacing="0.1em" fill="#A2A2AB">SSH</text>
+  <text x="228" y="346" font-size="11" text-anchor="end" class="dim mono">4</text>
+
+  <!-- 左列底部状态卡 -->
+  <rect x="12" y="654" width="216" height="150" rx="10" fill="#EDEBE7" />
+  <circle cx="28" cy="682" r="3" fill="#10B981" />
+  <text x="40" y="686" font-size="12.5">就绪</text>
+  <path d="M22 710 l5 -5 M22 705 h4 v4" class="stroke-dim" />
+  <text x="40" y="714" font-size="12" class="mono muted">48 tok/s</text>
+  <ellipse cx="26" cy="733" rx="5" ry="2.2" class="stroke-dim" />
+  <path d="M21 733 v6 c0 1.2 2.2 2.2 5 2.2 s5 -1 5 -2.2 v-6" class="stroke-dim" />
+  <text x="40" y="742" font-size="12" class="mono muted">77%</text>
+  <text x="72" y="742" font-size="11" class="dim">命中</text>
+  <circle cx="26" cy="765" r="5.2" fill="none" stroke="#D8D5CE" stroke-width="2" />
+  <circle cx="26" cy="765" r="5.2" fill="none" stroke="#3A3A42" stroke-width="2"
+          stroke-dasharray="0 32.7" transform="rotate(-90 26 765)" stroke-linecap="round" />
+  <text x="40" y="769" font-size="12" class="mono muted">—</text>
+  <text x="112" y="769" font-size="11" class="dim">0%</text>
+  <line x1="24" y1="782" x2="216" y2="782" stroke="#DEDBD4" stroke-width="1" />
+  <circle cx="26" cy="794" r="4" class="stroke-dim" />
+  <g stroke="#9A9AA4" stroke-width="1.1" stroke-linecap="round">
+    <line x1="26" y1="786" x2="26" y2="787.5" /><line x1="26" y1="800.5" x2="26" y2="802" />
+    <line x1="18" y1="794" x2="19.5" y2="794" /><line x1="32.5" y1="794" x2="34" y2="794" />
+  </g>
+
+  <!-- 右列顶部 -->
+  <rect x="261" y="8" width="14" height="14" rx="2.5" class="stroke" />
+  <line x1="267" y1="8" x2="267" y2="22" class="stroke" />
+  <path d="M1037 7 h6 l2 2.5 h6 v10 h-14 z" class="stroke-dim" />
+  <rect x="1072" y="9" width="12" height="12" rx="2.5" class="stroke-dim" /><path d="M1075.5 12.5 l2 2 l-2 2" class="stroke-dim" />
+  <text x="1104" y="26" font-size="13" class="mono muted">{}</text>
+  <circle cx="1146" cy="15" r="5.4" class="stroke-dim" />
+  <circle cx="1146" cy="15" r="1.8" class="stroke-dim" />
+  <line x1="240" y1="44" x2="1180" y2="44" stroke="#E7E4DE" stroke-width="1" />
+
+  <!-- ============ 新会话：输入框在主区域垂直居中 ============ -->
+  <text x="710" y="372" font-size="15.5" font-weight="600" text-anchor="middle" letter-spacing="-0.005em">新会话</text>
+  <text x="710" y="396" font-size="11" class="dim" text-anchor="middle">shop · 第一条消息发出后会落到左侧列表</text>
+
+  <!-- 聚焦态：border-ring + ring-2 + 更强阴影 -->
+  <rect x="334" y="416" width="752" height="112" rx="15" fill="none" stroke="#A8A5A0" stroke-width="2" opacity="0.55" />
+  <rect x="342" y="424" width="736" height="96" rx="12" fill="#FFFFFF" stroke="#8C8A85" stroke-width="1" filter="url(#sh-composer)" />
+  <text x="366" y="460" font-size="14" fill="#9C9CA5">向 Pi 描述你的任务…</text>
+  <rect x="360" y="488" width="74" height="16" rx="4" fill="#EDEDF0" />
+  <text x="397" y="499.5" font-size="9" text-anchor="middle" class="mono" fill="#5A5A63">OPENCODE-GO</text>
+  <text x="442" y="500" font-size="12.5" fill="#3A3A42">DeepSeek V4.1 Flash</text>
+  <path d="M572 493 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M601 487 L592 498 H598 L595 505 L605 493 H599 Z" fill="#5A5A63" />
+  <text x="612" y="500" font-size="12.5" fill="#3A3A42">高</text>
+  <path d="M630 493 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M1046 508 v-14 M1040 500 l6 -6 l6 6" class="stroke-dim" stroke-width="1.5" />
+
+  <text x="710" y="548" font-size="11" fill="#9C9CA5" text-anchor="middle">Enter 发送 · Shift+Enter 换行</text>
+</svg>

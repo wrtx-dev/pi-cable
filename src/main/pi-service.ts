@@ -15,6 +15,7 @@
 
 import type {
   AgentMessage,
+  BashResult,
   AssistantMessage,
   AssistantStreamEvent,
   AppSettings,
@@ -43,6 +44,8 @@ import type {
   PiRuntimeSettings,
   Usage,
   WorkspaceResolution,
+  SessionTreeNode,
+  SessionTreeView,
 } from "../shared/types";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -50,8 +53,11 @@ import { trimEventPayload, truncateForDisplay } from "./display-payload";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
+import { createToolUpdateThrottle } from "./stream-throttle";
 import { runPiVersion } from "./probe";
 import { buildSystemPromptView, appendPromptPath, hasAppendPrompt } from "./system-prompt";
+import { checkWritableTargetReal } from "./pi-agent-config";
+import { resolveSessionDir } from "./session-dir";
 import { resolveInitialWorkspace } from "./workspace";
 import { normalize, resolve as resolvePath } from "node:path";
 import type { SessionIndex } from "./session-index";
@@ -68,8 +74,32 @@ interface PendingRequest {
   timer: NodeJS.Timeout;
 }
 
+/**
+ * `pi --version` 探测结果的缓存时长。
+ *
+ * 版本号只在用户重装 / 升级 `pi` 时变化，30 秒足够覆盖「切会话期间连问两次 +
+ * 来回切几次」的场景，又不会让刚装好的用户等太久（设置页「检测」另有实时通道）。
+ */
+const HEALTH_PROBE_TTL_MS = 30_000;
+
 /** 单条命令等待响应的最长时间，超时后失败。 */
 const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * 导出的超时。
+ *
+ * 超大会话（含图片与长工具输出）生成单文件 HTML 可能远超普通命令的 120s，
+ * 但这又是纯本地操作，不需要 `compact` 那样的 30 分钟档。
+ */
+const EXPORT_TIMEOUT_MS = 300_000;
+
+/**
+ * 直接执行 shell 命令的超时。
+ *
+ * `!npm install` / `!cargo build` 这类命令超过两分钟很常见；沿用普通命令的
+ * 120s 会让界面显示「失败」而命令其实还在跑。与 `prompt` 同档（30 分钟）。
+ */
+const BASH_TIMEOUT_MS = 30 * 60_000;
 
 /**
  * `prompt` 的专用超时。
@@ -80,6 +110,15 @@ const REQUEST_TIMEOUT_MS = 120_000;
  * 给一个上限只是为了避免真挂死时永久占着 pending 表。
  */
 const PROMPT_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * `compact` 的专用超时。
+ *
+ * 压缩要调一次模型把历史写成摘要，长会话（几十万 token）实测能跑到 2 分钟以上，
+ * 按默认 120s 判失败会把「正在压缩」直接变成 `compact 在 120000ms 后超时` 的报错，
+ * 而 Pi 那边其实还在跑。与 `prompt` 同档：给上限只为避免真挂死时占着 pending 表。
+ */
+const COMPACT_TIMEOUT_MS = 30 * 60_000;
 
 /** 子进程在请求在途时消失所抛出的错误。 */
 class TransportGoneError extends Error {
@@ -134,6 +173,13 @@ export class PiService {
   /** 当前传输层各个监听器的解绑函数。 */
   private detachers: Array<() => void> = [];
 
+  /**
+   * `pi --version` 探测结果缓存（见 `health()`）。
+   *
+   * 键是「可执行路径 + 会话目录」：只有这两者变化才需要重新跑一次探测。
+   */
+  private versionProbe?: { key: string; at: number; report: HealthReport };
+
   /** 会话事件监听者。 */
   private readonly eventListeners = new Set<(event: PiSessionEvent) => void>();
 
@@ -154,6 +200,14 @@ export class PiService {
    * 2. 回答时要校验 id 是否真的在等待，避免把过期响应喂给 Pi。
    */
   private readonly pendingExtensionUi = new Map<string, ExtensionUiDialogRequest>();
+
+  /**
+   * 工具输出中间快照的节流器（每 100ms 最多转发一条）。
+   *
+   * 实现在 `stream-throttle.ts`，这里只创建一次并在每次 `start()` 时注入 transport。
+   * 每个 `PiService` 实例对应一个子进程，因此状态天然按运行时隔离。
+   */
+  private readonly acceptLine = createToolUpdateThrottle();
 
   /**
    * @param sessionIndex 用于列出已持久化会话的扫描器。
@@ -186,21 +240,31 @@ export class PiService {
    * @returns 用户在输入任何内容之前的界面所需全部数据。
    * @throws 进程无法启动或初始快照获取失败时抛出。
    */
-  async start(options: { cwd?: string } = {}): Promise<StartResult> {
+  async start(
+    options: {
+      cwd?: string;
+      host?: string;
+      remotePiPath?: string;
+      remotePathPrefix?: string;
+      /** 追加到命令行的参数（`/trust` 的 `--approve`）。 */
+      extraCliArgs?: string[];
+    } = {},
+  ): Promise<StartResult> {
     await this.stop();
 
     this.setStatus({ phase: "starting" });
 
     const settings = this.readSettings();
 
+    // 远程主机：本机的文件与路径一律不参与（附加指令是本地 userData 文件，
+    // 远端看不到它；传本地路径只会让远端 Pi 去找一个不存在的文件）。
+    const host = options.host?.trim() || undefined;
+
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
-    const extraArgs = (await this.appendPromptArgs()).slice();
-
-    // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
-    // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
-    const sessionDir = process.env.PI_GUI_SESSION_DIR?.trim() || settings.backend.sessionDir.trim();
-    if (sessionDir) extraArgs.push("--session-dir", sessionDir);
+    const extraArgs = host ? [] : (await this.appendPromptArgs()).slice();
+    // 调用方追加的参数（`--approve` 等）：本地与远端都要带上。
+    extraArgs.push(...(options.extraCliArgs ?? []));
 
     // 工作目录决议（§7.10）：
     // 1. 显式覆盖（切换 workspace，不写配置）；
@@ -210,11 +274,47 @@ export class PiService {
     const override = options.cwd?.trim();
     const resolved = resolveInitialWorkspace(settings);
     const effectiveCwd = override || resolved.path || undefined;
-    const target: Target = { kind: "local", cwd: effectiveCwd };
+    const target: Target = host
+      ? { kind: "ssh", host, cwd: effectiveCwd }
+      : { kind: "local", cwd: effectiveCwd };
+
+    // §0.1 第 3 条：workspace 不能是 Pi 的配置目录（否则 Pi 与 bash 工具会在里面写东西）。
+    // 注意这里是**用户可能手填**的 `config.cwd`，与渲染层传来的 workspace 走同一套校验。
+    // 远程不做这项校验：它保护的是**本机**的 Pi 配置目录，远端路径在这里无从 realpath。
+    if (!host && effectiveCwd !== undefined) {
+      const cwdGuard = await checkWritableTargetReal(effectiveCwd);
+      if (cwdGuard) {
+        this.setStatus({ phase: "error", message: cwdGuard });
+        throw new Error(cwdGuard);
+      }
+    }
+
+    // 会话目录必须传给 Pi。否则界面里配置的「会话目录」只影响本应用的列表扫描，
+    // Pi 仍把会话写到它自己的默认目录 —— 列表与真实落盘位置对不上（§7.6、§9.1）。
+    // 只读 `settings.backend.sessionDir`：主进程的 `settingsView` 已把环境变量并入、
+    // 并在 bootstrap 时解析成绝对路径。这里若再读 env，相对路径会按运行时 workspace
+    // 重新解析，与列表扫描的目录分叉（正是要消除的缺陷）。
+    // 远程不传 `--session-dir`：配置里的会话目录是本机路径，传给远端只会让 Pi
+    // 往一个远端不存在的目录写。远端暂用 Pi 自己的默认目录（`~/.pi/agent/sessions`）。
+    const configuredSessionDir = host ? "" : settings.backend.sessionDir.trim();
+    if (configuredSessionDir) {
+      // **必须先绝对化再检查、并且把同一个字符串传给 Pi**：相对路径在应用进程
+      // 与 Pi 子进程（cwd = workspace）里会解析成不同目录，否则守卫会判错基准。
+      const sessionDir = resolveSessionDir(configuredSessionDir, effectiveCwd) ?? configuredSessionDir;
+
+      // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录
+      //（唯一豁免：Pi 自己的 `<agentDir>/sessions`）。
+      const guard = await checkWritableTargetReal(sessionDir, { allowDefaultSessions: true });
+      if (guard) {
+        this.setStatus({ phase: "error", message: guard });
+        throw new Error(guard);
+      }
+      extraArgs.push("--session-dir", sessionDir);
+    }
 
     // 先校验工作目录：`spawn` 在 cwd 不存在时同样报 ENOENT，
     // 若不预检会被误判成「找不到 pi」，把用户引向错误方向。
-    if (target.cwd !== undefined) {
+    if (!host && target.cwd !== undefined) {
       const isDirectory = await stat(target.cwd).then(
         (info) => info.isDirectory(),
         () => false,
@@ -238,7 +338,13 @@ export class PiService {
     try {
       await transport.start(target, {
         piPath: settings.backend.piPath.trim() || undefined,
+        // 远端用它自己探测到的绝对路径（本机配置里的 piPath 对远端没有意义）。
+        remotePiPath: host ? options.remotePiPath : undefined,
+        // 远端 PATH 前缀：让 nvm / 启动器能找到 node。
+        remotePathPrefix: host ? options.remotePathPrefix : undefined,
         extraArgs,
+        // 解析前丢弃工具输出的中间累计快照（§6.2、§7.9）。
+        acceptLine: (line) => this.acceptLine(line),
       });
     } catch (error) {
       this.detachTransport();
@@ -252,8 +358,10 @@ export class PiService {
 
     // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
     // 覆盖来自「切换 workspace」，其语义就是上次使用的项目，故标为 last。
+    // 远端 workspace 是 POSIX 路径：本机 `resolve`/`normalize` 只会改写它
+    // （Windows 上会变成 `C:\home\…`），与运行时的键也不一致（§4.2）。
     this.activeWorkspace = override
-      ? { path: normalize(resolvePath(override)), source: "last" }
+      ? { path: host ? override : normalize(resolvePath(override)), source: "last" }
       : resolved;
 
     this.setStatus({ phase: "ready" });
@@ -336,18 +444,6 @@ export class PiService {
   }
 
   /**
-   * 记录运行态 workspace 已变更（用于 `switch_session` 切到其他项目的场景）。
-   *
-   * 这类切换不会重启子进程，Pi 自己换了 cwd；主进程必须同步记录，
-   * 否则 `health()` 仍会报旧目录，重启后也会回到错误项目。
-   *
-   * @param cwd 新的工作目录绝对路径。
-   */
-  noteWorkspace(cwd: string): void {
-    this.activeWorkspace = { path: normalize(resolvePath(cwd)), source: "last" };
-  }
-
-  /**
    * 重启子进程，让后端类配置生效（§7.6）。
    *
    * @returns 重启后的初始快照。
@@ -355,27 +451,6 @@ export class PiService {
   async restart(): Promise<StartResult> {
     await this.stop();
     return this.start();
-  }
-
-  /**
-   * 在指定工作目录启动并新建会话（§7.10）。
-   *
-   * 为什么必须重启：Pi 的 RPC 没有 `set_cwd`，会话的 cwd 在子进程启动时确定，
-   * `new_session` 只会在当前 cwd 里创建会话。因此切换 workspace 的代价就是一次重启。
-   *
-   * @param cwd 已校验的绝对路径（渲染层须先经 `workspaceApi.resolve`）。
-   * @returns 新会话的初始快照。
-   * @throws 目录非法或子进程启动失败时抛出。
-   */
-  async startInWorkspace(cwd: string): Promise<StartResult> {
-    const isDirectory = await stat(cwd).then(
-      (info) => info.isDirectory(),
-      () => false,
-    );
-    if (!isDirectory) throw new Error(tm("main.cwdMissing", { path: cwd }));
-
-    await this.stop();
-    return this.start({ cwd });
   }
 
   /**
@@ -674,14 +749,6 @@ export class PiService {
   }
 
   /**
-   * 订阅传输状态变化。
-   *
-   * 当前状态会立即回放，使晚订阅者（例如在 `start()` 之后才挂载的渲染进程）
-   * 也能看到真实状态。
-   *
-   * @returns 取消订阅函数。
-   */
-  /**
    * 当前传输状态（供运行时的首次订阅补齐，避免界面显示「未连接」）。
    *
    * @returns 最近一次状态。
@@ -801,6 +868,60 @@ export class PiService {
   }
 
   /**
+   * 直接执行一条 shell 命令（docs/rpc-commands.md#bash）。
+   *
+   * 对应 TUI 输入框里的 `!command`：输出会**进入会话上下文**（下一条 prompt 时
+   * 变成一条 user 消息），与模型自己调用 bash 工具的区别是——这里是用户直接执行。
+   *
+   * 界面目前**不消费** `bash_execution_update`：卡片在命令结束时一次性出现，
+   * 运行中显示「等待输出…」（无流式刷新，见 TODO）。
+   *
+   * @param command 要执行的命令（去掉前缀 `!` 之后的内容）。
+   * @returns 输出、退出码与中止 / 截断标记。
+   */
+  async runBash(command: string): Promise<BashResult> {
+    const data = await this.request<{
+      output?: unknown;
+      exitCode?: unknown;
+      cancelled?: unknown;
+      truncated?: unknown;
+    }>("bash", { command }, BASH_TIMEOUT_MS);
+
+    return {
+      output: typeof data?.output === "string" ? data.output : "",
+      exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
+      cancelled: data?.cancelled === true,
+      truncated: data?.truncated === true,
+    };
+  }
+
+  /**
+   * 中止正在运行的 bash（docs/rpc-commands.md#abort_bash）。
+   *
+   * 没有命令在跑时调用是安全的（Pi 返回成功）。
+   */
+  async abortBash(): Promise<void> {
+    await this.request("abort_bash");
+  }
+
+  /**
+   * 取消正在进行的自动重试（docs/rpc-commands.md#abort_retry）。
+   *
+   * 对应 TUI 里「不想等这次重试」的动作：没有这个命令，用户只能 `abort` 整轮。
+   * 没有重试在进行时调用它是安全的（Pi 返回成功，幂等）。
+   *
+   * **只覆盖助手回合的重试**：实测 Pi 1.7.0 的 `abort_retry` 只 abort 回合重试的
+   * sleep 控制器，压缩 / 分支摘要的重试走另一条通路（`summarization_retry_*`），
+   * 因此界面对那类重试不显示这个按钮（见 `lib/retry.ts` 的 `canCancelRetry`）。
+   *
+   * 取消成功时 Pi 会发一条 `auto_retry_end {success:false, finalError:"Retry cancelled"}`；
+   * 那是**预期结果**，界面不能把它当错误显示（`chat-state` 用「用户已取消」标记吸收）。
+   */
+  async abortRetry(): Promise<void> {
+    await this.request("abort_retry");
+  }
+
+  /**
    * 丢弃排队中的引导与跟进消息。
    *
    * 返回的文本让输入框能恢复用户已输入的内容，
@@ -835,6 +956,30 @@ export class PiService {
     return truncateForDisplay(data?.messages ?? []);
   }
 
+  /**
+   * 读取最后一条助手消息的纯文本（docs/rpc-commands.md#get_last_assistant_text）。
+   *
+   * 对应 TUI 的 `/copy`：只取文本内容，工具调用与思考块不算，「中止 / 失败 / 只调工具」
+   * 的回合会被 Pi 自己跳过。界面用它实现「复制最后回复」，比让渲染层
+   * 从消息数组里自己挑最后一条更可靠 —— 后者要重复判断「哪些回合没有文本」。
+   *
+   * **刻意不做裁剪**（与 `getMessages` 的展示裁剪不同）：这条命令的用途就是复制全文，
+   * 截断会让用户拿到残缺内容。超长文本由 IPC 结构化克隆与剪贴板承担，
+   * 实测一段两万字的回复走完整条链路没有可感知延迟。
+   *
+   * 实测形状（pi 1.7.0）：新会话返回 `data: {}`，即字段被**省略**而不是 `text: null`；
+   * 文档写的是 null，两种都必须接受。
+   *
+   * @returns 文本；没有可用文本（新会话、上一轮无输出）时为 null。
+   */
+  async getLastAssistantText(): Promise<string | null> {
+    const data = await this.request<{ text?: unknown }>("get_last_assistant_text");
+    const text = typeof data?.text === "string" ? data.text : "";
+    // 协议允许 `text: null`；空字符串同样视为「没有内容」，
+    // 否则界面会复制出一段空文本而毫无反馈。
+    return text.trim() === "" ? null : text;
+  }
+
   // -------------------------------------------------------------------------
   // 会话（docs/rpc-commands.md#new_session 及其后）
   // -------------------------------------------------------------------------
@@ -846,6 +991,80 @@ export class PiService {
   async newSession(): Promise<{ cancelled: boolean }> {
     const data = await this.request<{ cancelled?: boolean }>("new_session");
     return { cancelled: data?.cancelled ?? false };
+  }
+
+  /**
+   * 列出可用来分叉的用户消息（docs/rpc-commands.md#get_fork_messages）。
+   *
+   * 对应 TUI 的 `/fork`：选中一条历史用户消息，从那里开一个新会话。
+   *
+   * @returns 消息文本与对应的 entry id（按会话顺序）。
+   */
+  async getForkMessages(): Promise<Array<{ entryId: string; text: string }>> {
+    const data = await this.request<{ messages?: unknown[] }>("get_fork_messages");
+    const list = Array.isArray(data?.messages) ? data.messages : [];
+
+    return list.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const entryId = typeof record.entryId === "string" ? record.entryId : "";
+      if (entryId === "") return [];
+      return [{ entryId, text: typeof record.text === "string" ? record.text : "" }];
+    });
+  }
+
+  /**
+   * 读取会话树（docs/rpc-commands.md#get_tree）。
+   *
+   * **只读**：协议没有「移动 leaf / 切分支」的命令，因此界面只能展示结构 +
+   * 从某条用户消息 fork，不能就地切换分支（§7.13）。
+   *
+   * 节点里的文本会被截断成预览：整棵树可能包含几十万字的工具输出，
+   * 原样过 IPC 会让打开树变成一次大传输。
+   *
+   * @returns 归一化后的树与当前叶子 id。
+   */
+  async getTree(): Promise<SessionTreeView> {
+    const data = await this.request<{ tree?: unknown[]; leafId?: unknown }>("get_tree");
+    const nodes = Array.isArray(data?.tree)
+      ? data.tree
+          .map(normalizeTreeNode)
+          .filter((item): item is SessionTreeNode => item !== null)
+      : [];
+    return {
+      nodes,
+      leafId: typeof data?.leafId === "string" ? data.leafId : null,
+    };
+  }
+
+  /**
+   * 从某个历史用户消息分叉出新会话（docs/rpc-commands.md#fork）。
+   *
+   * 实测（pi 1.7.0）：分叉会**新建一个空会话文件**，并把被分叉的消息文本返回给
+   * 调用方 —— TUI 就是把它放回编辑器让用户改完再发。因此界面要在分叉后
+   * 同步运行时的会话文件，并把文本预填进输入框。
+   *
+   * @param entryId 来自 `getForkMessages` 的 entry id。
+   * @returns 被分叉的消息文本；扩展否决时为 `cancelled`。
+   */
+  async fork(entryId: string): Promise<{ text: string; cancelled: boolean }> {
+    const data = await this.request<{ text?: unknown; cancelled?: boolean }>("fork", { entryId });
+    return {
+      text: typeof data?.text === "string" ? data.text : "",
+      cancelled: data?.cancelled === true,
+    };
+  }
+
+  /**
+   * 复制当前分支为新会话（docs/rpc-commands.md#clone）。
+   *
+   * 与 `fork` 的区别：`clone` 保留整段对话，只是换一个会话文件继续写。
+   *
+   * @returns 扩展否决时为 `cancelled`。
+   */
+  async clone(): Promise<{ cancelled: boolean }> {
+    const data = await this.request<{ cancelled?: boolean }>("clone");
+    return { cancelled: data?.cancelled === true };
   }
 
   /**
@@ -912,6 +1131,42 @@ export class PiService {
   }
 
   /**
+   * 切到下一个可用模型（docs/rpc-commands.md#cycle_model）。
+   *
+   * 顺序由 Pi 决定（会考虑 scoped models），界面不自己猜。
+   * 同时会返回切换后的思考等级：不同模型支持的范围不同，Pi 会顺手调整。
+   *
+   * @returns 新模型与思考等级；只有一个模型时（协议返回 null data）为 null。
+   */
+  async cycleModel(): Promise<{ provider: string; id: string; thinkingLevel?: string } | null> {
+    const data = await this.request<{
+      model?: { provider?: unknown; id?: unknown };
+      thinkingLevel?: unknown;
+    } | null>("cycle_model");
+
+    const provider = typeof data?.model?.provider === "string" ? data.model.provider : "";
+    const id = typeof data?.model?.id === "string" ? data.model.id : "";
+    if (provider === "" || id === "") return null;
+
+    return {
+      provider,
+      id,
+      thinkingLevel:
+        typeof data?.thinkingLevel === "string" ? data.thinkingLevel : undefined,
+    };
+  }
+
+  /**
+   * 循环到下一个思考等级（docs/rpc-commands.md#cycle_thinking_level）。
+   *
+   * @returns 新等级；模型不支持思考时（协议返回 null data）为 null。
+   */
+  async cycleThinkingLevel(): Promise<string | null> {
+    const data = await this.request<{ level?: unknown } | null>("cycle_thinking_level");
+    return typeof data?.level === "string" ? data.level : null;
+  }
+
+  /**
    * 设置当前思考等级。
    * @param level 来自 `getThinkingLevels()` 的等级值。
    */
@@ -929,6 +1184,12 @@ export class PiService {
    * 在界面依赖活动传输层之前先跑一次，
    * 这样「未安装」会给出可操作提示，而不是让界面停在「启动中」。
    *
+   * **`pi --version` 的结果带缓存**：它是真实 spawn 一个进程（几百毫秒），
+   * 而渲染层在每次切会话时会问两次（`ensure` 收尾 + 运行时载入）。多会话并行
+   * 本来就是「频繁切换」的用法，不缓存等于每次点击都多付一次进程启动的延迟。
+   * 缓存只覆盖「版本探测」这一段：`running` / `cwd` / `workspace` 每次都现算，
+   * 因为工作目录会随会话切换而变化。设置页的「检测」走 `probePath`，不经过缓存。
+   *
    * @returns 健康报告；`ok: false` 时携带可读原因。
    */
   async health(): Promise<HealthReport> {
@@ -936,7 +1197,7 @@ export class PiService {
     const sessionDir = this.sessionIndex.getRootDir();
     // 与 start() 保持同一套解析规则，否则界面显示的目录可能与实际运行目录不一致。
     const cwd = settings.backend.cwd.trim() || process.cwd();
-    // workspace 决议（§7.10）：path 为 null 时界面进入选择项目引导页。
+    // workspace 决议（§7.10）：path 为 null 时界面显示启动欢迎页（§7.10.1）。
     // 与 start() / 快捷动作共用 resolveWorkspace()，避免三处各自推导出现漂移。
     const workspace = this.resolveWorkspace();
 
@@ -952,13 +1213,42 @@ export class PiService {
       };
     }
 
-    // 用与传输层完全相同的启动器进行探测。
-    const report = await runPiVersion(sessionDir, cwd, settings.backend.piPath.trim() || undefined);
+    // 用与传输层完全相同的启动器进行探测（带缓存，见上方说明）。
+    const piPath = settings.backend.piPath.trim() || undefined;
+    const probeKey = `${piPath ?? ""}\u0000${sessionDir}`;
+    const cached = this.versionProbe;
+    const report =
+      cached && cached.key === probeKey && Date.now() - cached.at < HEALTH_PROBE_TTL_MS
+        ? cached.report
+        : await this.probeVersion(probeKey, sessionDir, cwd, piPath);
     // `runPiVersion` 的 `cwd` 只决定「在哪儿执行 `pi --version`」，
     // 不一定是界面该展示的 workspace（例如 lastWorkspace 与进程 cwd 不同）。
     // 这里以决议结果为准，否则渲染层拿 health.cwd 做兜底时会显示错的目录，
     // 连带把「终端 / 文件夹 / 复制路径」指向错的项目（§7.9、§7.10）。
     return { ...report, running, cwd: workspace.path ?? cwd, workspace };
+  }
+
+  /**
+   * 真正跑一次 `pi --version` 并写入缓存。
+   *
+   * 失败结果同样缓存：`pi` 不存在时每次切会话都要再等一次 ENOENT，
+   * 而「装好了没」这件事在缓存窗口内不会变（设置页的「检测」不走缓存）。
+   *
+   * @param key 缓存键（可执行路径 + 会话目录）。
+   * @param sessionDir 会话目录（仅用于组装报告）。
+   * @param cwd 执行探测时的目录（仅用于组装报告）。
+   * @param piPath 可执行路径覆盖值。
+   * @returns 探测报告。
+   */
+  private async probeVersion(
+    key: string,
+    sessionDir: string,
+    cwd: string,
+    piPath: string | undefined,
+  ): Promise<HealthReport> {
+    const report = await runPiVersion(sessionDir, cwd, piPath);
+    this.versionProbe = { key, at: Date.now(), report };
+    return report;
   }
 
   // -------------------------------------------------------------------------
@@ -975,7 +1265,7 @@ export class PiService {
    */
   async getRuntimeSettings(): Promise<PiRuntimeSettings> {
     const data = await this.request<Record<string, unknown>>("get_state");
-    const { buildRuntimeSettings } = await import("./pi-settings");
+    const { buildRuntimeSettings } = await import("./pi-runtime-settings");
     // get_state 不回报重试开关，用本地镜像补齐。
     return { ...buildRuntimeSettings(data), autoRetry: this.autoRetryEnabled };
   }
@@ -1019,7 +1309,16 @@ export class PiService {
     const settings = this.readSettings();
     const sessionDir = this.sessionIndex.getRootDir();
     const cwd = settings.backend.cwd.trim() || process.cwd();
-    const report = await runPiVersion(sessionDir, cwd, piPath.trim() || undefined);
+    const override = piPath.trim() || undefined;
+    const report = await runPiVersion(sessionDir, cwd, override);
+    // 顺手刷新缓存：用户在设置页「检测」成功后就装好了 `pi`（或填对了路径），
+    // 若这一条不写进缓存，`health()` 可能还拿着 30 秒内的旧失败结果，
+    // 界面上就会在「检测通过」之后继续显示安装引导页（自相矛盾）。
+    this.versionProbe = {
+      key: `${override ?? ""}\u0000${sessionDir}`,
+      at: Date.now(),
+      report,
+    };
     return { ...report, workspace: resolveInitialWorkspace(settings) };
   }
 
@@ -1081,10 +1380,20 @@ export class PiService {
    * 压缩过程会发 `compaction_start` / `compaction_end` 事件，
    * 界面据此显示「压缩中」并刷新统计。
    *
-   * @returns 压缩前后的 token 估算；上游未给出时返回 null。
+   * @param customInstructions 自定义压缩指令（TUI `/compact <instructions>`）。
+   *   只在去掉首尾空白后非空时发送 —— 空字符串会被 Pi 当成「有指令」，
+   *   而它的语义是「按这段要求重写摘要」，空串等于让摘要变空。
+   * @returns 压缩前后的 token 估算；上游未给出对应字段时为 undefined。
    */
-  async compact(): Promise<CompactSummary | null> {
-    const data = await this.request<Record<string, unknown>>("compact");
+  async compact(customInstructions?: string): Promise<CompactSummary | null> {
+    // `trim()` 之后真值即非空：不需要再判 `!== ""`。
+    const instructions = customInstructions?.trim();
+    const payload = instructions ? { customInstructions: instructions } : {};
+    const data = await this.request<Record<string, unknown>>(
+      "compact",
+      payload,
+      COMPACT_TIMEOUT_MS,
+    );
     if (!data) return null;
 
     const num = (value: unknown): number | undefined =>
@@ -1097,6 +1406,24 @@ export class PiService {
   }
 
   /**
+   * 把会话导出为单文件 HTML（docs/rpc-commands.md#export_html）。
+   *
+   * 对应 TUI 的 `/export`。会话为空时 Pi 返回
+   * `Nothing to export yet - start a conversation first`，界面映射成可读提示。
+   *
+   * @param outputPath 目标文件绝对路径（由保存对话框给出）。
+   * @returns Pi 报告的实际写入路径；上游未给出时返回 null。
+   */
+  async exportHtml(outputPath: string): Promise<string | null> {
+    const data = await this.request<{ path?: unknown }>(
+      "export_html",
+      { outputPath },
+      EXPORT_TIMEOUT_MS,
+    );
+    return typeof data?.path === "string" ? data.path : null;
+  }
+
+  /**
    * 读取重放后的 System Prompt。
    *
    * 通过 `get_entries` 拿到带 `sections` 的 system 消息，
@@ -1106,7 +1433,17 @@ export class PiService {
    */
   async getSystemPrompt(): Promise<SystemPromptView | null> {
     const data = await this.request<{ entries?: unknown[] }>("get_entries");
-    return buildSystemPromptView(data?.entries ?? []);
+    /*
+     * 先过滤再重放：`get_entries` 会把整条会话（含几十 MB 的工具结果）搬进内存，
+     * 而 system prompt 只来自 `role: "system"` 的消息。64MB 会话点「System Prompt」
+     * 会因此出现数十 MB 峰值与明显卡顿（性能评审 #10）。
+     */
+    const entries = (data?.entries ?? []).filter((entry) => {
+      if (entry === null || typeof entry !== "object") return false;
+      const record = entry as { type?: unknown; message?: { role?: unknown } };
+      return record.type === "message" && record.message?.role === "system";
+    });
+    return buildSystemPromptView(entries);
   }
 }
 
@@ -1125,6 +1462,96 @@ export class PiService {
  * @param data 响应中的原始 `data` 对象。
  * @returns 归一化后的状态。
  */
+/**
+ * 把一个 `get_tree` 节点归一化成界面用的结构。
+ *
+ * 只保留展示所需字段：整棵树可能很大，unknown 字段一律不透传。
+ *
+ * @param raw 原始节点（`{ entry, children, label? }`）。
+ * @returns 归一化节点；结构不合法时返回 null。
+ */
+function normalizeTreeNode(raw: unknown): SessionTreeNode | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const entry = record.entry as Record<string, unknown> | undefined;
+  if (!entry || typeof entry !== "object") return null;
+
+  const entryId = typeof entry.id === "string" ? entry.id : "";
+  if (entryId === "") return null;
+
+  const message = entry.message as Record<string, unknown> | undefined;
+  const role = typeof message?.role === "string" ? message.role : undefined;
+
+  return {
+    entryId,
+    parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+    type: typeof entry.type === "string" ? entry.type : "unknown",
+    role,
+    preview: previewEntryText(entry),
+    timestamp: typeof entry.timestamp === "string" ? entry.timestamp : undefined,
+    label: typeof record.label === "string" ? record.label : undefined,
+    children: Array.isArray(record.children)
+      ? record.children
+          .map(normalizeTreeNode)
+          .filter((item): item is SessionTreeNode => item !== null)
+      : [],
+  };
+}
+
+/** 预览的最大字符数：足够看清「这条是什么」，又不至于把树撑大。 */
+const TREE_PREVIEW_LIMIT = 200;
+
+/**
+ * 按字符截断（不是按 UTF-16 码元）：中文与 emoji 都不能被劈开。
+ *
+ * @param text 原文。
+ * @returns 截断后的预览。
+ */
+function truncatePreview(text: string): string {
+  return Array.from(text).slice(0, TREE_PREVIEW_LIMIT).join("");
+}
+
+/**
+ * 取节点的一句话预览。
+ *
+ * 会话里有多种 entry：消息看 `message.content`，压缩 / 分支摘要看 `summary`，
+ * 再回退到 `text` / `name`。都没有时用内容块类型占位（例如 `[image, toolCall]`），
+ * 这样「看图 / 只调工具」的节点也能看出是什么。
+ *
+ * @param entry 原始 entry 对象。
+ * @returns 预览文本。
+ */
+function previewEntryText(entry: Record<string, unknown>): string {
+  const message = entry.message as Record<string, unknown> | undefined;
+  const content = message?.content;
+
+  if (typeof content === "string") return truncatePreview(content);
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      const item = block as Record<string, unknown>;
+      if (item.type === "text" && typeof item.text === "string") {
+        return truncatePreview(item.text);
+      }
+    }
+    const kinds = content
+      .map((block) =>
+        block && typeof block === "object"
+          ? String((block as Record<string, unknown>).type ?? "")
+          : "",
+      )
+      .filter((kind) => kind !== "");
+    if (kinds.length > 0) return `[${kinds.join(", ")}]`;
+  }
+
+  // 压缩 / 分支摘要等非消息 entry：摘要就是它的「正文」。
+  for (const key of ["summary", "text", "name"] as const) {
+    const value = entry[key];
+    if (typeof value === "string" && value.trim() !== "") return truncatePreview(value);
+  }
+  return "";
+}
+
 function normalizeState(data: Record<string, unknown> | undefined): SessionState {
   const raw = data ?? {};
   const rawModel = raw.model as Record<string, unknown> | undefined;

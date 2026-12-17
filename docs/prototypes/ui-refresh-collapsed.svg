@@ -1,0 +1,123 @@
+<svg width="1180" height="820" viewBox="0 0 1180 820" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; fill: #1C1C20; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .muted { fill: #5F5F69; }
+      .meta { fill: #8C8C96; }
+      .dim { fill: #A2A2AB; }
+      .stroke { stroke: #5A5A63; stroke-width: 1.4; fill: none; stroke-linecap: round; }
+      .stroke-dim { stroke: #9A9AA4; stroke-width: 1.3; fill: none; stroke-linecap: round; }
+    </style>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2129" />
+      <stop offset="1" stop-color="#0B0E12" />
+    </linearGradient>
+    <filter id="sh-composer" x="-10%" y="-40%" width="120%" height="200%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#241f17" flood-opacity="0.10" />
+    </filter>
+    <filter id="sh-float" x="-30%" y="-60%" width="160%" height="220%">
+      <feDropShadow dx="0" dy="2" stdDeviation="6" flood-color="#241f17" flood-opacity="0.14" />
+    </filter>
+  </defs>
+
+  <!-- 折叠态：左列整体消失（含状态卡），整窗只剩主区白 -->
+  <rect width="1180" height="820" fill="#FFFFFF" />
+
+  <!-- 顶栏：红绿灯 → 展开按钮 → 品牌 → workspace -->
+  <circle cx="14" cy="20" r="5.5" fill="#FF5F57" />
+  <circle cx="34" cy="20" r="5.5" fill="#FEBC2E" />
+  <circle cx="54" cy="20" r="5.5" fill="#28C840" />
+
+  <rect x="85" y="8" width="14" height="14" rx="2.5" class="stroke" />
+  <line x1="96" y1="8" x2="96" y2="22" class="stroke" />
+
+  <path d="M1037 7 h6 l2 2.5 h6 v10 h-14 z" class="stroke-dim" />
+  <rect x="1072" y="9" width="12" height="12" rx="2.5" class="stroke-dim" /><path d="M1075.5 12.5 l2 2 l-2 2" class="stroke-dim" />
+  <text x="1104" y="26" font-size="13" class="mono muted">{}</text>
+  <circle cx="1146" cy="15" r="5.4" class="stroke-dim" />
+  <circle cx="1146" cy="15" r="1.8" class="stroke-dim" />
+  <line x1="0" y1="44" x2="1180" y2="44" stroke="#E7E4DE" stroke-width="1" />
+
+  <!-- ============ 对话主区（整窗 736 居中） ============ -->
+  <rect x="222" y="64" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <text x="236" y="86" font-size="11" class="mono muted">$_</text>
+  <text x="258" y="86" font-size="11.5" class="mono">bash</text>
+  <text x="292" y="86" font-size="11.5" class="mono" fill="#3A3A42">find . -name &quot;*.ts&quot; -o -name &quot;*.tsx&quot; | head -20</text>
+  <path d="M896 79.5 l3 3.5 l5 -6" stroke="#10B981" stroke-width="1.5" fill="none" stroke-linecap="round" />
+  <text x="946" y="86" font-size="10.5" text-anchor="end" class="mono dim">18ms</text>
+
+  <rect x="222" y="104" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <path d="M238 117 l4 -4 l4 4" class="stroke-dim" />
+  <text x="258" y="126" font-size="12" class="muted">思考过程</text>
+  <text x="946" y="126" font-size="10.5" text-anchor="end" class="mono dim">104 字</text>
+
+  <rect x="222" y="144" width="736" height="276" rx="8" fill="#F4F4F5" />
+  <path d="M238 161 l4 4 l4 -4" class="stroke-dim" />
+  <text x="258" y="166" font-size="11.5" class="mono">edit</text>
+  <text x="292" y="166" font-size="11.5" class="mono muted">src/cart.ts</text>
+  <path d="M896 159.5 l3 3.5 l5 -6" stroke="#10B981" stroke-width="1.5" fill="none" stroke-linecap="round" />
+  <text x="946" y="166" font-size="10.5" text-anchor="end" class="mono dim">4ms</text>
+
+  <rect x="234" y="180" width="712" height="200" rx="6" fill="#ECEDF0" />
+  <path d="M246 184 h5 l2 2 h5 v8 h-12 z" class="stroke-dim" transform="translate(0 4)" />
+  <text x="266" y="199" font-size="10.5" class="mono muted">src/cart.ts</text>
+  <text x="914" y="199" font-size="10.5" text-anchor="end" class="mono" fill="#187A46">+2</text>
+  <text x="934" y="199" font-size="10.5" text-anchor="end" class="mono" fill="#B03030">−2</text>
+  <text x="246" y="216" font-size="10" class="mono meta">@@ -5,11 +5,11 @@</text>
+  <line x1="234" y1="224" x2="946" y2="224" stroke="#DFE0E4" stroke-width="1" />
+
+  <g class="mono" font-size="10.5">
+    <text x="266" y="239" text-anchor="end" class="meta">7</text><text x="296" y="239" text-anchor="end" class="meta">7</text>
+    <text x="266" y="254" text-anchor="end" class="meta">8</text><text x="296" y="254" text-anchor="end" class="meta">8</text>
+    <text x="310" y="254" fill="#3A3A42">/** 满减门槛（分）。 */</text>
+
+    <rect x="234" y="259" width="712" height="17" fill="#FBE5E5" />
+    <text x="266" y="272" text-anchor="end" fill="#B03030">9</text>
+    <text x="310" y="272" fill="#A32C2C">− const THRESHOLD = 20000;</text>
+
+    <rect x="234" y="276" width="712" height="17" fill="#E1F3E7" />
+    <text x="296" y="289" text-anchor="end" fill="#187A46">9</text>
+    <text x="310" y="289" fill="#14663A">+ const THRESHOLD = 15000;</text>
+
+    <text x="266" y="304" text-anchor="end" class="meta">10</text><text x="296" y="304" text-anchor="end" class="meta">10</text>
+    <text x="310" y="304" fill="#3A3A42">/** 满减金额（分）。 */</text>
+
+    <rect x="234" y="309" width="712" height="17" fill="#FBE5E5" />
+    <text x="266" y="322" text-anchor="end" fill="#B03030">11</text>
+    <text x="310" y="322" fill="#A32C2C">− const DISCOUNT = 2000;</text>
+
+    <rect x="234" y="326" width="712" height="17" fill="#E1F3E7" />
+    <text x="296" y="339" text-anchor="end" fill="#187A46">11</text>
+    <text x="310" y="339" fill="#14663A">+ const DISCOUNT = 1500;</text>
+
+    <text x="266" y="354" text-anchor="end" class="meta">12</text><text x="296" y="354" text-anchor="end" class="meta">12</text>
+    <text x="266" y="369" text-anchor="end" class="meta">13</text><text x="296" y="369" text-anchor="end" class="meta">13</text>
+    <text x="310" y="369" fill="#3A3A42">/**</text>
+  </g>
+
+  <path d="M240 400 l3 3.5 l5 -6" stroke="#10B981" stroke-width="1.4" fill="none" stroke-linecap="round" />
+  <text x="258" y="404" font-size="11" class="mono muted">Successfully replaced 2 block(s) in src/cart.ts.</text>
+
+  <rect x="222" y="430" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <path d="M238 443 l4 -4 l4 4" class="stroke-dim" />
+  <text x="258" y="452" font-size="12" class="muted">思考过程</text>
+  <text x="946" y="452" font-size="10.5" text-anchor="end" class="mono dim">387 字</text>
+
+  <rect x="532" y="630" width="116" height="28" rx="14" fill="#FFFFFF" filter="url(#sh-float)" />
+  <path d="M590 638 v10 M585 644 l5 5 l5 -5" class="stroke" />
+  <text x="606" y="648" font-size="11.5" class="muted">回到底部</text>
+
+  <rect x="222" y="692" width="736" height="96" rx="12" fill="#FFFFFF" stroke="#E2E2E6" stroke-width="1" filter="url(#sh-composer)" />
+  <text x="246" y="728" font-size="13" fill="#9C9CA5">向 Pi 描述你的任务…</text>
+  <rect x="240" y="756" width="74" height="16" rx="4" fill="#EDEDF0" />
+  <text x="277" y="767.5" font-size="8.5" text-anchor="middle" class="mono" fill="#5A5A63">OPENCODE-GO</text>
+  <text x="322" y="768" font-size="11.5" fill="#3A3A42">DeepSeek V4.1 Flash</text>
+  <path d="M446 761 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M475 755 L466 766 H472 L469 773 L479 761 H473 Z" fill="#5A5A63" />
+  <text x="482" y="768" font-size="11.5" fill="#3A3A42">高</text>
+  <path d="M498 761 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M926 776 v-14 M920 768 l6 -6 l6 6" class="stroke" stroke-width="1.5" />
+
+  <text x="222" y="806" font-size="10.5" fill="#9C9CA5">Enter 发送 · Shift+Enter 换行</text>
+</svg>

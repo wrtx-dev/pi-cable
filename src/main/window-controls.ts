@@ -30,7 +30,7 @@ function resolvePlatform(): NodePlatform {
  * @param window 目标窗口。
  * @returns 可直接推给渲染层的状态对象。
  */
-function readState(window: BrowserWindow): WindowState {
+export function readState(window: BrowserWindow): WindowState {
   return {
     maximized: window.isMaximized(),
     focused: window.isFocused(),
@@ -59,39 +59,6 @@ function windowFrom(event: IpcMainInvokeEvent): BrowserWindow | null {
   return window && !window.isDestroyed() ? window : null;
 }
 
-/**
- * 为一组窗口控制通道注册处理函数，并挂上状态推送。
- *
- * @param invoke 用于一次性注册的 `ipcMain.handle` 风格函数。
- * @returns 无。
- */
-export function registerWindowControls(
-  invoke: (channel: string, handler: (event: IpcMainInvokeEvent) => void) => void,
-): void {
-  // 最小化：Linux 上部分合成器会忽略，属于环境行为，不额外兜底。
-  invoke(IPC_WINDOW.MINIMIZE, (event) => {
-    windowFrom(event)?.minimize();
-  });
-
-  // 最大化切换：同时处理「已最大化需还原」与「未最大化需最大化」。
-  invoke(IPC_WINDOW.TOGGLE_MAXIMIZE, (event) => {
-    const window = windowFrom(event);
-    if (!window) return;
-    if (window.isMaximized()) window.unmaximize();
-    else window.maximize();
-  });
-
-  // 关闭：走标准 close 流程，macOS 上表现为隐藏窗口而非退出应用。
-  invoke(IPC_WINDOW.CLOSE, (event) => {
-    windowFrom(event)?.close();
-  });
-}
-
-/**
- * 为一个窗口挂上状态变化监听，使其最大化图标能实时更新。
- *
- * @param window 目标窗口。
- */
 export function attachWindowState(window: BrowserWindow): void {
   // 三个事件覆盖了所有会影响标题栏表现的状态变化。
   for (const eventName of ["maximize", "unmaximize", "focus", "blur"] as const) {

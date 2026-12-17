@@ -31,8 +31,8 @@ export type Target =
     }
   | {
       /**
-       * 预留：启动 `ssh <host> pi --mode rpc`，并通过 SSH 通道透传 JSONL。
-       * 本阶段不实现。
+       * 启动 `ssh <host> 'cd … && exec pi --mode rpc …'`，通过 SSH 通道透传 JSONL。
+       * 帧协议与服务层不区分本地 / 远程（§4.2）。
        */
       kind: "ssh";
       /** 主机名或 SSH 配置别名。 */
@@ -632,6 +632,13 @@ export interface HealthReport {
   /** 将用于扫描历史记录的默认会话目录。 */
   sessionDir: string;
   /**
+   * 配置里的会话目录与**本轮生效的**会话目录不一致。
+   *
+   * 会话目录在应用启动时解析一次（列表扫描器与 `--session-dir` 同源），
+   * 「重启 Pi」不会让它生效 —— 界面据此提示「需退出并重新打开应用」。
+   */
+  sessionDirPending?: boolean;
+  /**
    * 实际生效的工作目录（配置的 cwd，为空时为主进程启动目录）。
    * 新会话尚未落盘、`sessions` 里查不到 cwd 时，界面用它兜底。
    */
@@ -642,8 +649,10 @@ export interface HealthReport {
    */
   homeDir: string;
   /**
-   * 启动时的 workspace 决议结果（§7.10）。
-   * `path` 为 null 表示没有任何可信的工作目录，界面应进入选择项目引导页。
+   * workspace 决议结果（§7.10）：配置 / 上次使用 / 进程目录里第一个像工作目录的值。
+   *
+   * 只作为**候选**（状态栏路径兜底、终端/folder 动作的兜底）；启动**不**据此自动开会话，
+   * 而是显示欢迎页让用户自己选（§7.10.1）。`path` 为 null 表示没有可信候选。
    */
   workspace: WorkspaceResolution;
   /** `ok` 为 false 时的原因说明。 */
@@ -692,6 +701,13 @@ export interface RuntimeInfo {
   sessionFile?: string;
   /** 会话显示名（侧边栏标记用）。 */
   title?: string;
+  /**
+   * 远程主机别名（来自系统 ssh config）；本机运行时为 undefined。
+   *
+   * 运行时的键、会话文件路径、会话目录都会以它区分：同一路径在
+   * 本机与远端是两回事（§4.2）。
+   */
+  host?: string;
   /** 是否正在生成。 */
   streaming: boolean;
   /**
@@ -703,12 +719,68 @@ export interface RuntimeInfo {
   busy: boolean;
 }
 
+/** 一台远程主机的会话列表（§4.2）。 */
+export interface RemoteHostSessions {
+  /** ssh 别名。 */
+  host: string;
+  /** 是否成功取得列表（连不上 / 远端没有 pi 时为 false）。 */
+  ok: boolean;
+  /** 会话列表（按活动时间倒序由渲染层处理）。 */
+  sessions: SessionSummary[];
+  /** 失败原因（可直接展示）。 */
+  error?: string;
+}
+
+/**
+ * 侧栏展示用的远程主机摘要（§4.2）。
+ *
+ * 与 `RemoteHostSessions` 的区别：这是**懒加载**的视图模型 ——
+ * `sessions` 未载入时为 undefined，`loading` 表示正在读取。
+ */
+export interface RemoteHostSummary {
+  /** ssh 别名。 */
+  host: string;
+  /** 已载入的会话；未载入时为 undefined。 */
+  sessions?: SessionSummary[];
+  /** 是否成功载入（未载入时省略）。 */
+  ok?: boolean;
+  /** 是否正在载入。 */
+  loading?: boolean;
+  /** 失败原因。 */
+  error?: string;
+}
+
 /** 创建运行时的目标。 */
 export interface RuntimeTarget {
-  /** 目标 workspace 绝对路径。 */
+  /**
+   * 目标 workspace 绝对路径。
+   *
+   * 有 `host` 时它是**远端**的路径（POSIX），主进程不做本地校验与 realpath。
+   */
   workspace: string;
+  /**
+   * 远程主机别名（`~/.ssh/config` 里的 Host）；省略表示本机。
+   *
+   * 传了就等价于「在这个主机上跑 pi」：不做本机路径校验、不创建本地目录、
+   * 不写 `lastWorkspace`（那是本机的启动决议输入）。
+   */
+  host?: string;
   /** 要载入的会话文件；省略表示在该 workspace 新建会话。 */
   sessionFile?: string;
+  /**
+   * 目录不存在时是否创建（默认 true）。
+   *
+   * 「在历史工作区新建会话」传 false：项目被删除/改名时应给可读错误，
+   * 而不是静默重建一个空目录（§7.10）。
+   */
+  createDirectory?: boolean;
+  /**
+   * 「再开一个新会话」的去重令牌（可选）。
+   *
+   * 同一 workspace 的多个新会话需要各自唯一：否则会复用还没落盘的那个运行时，
+   * 表现为「点了新建但什么都没发生」。
+   */
+  freshKey?: string;
 }
 
 /**
@@ -725,6 +797,17 @@ export interface RuntimeApi {
   list(): Promise<RuntimeInfo[]>;
   /** 结束一个运行时（停止子进程）。 */
   dispose(runtimeId: string): Promise<void>;
+  /**
+   * 重载运行时（对齐 TUI 的 `/reload`）。
+   *
+   * RPC 没有「重载资源」的命令，因此实现方式是**重启子进程**并切回原会话：
+   * Pi 启动时会重新读取扩展、技能、prompt 模板、AGENTS.md 与设置。
+   * 运行时 id 会变（新的进程），调用方需要切到返回的新 id。
+   */
+  reload(
+    runtimeId: string,
+    options?: { approve?: boolean },
+  ): Promise<{ info: RuntimeInfo; state: SessionState }>;
   /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
   setActive(runtimeId: string | null): Promise<void>;
 
@@ -732,23 +815,84 @@ export interface RuntimeApi {
   getStatus(runtimeId: string): Promise<TransportStatus>;
   getState(runtimeId: string): Promise<SessionState>;
   getMessages(runtimeId: string): Promise<AgentMessage[]>;
+  /**
+   * 读取最后一条助手消息的纯文本（`get_last_assistant_text`）。
+   *
+   * 供斜杠动作「复制最后回复」用：只取文本，工具调用与思考块不算。
+   *
+   * @returns 文本；没有可用文本时为 null。
+   */
+  getLastAssistantText(runtimeId: string): Promise<string | null>;
   prompt(runtimeId: string, message: string): Promise<PromptDisposition>;
   steer(runtimeId: string, message: string): Promise<QueuedDisposition>;
   followUp(runtimeId: string, message: string): Promise<QueuedDisposition>;
   abort(runtimeId: string): Promise<void>;
+  /**
+   * 取消正在进行的自动重试（对应 TUI 里「不想等这次重试」）。
+   *
+   * 只影响重试等待，不中止整轮运行；没有重试时调用是安全的。
+   */
+  abortRetry(runtimeId: string): Promise<void>;
+  /**
+   * 直接执行一条 shell 命令（RPC `bash`，对齐 TUI 输入框里的 `!command`）。
+   *
+   * 输出会进入会话上下文（与 TUI 一致），界面把它展示成一张卡片。
+   */
+  runBash(runtimeId: string, command: string): Promise<BashResult>;
+  /** 中止正在运行的 `bash`（TUI 的 Esc / `abort_bash`）。 */
+  abortBash(runtimeId: string): Promise<void>;
   clearQueue(runtimeId: string): Promise<{ steering: string[]; followUp: string[] }>;
   newSession(runtimeId: string): Promise<{ cancelled: boolean }>;
   switchSession(runtimeId: string, sessionPath: string): Promise<{ cancelled: boolean }>;
+  /** 列出可用来分叉的用户消息（`get_fork_messages`）。 */
+  getForkMessages(runtimeId: string): Promise<ForkTarget[]>;
+  /** 读取会话树（`get_tree`，只读：协议没有移动 leaf 的能力）。 */
+  getTree(runtimeId: string): Promise<SessionTreeView>;
+  /**
+   * 从某条用户消息分叉出新会话（`fork`）。
+   *
+   * 分叉后运行时的会话文件会变；主进程负责同步运行时描述。
+   *
+   * @returns 被分叉的消息文本（界面据此预填输入框）与是否被扩展否决。
+   */
+  fork(runtimeId: string, entryId: string): Promise<{ text: string; cancelled: boolean }>;
+  /** 复制当前分支为新会话（`clone`）。 */
+  clone(runtimeId: string): Promise<{ cancelled: boolean }>;
   setSessionName(runtimeId: string, name: string): Promise<void>;
   getModels(runtimeId: string): Promise<ModelInfo[]>;
   setModel(runtimeId: string, provider: string, modelId: string): Promise<void>;
+  /**
+   * 切到下一个可用模型（RPC `cycle_model`）。
+   *
+   * @returns 新模型与（可能被 Pi 调整过的）思考等级；只有一个模型时为 null。
+   */
+  cycleModel(runtimeId: string): Promise<{ provider: string; id: string; thinkingLevel?: string } | null>;
   getThinkingLevels(runtimeId: string): Promise<string[]>;
   setThinkingLevel(runtimeId: string, level: string): Promise<void>;
+  /**
+   * 循环到下一个思考等级（RPC `cycle_thinking_level`）。
+   *
+   * @returns 新等级；模型不支持思考时为 null。
+   */
+  cycleThinkingLevel(runtimeId: string): Promise<string | null>;
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
   listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
-  compact(runtimeId: string): Promise<CompactSummary | null>;
+  /**
+   * 手动压缩上下文。
+   *
+   * @param customInstructions 自定义压缩指令（可空，对应 TUI `/compact <instructions>`）。
+   */
+  compact(runtimeId: string, customInstructions?: string): Promise<CompactSummary | null>;
   getSystemPrompt(runtimeId: string): Promise<SystemPromptView | null>;
+  /**
+   * 导出当前会话（保存对话框在主进程弹出）。
+   *
+   * `.html` 走 RPC `export_html`；`.jsonl` 直接复制会话文件（TUI 同样按扩展名区分）。
+   *
+   * @returns 成功（写入路径）/ 用户取消 / 失败（可读原因）。
+   */
+  exportSession(runtimeId: string): Promise<ExportResult>;
   respondExtensionUi(runtimeId: string, response: ExtensionUiResponse): Promise<void>;
   getPendingExtensionUi(runtimeId: string): Promise<ExtensionUiDialogRequest[]>;
 
@@ -774,6 +918,51 @@ export interface PiApi {
   probePi(piPath: string): Promise<HealthReport>;
   /** 扫描会话目录，列出已持久化会话（与具体运行时无关）。 */
   listSessions(): Promise<SessionSummary[]>;
+  /**
+   * 订阅「会话目录有变化」（主进程用 `fs.watch` 监控，已防抖）。
+   *
+   * 本地的会话列表因此能做到「Pi 一落盘就出现」，而不是等某个事件顺带刷新。
+   *
+   * @param listener 回调，无参数（收到就重扫）。
+   * @returns 取消订阅。
+   */
+  onSessionsChanged(listener: () => void): () => void;
+  /**
+   * 列出系统 `~/.ssh/config` 里的主机别名（§4.2）。
+   *
+   * 只读：应用不管理主机，也不存凭据；返回空数组表示没有可用配置。
+   */
+  sshHosts(): Promise<string[]>;
+  /**
+   * 在远程主机上准备一个 workspace：必要时建目录，并返回规范化后的绝对路径。
+   *
+   * 远端目录选择器不可用（目录选择器只认本机），所以界面让用户手输路径，
+   * 由主进程 `ssh mkdir -p` + `cd … && pwd -P` 落定真实路径。
+   *
+   * @param host ssh 别名。
+   * @param path 远端路径（支持 `~/…`）。
+   * @param create 目录不存在时是否创建（默认 true）。
+   */
+  sshPrepareWorkspace(
+    host: string,
+    path: string,
+    create?: boolean,
+  ): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+  /**
+   * 列出一台远程主机上的历史会话。
+   *
+   * 主进程先用 ssh 探测远端 OS（决定 `stat` 方言），再用一条命令回传列表；
+   * 失败时 `ok:false` 并附可读原因，界面按「这台机器连不上」展示。
+   *
+   * @param host ssh 别名。
+   */
+  /**
+   * 列出一台远程主机的历史会话。
+   *
+   * @param host ssh 别名。
+   * @param force 跳过 10s TTL 缓存（重命名 / 新建会话后的即时刷新用）。
+   */
+  sshSessions(host: string, force?: boolean): Promise<RemoteHostSessions>;
   /**
    * 读取**当前活动运行时**生效的 System Prompt。
    *
@@ -812,10 +1001,20 @@ export interface WindowApi {
   /** 关闭当前窗口（macOS 上不退出应用）。 */
   close(): Promise<void>;
   /**
-   * 订阅窗口状态变化。订阅时立即回放当前状态，避免首帧图标错误。
+   * 订阅窗口状态**变化**。
+   *
+   * 注意：订阅本身不回放当前状态（`did-finish-load` 的推送可能早于 React 挂载，
+   * 会被丢掉）。首帧请先 `getState()` 补齐，再订阅变化。
+   *
    * @returns 取消订阅函数。
    */
   onState(listener: (state: WindowState) => void): () => void;
+  /**
+   * 读取当前窗口状态（首帧补齐）。
+   *
+   * @returns 当前状态；窗口不可用时为 null。
+   */
+  getState(): Promise<WindowState | null>;
 }
 
 /** 窗口运行时状态，用于切换最大化图标与平台适配。 */
@@ -866,11 +1065,6 @@ export interface WorkspaceResolution {
   source: WorkspaceSource;
 }
 
-/** workspace 路径校验结果。 */
-export type WorkspaceResolveResult =
-  | { ok: true; /** 规范化后的绝对路径 */ path: string }
-  | { ok: false; /** 可直接展示给用户的中文原因 */ error: string };
-
 /**
  * 工作区桥（`window.workspaceApi`）。
  *
@@ -880,11 +1074,6 @@ export type WorkspaceResolveResult =
 export interface WorkspaceApi {
   /** 打开系统目录选择器（含「新建文件夹」），用户取消时返回 null。 */
   pick(): Promise<string | null>;
-  /**
-   * 校验并准备一个目录：必须绝对路径；不存在则创建；必须可写。
-   * @param path 用户输入的路径。
-   */
-  resolve(path: string): Promise<WorkspaceResolveResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +1127,38 @@ export interface SessionStats {
 }
 
 // ---------------------------------------------------------------------------
+// 会话树（`get_tree`，AGENTS.md §7.13）
+// ---------------------------------------------------------------------------
+
+/** 会话树的一个节点（`get_tree`）。 */
+export interface SessionTreeNode {
+  /** entry id（作为 `fork` 的入参）。 */
+  entryId: string;
+  /** 父节点 id；根为 null。 */
+  parentId: string | null;
+  /** entry 类型（`message` / `compaction` / …）。 */
+  type: string;
+  /** 消息角色（仅 `message` 有）。 */
+  role?: string;
+  /** 文本预览（主进程截断，避免整棵树撑爆 IPC）。 */
+  preview: string;
+  /** entry 时间戳（ISO 字符串）。 */
+  timestamp?: string;
+  /** 用户给该节点打的标签（Pi 的分支标签）。 */
+  label?: string;
+  /** 子节点（按会话顺序）。 */
+  children: SessionTreeNode[];
+}
+
+/** 会话树视图（`get_tree`）。 */
+export interface SessionTreeView {
+  /** 全部根节点（会话树可能有多个根）。 */
+  nodes: SessionTreeNode[];
+  /** 当前叶子节点 id；空会话为 null。 */
+  leafId: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // System Prompt 视图（AGENTS.md §7.8）
 // ---------------------------------------------------------------------------
 
@@ -951,11 +1172,49 @@ export interface SystemPromptSection {
   text: string;
 }
 
+/** 直接执行 shell 命令的结果（RPC `bash`，对齐 TUI 的 `!command`）。 */
+export interface BashResult {
+  /** 输出（可能被 Pi 截断，见 `truncated`）。 */
+  output: string;
+  /** 退出码；被中止时为 undefined。 */
+  exitCode?: number;
+  /** 是否被 `abort_bash` 中止。 */
+  cancelled: boolean;
+  /** 输出是否被截断（完整内容在 Pi 的临时文件里，界面只提示）。 */
+  truncated: boolean;
+  /**
+   * 执行失败的原因（IPC 失败 / 超时 / 运行时已结束）。
+   *
+   * 与「命令以非零退出码结束」不同：那属于正常结果（`exitCode` 有值）。
+   */
+  error?: string;
+}
+
+/** 一条可分叉的历史用户消息（`get_fork_messages` 的一项）。 */
+export interface ForkTarget {
+  /** Pi 的 entry id（`fork` 的入参）。 */
+  entryId: string;
+  /** 消息文本（可能为空）。 */
+  text: string;
+}
+
+/** 导出会话的结果（区分成功 / 用户取消 / 失败）。 */
+export type ExportResult =
+  | { ok: true; path: string }
+  | { ok: false; cancelled: true }
+  | { ok: false; cancelled?: false; error: string };
+
 /**
  * 重放全部 system 消息后得到的生效 System Prompt。
  *
  * Pi 把 system prompt 拆成多个 section 持久化，后续变更以「按名覆盖」的
  * 方式追加新 system 消息，因此必须按顺序重放才能得到当前真实内容。
+ */
+/**
+ * 重放后的 System Prompt 视图（AGENTS.md §7.8）。
+ *
+ * system 消息在会话里以「分段覆盖」的方式追加，因此必须按顺序重放才能得到
+ * 当前真实内容；这里给的是重放后的结果。
  */
 export interface SystemPromptView {
   /** 生效段落，按首次出现顺序排列。 */
@@ -1011,6 +1270,13 @@ export interface BackendSettings {
   /** agent 工作目录；空字符串表示应用启动时的 cwd。设置页可编辑。 */
   cwd: string;
   /**
+   * 打开终端时使用的终端程序；空字符串表示自动探测。
+   *
+   * 支持「命令 + 参数」写法（如 `kitty -1`）与绝对路径；macOS 可填 `.app` 路径。
+   * 解析规则见 `main/terminal.ts`（§7.8）。
+   */
+  terminal: string;
+  /**
    * 上次成功使用的 workspace，由主进程自动维护（§7.10）。
    * 设置页不暴露该字段；`config:set` 也会拒绝渲染层直接写入。
    */
@@ -1054,6 +1320,59 @@ export interface AppSettings {
   model: ModelSettings;
   /** 交互行为。 */
   interaction: InteractionSettings;
+  /** 远程主机（§4.2）。 */
+  remote: RemoteSettings;
+}
+
+/** 自定义 SSH 主机（不在 ~/.ssh/config 里，密码不落此结构，§4.2）。 */
+export interface CustomSshHost {
+  /** 连接键 / 显示名：在主机列表里唯一，也是 RuntimeTarget.host 的取值。 */
+  name: string;
+  /** 实际主机名或 IP（传给 ssh 的 destination，不是别名）。 */
+  hostname: string;
+  /** SSH 端口；省略用 ssh 默认（22）。 */
+  port?: number;
+  /** 登录用户名（-l）；省略用 ssh 默认。 */
+  username?: string;
+  /** 私钥 / 证书文件路径（-i，可写 ~/…）；省略用默认密钥 / agent。 */
+  identityFile?: string;
+}
+
+/** 渲染层可见的自定义主机（带「是否已保存密码」，不回传密码本体）。 */
+export interface CustomSshHostView extends CustomSshHost {
+  /** 是否已在应用凭据库（safeStorage 加密）里保存密码。 */
+  hasPassword: boolean;
+}
+
+/** 保存自定义主机的入参。 */
+export interface SshConnectionSaveInput {
+  /** 主机资料（name 是稳定键；编辑时不允许改名）。 */
+  profile: CustomSshHost;
+  /** 密码：字符串=设置/替换；null=清除；undefined=保持不变。 */
+  password?: string | null;
+  /** 新建或编辑：主进程据此拒绝「新建同名」/「编辑不存在」。 */
+  editing: boolean;
+}
+
+/** 保存 / 删除自定义主机的统一结果。 */
+export type SshConnectionResult =
+  | { ok: true; name: string }
+  | { ok: false; error: string };
+
+/** 远程主机（§4.2）：`~/.ssh/config` 导入的别名 + 应用内自定义连接。 */
+export interface RemoteSettings {
+  /**
+   * 用户**主动选择**导入的主机别名（来自 `~/.ssh/config`）。
+   *
+   * 不自动导入全部 Host：ssh 配置里常有一堆内部地址与跳板机，
+   * 全量列出来既吵又会在启动时对每台都发起连接探测。
+   */
+  hosts: string[];
+  /**
+   * 用户手动配置的 SSH 主机（主机 / 用户 / 端口 / 私钥证书）。
+   * 密码不在这里：加密存放在 `userData/ssh-credentials.json`（§4.2）。
+   */
+  customHosts: CustomSshHost[];
 }
 
 /** 配置补丁：允许只更新任意深度的部分字段。 */
@@ -1062,6 +1381,7 @@ export interface AppSettingsPatch {
   backend?: Partial<BackendSettings>;
   model?: Partial<ModelSettings>;
   interaction?: Partial<InteractionSettings>;
+  remote?: Partial<RemoteSettings>;
 }
 
 /** 配置的分类名，用于「重置本页」。 */
@@ -1073,6 +1393,16 @@ export interface SettingsOverride {
   field: string;
   /** 覆盖它的环境变量名。 */
   envVar: string;
+}
+
+/** 一个可选的终端模拟器（设置页「终端程序」下拉用，§7.6）。 */
+export interface TerminalCandidate {
+  /** 稳定标识（`iTerm` / `gnome-terminal` …）。 */
+  id: string;
+  /** 展示名。 */
+  name: string;
+  /** 写入 `backend.terminal` 的值：`.app` 路径或可执行文件路径。 */
+  value: string;
 }
 
 /** `config:get` 的返回：配置本体 + 环境变量覆盖信息 + 生效语言。 */
@@ -1106,7 +1436,7 @@ export interface ConfigApi {
 // Pi 自身设置（AGENTS.md §19）
 // ---------------------------------------------------------------------------
 
-/** Pi 运行时设置（第一层）：走 RPC，立即生效、不落盘。 */
+/** Pi 运行时设置（第一层）：只走 RPC，应用不写配置文件（§0）。 */
 export interface PiRuntimeSettings {
   /** 引导消息投递方式。 */
   steeringMode: "all" | "one-at-a-time";
@@ -1118,146 +1448,12 @@ export interface PiRuntimeSettings {
   autoRetry: boolean;
 }
 
-/** 工具集配置（第二层）。 */
-export interface PiToolsSettings {
-  /** settings.json 里显式配置的 `defaultTools`；空数组表示未配置。 */
-  configured: string[];
-  /** Pi 内置默认工具集，用于界面对比「未配置时会发生什么」。 */
-  builtinDefaults: string[];
-}
-
-/** 压缩相关设置（第二层）。 */
-export interface PiCompactionSettings {
-  /** 是否启用自动压缩；undefined 表示未显式配置。 */
-  enabled?: boolean;
-  /** 触发压缩的剩余 token 阈值。 */
-  reserveTokens?: number;
-  /** 压缩时原样保留的近期 token 数。 */
-  keepRecentTokens?: number;
-}
-
-/** 成本提示开关（第二层）。 */
-export interface PiNoticesSettings {
-  /** 缓存未命中导致重计费时提示。 */
-  cacheMisses?: boolean;
-  /** 缓存预热开销提示。 */
-  cacheWarming?: boolean;
-  /** 压缩与分支摘要开销提示。 */
-  compactionCosts?: boolean;
-}
-
-/** Pi 设置页的完整视图（第二层 + 只读信息）。 */
-export interface PiAgentSettingsView {
-  /** 工具集。 */
-  tools: PiToolsSettings;
-  /** 压缩设置。 */
-  compaction: PiCompactionSettings;
-  /** 模型范围（`enabledModels`）；空数组表示未限制。 */
-  enabledModels: string[];
-  /** 成本提示。 */
-  notices: PiNoticesSettings;
-  /**
-   * Pi 的启动默认值，只读展示（§19.6）。
-   * 应用自身配置会随后覆盖，因此这里不允许编辑。
-   */
-  startupDefaults: {
-    provider: string | null;
-    model: string | null;
-    thinkingLevel: string | null;
-  };
-  /** settings.json 的绝对路径，供界面展示与排障。 */
-  settingsPath: string;
-  /** Pi 的 agent 目录。 */
-  agentDir: string;
-  /** 文件损坏信息；存在时禁止写入。 */
-  corrupt?: { path: string; error: string };
-}
-
-/** 一个自定义 provider（第三层）。 */
-export interface PiProviderEntry {
-  /** provider 键名，例如 `ollama`。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议标识，例如 `openai-completions`。 */
-  api: string;
-  /** 该 provider 下的模型 id 列表。 */
-  models: string[];
-  /**
-   * 可回显的 apiKey：仅当它是 `$VAR` / `!command` 这类间接引用时才有值。
-   * 明文永远不会回传到渲染层（§19.5）。
-   */
-  apiKey?: string;
-  /** 是否已设置密钥（明文或间接引用）。 */
-  hasSecret: boolean;
-  /**
-   * 本界面不认识、但会在写入时原样保留的字段名（§19.5）。
-   * 用于在编辑表单里提示「这些字段不会被删」，避免用户以为编辑会清空它们。
-   */
-  unknownKeys: string[];
-}
-
-/** 新增 / 编辑 provider 的表单输入。 */
-export interface PiProviderInput {
-  /** provider 键名。 */
-  name: string;
-  /** API 基地址。 */
-  baseUrl: string;
-  /** API 协议；空字符串表示沿用已有值。 */
-  api: string;
-  /** 模型 id 列表。 */
-  models: string[];
-  /**
-   * 新密钥。
-   * `undefined` 表示「保持原样」，空字符串表示「清除」。
-   */
-  apiKey?: string;
-}
-
-/** 一次 provider endpoint 探测的结果。 */
-export interface PiProviderProbeResult {
-  /** 是否可达（HTTP 2xx/3xx/401/403 都算「服务在」）。 */
-  reachable: boolean;
-  /** HTTP 状态码；连接失败时不存在。 */
-  status?: number;
-  /** 耗时（毫秒）。 */
-  elapsedMs: number;
-  /** 失败原因或响应摘要。 */
-  detail?: string;
-}
-
-/** Pi 设置与 Provider 的桥（`window.piSettingsApi`）。 */
+/** Pi 运行时设置的桥（`window.piSettingsApi`）。 */
 export interface PiSettingsApi {
-  /** 读取第二层设置视图。 */
-  get(): Promise<PiAgentSettingsView>;
-  /** 写入第二层设置（settings.json）。 */
-  update(patch: {
-    tools?: string[];
-    compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
-    enabledModels?: string[];
-    notices?: { cacheMisses?: boolean; cacheWarming?: boolean; compactionCosts?: boolean };
-  }): Promise<PiAgentSettingsView>;
-
-  /** 读取第一层运行时设置（来自 `get_state`）。 */
+  /** 读取运行时设置（来自 `get_state` 的运行时真值）。 */
   getRuntime(): Promise<PiRuntimeSettings>;
-  /** 修改第一层运行时设置，立即生效。 */
+  /** 修改运行时设置，立即生效（RPC setter；是否落盘由 Pi 决定）。 */
   updateRuntime(patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings>;
-
-  /** 读取 provider 列表。 */
-  getProviders(): Promise<{
-    providers: PiProviderEntry[];
-    modelsPath: string;
-    corrupt?: { path: string; error: string };
-  }>;
-  /** 新增或更新一个 provider。 */
-  saveProvider(input: PiProviderInput): Promise<PiProviderEntry[]>;
-  /** 删除一个 provider。 */
-  removeProvider(name: string): Promise<PiProviderEntry[]>;
-  /**
-   * 探测某个 endpoint 是否可达（用户点击才执行，不随页面加载联网）。
-   * @param baseUrl 要探测的地址。
-   */
-  probeProvider(baseUrl: string): Promise<PiProviderProbeResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,21 +1474,20 @@ export interface PiSkillEntry {
   origin: string;
   /** 技能是否声明「只能通过 /skill:name 调用」。 */
   commandOnly: boolean;
-  /** 当前是否启用（未被 `-path` 排除）。 */
+  /** 当前是否启用（Pi 的 `settings.skills` 未用 `-path` 排除；只读展示）。 */
   enabled: boolean;
 }
 
-/** 技能总览。 */
+/** 技能总览（只读：§0 红线，应用不写 `settings.json`）。 */
 export interface PiSkillsView {
   /** 发现的技能列表。 */
   skills: PiSkillEntry[];
-  /** 是否把技能注册为 `/skill:name` 命令。 */
-  enableSkillCommands: boolean;
-  /** settings.json 路径。 */
-  settingsPath: string;
-  /** settings.json 里显式配置的 skills 条目（供排障）。 */
-  configured: string[];
-  /** 配置文件损坏信息。 */
+  /**
+   * Pi 的 `settings.json` 读不出来时的诊断信息（只读展示）。
+   *
+   * 读不到配置时「排除列表」为空，界面会把所有技能都显示成已启用 ——
+   * 必须让用户知道这个状态不可信。
+   */
   corrupt?: { path: string; error: string };
 }
 
@@ -1344,42 +1539,6 @@ export interface PiMcpView {
   corrupt?: { path: string; error: string };
 }
 
-/** 新增 / 编辑 MCP server 的输入。 */
-export interface PiMcpServerInput {
-  /** server 名；仅字母、数字、下划线与连字符。 */
-  name: string;
-  /** 传输类型。 */
-  transport: "stdio" | "http";
-  /** stdio 可执行文件。 */
-  command: string;
-  /** stdio 参数。 */
-  args: string[];
-  /** http 地址。 */
-  url: string;
-  /**
-   * stdio 的 env，`KEY=VALUE` 多行文本。
-   * `undefined` 表示保持原样（用于编辑时不覆盖已有密钥）。
-   */
-  env?: string;
-  /** http 的 headers，`KEY=VALUE` 多行文本。`undefined` 表示保持原样。 */
-  headers?: string;
-  /** 描述。 */
-  description?: string;
-  /** 服务器级暴露方式；空字符串表示不设置。 */
-  exposure?: string;
-  /** 工具级暴露方式；空字符串表示不设置。 */
-  toolExposure?: string;
-  /** 单次请求超时（秒）；undefined 表示不设置。 */
-  timeout?: number;
-  /**
-   * 写入哪个文件。新增默认 `user`；编辑时沿用条目原有 scope，
-   * 避免把项目级条目复制到用户级（§20.2）。
-   */
-  scope: "user" | "project";
-  /** 是否启用。 */
-  enabled: boolean;
-}
-
 /** 一个 server 的探测结果。 */
 export interface PiMcpProbeEntry {
   /** server 名。 */
@@ -1402,28 +1561,30 @@ export interface PiMcpProbeResult {
 
 /** Skills 与 MCP 的桥（`window.piPiApi`… 实际命名 `window.skillsApi` / `window.mcpApi`）。 */
 export interface SkillsApi {
-  /** 读取技能总览。 */
+  /** 读取技能总览（只读）。 */
   get(): Promise<PiSkillsView>;
-  /** 开关「注册为 /skill:name」。 */
-  setCommandsEnabled(enabled: boolean): Promise<PiSkillsView>;
-  /** 启用 / 禁用单个技能。 */
-  setEnabled(path: string, enabled: boolean): Promise<PiSkillsView>;
-  /** 安装（调 `pi install`）。 */
+  /** 安装（调 `pi install`；写方是 Pi，§0.2 第 5 条）。 */
   install(source: string): Promise<{ output: string; view: PiSkillsView }>;
   /** 卸载（调 `pi remove`）。 */
   remove(source: string): Promise<{ output: string; view: PiSkillsView }>;
+}
+
+/** SSH 管理桥（`window.sshApi`，§4.2）。 */
+export interface SshApi {
+  /** 列出自定义主机（附是否已保存密码）。 */
+  list(): Promise<CustomSshHostView[]>;
+  /** 新增或编辑自定义主机（含可选密码）。 */
+  save(input: SshConnectionSaveInput): Promise<SshConnectionResult>;
+  /** 删除自定义主机（同时删除其加密密码）。 */
+  remove(name: string): Promise<SshConnectionResult>;
+  /** 打开文件选择器挑选私钥/证书文件；取消返回 null。 */
+  pickIdentityFile(): Promise<string | null>;
 }
 
 /** MCP 桥。 */
 export interface McpApi {
   /** 读取 server 列表。 */
   get(): Promise<PiMcpView>;
-  /** 新增或更新 server。 */
-  save(input: PiMcpServerInput): Promise<PiMcpView>;
-  /** 切换 enabled / exposure。 */
-  update(name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView>;
-  /** 删除 server。 */
-  remove(name: string): Promise<PiMcpView>;
   /** 探测连接状态（会真的连接）。 */
   probe(): Promise<PiMcpProbeResult>;
   /** 触发 OAuth 登录；返回取消函数。 */
@@ -1432,6 +1593,4 @@ export interface McpApi {
   logout(name: string): Promise<{ ok: boolean; output: string }>;
   /** 取消正在进行的登录。 */
   cancelLogin(): Promise<void>;
-  /** 读取 mcp.log 尾部。 */
-  logTail(): Promise<string>;
 }

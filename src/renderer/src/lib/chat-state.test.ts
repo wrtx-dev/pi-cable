@@ -218,4 +218,60 @@ describe("重试的收尾", () => {
     expect(state.retry).toBeNull();
     expect(state.streaming).toBe(false);
   });
+
+  it("取消重试（clearRetry）只摘卡片，不改变流式标志", () => {
+    const streaming = chatReducer(
+      chatReducer(initialChatState, { type: "event", event: { type: "agent_start" } }),
+      {
+        type: "event",
+        at: 1_000,
+        event: {
+          type: "auto_retry_start",
+          attempt: 2,
+          maxAttempts: 3,
+          delayMs: 5000,
+          errorMessage: "rate limited",
+        },
+      },
+    );
+    expect(streaming.retry).not.toBeNull();
+
+    const cancelled = chatReducer(streaming, { type: "clearRetry" });
+    expect(cancelled.retry).toBeNull();
+    // `abort_retry` 不中止整轮：流式标志必须保持（Pi 之后会自己收尾）。
+    expect(cancelled.streaming).toBe(true);
+  });
+
+  it("没有重试时 clearRetry 是空操作（返回同一对象）", () => {
+    const state = chatReducer(initialChatState, { type: "clearRetry" });
+    expect(state).toBe(initialChatState);
+  });
+
+  it("用户取消后 Pi 的 auto_retry_end 不产生错误提示", () => {
+    // Pi 在 `abort_retry` 之后会发 success:false + "Retry cancelled"；
+    // 那是预期结果，界面不该把它当成故障横幅。
+    const cancelled = chatReducer(startRetry(), { type: "clearRetry" });
+    const ended = chatReducer(cancelled, {
+      type: "event",
+      event: { type: "auto_retry_end", success: false, attempt: 1, finalError: "Retry cancelled" },
+    });
+
+    expect(ended.retry).toBeNull();
+    expect(ended.lastError).toBeNull();
+    expect(ended.retryCancelled).toBe(false);
+  });
+
+  it("没人取消时 auto_retry_end 的失败仍然留下错误信息", () => {
+    const ended = chatReducer(startRetry(), {
+      type: "event",
+      event: { type: "auto_retry_end", success: false, attempt: 3, finalError: "529 overloaded" },
+    });
+    expect(ended.lastError).toBe("529 overloaded");
+  });
+
+  it("新一轮开始会清掉「刚取消过」的标记", () => {
+    const cancelled = chatReducer(startRetry(), { type: "clearRetry" });
+    const started = chatReducer(cancelled, { type: "event", event: { type: "agent_start" } });
+    expect(started.retryCancelled).toBe(false);
+  });
 });

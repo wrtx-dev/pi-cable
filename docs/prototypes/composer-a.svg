@@ -1,0 +1,61 @@
+<svg width="1180" height="560" viewBox="0 0 1180 560" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif; fill: #1C1C20; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      .muted { fill: #5F5F69; }
+      .dim { fill: #A2A2AB; }
+      .stroke { stroke: #5A5A63; stroke-width: 1.4; fill: none; stroke-linecap: round; }
+      .stroke-dim { stroke: #9A9AA4; stroke-width: 1.3; fill: none; stroke-linecap: round; }
+    </style>
+    <filter id="sh-rest" x="-10%" y="-40%" width="120%" height="200%">
+      <feDropShadow dx="0" dy="2" stdDeviation="6" flood-color="#241f17" flood-opacity="0.07" />
+    </filter>
+    <filter id="sh-focus" x="-10%" y="-40%" width="120%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="12" flood-color="#241f17" flood-opacity="0.14" />
+    </filter>
+  </defs>
+
+  <rect width="1180" height="560" fill="#FFFFFF" />
+
+  <!-- 上方两条消息卡片：只用来交待「输入框要和内容区分开」 -->
+  <rect x="222" y="20" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <text x="236" y="42" font-size="12" class="mono muted">$_</text>
+  <text x="258" y="42" font-size="12" class="mono">bash</text>
+  <text x="292" y="42" font-size="12" class="mono" fill="#3A3A42">npm run typecheck</text>
+  <text x="936" y="42" font-size="11" text-anchor="end" class="mono dim">2s</text>
+
+  <rect x="222" y="60" width="736" height="34" rx="8" fill="#F4F4F5" />
+  <path d="M238 73 l4 -4 l4 4" class="stroke-dim" />
+  <text x="258" y="82" font-size="12.5" class="muted">思考过程</text>
+  <text x="936" y="82" font-size="11" text-anchor="end" class="mono dim">387 字</text>
+
+  <!-- ================= 方案 A：浮起白卡 ================= -->
+  <text x="222" y="122" font-size="11" letter-spacing="0.08em" class="dim">默认</text>
+  <rect x="222" y="134" width="736" height="96" rx="14" fill="#FFFFFF" stroke="#E4E4E6" stroke-width="1" filter="url(#sh-rest)" />
+  <text x="248" y="172" font-size="14" fill="#9C9CA5">向 Pi 描述你的任务…</text>
+  <rect x="244" y="192" width="74" height="16" rx="4" fill="#EDEDF0" />
+  <text x="281" y="203.5" font-size="9" text-anchor="middle" class="mono" fill="#5A5A63">OPENCODE-GO</text>
+  <text x="326" y="204" font-size="12.5" fill="#3A3A42">DeepSeek V4.1 Flash</text>
+  <path d="M456 197 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M485 191 L476 202 H482 L479 209 L489 197 H483 Z" fill="#5A5A63" />
+  <text x="492" y="204" font-size="12.5" fill="#3A3A42">高</text>
+  <path d="M510 197 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M926 212 v-14 M920 204 l6 -6 l6 6" class="stroke-dim" stroke-width="1.5" />
+
+  <text x="222" y="286" font-size="11" letter-spacing="0.08em" class="dim">聚焦</text>
+  <rect x="222" y="298" width="736" height="96" rx="14" fill="#FFFFFF" stroke="#8C8A85" stroke-width="1" filter="url(#sh-focus)" />
+  <rect x="216" y="292" width="748" height="108" rx="18" fill="none" stroke="#8C8A85" stroke-width="3" opacity="0.16" />
+  <text x="248" y="336" font-size="14" fill="#6F6F78">向 Pi 描述你的任务…</text>
+  <rect x="244" y="356" width="74" height="16" rx="4" fill="#EDEDF0" />
+  <text x="281" y="367.5" font-size="9" text-anchor="middle" class="mono" fill="#5A5A63">OPENCODE-GO</text>
+  <text x="326" y="368" font-size="12.5" fill="#3A3A42">DeepSeek V4.1 Flash</text>
+  <path d="M456 361 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M485 355 L476 366 H482 L479 373 L489 361 H483 Z" fill="#5A5A63" />
+  <text x="492" y="368" font-size="12.5" fill="#3A3A42">高</text>
+  <path d="M510 361 l3.5 3.5 l3.5 -3.5" class="stroke-dim" />
+  <path d="M926 376 v-14 M920 368 l6 -6 l6 6" class="stroke-dim" stroke-width="1.5" />
+
+  <text x="222" y="440" font-size="11" class="dim">默认：白卡 + 1px 边 + 轻阴影；聚焦：边框加深 + 外圈 3px 光晕 + 阴影上浮。</text>
+  <text x="222" y="462" font-size="11" class="dim">重点靠「阴影 + 圆角 14」拉开，输入区仍然是干净的白。</text>
+</svg>

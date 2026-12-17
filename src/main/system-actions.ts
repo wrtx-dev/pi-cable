@@ -10,61 +10,62 @@
  */
 
 import { spawn } from "node:child_process";
-import { access, realpath, stat } from "node:fs/promises";
+import { access, chmod, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { shell } from "electron";
 import { tm } from "./i18n";
-
-/** 某个终端模拟器的启动方式。 */
-interface TerminalSpec {
-  /** 可执行文件名（用于探测是否存在）。 */
-  bin: string;
-  /**
-   * 构造参数。
-   *
-   * @param dir 目标工作目录。
-   * @returns 传给 `spawn` 的参数数组。
-   */
-  args: (dir: string) => string[];
-}
+import { isValidSshAlias } from "./ssh-config";
+import { buildSshInvocation } from "./ssh-targets";
+import {
+  defaultTerminalLaunch,
+  knownTerminalArgs,
+  knownTerminalCommandArgs,
+  remoteTerminalCommand,
+  resolveConfiguredTerminal,
+  resolveConfiguredTerminalCommand,
+  shellQuote,
+  splitCommand,
+  type TerminalLaunch,
+} from "./terminal";
 
 /**
- * Linux 下已知终端模拟器的「指定工作目录」方式。
+ * Linux 下自动探测的候选顺序（与 `$TERMINAL` 一起构成探测链）。
  *
- * 各家参数互不兼容，必须逐个映射；顺序即优先级，
- * 与 `$TERMINAL` 一起构成探测链。
+ * 参数映射在 `terminal.ts` 的已知终端表里，这里只关心「先试谁」。
  */
-const LINUX_TERMINALS: TerminalSpec[] = [
-  // ghostty 的 cwd 参数与 alacritty 同为 --working-directory。
-  { bin: "ghostty", args: (dir) => [`--working-directory=${dir}`] },
-  // x-terminal-emulator 是 Debian 的软链封装；参数是否成立取决于被指向的终端，
-  // 因此这里用最通用的 -e 形式，由 shell 自己 cd。
-  {
-    bin: "x-terminal-emulator",
-    args: (dir) => ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`],
-  },
-  { bin: "gnome-terminal", args: (dir) => [`--working-directory=${dir}`] },
-  { bin: "konsole", args: (dir) => ["--workdir", dir] },
-  { bin: "xfce4-terminal", args: (dir) => [`--working-directory=${dir}`] },
-  { bin: "kitty", args: (dir) => ["--directory", dir] },
-  { bin: "alacritty", args: (dir) => ["--working-directory", dir] },
-  { bin: "wezterm", args: (dir) => ["start", "--cwd", dir] },
-  { bin: "foot", args: (dir) => ["--working-directory", dir] },
-  // 兜底：xterm 没有工作目录参数，只能让 shell 自己 cd。
-  { bin: "xterm", args: (dir) => ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`] },
+const AUTO_TERMINALS = [
+  "ghostty",
+  "x-terminal-emulator",
+  "gnome-terminal",
+  "konsole",
+  "xfce4-terminal",
+  "kitty",
+  "alacritty",
+  "wezterm",
+  "foot",
+  "footclient",
+  "tilix",
+  "terminator",
+  "xterm",
 ];
 
+/** 尚未清理的远程终端临时目录（含 `.command` 与短命密码文件），退出时兜底删除。 */
+const pendingRemoteTerminalDirs = new Set<string>();
+
 /**
- * 为 shell 字符串加单引号并转义内部单引号。
+ * 清理所有尚未回收的远程终端临时目录。
  *
- * 仅在 `xterm` 兜底路径里用到（它的参数只能是一个 shell 命令字符串）。
- * 其余终端都是直接把目录作为独立参数传入，无需转义。
- *
- * @param value 原始字符串。
- * @returns 可安全嵌入 shell 命令的单引号包裹字符串。
+ * 正常路径由 60s 定时器（或脚本自删）处理；应用退出/崩溃前再兜底一次，
+ * 避免含密码的文件留在系统临时目录里。
  */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
+export async function cleanupRemoteTerminalTempDirs(): Promise<void> {
+  const dirs = [...pendingRemoteTerminalDirs];
+  pendingRemoteTerminalDirs.clear();
+  await Promise.all(
+    dirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => undefined)),
+  );
 }
 
 /**
@@ -103,38 +104,53 @@ async function isExecutable(bin: string): Promise<boolean> {
  * @param args 参数数组。
  * @returns 启动成功返回 null，失败返回可读错误信息。
  */
-function launchDetached(bin: string, args: string[]): Promise<string | null> {
+function launchDetached(
+  bin: string,
+  args: string[],
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    /** 只结算一次，避免 spawn 事件与异步 error 互相覆盖。 */
+    const finish = (error: string | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(error);
+    };
+
     try {
       const child = spawn(bin, args, {
         // 不继承 stdio：终端自己接管界面，我们不需要也不应该读它的输出。
         stdio: "ignore",
         detached: true,
-        // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置。
-        env: process.env,
+        // 未知终端靠继承 cwd 打开到目标目录；已知终端会用各自的参数，cwd 兜底也无害。
+        cwd,
+        // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置；
+        // 远程终端带 askpass 时传入含 SSH_ASKPASS / 密码变量的副本。
+        env: env ?? process.env,
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
-      child.once("error", (error) => resolve(tm("main.termLaunchFailed", { bin, detail: error.message })));
-
-      // unref 后主进程不会因这个子进程而保持存活。
-      child.unref();
-      resolve(null);
+      // 必须等真正的 `spawn` 事件再结算成功：之前同步 `resolve(null)` 会把
+      // ENOENT 等异步失败吞掉，界面表现为「点了没反应」却没有任何错误。
+      child.once("error", (error) =>
+        finish(tm("main.termLaunchFailed", { bin, detail: error.message })),
+      );
+      child.once("spawn", () => {
+        // unref 后主进程不会因这个子进程而保持存活。
+        child.unref();
+        finish(null);
+      });
     } catch (error) {
-      resolve(tm("main.termLaunchFailed", { bin, detail: error instanceof Error ? error.message : String(error) }));
+      finish(
+        tm("main.termLaunchFailed", {
+          bin,
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
     }
   });
-}
-
-/**
- * 按可执行文件名查找既知的启动方式。
- *
- * @param bin 可执行文件名或路径。
- * @returns 匹配的规格；未知终端返回 undefined。
- */
-function specForBin(bin: string): TerminalSpec | undefined {
-  const name = bin.split("/").pop() ?? bin;
-  return LINUX_TERMINALS.find((item) => item.bin === name);
 }
 
 /**
@@ -156,8 +172,7 @@ async function resolveRealPath(bin: string): Promise<string | null> {
 
   for (const candidate of candidates) {
     try {
-      const resolved = await realpath(candidate);
-      return resolved;
+      return await realpath(candidate);
     } catch {
       // 继续下一个候选。
     }
@@ -166,58 +181,229 @@ async function resolveRealPath(bin: string): Promise<string | null> {
 }
 
 /**
+ * 执行一次启动：探测 → 组装参数 → detached 运行。
+ *
+ * @param launch 解析好的命令。
+ * @returns 成功返回 null；失败返回可读原因。
+ */
+async function runLaunch(launch: TerminalLaunch): Promise<string | null> {
+  // 只对「按名字找」的路径做可执行探测：绝对路径交给 spawn 自己报错，
+  // 这样 `open -a`、`.app` 之类不适用 PATH 探测的入口不会被误判。
+  if (!launch.file.includes("/") && launch.file !== "open" && launch.file !== "cmd") {
+    if (!(await isExecutable(launch.file))) return tm("main.termNotFound");
+  }
+  return launchDetached(launch.file, launch.args, launch.cwd, launch.env);
+}
+
+/**
  * 在指定目录打开系统终端。
  *
- * 探测顺序：`$TERMINAL` → 已知终端列表 → `xterm`。
+ * 解析顺序（§7.8）：
+ * 1. 设置页 `backend.terminal`（用户显式指定，原样尊重，包含参数）；
+ * 2. `$TERMINAL`；
+ * 3. 已知终端列表；
+ * 4. 平台默认（macOS `Terminal.app` / Windows `cmd`）；Linux 找不到就报错。
  *
  * @param dir 目标工作目录（由主进程解析，不来自渲染层）。
+ * @param configured 设置页指定的终端命令；空表示自动。
  * @returns 成功返回 null；失败返回可读原因，供 UI 提示。
  */
-export async function openTerminal(dir: string): Promise<string | null> {
+export async function openTerminal(dir: string, configured = ""): Promise<string | null> {
   const exists = await stat(dir).then(
     (info) => info.isDirectory(),
     () => false,
   );
   if (!exists) return tm("main.termDirMissing", { path: dir });
 
+  // 1) 设置页显式指定：即使不在已知表里也照用（未知的靠继承 cwd）。
+  const explicit = resolveConfiguredTerminal(process.platform, configured, dir);
+  if (explicit) return runLaunch(explicit);
+
+  // 2) `$TERMINAL`：保留完整路径与参数（此前只取 basename，绝对路径会被丢掉）。
+  const envTerminal = splitCommand(process.env.TERMINAL ?? "");
+  if (envTerminal) {
+    const known = knownTerminalArgs(envTerminal.file);
+    if (known) {
+      return runLaunch({ file: envTerminal.file, args: [...envTerminal.args, ...known(dir)] });
+    }
+    if (await isExecutable(envTerminal.file)) {
+      return launchDetached(envTerminal.file, envTerminal.args, dir);
+    }
+  }
+
+  // 3) 已知终端列表（Linux / 其他 POSIX）。
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    for (const bin of AUTO_TERMINALS) {
+      if (!(await isExecutable(bin))) continue;
+
+      // 软链封装（如 x-terminal-emulator）优先解析真实终端，用它的专用参数
+      // 能更好地保留工作目录语义；解析不出已知终端时才用封装自身的通用参数。
+      const real = await resolveRealPath(bin);
+      const realArgs = real ? knownTerminalArgs(real) : undefined;
+      const args = realArgs ?? knownTerminalArgs(bin);
+      if (real && realArgs && !real.endsWith(`/${bin}`)) {
+        return launchDetached(real, realArgs(dir));
+      }
+      if (args) return launchDetached(bin, args(dir));
+      return launchDetached(bin, [], dir);
+    }
+  }
+
+  // 4) 平台默认。
+  const fallback = defaultTerminalLaunch(process.platform, dir);
+  if (fallback) return runLaunch(fallback);
+
+  return tm("main.termNotFound");
+}
+
+/**
+ * 在 macOS 上用临时 `.command` 脚本经 `open -a` 运行一条命令。
+ *
+ * 为什么用脚本：`open -a Terminal` 只能传目录，没有统一的「在指定终端里执行 argv」
+ * 语法（.app 由用户配置，可能是 Terminal / iTerm / Ghostty）。`.command` 文件是
+ * macOS 终端应用的通用入口；脚本放在 0700 的临时目录、只含一行 `exec ssh …`，
+ * 60 秒后自动清理，不触碰 Pi 的配置目录（§0、§7.8）。
+ *
+ * @param app 终端应用（`.app` 路径或应用名，如 `Terminal`）。
+ * @param extraArgs 用户为终端配置的额外参数。
+ * @param argv 要执行的命令 argv。
+ * @returns 成功返回 null；失败返回可读原因。
+ */
+async function launchMacCommandScript(
+  app: string,
+  extraArgs: string[],
+  argv: string[],
+  envOverrides?: Record<string, string>,
+): Promise<string | null> {
+  let dir: string | null = null;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "pi-cable-remote-term-"));
+    pendingRemoteTerminalDirs.add(dir);
+    const script = join(dir, "open.command");
+    // 通过 `open -a` 启动的终端应用不会继承本进程环境：askpass 相关变量必须
+    // 写进临时脚本（0700，60s 后或退出时删除）。密码**不直接写进脚本文本**：
+    // 另存一个 0600 的短命文件，脚本读取后立刻删除该文件并 `rm -f "$0"`，
+    // 这样即使遗留也只剩脚本壳，不含密码本体。
+    const directEnv = Object.entries(envOverrides ?? {}).filter(
+      ([key]) => key !== "PI_CABLE_SSH_PASSWORD",
+    );
+    const lines = ["#!/bin/sh", ...directEnv.map(([key, value]) => `export ${key}=${shellQuote(value)}`)];
+    const password = envOverrides?.PI_CABLE_SSH_PASSWORD;
+    if (password !== undefined) {
+      const passwordPath = join(dir, "password");
+      await writeFile(passwordPath, password, { encoding: "utf8", mode: 0o600 });
+      await chmod(passwordPath, 0o600);
+      lines.push(`export PI_CABLE_SSH_PASSWORD="$(cat ${shellQuote(passwordPath)})"`);
+      lines.push(`rm -f ${shellQuote(passwordPath)}`);
+    }
+    lines.push('rm -f "$0"', `exec ${argv.map(shellQuote).join(" ")}`);
+    await writeFile(script, `${lines.join("\n")}\n`, {
+      encoding: "utf8",
+      mode: 0o700,
+    });
+    await chmod(script, 0o700);
+    const error = await launchDetached("open", ["-a", app, ...extraArgs, script]);
+    if (error) {
+      pendingRemoteTerminalDirs.delete(dir);
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      return error;
+    }
+    const cleanupDir = dir;
+    const timer = setTimeout(() => {
+      pendingRemoteTerminalDirs.delete(cleanupDir);
+      void rm(cleanupDir, { recursive: true, force: true }).catch(() => undefined);
+    }, 60_000);
+    timer.unref();
+    return null;
+  } catch (cause) {
+    if (dir) {
+      pendingRemoteTerminalDirs.delete(dir);
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    return tm("main.remoteTerminalScriptFailed", {
+      detail: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+}
+
+/**
+ * 在当前远程会话的 workspace 打开系统终端（§7.8）。
+ *
+ * 安全边界与 `openTerminal` 一致：host 与 workspace 由主进程从活动运行时读取，
+ * 不接受渲染层传参；host 再过一次 `isValidSshAlias`；argv 以独立参数交给终端。
+ * `ssh -t` 进入远端 workspace 并启动登录 shell；未知终端返回可读错误（无法可靠传命令）。
+ *
+ * @param host 远程主机别名（来自活动运行时）。
+ * @param dir 远端 workspace 绝对路径（来自活动运行时）。
+ * @param configured 设置页 `backend.terminal`。
+ * @returns 成功返回 null；失败返回可读错误。
+ */
+export async function openRemoteTerminal(
+  host: string,
+  dir: string,
+  configured = "",
+): Promise<string | null> {
+  if (!isValidSshAlias(host)) return tm("main.sshHostInvalid", { host });
+  if (dir.trim() === "") return tm("main.termDirMissing", { path: dir });
+  // 自定义主机（端口 / 用户 / 证书 / 密码 askpass）与 ssh config 别名走同一解析器。
+  const invocation = buildSshInvocation(host, remoteTerminalCommand(dir), {
+    tty: true,
+    keepalive: true,
+  });
+  const argv = [invocation.file, ...invocation.args];
+
   if (process.platform === "darwin") {
-    // macOS 的 Terminal.app 支持用目录作为参数打开新窗口。
-    return launchDetached("open", ["-a", "Terminal", dir]);
+    const requested = configured.trim() || process.env.TERMINAL?.trim() || "";
+    if (requested !== "") {
+      const parsed = splitCommand(requested);
+      if (parsed?.file.endsWith(".app")) {
+        return launchMacCommandScript(parsed.file, parsed.args, argv, invocation.askpassEnv);
+      }
+      const launch = resolveConfiguredTerminalCommand("darwin", requested, argv);
+      if (launch) return runLaunch({ ...launch, env: invocation.env });
+      return tm("main.remoteTerminalUnsupported", {
+        terminal: parsed?.file ?? requested,
+      });
+    }
+    return launchMacCommandScript("Terminal", [], argv, invocation.askpassEnv);
+  }
+
+  if (configured.trim() !== "") {
+    const launch = resolveConfiguredTerminalCommand(process.platform, configured, argv);
+    if (launch) return runLaunch({ ...launch, env: invocation.env });
+    return tm("main.remoteTerminalUnsupported", {
+      terminal: splitCommand(configured)?.file ?? configured,
+    });
+  }
+
+  const envTerminal = process.env.TERMINAL?.trim() ?? "";
+  if (envTerminal !== "") {
+    const launch = resolveConfiguredTerminalCommand(process.platform, envTerminal, argv);
+    if (launch) return runLaunch({ ...launch, env: invocation.env });
+    return tm("main.remoteTerminalUnsupported", {
+      terminal: splitCommand(envTerminal)?.file ?? envTerminal,
+    });
   }
 
   if (process.platform === "win32") {
-    // cmd /K 保持窗口打开；路径作为独立参数传入，不拼接字符串。
-    return launchDetached("cmd", ["/c", "start", "cmd", "/K", "cd", "/d", dir]);
-  }
-
-  // 用户显式指定的终端优先。未知终端也照用，只是参数按通用形式兜底，
-  // 否则像 ghostty 这种不在表里的终端会被静默忽略。
-  const preferred = process.env.TERMINAL?.trim();
-  if (preferred) {
-    const name = preferred.split("/").pop() ?? preferred;
-    if (await isExecutable(name)) {
-      const spec = specForBin(name);
-      return launchDetached(
-        name,
-        spec ? spec.args(dir) : ["-e", "sh", "-c", `cd ${shellQuote(dir)} && exec $SHELL`],
-      );
+    const wt = knownTerminalCommandArgs("wt");
+    if (wt && (await isExecutable("wt"))) {
+      return runLaunch({ file: "wt", args: wt(argv), env: invocation.env });
     }
+    return tm("main.remoteTerminalUnsupported", { terminal: "cmd" });
   }
 
-  // 已知终端列表：先按名字找，命中且可执行就用它的专用参数。
-  for (const spec of LINUX_TERMINALS) {
-    if (!(await isExecutable(spec.bin))) continue;
-
-    // 软链封装（如 x-terminal-emulator）优先解析真实终端，用它的专用参数能
-    // 更好地保留工作目录语义；解析不出已知终端时才用封装自身的通用参数。
-    const real = await resolveRealPath(spec.bin);
-    const realSpec = real ? specForBin(real) : undefined;
-    if (realSpec && realSpec.bin !== spec.bin) {
-      return launchDetached(realSpec.bin, realSpec.args(dir));
+  // Linux / 其他 POSIX：与 openTerminal 相同的候选顺序；每个已知终端都有命令映射。
+  for (const bin of AUTO_TERMINALS) {
+    if (!(await isExecutable(bin))) continue;
+    const real = await resolveRealPath(bin);
+    const realMapper = real ? knownTerminalCommandArgs(real) : undefined;
+    if (real && realMapper && !real.endsWith(`/${bin}`)) {
+      return runLaunch({ file: real, args: realMapper(argv), env: invocation.env });
     }
-    return launchDetached(spec.bin, spec.args(dir));
+    const mapper = knownTerminalCommandArgs(bin);
+    if (mapper) return runLaunch({ file: bin, args: mapper(argv), env: invocation.env });
   }
-
   return tm("main.termNotFound");
 }
 

@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn } from "@renderer/lib/utils";
 import type { ModelInfo, SessionState } from "@shared/types";
 

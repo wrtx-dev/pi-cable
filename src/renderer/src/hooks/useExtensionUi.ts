@@ -322,7 +322,9 @@ export function useExtensionUi(runtimeId: string): ExtensionUiController {
           return;
       }
     },
-    [],
+    // `runtimeId` 必须进依赖：超时自动取消时要带着**当前**运行时 id 发响应，
+    // 闭包停在首帧（""）会让响应必然失败，Pi 侧一直阻塞到它自己的超时。
+    [runtimeId],
   );
 
   useEffect(() => {

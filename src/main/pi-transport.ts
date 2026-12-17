@@ -11,6 +11,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
+import { buildSshInvocation } from "./ssh-targets";
 import { tm } from "./i18n";
 
 /**
@@ -37,8 +38,30 @@ export interface ExitInfo {
 export interface TransportStartOptions {
   /** `pi` 可执行文件；空或未传时走 `PI_GUI_PI_PATH` / PATH。 */
   piPath?: string;
-  /** 追加在 `--mode rpc --no-session` 之后的参数（如 `--append-system-prompt`）。 */
+  /**
+   * 远端 `pi` 的绝对路径（仅 `kind: "ssh"` 使用）。
+   *
+   * 非交互 ssh 的 PATH 常常看不到远端安装的 pi（nvm 不加载、`.bashrc` 不执行），
+   * 所以远端优先用探测到的绝对路径，探测不到才退回裸 `pi`。
+   */
+  remotePiPath?: string;
+  /**
+   * 前置到远端 PATH 的目录（冒号分隔）。
+   *
+   * 远端 pi 的启动器 / nvm 装的 pi 需要 `node`，而非交互 ssh 的 PATH 里没有它
+   * （见 ssh-probe 的注释）。
+   */
+  remotePathPrefix?: string;
+  /** 追加在 `--mode rpc` 之后的参数（如 `--session-dir`、`--append-system-prompt`）。 */
   extraArgs?: string[];
+  /**
+   * 解析前的行过滤器：返回 false 时**不解析**这一行（直接丢弃）。
+   *
+   * 用于丢弃工具输出的中间累计快照（§6.2、§7.9）：10MB 输出分 100 次推送时，
+   * 逐条 `JSON.parse` 要解析约 500MB 的 JSON，而最终结果由 `tool_execution_end` 给出。
+   * 默认不设，即逐条解析。
+   */
+  acceptLine?: (line: string) => boolean;
 }
 
 /**
@@ -162,19 +185,16 @@ export class LocalProcessTransport implements PiTransport {
   private draining = false;
 
   /**
-   * 以子进程方式启动 `pi --mode rpc --no-session`。
+   * 以子进程方式启动 `pi --mode rpc`。
+   *
+   * 刻意**不带** `--no-session`：那是「内存会话、不落盘」，会让 GUI 里新建的会话
+   * 在子进程退出后消失（§6.1）。
    *
    * @param target 必须是 `local` 目标；SSH 变体为预留。
    * @param options 可执行文件位置与附加 CLI 参数。
    * @throws 传入非本地目标、可执行文件缺失，或进程在启动宽限期内退出时抛出。
    */
   async start(target: Target, options: TransportStartOptions = {}): Promise<void> {
-    if (target.kind !== "local") {
-      // 这里选择明确报错而不是静默降级为本地启动：
-      // 请求 SSH 却得到本地行为，会导致工具在错误的主机上执行。
-      throw new Error(tm("main.unsupportedTarget", { kind: target.kind }));
-    }
-
     if (this.child) {
       throw new Error(tm("main.transportAlreadyStarted"));
     }
@@ -186,27 +206,63 @@ export class LocalProcessTransport implements PiTransport {
     this.writeQueue = [];
     this.draining = false;
 
-    // 可执行文件优先级：显式传入 > 环境变量 > PATH 上的 `pi`。
-    const exe = options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
+    // 本地 / 远程只在「拉起什么进程」上有差别：之后的 stdout 解码、stderr 收集、
+    // 退出与背压处理完全共用（§4.2 的核心约束）。
+    const isSsh = target.kind === "ssh";
+
+    // 本地：显式传入 > 环境变量 > PATH 上的 `pi`。
+    // 远程：可执行文件名固定为 `ssh`（连接参数统一由 ssh-targets 解析，§4.2）。
+    const exe = isSsh
+      ? "ssh"
+      : options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
 
     // 附加参数紧跟基础参数：顺序对 CLI 解析无影响，
     // 但保持「基础在前」便于阅读进程列表时排查。
-    const args = [...RPC_ARGS, ...(options.extraArgs ?? [])];
+    let args: string[];
+    let env: NodeJS.ProcessEnv = process.env;
+    if (target.kind === "ssh") {
+      // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
+      // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
+      // `buildSshInvocation` 负责 BatchMode / 保活 / 自定义主机选项与 askpass 环境。
+      const invocation = buildSshInvocation(
+        target.host,
+        buildRemoteCommand(
+          [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
+          target.cwd,
+          options.remotePathPrefix?.trim(),
+        ),
+        { keepalive: true },
+      );
+      args = invocation.args;
+      env = invocation.env;
+    } else {
+      args = [...RPC_ARGS, ...(options.extraArgs ?? [])];
+    }
 
     // 使用 `spawn`（而非 `exec`）保持 stdout 为可流式读取的流，
     // 这是协议持续排空管道的要求。
     const child = spawn(exe, args, {
-      cwd: target.cwd,
+      // ssh 的 cwd 只影响本地端（无实际作用）；远端目录由命令里的 `cd` 决定。
+      cwd: isSsh ? undefined : target.cwd,
       // stderr 同样接管：无人读取的 stderr 管道也会让子进程阻塞。
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env,
     });
     this.child = child;
+
+    // stdin 必须挂 error 监听：子进程在我们「检查 writable → 写入」之间退出时，
+    // 内核会异步抛 EPIPE，未监听就是**未捕获异常**，直接崩溃整个主进程
+    // （实测：远端 ssh 断开 / pi 崩溃后按回车，200 次内必现）。
+    child.stdin.on("error", (error: Error) => {
+      this.appendStderr(`[stdin] ${error.message}\n`);
+    });
 
     // --- stdout：解码 JSONL 并分发记录 --------------------------------
     child.stdout.on("data", (chunk: Buffer) => {
       // 即使没有任何监听者也要持续排空，确保 OS 管道永不写满。
       for (const line of this.decoder.push(chunk)) {
+        // 解析前先过一遍过滤器：被丢弃的行同样已经从管道读走，不会造成背压。
+        if (options.acceptLine && !options.acceptLine(line)) continue;
         let record: PiRecord;
         try {
           record = JSON.parse(line) as PiRecord;
@@ -482,4 +538,42 @@ export class LocalProcessTransport implements PiTransport {
     const info: ExitInfo = { code, signal };
     for (const listener of this.exitListeners) listener(info);
   }
+}
+
+/**
+ * 把一段命令与参数转成可以安全交给远端 shell 的单引号形式。
+ *
+ * 单引号里除单引号本身都是字面量，因此只需处理 `'` → `'\''`。
+ * 这样 `--session-dir "/path with space"` 在远端不会被拆成两个参数。
+ *
+ * @param value 单个参数。
+ * @returns 加好引号的片段。
+ */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * 构造远端命令：`cd <cwd> && exec <pi> <args...>`。
+ *
+ * 用 `exec` 让远端 shell 被 pi 替换掉，这样从本地 `ssh` 发 SIGTERM 时
+ * 信号能直接到 pi 本身（否则会先杀 shell，pi 变成孤儿）。
+ *
+ * @param argv 远端要执行的命令与参数（第一个是命令名）。
+ * @param cwd 远端工作目录；缺省表示用登录目录。
+ * @returns 供 `ssh <host> <command>` 使用的单条命令字符串。
+ */
+function buildRemoteCommand(
+  argv: string[],
+  cwd: string | undefined,
+  pathPrefix: string | undefined,
+): string {
+  // PATH 前缀放在最前面：远端 pi（或其启动器）靠 PATH 找 node，
+  // 非交互 ssh 不会加载 nvm / .bashrc（`ser` 上实测 code=127）。
+  const prefix =
+    pathPrefix === undefined || pathPrefix === ""
+      ? ""
+      : `PATH=${shellQuote(pathPrefix)}:"$PATH" `;
+  const command = `${prefix}exec ${argv.map(shellQuote).join(" ")}`;
+  return cwd ? `cd ${shellQuote(cwd)} && ${command}` : command;
 }

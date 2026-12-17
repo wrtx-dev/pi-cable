@@ -17,6 +17,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { resolveLanguage, type Language } from "../shared/i18n";
 import { setMainLanguage } from "./i18n";
+import { normalizeCustomSshHost } from "./ssh-connections";
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -59,7 +60,7 @@ export function defaultSettings(): AppSettings {
       theme: "system",
       // 语言同样默认跟随系统（§18）。
       language: "system",
-      fontSize: 15,
+      fontSize: 14,
       codeFontSize: 13,
     },
     backend: {
@@ -67,12 +68,19 @@ export function defaultSettings(): AppSettings {
       piPath: "",
       sessionDir: "",
       cwd: "",
+      terminal: "",
       // 程序维护：首次启动时为空，成功切换 workspace 后由主进程写入（§7.10）。
       lastWorkspace: "",
     },
     model: {
       defaultModel: null,
       defaultThinkingLevel: null,
+    },
+    remote: {
+      // 默认不导入任何远程主机：由用户在「主机」对话框里显式勾选（§4.2）。
+      hosts: [],
+      // 应用内自定义 SSH 主机（主机/用户/端口/证书；密码单独加密存储）。
+      customHosts: [],
     },
     interaction: {
       sendKey: "enter",
@@ -153,6 +161,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const backend = subObject(raw, "backend");
   const model = subObject(raw, "model");
   const interaction = subObject(raw, "interaction");
+  const remote = subObject(raw, "remote");
 
   // 默认模型的校验比其它字段稍严：provider 与 id 必须都是非空字符串，
   // 否则会把一个无法 `set_model` 的对象塞进启动流程。
@@ -192,12 +201,48 @@ export function normalizeSettings(raw: unknown): AppSettings {
       piPath: asString(backend.piPath, defaults.backend.piPath).trim(),
       sessionDir: asString(backend.sessionDir, defaults.backend.sessionDir).trim(),
       cwd: asString(backend.cwd, defaults.backend.cwd).trim(),
+      terminal: asString(backend.terminal, defaults.backend.terminal).trim(),
       lastWorkspace: asString(backend.lastWorkspace, defaults.backend.lastWorkspace).trim(),
     },
     model: {
       defaultModel,
       defaultThinkingLevel:
         typeof model.defaultThinkingLevel === "string" ? model.defaultThinkingLevel : null,
+    },
+    remote: {
+      // 只接受字符串数组并去重：损坏的配置不能让侧栏崩掉。
+      hosts: Array.isArray(remote?.hosts)
+        ? [
+            ...new Set(
+              remote.hosts
+                .filter((host): host is string => typeof host === "string")
+                .map((host) => host.trim())
+                .filter((host) => host !== ""),
+            ),
+          ]
+        : defaults.remote.hosts,
+      // 自定义主机：逐条归一化；与 ssh config 导入别名冲突 / 互相重复的条目丢弃
+      // （§4.2：统一以 name 作为连接键，解析器优先自定义会掩盖别名）。
+      customHosts: (() => {
+        const imported = new Set(
+          Array.isArray(remote?.hosts)
+            ? remote.hosts
+                .filter((host): host is string => typeof host === "string")
+                .map((host) => host.trim())
+                .filter((host) => host !== "")
+            : [],
+        );
+        const seen = new Set<string>();
+        const list = [];
+        const raw = Array.isArray(remote?.customHosts) ? remote.customHosts : [];
+        for (const item of raw) {
+          const profile = normalizeCustomSshHost(item);
+          if (!profile || imported.has(profile.name) || seen.has(profile.name)) continue;
+          seen.add(profile.name);
+          list.push(profile);
+        }
+        return list;
+      })(),
     },
     interaction: {
       sendKey: SEND_KEYS.includes(interaction.sendKey as never)
@@ -232,6 +277,8 @@ export function mergePatch(current: AppSettings, patch: AppSettingsPatch): AppSe
     backend: { ...current.backend, ...(patch.backend ?? {}) },
     model: { ...current.model, ...(patch.model ?? {}) },
     interaction: { ...current.interaction, ...(patch.interaction ?? {}) },
+    // 数组整体替换：`remote.hosts` 是「当前选择」，不能与旧值合并。
+    remote: { ...current.remote, ...(patch.remote ?? {}) },
   });
 }
 
@@ -247,6 +294,13 @@ export class ConfigStore {
 
   /** 配置文件绝对路径。 */
   private readonly filePath: string;
+
+  /**
+   * 写入串行化：多个 `persist()` 并发时共用一个固定临时文件名会互相踩
+   * （一个 rename 成功、另一个 rename ENOENT）。用一个 Promise 链排队，
+   * 写盘次数不变、顺序确定。
+   */
+  private persistChain: Promise<void> = Promise.resolve();
 
   /** 备份文件绝对路径。 */
   private readonly backupPath: string;
@@ -416,7 +470,20 @@ export class ConfigStore {
    * 先写 `<file>.tmp` 再 `rename` 覆盖：POSIX 上 rename 是原子的，
    * 因此进程在任意时刻被杀都不会留下半截 JSON。
    */
-  private async persist(): Promise<void> {
+  private persist(): Promise<void> {
+    // 串行：`setLastWorkspace` 与用户在设置页保存可能同时触发（§9.2）。
+    const next = this.persistChain.then(() => this.writeToDisk());
+    // 链本身不能因为一次失败而永久拒绝，否则后续写入全部跳过。
+    this.persistChain = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * 真正落盘（由 `persist` 串行调用）。
+   *
+   * @throws 写入或改名失败时抛出，由调用方提示「保存失败」。
+   */
+  private async writeToDisk(): Promise<void> {
     const tempPath = `${this.filePath}.tmp`;
     await mkdir(dirname(this.filePath), { recursive: true });
     await writeFile(tempPath, `${JSON.stringify(this.settings, null, 2)}\n`, "utf-8");

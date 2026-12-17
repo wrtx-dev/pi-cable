@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { DiffView } from "@renderer/components/DiffView";
+import { dropImageMarkerLines, imageMarkerText } from "@renderer/lib/image-marker";
 import { ToolImage, formatBytes } from "@renderer/components/ToolImage";
 import {
   Collapsible,
@@ -101,7 +102,11 @@ function summarize(
  */
 function hasDiff(toolName: string, run: ToolRun): boolean {
   if (toolName !== "edit") return false;
-  return !!run.details;
+  // 只有真的带了 unified patch 才画差异区：`details` 存在但没有 patch
+  //（失败的 edit、其它详情结构）会渲染出一个空块并把参数区压到 max-h-24
+  //（评审第 4 轮 #3）。
+  const patch = (run.details as { patch?: unknown } | undefined)?.patch;
+  return typeof patch === "string" && patch.trim() !== "";
 }
 
 /**
@@ -142,7 +147,7 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
         <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
           {t("tool.command")}
         </div>
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed">
           <span className="select-none text-muted-foreground">$ </span>
           {command}
         </pre>
@@ -183,17 +188,17 @@ function BashBody({ run }: { run: ToolRun }): JSX.Element {
           {t("tool.output")}
         </div>
         {run.output.trim() === "" ? (
-          <p className="rounded border border-border/60 bg-muted/30 px-2 py-1.5 text-2xs text-muted-foreground">
+          <p className="rounded bg-code-bg px-2 py-1.5 text-2xs text-muted-foreground">
             {run.status === "running" ? t("tool.outputPending") : t("tool.outputEmpty")}
           </p>
         ) : (
           <pre
             className={cn(
-              "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
+              "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed",
               run.status === "error" && "text-destructive",
             )}
           >
-            {run.output}
+            {imageMarkerText(run.output, t)}
           </pre>
         )}
         {run.outputFullChars !== undefined ? (
@@ -221,18 +226,13 @@ function ReadBody({ run }: { run: ToolRun }): JSX.Element {
   const offset = typeof run.args.offset === "number" ? run.args.offset : undefined;
   const limit = typeof run.args.limit === "number" ? run.args.limit : undefined;
 
-  // 有缩略图时不再重复 `[图片 …]` 占位行（那是给没有缩略图的场景兜底的）。
-  const text = useMemo(
-    () =>
-      run.images && run.images.length > 0
-        ? run.output
-            .split("\n")
-            .filter((line) => !/^\[图片 .+\]$/u.test(line.trim()))
-            .join("\n")
-            .trim()
-        : run.output,
-    [run.images, run.output],
-  );
+  // 有缩略图时不再重复图片占位行（那是给没有缩略图的场景兜底的）。
+  // 判断依据是**标记结构**（`[[image …]]`），不是占位文案 —— 文案会随语言变。
+  const text = useMemo(() => {
+    const base =
+      run.images && run.images.length > 0 ? dropImageMarkerLines(run.output) : run.output;
+    return imageMarkerText(base, t).trim();
+  }, [run.images, run.output, t]);
   const lines = useMemo(() => text.split("\n"), [text]);
   const preview = showAll ? lines : lines.slice(0, PREVIEW_LINES);
   const hiddenLines = lines.length - preview.length;
@@ -276,7 +276,7 @@ function ReadBody({ run }: { run: ToolRun }): JSX.Element {
       {/* 文本预览：默认只给前若干行，避免一张卡片吞掉整屏。 */}
       {text.trim() !== "" ? (
         <div>
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed">
             {preview.join("\n")}
           </pre>
           {hiddenLines > 0 ? (
@@ -333,8 +333,9 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        "my-1.5 overflow-hidden rounded-lg border bg-card/50",
-        run.status === "error" ? "border-destructive/40" : "border-border",
+        "my-1.5 overflow-hidden rounded-lg bg-muted/40",
+        // 错误态只加左侧竖条：卡片本身无边框（§7.2），再加一圈红框会和「无框」冲突。
+        run.status === "error" && "border-l-2 border-l-destructive",
       )}
     >
       <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-accent/40">
@@ -347,7 +348,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
 
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
 
-        <span className="shrink-0 font-mono text-xs font-semibold">{run.toolName}</span>
+        <span className="shrink-0 font-mono text-xs font-medium">{run.toolName}</span>
 
         {/* 摘要单行截断：路径或命令可能很长，折叠态不应换行。 */}
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
@@ -378,7 +379,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="selectable space-y-2 border-t border-border/60 px-3 py-2">
+        <div className="selectable space-y-2 px-3 py-2">
           {/* bash：命令 / 状态 / 输出（不看参数 JSON）。 */}
           {run.toolName === "bash" ? <BashBody run={run} /> : null}
 
@@ -394,7 +395,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
                   {t("tool.lines", { n: content.split("\n").length })}
                 </span>
               </div>
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed">
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed">
                 {content}
               </pre>
             </div>
@@ -427,7 +428,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
               </div>
               <pre
                 className={cn(
-                  "overflow-auto rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
+                  "overflow-auto rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed",
                   showDiff ? "max-h-24" : "max-h-48",
                 )}
               >
@@ -444,7 +445,7 @@ export function ToolCallCard({ run }: { run: ToolRun }): JSX.Element {
               </div>
               <pre
                 className={cn(
-                  "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs leading-relaxed",
+                  "max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-code-bg px-2 py-1.5 font-mono text-xs leading-relaxed",
                   run.status === "error" && "text-destructive",
                 )}
               >

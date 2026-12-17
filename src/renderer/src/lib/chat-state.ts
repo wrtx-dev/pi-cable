@@ -7,6 +7,7 @@
  * 的「Reconstruct streaming messages」。
  */
 
+import { buildImageMarker } from "@renderer/lib/image-marker";
 import type {
   AgentMessage,
   AssistantMessage,
@@ -92,6 +93,14 @@ export interface ChatState {
   compacting: boolean;
   /** 自动重试信息；无重试时为 null（见 `RetryState`）。 */
   retry: RetryState | null;
+  /**
+   * 用户是否刚主动取消了重试（`abort_retry`）。
+   *
+   * Pi 取消后会发 `auto_retry_end {success:false, finalError:"Retry cancelled"}`。
+   * 那是**预期的结果**，不能变成一条红色错误横幅；用这个标记吸收它，
+   * 然后在下一次重试 / 新一轮 / 重置时清掉。
+   */
+  retryCancelled: boolean;
   /** 最近一次错误提示，展示后可清除。 */
   lastError: string | null;
   /** 下一个可用的 entry key 序号。 */
@@ -113,7 +122,9 @@ export type ChatAction =
   /** `at` 为事件到达时间（毫秒），用于「还剩几秒」的倒计时；省略时按 0 处理。 */
   | { type: "event"; event: PiSessionEvent; at?: number }
   | { type: "clearError" }
-  | { type: "markStopped" };
+  | { type: "markStopped" }
+  /** 用户主动取消重试（`abort_retry`）：只摘掉重试卡片，不改变流式标志。 */
+  | { type: "clearRetry" };
 
 /** 初始状态：空会话、无工具、空闲。 */
 export const initialChatState: ChatState = {
@@ -123,6 +134,7 @@ export const initialChatState: ChatState = {
   streaming: false,
   compacting: false,
   retry: null,
+  retryCancelled: false,
   lastError: null,
   nextKey: 1,
 };
@@ -173,9 +185,8 @@ export function contentToText(content: (TextContent | ImageContent)[] | undefine
   return content
     .map((block) => {
       if (block.type === "text") return block.text;
-      // 图片不渲染，但要让用户知道这里有内容（载荷里的 base64 已被主进程清空）。
-      const size = block.omitted ? `，${Math.round(block.omitted.base64Chars / 1365)}KB` : "";
-      return `[图片 ${block.mimeType}${size}]`;
+      // 图片本体不渲染，只留一行**语言无关**的标记；文案由渲染层按当前语言生成。
+      return buildImageMarker(block.mimeType, block.omitted?.base64Chars ?? 0);
     })
     .filter((text) => text.trim() !== "")
     .join("\n");
@@ -203,7 +214,10 @@ export function deriveToolRuns(messages: AgentMessage[]): Record<string, ToolRun
             toolCallId: block.id,
             toolName: block.name,
             args: block.arguments ?? {},
-            status: "done",
+            // 还没有 toolResult：历史会话里这种调用可能是被中断的，标成 `running`
+            // 会被当成「正在执行」；标 `done` 又谎称成功。这里用 `running`，
+            // 由 UI 结合「会话是否流式」决定提示（评审第 5 轮 #3）。
+            status: "running",
             output: "",
           };
         }
@@ -283,14 +297,26 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "clearError":
       return state.lastError === null ? state : { ...state, lastError: null };
 
+    case "clearRetry":
+      // 只影响重试：`abort_retry` 不中止整轮，因此 streaming 保持原样
+      // （Pi 之后会自己发 `auto_retry_end` / `agent_settled` 收尾）。
+      // 标记「用户主动取消」：随后那条 `finalError: "Retry cancelled"` 不当作故障。
+      return state.retry === null
+        ? state
+        : { ...state, retry: null, retryCancelled: true };
+
     case "markStopped":
       // 中止后没有任何 agent_settled 时兜底清除流式标志；重试同样要停，
       // 否则「已中止」的界面上还挂着一张「N 秒后重试」的卡片。
-      return state.streaming || state.retry !== null
+      // `compacting` 也要清：中止时压缩事件可能不会再来，
+      // 否则状态卡的「压缩中」永久挂着（评审第 5 轮 #2）。
+      return state.streaming || state.retry !== null || state.compacting
         ? {
             ...state,
             streaming: false,
+            compacting: false,
             retry: null,
+            retryCancelled: false,
             entries: state.entries.map((entry) =>
               entry.streaming ? { ...entry, streaming: false } : entry,
             ),
@@ -317,8 +343,8 @@ function applyEvent(state: ChatState, event: PiSessionEvent, at: number): ChatSt
   switch (event.type) {
     // ---- 运行生命周期 -------------------------------------------------
     case "agent_start":
-      // 一轮运行开始：清掉上一轮的提示信息。
-      return { ...state, streaming: true, retry: null, lastError: null };
+      // 一轮运行开始：清掉上一轮的提示信息（含「用户取消过重试」的标记）。
+      return { ...state, streaming: true, retry: null, retryCancelled: false, lastError: null };
 
     case "agent_end":
       // 低层运行结束，但自动重试、压缩或排队消息仍可能继续，
@@ -475,6 +501,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent, at: number): ChatSt
     case "auto_retry_start":
       return {
         ...state,
+        retryCancelled: false,
         retry: {
           kind: "turn",
           attempt: event.attempt,
@@ -489,8 +516,13 @@ function applyEvent(state: ChatState, event: PiSessionEvent, at: number): ChatSt
       return {
         ...state,
         retry: null,
-        // 重试最终失败时保留错误信息，让用户知道发生了什么。
-        lastError: event.success ? null : (event.finalError ?? "error.retryFailed"),
+        retryCancelled: false,
+        // 重试最终失败时保留错误信息，让用户知道发生了什么；
+        // 但「用户自己点了取消」导致的失败不是故障，不写横幅。
+        lastError:
+          event.success || state.retryCancelled
+            ? null
+            : (event.finalError ?? "error.retryFailed"),
       };
 
     case "summarization_retry_scheduled":

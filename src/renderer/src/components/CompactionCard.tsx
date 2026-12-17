@@ -14,7 +14,7 @@ import { Suspense, lazy, useState } from "react";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { CompactionSummaryMessage } from "@shared/types";
-import { formatCompact } from "@renderer/components/UsagePopover";
+import { formatCompact } from "@renderer/lib/format";
 
 /** 摘要用 Markdown 渲染，与助手消息保持一致（懒加载避免拖慢首屏）。 */
 const MarkdownContent = lazy(() =>
@@ -27,7 +27,7 @@ const MarkdownContent = lazy(() =>
 export function CompactionRunningCard(): JSX.Element {
   const { t } = useSettings();
   return (
-    <div className="my-1.5 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5">
+    <div className="my-1.5 flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-1.5">
       <Archive className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="text-xs font-medium">{t("compact.runningTitle")}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
@@ -55,7 +55,7 @@ export function CompactionSummaryCard({
   const [open, setOpen] = useState(defaultOpen);
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border bg-card/50">
+    <div className="my-2 overflow-hidden rounded-lg bg-muted/40">
       <button
         type="button"
         onClick={() => setOpen((previous) => !previous)}
@@ -76,7 +76,7 @@ export function CompactionSummaryCard({
       </button>
 
       {open ? (
-        <div className="border-t border-border/60 px-3 py-2">
+        <div className="px-3 py-2">
           <div className="mb-1 text-2xs uppercase tracking-wide text-muted-foreground">
             {t("compact.summary")}
           </div>

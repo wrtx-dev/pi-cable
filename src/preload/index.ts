@@ -21,6 +21,7 @@ import {
   IPC_MCP,
   IPC_PI_SETTINGS,
   IPC_SKILLS,
+  IPC_SSH,
   IPC_PUSH,
   IPC_SYSTEM,
   IPC_WINDOW,
@@ -48,27 +49,24 @@ import type {
   PiCommandInfo,
   SessionStats,
   WorkspaceFileEntry,
+  RemoteHostSessions,
+  TerminalCandidate,
   SessionSummary,
   SettingsSection,
   StartResult,
   SystemPromptView,
-  PiAgentSettingsView,
-  PiProviderEntry,
-  PiProviderInput,
-  PiProviderProbeResult,
   McpApi,
   PiMcpProbeResult,
-  PiMcpServerInput,
   PiMcpView,
   PiRuntimeSettings,
   PiSettingsApi,
   PiSkillsView,
   SkillsApi,
+  SshApi,
   TransportStatus,
   WindowApi,
   WindowState,
   WorkspaceApi,
-  WorkspaceResolveResult,
 } from "../shared/types";
 
 /**
@@ -101,6 +99,19 @@ const piApi: PiApi = {
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
   listSessions: (): Promise<SessionSummary[]> => ipcRenderer.invoke(IPC.LIST_SESSIONS),
+  onSessionsChanged: (listener: () => void) => {
+    // 只转发信号，不带载荷：渲染层收到就重扫一次（主进程已防抖）。
+    const handler = (): void => listener();
+    ipcRenderer.on(IPC.SESSIONS_CHANGED, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC.SESSIONS_CHANGED, handler);
+    };
+  },
+  sshHosts: (): Promise<string[]> => ipcRenderer.invoke(IPC.SSH_HOSTS),
+  sshSessions: (host: string, force?: boolean): Promise<RemoteHostSessions> =>
+    ipcRenderer.invoke(IPC.SSH_SESSIONS, host, force === true),
+  sshPrepareWorkspace: (host: string, path: string, create?: boolean) =>
+    ipcRenderer.invoke(IPC.SSH_PREPARE, host, path, create),
   getSystemPrompt: (): Promise<SystemPromptView | null> =>
     ipcRenderer.invoke(IPC_INSPECT.SYSTEM_PROMPT),
   getImage: (ref: string): Promise<{ dataUrl: string; mimeType: string; bytes: number } | null> =>
@@ -127,12 +138,16 @@ const runtimeApi: RuntimeApi = {
   list: (): Promise<RuntimeInfo[]> => ipcRenderer.invoke(IPC_RUNTIME.LIST),
   dispose: (runtimeId: string): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.DISPOSE, runtimeId),
+  reload: (runtimeId: string, options?: { approve?: boolean }) =>
+    ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId, options),
   setActive: (runtimeId: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
 
   getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
   getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),
   getMessages: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MESSAGES, runtimeId),
+  getLastAssistantText: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LAST_ASSISTANT_TEXT, runtimeId),
   prompt: (runtimeId: string, message: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.PROMPT, runtimeId, message),
   steer: (runtimeId: string, message: string) =>
@@ -140,13 +155,27 @@ const runtimeApi: RuntimeApi = {
   followUp: (runtimeId: string, message: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.FOLLOW_UP, runtimeId, message),
   abort: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT, runtimeId),
+  abortRetry: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.ABORT_RETRY, runtimeId),
+  runBash: (runtimeId: string, command: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.BASH, runtimeId, command),
+  abortBash: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.ABORT_BASH, runtimeId),
   clearQueue: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLEAR_QUEUE, runtimeId),
   newSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.NEW_SESSION, runtimeId),
   switchSession: (runtimeId: string, sessionPath: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SWITCH_SESSION, runtimeId, sessionPath),
+  getForkMessages: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK_MESSAGES, runtimeId),
+  getTree: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.TREE, runtimeId),
+  fork: (runtimeId: string, entryId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.FORK, runtimeId, entryId),
+  clone: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CLONE, runtimeId),
   setSessionName: (runtimeId: string, name: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_SESSION_NAME, runtimeId, name),
   getModels: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_MODELS, runtimeId),
+  cycleModel: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.CYCLE_MODEL, runtimeId),
+  cycleThinkingLevel: (runtimeId: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.CYCLE_THINKING_LEVEL, runtimeId),
   setModel: (runtimeId: string, provider: string, modelId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_MODEL, runtimeId, provider, modelId),
   getThinkingLevels: (runtimeId: string) =>
@@ -158,9 +187,11 @@ const runtimeApi: RuntimeApi = {
   getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
   listWorkspaceFiles: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
-  compact: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId),
+  compact: (runtimeId: string, customInstructions?: string) =>
+    ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SYSTEM_PROMPT, runtimeId),
+  exportSession: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.EXPORT, runtimeId),
   respondExtensionUi: (runtimeId: string, response) =>
     ipcRenderer.invoke(IPC_RUNTIME.RESPOND_EXT_UI, runtimeId, response),
   getPendingExtensionUi: (runtimeId: string) =>
@@ -210,7 +241,7 @@ const configApi: ConfigApi = {
 /**
  * 窗口控制桥：`window.windowApi`。
  *
- * 只暴露三个动作与一个状态订阅，不暴露任何窗口标识参数（§7.5、§10）。
+ * 只暴露三个动作、一个状态订阅与一个状态查询，不暴露任何窗口标识参数（§7.5、§10）。
  */
 const windowApi: WindowApi = {
   minimize: (): Promise<void> => ipcRenderer.invoke(IPC_WINDOW.MINIMIZE),
@@ -218,32 +249,18 @@ const windowApi: WindowApi = {
   close: (): Promise<void> => ipcRenderer.invoke(IPC_WINDOW.CLOSE),
   onState: (listener: (state: WindowState) => void): (() => void) =>
     subscribe<WindowState>(IPC_PUSH.WINDOW_STATE, listener),
+  getState: (): Promise<WindowState | null> => ipcRenderer.invoke(IPC_WINDOW.GET_STATE),
 };
 
 /**
  * Pi 设置桥：`window.piSettingsApi`（§19）。
  *
- * 第二、三层的写入会改 Pi 的配置文件，纪律由主进程保证（§19.3）；
- * 渲染层只负责收集表单值。
+ * 只承载运行时设置（读 `get_state` + RPC setter），不碰 Pi 的配置文件（§0）。
  */
 const piSettingsApi: PiSettingsApi = {
-  get: (): Promise<PiAgentSettingsView> => ipcRenderer.invoke(IPC_PI_SETTINGS.GET),
-  update: (patch): Promise<PiAgentSettingsView> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.UPDATE, patch),
   getRuntime: (): Promise<PiRuntimeSettings> => ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_GET),
   updateRuntime: (patch: Partial<PiRuntimeSettings>): Promise<PiRuntimeSettings> =>
     ipcRenderer.invoke(IPC_PI_SETTINGS.RUNTIME_UPDATE, patch),
-  getProviders: (): Promise<{
-    providers: PiProviderEntry[];
-    modelsPath: string;
-    corrupt?: { path: string; error: string };
-  }> => ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDERS_GET),
-  saveProvider: (input: PiProviderInput): Promise<PiProviderEntry[]> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_SAVE, input),
-  removeProvider: (name: string): Promise<PiProviderEntry[]> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_REMOVE, name),
-  probeProvider: (baseUrl: string): Promise<PiProviderProbeResult> =>
-    ipcRenderer.invoke(IPC_PI_SETTINGS.PROVIDER_PROBE, baseUrl),
 };
 
 /**
@@ -253,10 +270,6 @@ const piSettingsApi: PiSettingsApi = {
  */
 const skillsApi: SkillsApi = {
   get: (): Promise<PiSkillsView> => ipcRenderer.invoke(IPC_SKILLS.GET),
-  setCommandsEnabled: (enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_COMMANDS, enabled),
-  setEnabled: (path: string, enabled: boolean): Promise<PiSkillsView> =>
-    ipcRenderer.invoke(IPC_SKILLS.SET_ENABLED, path, enabled),
   install: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
     ipcRenderer.invoke(IPC_SKILLS.INSTALL, source),
   remove: (source: string): Promise<{ output: string; view: PiSkillsView }> =>
@@ -270,30 +283,22 @@ const skillsApi: SkillsApi = {
  */
 const mcpApi: McpApi = {
   get: (): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.GET),
-  save: (input: PiMcpServerInput): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.SAVE, input),
-  update: (name: string, patch: { enabled?: boolean; exposure?: string }): Promise<PiMcpView> =>
-    ipcRenderer.invoke(IPC_MCP.UPDATE, name, patch),
-  remove: (name: string): Promise<PiMcpView> => ipcRenderer.invoke(IPC_MCP.REMOVE, name),
   probe: (): Promise<PiMcpProbeResult> => ipcRenderer.invoke(IPC_MCP.PROBE),
   login: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGIN, name),
   logout: (name: string): Promise<{ ok: boolean; output: string }> =>
     ipcRenderer.invoke(IPC_MCP.LOGOUT, name),
   cancelLogin: (): Promise<void> => ipcRenderer.invoke(IPC_MCP.CANCEL_LOGIN),
-  logTail: (): Promise<string> => ipcRenderer.invoke(IPC_MCP.LOG_TAIL),
 };
 
 /**
  * 工作区桥：`window.workspaceApi`（§7.10）。
  *
- * 只暴露「让用户选」与「校验这个路径」两个动作：
- * 校验逻辑与目录创建都在主进程，渲染层拿不到任意文件系统能力。
+ * 只暴露「让用户选目录」一个动作：路径校验与目录创建都在主进程
+ * （`runtime:ensure` → `prepareWorkspace`），渲染层拿不到任意文件系统能力。
  */
 const workspaceApi: WorkspaceApi = {
   pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
-  resolve: (path: string): Promise<WorkspaceResolveResult> =>
-    ipcRenderer.invoke(IPC_WORKSPACE.RESOLVE, path),
 };
 
 /**
@@ -303,8 +308,21 @@ const workspaceApi: WorkspaceApi = {
  * 路径由主进程自己解析（§7.8、§10）。
  */
 const systemApi = {
+  detectTerminals: (): Promise<TerminalCandidate[]> =>
+    ipcRenderer.invoke(IPC_SYSTEM.DETECT_TERMINALS),
   openTerminal: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_TERMINAL),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_FOLDER),
+};
+
+/**
+ * SSH 管理桥：`window.sshApi`（§4.2）。
+ * 密码只经此桥单向写入主进程加密存储，绝不回读。
+ */
+const sshApi: SshApi = {
+  list: () => ipcRenderer.invoke(IPC_SSH.LIST),
+  save: (input) => ipcRenderer.invoke(IPC_SSH.SAVE, input),
+  remove: (name) => ipcRenderer.invoke(IPC_SSH.REMOVE, name),
+  pickIdentityFile: () => ipcRenderer.invoke(IPC_SSH.PICK_IDENTITY),
 };
 
 // 以隔离上下文方式挂到 window 上；`exposeInMainWorld` 只在隔离上下文中可用。
@@ -317,3 +335,4 @@ contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
 contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);
 contextBridge.exposeInMainWorld("skillsApi", skillsApi);
 contextBridge.exposeInMainWorld("mcpApi", mcpApi);
+contextBridge.exposeInMainWorld("sshApi", sshApi);

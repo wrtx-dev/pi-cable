@@ -1,0 +1,59 @@
+<svg width="1180" height="820" viewBox="0 0 1180 820" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; fill: #1C1C20; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .muted { fill: #5F5F69; }
+      .meta { fill: #8C8C96; }
+      .dim { fill: #A2A2AB; }
+      .stroke { stroke: #5A5A63; stroke-width: 1.4; fill: none; stroke-linecap: round; }
+      .stroke-dim { stroke: #9A9AA4; stroke-width: 1.3; fill: none; stroke-linecap: round; }
+    </style>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2129" />
+      <stop offset="1" stop-color="#0B0E12" />
+    </linearGradient>
+  </defs>
+
+  <!-- 欢迎页：无运行时 → 无侧栏，整窗白 + 品牌行 -->
+  <rect width="1180" height="820" fill="#FFFFFF" />
+
+  <circle cx="14" cy="24" r="5.5" fill="#FF5F57" />
+  <circle cx="34" cy="24" r="5.5" fill="#FEBC2E" />
+  <circle cx="54" cy="24" r="5.5" fill="#28C840" />
+
+  <g transform="translate(88 16)">
+    <rect width="28" height="28" rx="7" fill="url(#brand)" />
+    <rect x="5" y="15" width="9" height="9" rx="2" fill="#E9E4D8" />
+    <path d="M9 15 C8 11 10 8 14 7 C18 6 21 8 22 11" stroke="#E9E4D8" stroke-width="2" fill="none" stroke-linecap="round" />
+  </g>
+  <text x="126" y="35" font-size="15.5" font-weight="600" letter-spacing="0.1">Pi Cable</text>
+
+  <!-- 无运行时：只有设置图标 -->
+  <circle cx="1136" cy="22" r="5.4" class="stroke-dim" />
+  <circle cx="1136" cy="22" r="1.8" class="stroke-dim" />
+
+  <!-- 品牌大标 -->
+  <g transform="translate(562 214)">
+    <rect width="56" height="56" rx="14" fill="url(#brand)" />
+    <rect x="10" y="30" width="18" height="18" rx="4" fill="#E9E4D8" />
+    <path d="M18 30 C16 22 20 16 28 14 C36 12 42 16 44 22" stroke="#E9E4D8" stroke-width="4" fill="none" stroke-linecap="round" />
+  </g>
+  <text x="590" y="316" font-size="26" font-weight="600" letter-spacing="-0.3" text-anchor="middle">Pi Cable</text>
+  <text x="590" y="342" font-size="12.5" class="dim" text-anchor="middle">一端是你，一端是 Pi</text>
+
+  <!-- 载入上次会话（主入口） -->
+  <rect x="340" y="392" width="500" height="64" rx="10" fill="#F4F4F5" />
+  <text x="362" y="419" font-size="13" font-weight="500">载入上次会话</text>
+  <text x="362" y="437" font-size="11" class="dim">满减规则调整 · shop · 1 分钟前</text>
+  <path d="M806 424 h12 M812 418 l6 6 l-6 6" class="stroke-dim" />
+
+  <!-- 从新工作区开始 -->
+  <rect x="340" y="468" width="500" height="64" rx="10" fill="#F4F4F5" />
+  <text x="362" y="495" font-size="13" font-weight="500">从新工作区开始</text>
+  <text x="362" y="513" font-size="11" class="dim">选一个目录，从那里开始新会话</text>
+  <path d="M806 500 h12 M812 494 l6 6 l-6 6" class="stroke-dim" />
+
+  <!-- 环境信息 -->
+  <text x="590" y="700" font-size="10.5" class="mono" fill="#9C9CA5" text-anchor="middle">pi 1.7.0 · ~/.pi/agent/sessions</text>
+</svg>

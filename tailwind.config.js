@@ -19,6 +19,12 @@ module.exports = {
         ring: "hsl(var(--ring))",
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
+        // 三层明度中的画布层（侧栏 / 品牌行）与画布上的下沉面板（状态卡）。
+        // 详见 AGENTS.md §7.2：canvas 恒暗于 background。
+        canvas: {
+          DEFAULT: "hsl(var(--canvas))",
+          sunken: "hsl(var(--canvas-sunken))",
+        },
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
@@ -46,6 +52,12 @@ module.exports = {
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
+        },
+        // 代码块 / diff / 工具输出统一的内嵌底色（`--code-bg`）。
+        // 早先组件里写 `bg-code-bg` 但没在这里注册，Tailwind 静默丢弃，
+        // 代码区底色全部丢失（评审发现）。
+        code: {
+          bg: "hsl(var(--code-bg))",
         },
         // diff 专用颜色：独立于 shadcn 令牌，因为差异视图需要在
         // 深浅两种主题下都保证可读性（绿=新增、红=删除）。

@@ -1,7 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { expandFileMentions, listWorkspaceFiles } from "./file-mentions";
+import {
+  expandFileMentions,
+  invalidateWorkspaceFiles,
+  listWorkspaceFiles,
+  listWorkspaceFilesCached,
+} from "./file-mentions";
 
 const root = mkdtempSync(join(process.cwd(), "node_modules/.vitest-mention-"));
 mkdirSync(join(root, "src"), { recursive: true });
@@ -23,6 +28,59 @@ describe("listWorkspaceFiles", () => {
     // 二进制扩展名在 shouldSkip 里被过滤，不应出现在补全列表里
     expect(paths).not.toContain("logo.png");
     expect(files.find((f) => f.path === "src")?.isDirectory).toBe(true);
+  });
+});
+
+describe("listWorkspaceFilesCached", () => {
+  it("TTL 内直接复用上一轮结果，作废后重新扫描", async () => {
+    const dir = mkdtempSync(join(root, "cached-"));
+    writeFileSync(join(dir, "one.txt"), "1");
+    try {
+      const first = await listWorkspaceFilesCached(dir, 60_000);
+      expect(first.map((f) => f.path)).toContain("one.txt");
+
+      // 目录变了，但还在 TTL 内：多会话来回切换时不该反复走同一棵树。
+      writeFileSync(join(dir, "two.txt"), "2");
+      const cached = await listWorkspaceFilesCached(dir, 60_000);
+      expect(cached.map((f) => f.path)).not.toContain("two.txt");
+
+      invalidateWorkspaceFiles(dir);
+      const rescanned = await listWorkspaceFilesCached(dir, 60_000);
+      expect(rescanned.map((f) => f.path)).toContain("two.txt");
+    } finally {
+      invalidateWorkspaceFiles(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TTL 到期后重新扫描", async () => {
+    const dir = mkdtempSync(join(root, "ttl-"));
+    writeFileSync(join(dir, "a.txt"), "a");
+    try {
+      await listWorkspaceFilesCached(dir, 0);
+      writeFileSync(join(dir, "b.txt"), "b");
+      const next = await listWorkspaceFilesCached(dir, 0);
+      expect(next.map((f) => f.path)).toContain("b.txt");
+    } finally {
+      invalidateWorkspaceFiles(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("同一 workspace 的并发请求只扫描一次", async () => {
+    const dir = mkdtempSync(join(root, "inflight-"));
+    writeFileSync(join(dir, "x.txt"), "x");
+    try {
+      const [a, b] = await Promise.all([
+        listWorkspaceFilesCached(dir, 60_000),
+        listWorkspaceFilesCached(dir, 60_000),
+      ]);
+      // 并发合并后两次拿到的是同一份结果（同一个数组引用）。
+      expect(a).toBe(b);
+    } finally {
+      invalidateWorkspaceFiles(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

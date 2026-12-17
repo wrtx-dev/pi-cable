@@ -36,7 +36,7 @@ export function ThinkingBlock({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="group/thinking my-2 rounded-lg border border-border/70 bg-muted/40"
+      className="group/thinking my-2 rounded-lg bg-muted/40"
     >
       <CollapsibleTrigger
         className={cn(
@@ -55,7 +55,7 @@ export function ThinkingBlock({
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="max-h-80 overflow-y-auto border-t border-border/60 px-3 py-2">
+        <div className="max-h-80 overflow-y-auto px-3 py-2">
           {/* 推理是纯文本：用 pre-wrap 保留换行，不做 Markdown 解析。 */}
           <div className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
             {text}

@@ -53,7 +53,13 @@ function CodeBlock({
   };
 
   return (
-    <div className="group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]">
+    <div
+      className={cn(
+        "group relative my-3 overflow-hidden rounded-lg border border-border bg-[hsl(var(--code-bg))]",
+        // 外层（语言角标 + 复制按钮）是「操作」，不可选中；内容只有 <pre> 可选。
+        "cursor-default select-none",
+      )}
+    >
       {/* 顶部条：左侧语言，右侧复制按钮。始终占位，避免悬停时布局跳动。 */}
       <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
         <span className="font-mono text-2xs uppercase tracking-wide text-muted-foreground">
@@ -90,20 +96,58 @@ function CodeBlock({
  *
  * @param props.content Markdown 源码。
  * @param props.className 附加类名；默认套用 `.message-prose` 排版。
+ * @param props.streaming 是否仍在流式输出：流式中**跳过语法高亮**。
  */
 export const MarkdownContent = React.memo(function MarkdownContent({
   content,
   className,
+  streaming = false,
 }: {
   content: string;
   className?: string;
+  streaming?: boolean;
 }): JSX.Element {
+  /*
+   * 流式节流：`content` 每个合帧（33ms）变一次，直接解析等于每秒 30 次全量 mdast。
+   * 这里把「用于解析的文本」限到最多每 140ms 更新一次（尾帧必达，不会丢内容），
+   * 帧间不解析 —— 2 万字回答从 ~600 次解析降到 ~150 次（性能评审 #3）。
+   */
+  const [parsedContent, setParsedContent] = React.useState(content);
+  /** 上一次真正解析的时间：用于「到点立即放行」，避免被连续增量一直推迟。 */
+  const lastFlushRef = React.useRef(0);
+  React.useEffect(() => {
+    if (!streaming) {
+      setParsedContent(content);
+      lastFlushRef.current = Date.now();
+      return;
+    }
+    const elapsed = Date.now() - lastFlushRef.current;
+    if (elapsed >= 140) {
+      lastFlushRef.current = Date.now();
+      setParsedContent(content);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastFlushRef.current = Date.now();
+      setParsedContent(content);
+    }, 140 - elapsed);
+    return () => window.clearTimeout(timer);
+  }, [content, streaming]);
+
   return (
     <div className={cn("message-prose selectable", className)}>
       <Markdown
+        // 用**节流后的文本**渲染：直接用 `content` 会让节流变成死代码。
         remarkPlugins={[remarkGfm]}
-        // detect: false —— 不自动猜测语言，避免高亮错误地改变配色。
-        rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        /*
+         * 流式期间不做语法高亮：每个 delta 都会重跑一遍 mdast → hast → highlight，
+         * 一个 12KB、60 个代码块的回答实测会出现 ~90ms 的长任务（掉帧）。
+         * 文本结束时再补上高亮即可，用户几乎察觉不到。
+         * detect: false —— 不自动猜测语言，避免高亮错误地改变配色。
+         */
+        rehypePlugins={
+          streaming ? [] : [[rehypeHighlight, { detect: false, ignoreMissing: true }]]
+        }
         components={{
           // 链接在应用内不跳转：由主进程的 setWindowOpenHandler 交给系统浏览器。
           a: ({ children, href }) => (
@@ -126,7 +170,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
           },
         }}
       >
-        {content}
+        {parsedContent}
       </Markdown>
     </div>
   );

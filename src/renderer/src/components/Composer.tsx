@@ -12,7 +12,14 @@
 
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ComposerPalette, buildFileItems, buildSlashItems, type PaletteItem, type PaletteMode } from "@renderer/components/ComposerPalette";
+import { navigateHistory } from "@renderer/lib/prompt-history";
+import { ComposerPalette } from "@renderer/components/ComposerPalette";
+import {
+  type PaletteItem,
+  type PaletteMode,
+  buildFileItems,
+  buildSlashItems,
+} from "@renderer/lib/composer-palette";
 import { Textarea } from "@renderer/components/ui/textarea";
 import { useSettings } from "@renderer/hooks/useSettings";
 import {
@@ -29,6 +36,7 @@ import {
   mentionText,
   type TriggerMatch,
 } from "@renderer/lib/composer-trigger";
+import type { AppActionId } from "@renderer/lib/composer-palette";
 import { cn } from "@renderer/lib/utils";
 import type { PiCommandInfo, StreamingSendMode, WorkspaceFileEntry } from "@shared/types";
 
@@ -55,7 +63,9 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onAppAction 选中「应用动作」（压缩上下文 / 新建会话 / 重命名）时的回调。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调。
+ * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
+ * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
  */
 export function Composer({
   onSend,
@@ -75,6 +85,8 @@ export function Composer({
   files,
   onAppAction,
   dense = false,
+  disabled = false,
+  history = [],
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -91,7 +103,7 @@ export function Composer({
   toolbar?: React.ReactNode;
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
-  onAppAction: (id: "compact" | "newSession" | "renameSession") => void;
+  onAppAction: (id: AppActionId) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
    *
@@ -99,9 +111,22 @@ export function Composer({
    * 而不会把抽屉或自己顶出窗口。
    */
   dense?: boolean;
+  /**
+   * 没有任何运行中的会话时置 true（§7.12）。
+   *
+   * 该状态下发送**什么也不会发生**（没有 runtimeId 可路由），
+   * 与其静默吞掉用户敲的字，不如禁用输入并直接说明原因。
+   */
+  disabled?: boolean;
+  /** 历史发送内容（旧 → 新），含 `!command` 直接执行的命令。 */
+  history?: string[];
 }): JSX.Element {
   const { t } = useSettings();
   const [value, setValue] = useState("");
+  /** 历史浏览下标：null = 不在浏览历史（正在写新内容）。 */
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  /** 进入历史浏览前的草稿：按 ↓ 越到底部时还原它，避免把用户写了一半的内容弄丢。 */
+  const historyDraftRef = useRef("");
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -283,13 +308,19 @@ export function Composer({
     setBusy(true);
     // 先清空输入框，让用户能立刻继续输入下一条。
     setValue("");
+    // 发送后退出历史浏览态：否则 `historyIndex` 停在中途，
+    // 下次按 ↑ 会原地不动（`navigateHistory` 从上一条继续）。
+    setHistoryIndex(null);
+    historyDraftRef.current = "";
     try {
       // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
       if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
       else await onSend(text);
     } catch {
-      // 发送失败时把文本还给用户，避免内容丢失。
-      setValue(text);
+      // 发送失败时把文本还给用户，避免内容丢失 —— 但**只在输入框仍为空时**回填：
+      // await 期间用户可能已经敲了新内容，无条件 setValue 会把新草稿整块抹掉
+      //（评审第 4 轮 #1）。
+      setValue((current) => (current === "" ? text : current));
     } finally {
       setBusy(false);
       // 提交后重新聚焦，保持连续输入的节奏。
@@ -345,6 +376,32 @@ export function Composer({
         }
       }
 
+      // ---- 历史命令：↑ / ↓ 浏览（含 `!command`） ----
+      // 只在补全面板未打开时生效；多行草稿里光标不在首行时不抢占方向键，
+      // 否则用户无法在草稿内部上下移动（与 shell 的判定一致）。
+      if (!trigger && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        const element = event.currentTarget;
+        const atStart = element.selectionStart === 0 && element.selectionEnd === 0;
+        // ↑：只有在「空草稿 / 光标在首行行首」时才接管，否则草稿内部还能正常用方向键；
+        // ↓：只在已经处于浏览态时接管（否则单行草稿里按 ↓ 本就没有意义）。
+        const canBrowse =
+          history.length > 0 &&
+          (event.key === "ArrowUp" ? historyIndex !== null || value === "" || atStart : historyIndex !== null);
+        if (canBrowse) {
+          event.preventDefault();
+          const next = navigateHistory({
+            history,
+            index: historyIndex,
+            direction: event.key === "ArrowUp" ? "up" : "down",
+            draft: historyIndex === null ? value : historyDraftRef.current,
+          });
+          if (historyIndex === null && event.key === "ArrowUp") historyDraftRef.current = value;
+          setHistoryIndex(next.index);
+          setValue(next.value);
+          return;
+        }
+      }
+
       if (event.key === "Enter") {
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
@@ -365,12 +422,14 @@ export function Composer({
 
       if (event.key === "Escape" && streaming && escStops) {
         event.preventDefault();
-        void onStop();
+        void onStop().catch(() => undefined);
       }
     },
     [
       dismissPalette,
       escStops,
+      history,
+      historyIndex,
       onStop,
       paletteIndex,
       paletteItems,
@@ -382,7 +441,7 @@ export function Composer({
     ],
   );
 
-  const canSend = value.trim() !== "" && !busy;
+  const canSend = value.trim() !== "" && !busy && !disabled;
   const queuedEntries = flattenQueue(queue);
   const paletteOpen = trigger !== null && paletteItems.length > 0;
 
@@ -414,8 +473,9 @@ export function Composer({
     <div
       className={cn(
         "flex shrink-0 flex-col px-6 pb-3 pt-2",
-        // 视口上限：留出标题栏 40 + 状态栏 36 + 对话区最小 96 = 172。
-        // 抽屉开着时再扣掉抽屉的下限 150（对话区此时可压到 0）。
+        // 视口上限：主区顶行 44 + 对话区最小 96 + 呼吸位 36 = 176；
+        // dense（抽屉开着）再让出抽屉下限 150 − 4 → 322；36 是呼吸位，不是栏高
+        // （状态栏已整条移除）。
         // 达到上限时由**补全面板**先收缩（它内部可滚动），输入框与发送按钮保持可见 ——
         // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
         dense ? "max-h-[calc(100dvh-322px)]" : "max-h-[calc(100dvh-176px)]",
@@ -483,18 +543,28 @@ export function Composer({
         <div
           className={cn(
             // 一个边框容器装两行：上面写字，下面左元信息 / 右动作（§7.1）。
-            "shrink-0 rounded-xl border border-border bg-card shadow-sm",
+            //
+            // 「浮起白卡」（原型 composer-a）：它是全窗唯一带**边框 + 阴影**的元素，
+            // 靠阴影而不是线来告诉用户「这里可以打字」。之前的 `shadow-sm` 太弱，
+            // 白卡和白底之间几乎没有明度差，一眼看下去找不到落点。
+            "shrink-0 rounded-[14px] border border-border bg-card",
+            "shadow-[0_2px_6px_rgba(24,20,16,0.08)]",
             "transition-[border-color,box-shadow] duration-150",
-            // 聚焦要一眼看得出：边框变色 + 柔和光圈 + 轻微抬起，而不是只改边框颜色。
-            "focus-within:border-ring focus-within:shadow-md focus-within:ring-2 focus-within:ring-ring/20",
+            // 聚焦：描边加深 + 3px 外圈光晕 + 阴影上浮，三件事同时发生（只换边框色不够）。
+            "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15",
+            "focus-within:shadow-[0_4px_14px_rgba(24,20,16,0.16)]",
           )}
         >
           {/* 输入行：占满整宽，文字不再被控件挤窄。 */}
-          <div className="px-2 pt-1.5">
+          <div className="px-5 pt-4">
             <Textarea
               ref={textareaRef}
+              // 语言无关锚点：快捷键据此判断「焦点在输入框内」，自动化也靠它定位。
+              data-composer-input=""
               value={value}
               onChange={(event) => {
+                // 手动输入即退出历史浏览态（否则下一次按 ↑ 会从旧下标继续）。
+                setHistoryIndex(null);
                 setValue(event.target.value);
                 setCaret(event.target.selectionStart ?? event.target.value.length);
               }}
@@ -503,18 +573,24 @@ export function Composer({
               onClick={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
               onKeyDown={handleKeyDown}
               placeholder={
-                streaming
-                  ? t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
-                  : t("composer.placeholder")
+                disabled
+                  ? t("composer.placeholderNoRuntime")
+                  : streaming
+                    ? t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
+                    : t("composer.placeholder")
               }
               rows={1}
-              className="max-h-[200px] min-h-[28px] px-1.5 py-0.5"
+              disabled={disabled}
+              // 默认就给两行高度：一行高的输入框看起来像搜索框，不像「写任务」的地方。
+              className="max-h-[200px] min-h-[46px] px-0.5 py-0.5 placeholder:font-normal placeholder:text-muted-foreground/60"
             />
           </div>
 
           {/* 元信息行：左侧模型 / 思考 +（生成中）追加语义，右侧发送 / 追加与停止。
               与输入行之间一条极细线：把「写什么」和「用什么写」分开，读起来有层次。 */}
-          <div className="mt-1 flex min-w-0 items-center gap-1 border-t border-border/60 px-2 pb-1.5 pt-1">
+          {/* 元信息行：与原型 composer-a 对齐 —— **不再画内部分隔线**，
+              靠 8px 留白与字号差分层；左右内边距与文字区一致（20px 级）。 */}
+          <div className="flex min-w-0 items-center gap-1 px-5 pb-3.5 pt-2">
             {toolbar}
 
             {streaming ? (
@@ -596,7 +672,12 @@ export function Composer({
           </span>
           <span>
             {streaming
-              ? [escStops ? t("composer.hintStop") : "", t("composer.hintAppend")]
+              ? [
+                  escStops ? t("composer.hintStop") : "",
+                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
+                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
+                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
+                ]
                   .filter(Boolean)
                   .join(" · ")
               : hasQueued(queue)
