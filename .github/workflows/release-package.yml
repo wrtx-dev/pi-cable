@@ -1,11 +1,10 @@
 name: Release Package
 
-# 由 release 分支自动触发（release 与 release/**）。
+# 由 release/* 分支自动触发（例如 release/0.2.0）。
 on:
   push:
     branches:
-      - release
-      - "release/**"
+      - "release/*"
   workflow_dispatch:
 
 permissions:

@@ -270,7 +270,7 @@ interface PiTransport {
 pi-agent-gui/
 ├─ .github/
 │  └─ workflows/
-│     └─ release-package.yml # release 分支自动打包（macOS / Windows / Linux + MSIX，§11.2）
+│     └─ release-package.yml # release/* 分支自动打包（macOS / Windows / Linux + MSIX，§11.2）
 ├─ AGENTS.md            # 需求与规范（本文件）
 ├─ PROGRESS.md          # 进度追踪：里程碑、验收记录、已知问题（§14）
 ├─ TODO.md              # 待办事项：按优先级排列的下一步
@@ -1971,7 +1971,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 ### 11.2 GitHub Actions 发行打包（release 分支自动触发）
 
-`.github/workflows/release-package.yml` 在 **push 到 `release` 或 `release/**` 分支**时自动运行
+`.github/workflows/release-package.yml` 在 **push 到 `release/*` 分支**（例如 `release/0.2.0`）时自动运行
 （也保留 `workflow_dispatch` 手动触发）：
 
 | Job | Runner | 产物 |

@@ -1,6 +1,6 @@
 # Pi Cable 0.2.0 发布说明
 
-发布分支：`release`
+发布分支：`release/0.2.0`
 标签：`v0.2.0`
 发布日期：2026-12-18
 
@@ -30,7 +30,7 @@
   - `prefers-reduced-motion` / `prefers-contrast` / `forced-colors` 全局样式
   - 自绘窗口按钮键盘遍历与高对比边界
 - **打包与发布**
-  - GitHub Actions 工作流由 `release` / `release/**` 分支触发
+  - GitHub Actions 工作流由 `release/*` 分支（如 `release/0.2.0`）触发
   - macOS：dmg + zip；Windows：Squirrel Setup.exe + zip + **MSIX**；Linux：deb + rpm + zip
   - 支持 `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` 正式证书签名 MSIX；
     未配置时 CI 生成一次性自签名证书并附 `.cer` 公钥
