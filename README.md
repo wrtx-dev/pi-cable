@@ -133,6 +133,18 @@ npm run icons            # 改了 resources/icon.svg 之后重新生成图标
 npm run clean            # 清理 out/ 与 .vite/（构建产物与缓存，可随时重建）
 ```
 
+### 自动打包（GitHub Actions）
+
+推送 `release` 或 `release/**` 分支会自动运行 `.github/workflows/release-package.yml`，在 GitHub Actions
+的 Artifacts 中下载各平台产物：
+
+- **macOS**：`Pi Cable-<版本>-arm64.dmg` 与 zip
+- **Windows**：Squirrel 安装器 `PiCableSetup.exe`、zip，以及 **MSIX**（`out/make/msix/**`，附测试签名公钥 `.cer`）
+- **Linux**：`.deb`、`.rpm` 与 zip
+
+MSIX 默认使用 CI 自签证书；配置仓库 secrets `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` 后改用正式证书
+（可用 `vars.MSIX_IDENTITY_NAME` 覆盖 Identity Name）。详见 `AGENTS.md` §11.2。
+
 常见问题：
 
 | 现象 | 处理 |

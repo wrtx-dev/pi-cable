@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M72：子代理复审 13 项发现逐项修复并复核）
+最后更新：2026-12-18（M73：GitHub Actions release 分支自动打包 + Windows MSIX）
 
 ---
 
@@ -72,6 +72,7 @@
 | M66 SSH 完善 | 设置页远程主机管理（搜索/状态/重试）、远程会话终端（`ssh -t`）、远程 `@` 合并单次 ssh、远程会话列表合并进程、机器分区折叠过渡与失败就地重试（§4.2、§7.6、§7.7、§7.8） | 已完成（真实终端窗口见 TODO P0 人工项） |
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
+| M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：release 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（远端 Windows/Linux runner 首次实际构建待触发 release 分支验证） |
 | M72 子代理复审修复 | 子代理只读复审发现 13 项（3 High / 6 Medium / 4 Low）：抽屉按键冒泡与 IME、single-choice 点击提交、runtime moveTo 远端路径、reuse 竞态、SessionIndex dirty/fullRescan/cwd/空名校验、formatCost locale 缓存、SSH_SESSIONS in-flight、coalescer 无 id 合并、SSH 删除凭据回滚；逐项单独修复 + 独立子代理复核全部通过（§7.5、§7.9、§7.11、§9.1） | 已完成（67 文件 / 511 例全绿） |
 | M71 P3 可处理项 | 扩展抽屉 `listbox` / `option` + `aria-activedescendant` 与焦点管理；费用按界面语言 `Intl.NumberFormat`（USD）；全局 reduced-motion / high-contrast / forced-colors 规则；自绘窗口按钮焦点环、方向键/Home/End 遍历与高对比边界；英文措辞自动审校与小修（§7.2.1、§7.5、§7.11、§18.3） | 已完成（英文母语者终审与新增语言留 TODO P3） |
 | M70 P2 性能与技术债清理 | `SessionIndex` 并发合并 + watcher 增量刷新 + 目录 mtime 缓存；渲染层设置/对话框按需分包（主 chunk 484→402KB）；远程文件列表 LRU/失效/-xdev；远程会话大文件 head/tail 窗口；自定义主机轮询错峰 + 批量并发 4 + 探测失败退避 + 会话请求合并 | 已完成 | `!command` 实时输出；空态输入框 220ms 停靠过渡；移除无 UI 的配置重置通道；`RuntimeManager.ensure` 复用并发竞态；严格未用检查 + 零依赖格式门禁；补 5 个模块单测；自定义 SSH 密钥口令 / ProxyJump / 主机键策略 / 测试连接；用户消息可选中复制；README/AGENTS 漂移校正；`pi -p` 独立评审修复 3 项（§4.2、§7.1.1、§7.6、§7.9、§7.13、§11） | 已完成（真实主机高级字段见 TODO P0） |
@@ -2597,6 +2598,32 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 - 逐项修复后均运行对应 Vitest 用例与 `npm run lint`；每项复核子代理只收到该次修复说明并确认通过。
 - 最终回归：`npm run lint` 通过；`npm test` **67 文件 / 511 例全绿**；`npm run package` 成功。
+
+
+### M73 GitHub Actions 自动打包（§11.2）
+
+**改动**
+
+- 新增 `.github/workflows/release-package.yml`：`push` 到 `release` / `release/**` 自动触发（另保留
+  `workflow_dispatch`）；`validate` job 运行 `npm ci` / `npm run lint` / `npm test`，macOS / Windows /
+  Linux 三个打包 job 依赖它。
+- `forge.config.ts` 新增 `MakerSquirrel`（Windows `PiCableSetup.exe`）、`MakerDeb` / `MakerRpm`
+  （Linux `pi-cable` deb/rpm、`bin: "Pi Cable"`）；保留 `MakerZIP` / `MakerDMG`；`package.json`
+  增加 `homepage`、`icons:msix`、`package:msix` 脚本与作者的包元数据。
+- 新增 `scripts/package-msix.mjs`（Windows 打包目录 → staging + `AppxManifest.xml` + `makeappx.exe`；
+  支持 `--stage-only`）、`scripts/generate-msix-assets.cjs` + `resources/msix/Assets/*`（50/44/150）、
+  `scripts/prepare-msix-signing.ps1`（正式 secrets 证书或 CI 自签证书）与 `scripts/sign-msix.ps1`
+  （signtool 签名 + 包结构校验）；Windows job 额外上传 `.cer` 公钥供测试机信任。
+- `AGENTS.md` §5 / §11.2 与文档同步。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 工作流语法与触发配置 | `ruby -ryaml` 解析成功；触发器含 `release` / `release/**`，jobs 为 validate + 三平台打包 | 通过（本地静态校验；首次远端运行需 push release 分支） |
+| macOS 本地打包回归 | `npm run make`：`out/make/dmg/arm64/Pi Cable-0.1.0-arm64.dmg` + `out/make/zip/darwin/arm64/...zip` 成功；`npm run lint` 通过；`npm test` 67 文件 / 511 例全绿 | 通过 |
+| MSIX staging / 清单 | `node scripts/package-msix.mjs --stage-only --package-dir <fake win32 dir> --arch x64` 生成 staging、`AppxManifest.xml` XML 解析通过、Assets 50/44/150 尺寸正确；`npm run icons:msix` 可重复生成 | 通过 |
+| Windows/Linux 实际构建 | `package-windows` / `package-linux` 需 GitHub runner（MakeAppx/signtool/rpmbuild/Squirrel）；本地只有 mac 环境无法运行 | 未验证（首次 release 分支运行确认） |
 
 
 ## 3. 已知问题

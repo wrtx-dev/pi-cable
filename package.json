@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "description": "Pi Cable — a desktop GUI for the Pi coding agent",
   "main": ".vite/build/main.cjs",
-  "author": "pi-agent-gui",
+  "author": "Pi Cable",
+  "homepage": "https://github.com/wrtx-dev/pi-cable",
   "license": "MIT",
   "scripts": {
     "start": "electron-forge start",
@@ -18,6 +19,8 @@
     "lint": "node scripts/check-format.mjs && tsc --noEmit",
     "format:check": "node scripts/check-format.mjs",
     "icons": "electron scripts/generate-icons.cjs",
+    "icons:msix": "electron scripts/generate-msix-assets.cjs",
+    "package:msix": "node scripts/package-msix.mjs",
     "test": "vitest run",
     "clean": "node scripts/clean.mjs out .vite",
     "clean:all": "node scripts/clean.mjs out .vite node_modules"
@@ -40,7 +43,10 @@
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/maker-deb": "^8.0.1",
     "@electron-forge/maker-dmg": "^8.0.1",
+    "@electron-forge/maker-rpm": "^8.0.1",
+    "@electron-forge/maker-squirrel": "^8.0.1",
     "@electron-forge/maker-zip": "^8.0.1",
     "@electron-forge/plugin-vite": "^8.0.1",
     "@types/node": "^22.9.0",

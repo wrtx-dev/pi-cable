@@ -14,7 +14,10 @@
  */
 
 import { resolve } from "node:path";
+import { MakerDeb } from "@electron-forge/maker-deb";
 import { MakerDMG } from "@electron-forge/maker-dmg";
+import { MakerRpm } from "@electron-forge/maker-rpm";
+import { MakerSquirrel } from "@electron-forge/maker-squirrel";
 import { MakerZIP } from "@electron-forge/maker-zip";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import type { ForgeConfig } from "@electron-forge/shared-types";
@@ -99,6 +102,54 @@ const config: ForgeConfig = {
         iconSize: 96,
       },
       ["darwin"],
+    ),
+    // Windows：Squirrel 生成 Setup.exe（另由 `npm run package:msix` 产 MSIX，见 §11.2）。
+    new MakerSquirrel(
+      {
+        name: "PiCable",
+        authors: "Pi Cable",
+        description: "Pi Cable — desktop GUI for the Pi coding agent",
+        exe: "Pi Cable.exe",
+        setupExe: "PiCableSetup.exe",
+        setupIcon: resolve("resources/icons/icon.ico"),
+        noMsi: true,
+      },
+      ["win32"],
+    ),
+    // Linux：deb 与 rpm 安装包；bin 用打包后的可执行文件名（Packager 的 name 为 Pi Cable）。
+    new MakerDeb(
+      {
+        options: {
+          name: "pi-cable",
+          productName: "Pi Cable",
+          genericName: "Desktop GUI for the Pi coding agent",
+          description: "Desktop GUI for the Pi coding agent",
+          productDescription: "Pi Cable is a desktop frontend for the Pi coding agent.",
+          homepage: "https://github.com/wrtx-dev/pi-cable",
+          icon: resolve("resources/icons/icon.png"),
+          categories: ["Development", "Utility"],
+          maintainer: "Pi Cable <wrtx-dev@users.noreply.github.com>",
+          bin: "Pi Cable",
+        },
+      },
+      ["linux"],
+    ),
+    new MakerRpm(
+      {
+        options: {
+          name: "pi-cable",
+          productName: "Pi Cable",
+          genericName: "Desktop GUI for the Pi coding agent",
+          description: "Desktop GUI for the Pi coding agent",
+          productDescription: "Pi Cable is a desktop frontend for the Pi coding agent.",
+          license: "MIT",
+          homepage: "https://github.com/wrtx-dev/pi-cable",
+          icon: resolve("resources/icons/icon.png"),
+          categories: ["Development", "Utility"],
+          bin: "Pi Cable",
+        },
+      },
+      ["linux"],
     ),
   ],
   plugins: [
