@@ -432,7 +432,7 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
     async () => {
       const { service, recorder } = await startService();
       try {
-        const seeded = await seedSession(service, "tree1");
+        await seedSession(service, "tree1");
         const view = await service.getTree();
 
         // 注意：Pi 加载会话时会把 entry id 重新归一化（8 位十六进制），

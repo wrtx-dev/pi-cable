@@ -32,6 +32,8 @@ export interface SshTargetProvider {
   customHosts(): CustomSshHost[];
   /** 取某台主机的密码（内存里的解密值；没有为 undefined）。 */
   passwordFor(host: string): string | undefined;
+  /** 取某台主机的私钥口令（可选；没有为 undefined）。 */
+  passphraseFor?(host: string): string | undefined;
   /** askpass 辅助脚本的绝对路径。 */
   askpassPath: string;
 }
@@ -57,6 +59,8 @@ export interface ResolvedSshTarget {
   options: string[];
   /** 自定义连接保存的密码（如有）。 */
   password?: string;
+  /** 自定义连接保存的私钥口令（如有）。 */
+  passphrase?: string;
   /** 是否是应用内自定义连接。 */
   custom: boolean;
 }
@@ -85,6 +89,7 @@ export function resolveSshTargetFrom(
   host: string,
   customHosts: CustomSshHost[],
   passwordFor: (host: string) => string | undefined = () => undefined,
+  passphraseFor: (host: string) => string | undefined = () => undefined,
 ): ResolvedSshTarget {
   const custom = customHosts.find((item) => item.name === host);
   if (!custom) {
@@ -98,17 +103,25 @@ export function resolveSshTargetFrom(
   if (custom.identityFile !== undefined && custom.identityFile !== "") {
     options.push("-i", expandIdentityPath(custom.identityFile), "-o", "IdentitiesOnly=yes");
   }
-  // 自定义主机通常不在 known_hosts 里：首次连接自动接受新主机键（已有不匹配仍会拒绝），
-  // 否则非交互 ssh 会直接失败（无法弹 yes/no）。
-  options.push("-o", "StrictHostKeyChecking=accept-new");
+  if (custom.proxyJump !== undefined && custom.proxyJump !== "") {
+    // 跳板机：ssh 会自己解析多跳 / 端口 / 用户，密码 / 口令由 askpass 环境提供。
+    options.push("-J", custom.proxyJump);
+  }
+  // 自定义主机通常不在 known_hosts 里：默认首次连接自动接受新主机键（已有不匹配仍会拒绝），
+  // 否则非交互 ssh 会直接失败（无法弹 yes/no）；用户可在编辑时改为 strict。
+  const policy = custom.hostKeyPolicy === "strict" ? "strict" : "accept-new";
+  options.push("-o", `StrictHostKeyChecking=${policy}`);
   const password = passwordFor(host);
-  return {
+  const passphrase = passphraseFor(host);
+  const resolved: ResolvedSshTarget = {
     host,
     destination: custom.hostname,
     options,
-    password: password !== undefined && password !== "" ? password : undefined,
     custom: true,
   };
+  if (password !== undefined && password !== "") resolved.password = password;
+  if (passphrase !== undefined && passphrase !== "") resolved.passphrase = passphrase;
+  return resolved;
 }
 
 /**
@@ -119,7 +132,12 @@ export function resolveSshTargetFrom(
  */
 export function resolveSshTarget(host: string): ResolvedSshTarget {
   if (!provider) return resolveSshTargetFrom(host, []);
-  return resolveSshTargetFrom(host, provider.customHosts(), provider.passwordFor);
+  return resolveSshTargetFrom(
+    host,
+    provider.customHosts(),
+    provider.passwordFor,
+    provider.passphraseFor,
+  );
 }
 
 /** 一次 ssh 调用的可执行参数与环境变量。 */
@@ -163,11 +181,29 @@ export function buildSshInvocation(
   command: string,
   options: SshInvocationOptions = {},
 ): SshInvocation {
-  const target = resolveSshTarget(host);
+  return buildSshInvocationForTarget(resolveSshTarget(host), command, options);
+}
+
+/**
+ * 用已经解析好的目标构造 ssh 调用（测试连接需要临时资料与凭据，不走全局列表）。
+ *
+ * @param target 已解析目标（可携带临时密码 / 口令）。
+ * @param command 交给远端 shell 的命令字符串。
+ * @param options 选项。
+ * @param askpassPath askpass 脚本路径；默认取全局 provider。
+ * @returns 可交给 spawn 的文件 / 参数 / 环境。
+ */
+export function buildSshInvocationForTarget(
+  target: ResolvedSshTarget,
+  command: string,
+  options: SshInvocationOptions = {},
+  askpassPath: string | undefined = provider?.askpassPath,
+): SshInvocation {
+  const hasSecret = target.password !== undefined || target.passphrase !== undefined;
   const args: string[] = [];
   if (options.tty) args.push("-t");
-  if (target.password === undefined) {
-    // 没有密码时禁止口令交互：没有可用 key 就立即失败，而不是挂起等输入。
+  if (!hasSecret) {
+    // 没有密码 / 口令时禁止口令交互：没有可用 key 就立即失败，而不是挂起等输入。
     args.push("-o", "BatchMode=yes");
   } else {
     args.push("-o", "NumberOfPasswordPrompts=1");
@@ -178,15 +214,19 @@ export function buildSshInvocation(
   if (options.keepalive) args.push(...SSH_KEEPALIVE_ARGS);
   args.push(...target.options, target.destination, command);
 
-  if (target.password === undefined || !provider) {
+  if (!hasSecret || !askpassPath) {
     return { file: "ssh", args, env: process.env, target };
   }
   const askpassEnv: Record<string, string> = {
     // ssh 在没有 tty 时才会用 askpass；REQUIRE=force 保证即使有 tty 也走它。
-    SSH_ASKPASS: provider.askpassPath,
+    SSH_ASKPASS: askpassPath,
     SSH_ASKPASS_REQUIRE: "force",
+    // askpass 脚本按提示里的 passphrase 区分密钥口令与登录密码；ssh 的提示会随
+    // 用户 locale 翻译（如法语不含 passphrase），固定 C locale 才能稳定匹配。
+    LC_ALL: "C",
     DISPLAY: process.env.DISPLAY ?? "pi-cable:0",
-    PI_CABLE_SSH_PASSWORD: target.password,
+    PI_CABLE_SSH_PASSWORD: target.password ?? "",
+    PI_CABLE_SSH_PASSPHRASE: target.passphrase ?? "",
   };
   return {
     file: "ssh",

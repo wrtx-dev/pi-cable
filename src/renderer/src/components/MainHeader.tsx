@@ -34,14 +34,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@renderer/components/ui/dropdown-menu";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { nextWindowControlIndex } from "@renderer/lib/window-controls-nav";
 import { cn } from "@renderer/lib/utils";
-import type { WindowState } from "@shared/types";
 
 /**
  * 单个窗口按钮。
@@ -70,9 +68,11 @@ function WindowButton({
         aria-label={label}
         // no-drag 必须显式声明，否则点击会被拖拽区吞掉（§7.5）。
         className={cn(
-          "no-drag flex h-11 w-11 items-center justify-center text-muted-foreground transition-colors",
+          "window-control no-drag flex h-11 w-11 items-center justify-center text-muted-foreground",
+          "transition-[background-color,color,transform] duration-150 ease-out active:scale-95",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           variant === "close"
-            ? "hover:bg-destructive hover:text-white"
+            ? "hover:bg-destructive hover:text-destructive-foreground"
             : "hover:bg-accent hover:text-foreground",
         )}
       >
@@ -88,11 +88,30 @@ function WindowButton({
  * @param props.maximized 当前是否最大化，决定第二个按钮的图标与行为。
  */
 function WindowControls({ maximized }: { maximized: boolean }): JSX.Element {
-  const { t, settings, update } = useSettings();
-  const theme = settings?.appearance.theme ?? "system";
-  const language = settings?.appearance.language ?? "system";
+  const { t } = useSettings();
+
+  /**
+   * 窗口按钮组的键盘遍历：Tab 可逐颗进入，左右 / 上下方向键在组内循环，
+   * Home / End 跳到首尾（自绘按钮在 Windows / Linux 上就是系统菜单的高度替代）。
+   */
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>("button.window-control"),
+    );
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = nextWindowControlIndex(event.key, current, buttons.length);
+    if (next === null) return;
+    event.preventDefault();
+    buttons[next]?.focus();
+  };
+
   return (
-    <div className="flex shrink-0 items-stretch">
+    <div
+      className="flex shrink-0 items-stretch"
+      role="group"
+      aria-label={t("window.controls")}
+      onKeyDown={handleKeyDown}
+    >
       <WindowButton label={t("window.minimize")} onClick={() => void window.windowApi.minimize()}>
         {/* 用 SVG 画细线图标：字符 ─ 在不同字体下宽度不一致。 */}
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">

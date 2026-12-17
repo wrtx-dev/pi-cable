@@ -7,38 +7,23 @@
  */
 
 import { AlertTriangle, Check, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
-import { ForkDialog } from "@renderer/components/ForkDialog";
-import { TreeDialog } from "@renderer/components/TreeDialog";
 import type { BashExecution } from "@renderer/components/BashCard";
 import { parseComposerInput } from "@renderer/lib/bash-input";
-import {
-  NewWorkspaceDialog,
-  type CreateWorkspaceResult,
-} from "@renderer/components/NewWorkspaceDialog";
+import type { CreateWorkspaceResult } from "@renderer/components/NewWorkspaceDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
-import { CompactDialog } from "@renderer/components/CompactDialog";
-import { ConfirmDialog } from "@renderer/components/ConfirmDialog";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
-import { ExtensionUiDialog } from "@renderer/components/ExtensionUiDialog";
-import { ExtensionUiDrawer } from "@renderer/components/ExtensionUiDrawer";
 import {
   ExtensionUiToasts,
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
 import { ConnectionToast, type ConnectionToastState } from "@renderer/components/ConnectionToast";
-import { RemoteHostsDialog } from "@renderer/components/RemoteHostsDialog";
-import { RemoteWorkspaceDialog } from "@renderer/components/RemoteWorkspaceDialog";
-import { RenameSessionDialog } from "@renderer/components/RenameSessionDialog";
-import { SessionInfoDialog } from "@renderer/components/SessionInfoDialog";
 import { SettingsNav } from "@renderer/components/SettingsNav";
-import { SettingsView } from "@renderer/components/SettingsView";
 import { Sidebar } from "@renderer/components/Sidebar";
 import { StatusCard } from "@renderer/components/StatusCard";
-import { SystemPromptDialog } from "@renderer/components/SystemPromptDialog";
 import { WelcomeView } from "@renderer/components/WelcomeView";
 import { WorkIndicator } from "@renderer/components/WorkIndicator";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
@@ -50,6 +35,7 @@ import { describeExportResult } from "@renderer/lib/export-feedback";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
+import { computePollStaggerMs } from "@renderer/lib/poll-schedule";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
 import type { RemoteHostSessions, SessionSummary } from "@shared/types";
 
@@ -58,6 +44,63 @@ type View = "chat" | "settings";
 
 /** 侧栏折叠偏好（纯 UI，存 localStorage）。 */
 const SIDEBAR_COLLAPSED_KEY = "pi-gui-sidebar-collapsed";
+
+// 对话框 / 设置页按需加载：首屏只需要 App + 对话区 + 输入区，它们不进主 chunk。
+const SettingsView = lazy(() =>
+  import("@renderer/components/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const ForkDialog = lazy(() =>
+  import("@renderer/components/ForkDialog").then((m) => ({ default: m.ForkDialog })),
+);
+const TreeDialog = lazy(() =>
+  import("@renderer/components/TreeDialog").then((m) => ({ default: m.TreeDialog })),
+);
+const CompactDialog = lazy(() =>
+  import("@renderer/components/CompactDialog").then((m) => ({ default: m.CompactDialog })),
+);
+const ConfirmDialog = lazy(() =>
+  import("@renderer/components/ConfirmDialog").then((m) => ({ default: m.ConfirmDialog })),
+);
+const NewWorkspaceDialog = lazy(() =>
+  import("@renderer/components/NewWorkspaceDialog").then((m) => ({
+    default: m.NewWorkspaceDialog,
+  })),
+);
+const RemoteHostsDialog = lazy(() =>
+  import("@renderer/components/RemoteHostsDialog").then((m) => ({
+    default: m.RemoteHostsDialog,
+  })),
+);
+const RemoteWorkspaceDialog = lazy(() =>
+  import("@renderer/components/RemoteWorkspaceDialog").then((m) => ({
+    default: m.RemoteWorkspaceDialog,
+  })),
+);
+const RenameSessionDialog = lazy(() =>
+  import("@renderer/components/RenameSessionDialog").then((m) => ({
+    default: m.RenameSessionDialog,
+  })),
+);
+const SessionInfoDialog = lazy(() =>
+  import("@renderer/components/SessionInfoDialog").then((m) => ({
+    default: m.SessionInfoDialog,
+  })),
+);
+const SystemPromptDialog = lazy(() =>
+  import("@renderer/components/SystemPromptDialog").then((m) => ({
+    default: m.SystemPromptDialog,
+  })),
+);
+const ExtensionUiDialog = lazy(() =>
+  import("@renderer/components/ExtensionUiDialog").then((m) => ({
+    default: m.ExtensionUiDialog,
+  })),
+);
+const ExtensionUiDrawer = lazy(() =>
+  import("@renderer/components/ExtensionUiDrawer").then((m) => ({
+    default: m.ExtensionUiDrawer,
+  })),
+);
 
 /**
  * 预检失败界面。
@@ -542,6 +585,13 @@ export function App(): JSX.Element {
         throw new Error(t("bash.emptyCommand"));
       }
 
+      if (bash?.running) {
+        // 同时只跑一条 `!command`：多条并发时实时输出无法按卡片归属，
+        // 中止按钮也会指错；抛出后 Composer 把文本回填输入框。
+        setActionError(t("bash.alreadyRunning"));
+        throw new Error(t("bash.alreadyRunning"));
+      }
+
       const command = parsed.command;
       // `!command` 与普通 prompt 共用同一份历史（用户要的就是「刚执行过什么」）。
       recordHistory(text);
@@ -554,7 +604,7 @@ export function App(): JSX.Element {
         void controller.refreshSessions();
       });
     },
-    [controller, t],
+    [bash, controller, t],
   );
 
   /**
@@ -932,21 +982,32 @@ export function App(): JSX.Element {
             : t("ssh.connectingMany", { count: String(pending.length) }),
       });
 
-      const results = await Promise.all(
-        pending.map((host) =>
-          window.piApi
-            .sshSessions(host)
-            .then((result) => ({ host, result }))
-            .catch((error: unknown) => ({
+      // 大量自定义主机时限制并发：同时只起 4 条 ssh，避免启动/导入瞬间拉起几十个子进程。
+      const results: Array<{ host: string; result: RemoteHostSessions }> = [];
+      let cursor = 0;
+      const worker = async (): Promise<void> => {
+        while (cursor < pending.length) {
+          const index = cursor;
+          cursor += 1;
+          const host = pending[index] as string;
+          try {
+            const result = await window.piApi.sshSessions(host);
+            results[index] = { host, result };
+          } catch (error: unknown) {
+            results[index] = {
               host,
               result: {
                 host,
                 ok: false,
                 sessions: [],
                 error: error instanceof Error ? error.message : String(error),
-              } as RemoteHostSessions,
-            })),
-        ),
+              },
+            };
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(4, pending.length) }, () => worker()),
       );
 
       setRemoteSessions((previous) => {
@@ -1066,13 +1127,30 @@ export function App(): JSX.Element {
   useEffect(() => {
     const hosts = configuredRemoteHosts;
     if (hosts.length === 0) return;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      // 轮询不 force：允许主进程 10s TTL 命中，否则每 30s 仍要全量 ssh 扫描。
-      // 渲染层自己的成功缓存仍要绕过（否则永远不更新），由 silent=true 区分提示。
-      for (const host of hosts) void loadHostSessionsRef.current(host, true, true, true);
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    const POLL_MS = 30_000;
+    // 大量主机时把各自的首轮错开在整个 30s 周期里（按主机分组轮询），避免 N 台同时起 ssh。
+    const staggerMs = computePollStaggerMs(hosts.length, POLL_MS);
+    const cleanups: Array<() => void> = [];
+    hosts.forEach((host, index) => {
+      let intervalId: number | undefined;
+      const run = (): void => {
+        if (document.hidden) return;
+        // 轮询不 force：允许主进程 10s TTL 命中，否则每 30s 仍要全量 ssh 扫描。
+        // 渲染层自己的成功缓存仍要绕过（否则永远不更新），由 silent=true 区分提示。
+        void loadHostSessionsRef.current(host, true, true, true);
+      };
+      const timeoutId = window.setTimeout(() => {
+        run();
+        intervalId = window.setInterval(run, POLL_MS);
+      }, index * staggerMs);
+      cleanups.push(() => {
+        window.clearTimeout(timeoutId);
+        if (intervalId !== undefined) window.clearInterval(intervalId);
+      });
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }, [configuredRemoteHosts]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
@@ -1356,16 +1434,18 @@ export function App(): JSX.Element {
           />
           <div className="flex min-h-0 flex-1 flex-col">
             {view === "settings" ? (
-              <SettingsView
-                section={settingsSection}
-                models={controller.models}
-                thinkingLevels={controller.thinkingLevels}
-                session={session}
-                remoteHosts={remoteSummaries}
-                onManageRemoteHosts={() => setHostsDialogOpen(true)}
-                onRetryRemote={(host) => void loadHostSessions(host, true)}
-                onRestartPi={restartPi}
-              />
+              <Suspense fallback={null}>
+                <SettingsView
+                  section={settingsSection}
+                  models={controller.models}
+                  thinkingLevels={controller.thinkingLevels}
+                  session={session}
+                  remoteHosts={remoteSummaries}
+                  onManageRemoteHosts={() => setHostsDialogOpen(true)}
+                  onRetryRemote={(host) => void loadHostSessions(host, true)}
+                  onRestartPi={restartPi}
+                />
+              </Suspense>
             ) : (
               <HealthError message={health.message} sessionDir={health.sessionDir} />
             )}
@@ -1416,6 +1496,18 @@ export function App(): JSX.Element {
     chat.retry === null &&
     !chat.compacting &&
     bash === null;
+
+  /**
+   * 空会话居中布局是否生效。
+   *
+   * 有扩展提问抽屉或 setWidget 时不居中：880×600 + 抽屉下限 150 + 两 widget
+   * 会把整组内容顶出窗口，且没有滚动兜底（§7.11）。
+   */
+  const centeredEmpty =
+    emptyChat &&
+    !extUi.drawer &&
+    extUi.widget.above.length === 0 &&
+    extUi.widget.below.length === 0;
 
   /** 空态说明里的 workspace 短名（取路径末段，不引入额外依赖）。 */
   const workspaceBase = workspace ? (workspace.split(/[\\/]/).filter(Boolean).pop() ?? "") : "";
@@ -1619,18 +1711,7 @@ export function App(): JSX.Element {
                切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
                改为在顶部挂一条轻提示，现有内容保持可见。
                空会话时把整块垂直居中：输入框在上手位置而不是贴在窗口底（§7.1.1）。 */
-            <div
-              className={cn(
-                "relative flex min-h-0 flex-1 flex-col",
-                // 只有在没有抽屉、也没有 setWidget 时才居中：否则 880×600 +
-                // 抽屉下限 150 + 两块 widget 会把内容同时顶出上下两侧，且没有滚动兜底。
-                emptyChat &&
-                  !extUi.drawer &&
-                  extUi.widget.above.length === 0 &&
-                  extUi.widget.below.length === 0 &&
-                  "justify-center",
-              )}
-            >
+            <div className="relative flex min-h-0 flex-1 flex-col">
               {switching ? (
                 <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
                   <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
@@ -1643,36 +1724,53 @@ export function App(): JSX.Element {
               ) : null}
 
               {/* 空会话：标题 + 一行说明居中显示，与居中的输入框成一组。
-                  有消息后立刻让位给消息流（首条消息发出即从居中过渡到底部）。 */}
+                  有消息后立刻让位给消息流；底部弹簧（`flex-grow: 1 → 0`）负责
+                  把输入框从居中位置平滑过渡到底部停靠（220ms，§7.1.1、§7.2.1）。
+                  有抽屉 / widget 时不居中，保持旧布局避免小窗口溢出（§7.11）。 */}
               {emptyChat ? (
-                <div className="mb-6 text-center">
-                  <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
-                  <p className="mt-1.5 text-2xs text-muted-foreground">
-                    {workspaceBase ? `${workspaceBase} · ` : ""}
-                    {t("chat.newSessionHint")}
-                  </p>
-                </div>
+                centeredEmpty ? (
+                  <div className="flex min-h-0 flex-1 flex-col justify-end px-6 pb-6 text-center">
+                    <div>
+                      <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
+                      <p className="mt-1.5 text-2xs text-muted-foreground">
+                        {workspaceBase ? `${workspaceBase} · ` : ""}
+                        {t("chat.newSessionHint")}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mb-6 text-center">
+                    <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
+                    <p className="mt-1.5 text-2xs text-muted-foreground">
+                      {workspaceBase ? `${workspaceBase} · ` : ""}
+                      {t("chat.newSessionHint")}
+                    </p>
+                  </div>
+                )
               ) : (
-              <ChatView
-                entries={chat.entries}
-                compacting={chat.compacting}
-                loading={controller.loadingSession}
-                getToolRun={controller.getToolRun}
-                session={session}
-                workspace={workspace}
-                streaming={chat.streaming}
-                retry={chat.retry}
-                bash={bash}
-                onAbortBash={() => void controller.abortBash()}
-                onDismissBash={() => setBash(null)}
-                onCancelRetry={() => {
-                  // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
-                  // （仓库里所有「操作后消失」的控件都做这件事）。
-                  document.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-                  void controller.abortRetry();
-                }}
-                compact={Boolean(extUi.drawer)}
-              />
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <ChatView
+                    entries={chat.entries}
+                    compacting={chat.compacting}
+                    loading={controller.loadingSession}
+                    bashLive={controller.bashLive}
+                    getToolRun={controller.getToolRun}
+                    session={session}
+                    workspace={workspace}
+                    streaming={chat.streaming}
+                    retry={chat.retry}
+                    bash={bash}
+                    onAbortBash={() => void controller.abortBash()}
+                    onDismissBash={() => setBash(null)}
+                    onCancelRetry={() => {
+                      // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
+                      // （仓库里所有「操作后消失」的控件都做这件事）。
+                      document.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+                      void controller.abortRetry();
+                    }}
+                    compact={Boolean(extUi.drawer)}
+                  />
+                </div>
               )}
 
               {/* 工作状态：输入框**外**的左上方（§7.1）。
@@ -1701,7 +1799,7 @@ export function App(): JSX.Element {
                 // 外层用 `flex`（行方向）：抽屉作为子项会被拉伸到「被压缩后的高度」，
                 // 内部再按需滚动。只写 min-h-0 的话抽屉仍按内容撑高，会盖住输入框（实测）。
                 <div className="flex min-h-0 px-6">
-                  <ExtensionUiDrawer controller={extUi} />
+                  <Suspense fallback={null}><ExtensionUiDrawer controller={extUi} /></Suspense>
                 </div>
               ) : null}
 
@@ -1748,25 +1846,38 @@ export function App(): JSX.Element {
                   label={t("extUi.widgetLabel")}
                 />
               </div>
+
+              {/* 空态弹簧：与上方 `flex-1` 平分剩余高度，使标题 + 输入框整组居中；
+                  首条消息发出后 `flex-grow: 1 → 0` 过渡 220ms，输入框顺势落到底部。
+                  抽屉 / widget 存在的空态不启用（`centeredEmpty=false`）避免小窗口溢出。 */}
+              <div
+                aria-hidden
+                data-empty-dock-spacer=""
+                className="min-h-0 shrink basis-0 transition-[flex-grow] [transition-duration:220ms] ease-out"
+                style={{ flexGrow: centeredEmpty ? 1 : 0 }}
+              />
             </div>
           )}
         </main>
 
         {/* 设置页：整页覆盖右侧区域。 */}
         {view === "settings" ? (
-          <SettingsView
-            section={settingsSection}
-            models={controller.models}
-            thinkingLevels={controller.thinkingLevels}
-            session={session}
-            remoteHosts={remoteSummaries}
-            onManageRemoteHosts={() => setHostsDialogOpen(true)}
-            onRetryRemote={(host) => void loadHostSessions(host, true)}
-            onRestartPi={restartPi}
-          />
+          <Suspense fallback={null}>
+            <SettingsView
+              section={settingsSection}
+              models={controller.models}
+              thinkingLevels={controller.thinkingLevels}
+              session={session}
+              remoteHosts={remoteSummaries}
+              onManageRemoteHosts={() => setHostsDialogOpen(true)}
+              onRetryRemote={(host) => void loadHostSessions(host, true)}
+              onRestartPi={restartPi}
+            />
+          </Suspense>
         ) : null}
         </div>
 
+      <Suspense fallback={null}>
       <SystemPromptDialog
         open={promptOpen}
         onOpenChange={setPromptOpen}
@@ -1876,13 +1987,15 @@ export function App(): JSX.Element {
         onSubmit={renameSession}
       />
 
-      {/* 扩展通知与对话框：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}
+      <ExtensionUiDialog controller={extUi} />
+      </Suspense>
+
+      {/* 扩展通知与区块：挂在根节点，Portal 到 body，因此不受视图切换影响。 */}
       <ExtensionUiToasts
         toasts={extUi.toasts}
         onDismiss={extUi.dismissToast}
         closeLabel={t("common.close")}
       />
-      <ExtensionUiDialog controller={extUi} />
     </div>
   );
 }

@@ -6,7 +6,7 @@
  * 因此必须先统一成绝对路径，再把**同一个字符串**传给 Pi。
  */
 
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 
 /**
  * 把配置里的会话目录解析成绝对路径。

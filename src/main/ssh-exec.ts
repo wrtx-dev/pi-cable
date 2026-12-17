@@ -10,7 +10,13 @@
  */
 
 import { spawn } from "node:child_process";
-import { buildSshInvocation, SSH_KEEPALIVE_ARGS } from "./ssh-targets";
+import {
+  buildSshInvocation,
+  buildSshInvocationForTarget,
+  SSH_KEEPALIVE_ARGS,
+  type ResolvedSshTarget,
+  type SshInvocation,
+} from "./ssh-targets";
 
 export { SSH_KEEPALIVE_ARGS };
 
@@ -48,6 +54,48 @@ export function runSsh(
   command: string,
   options: { timeoutMs?: number; stdin?: string } = {},
 ): Promise<SshExecResult> {
+  return executeSshInvocation(
+    buildSshInvocation(host, command, { keepalive: true, connectTimeoutSec: 8 }),
+    options,
+  );
+}
+
+/**
+ * 用已解析的目标执行一条远程命令（测试连接用：临时资料 / 凭据不写入全局配置）。
+ *
+ * @param target 已解析目标（可带临时密码 / 口令）。
+ * @param command 交给远端 shell 的命令字符串。
+ * @param options 超时 / stdin / 连接超时 / 是否保活。
+ * @returns 执行结果；不抛异常。
+ */
+export function runSshTarget(
+  target: ResolvedSshTarget,
+  command: string,
+  options: {
+    timeoutMs?: number;
+    stdin?: string;
+    connectTimeoutSec?: number;
+    keepalive?: boolean;
+  } = {},
+): Promise<SshExecResult> {
+  const invocation = buildSshInvocationForTarget(target, command, {
+    keepalive: options.keepalive ?? false,
+    connectTimeoutSec: options.connectTimeoutSec ?? 8,
+  });
+  return executeSshInvocation(invocation, options);
+}
+
+/**
+ * 启动 ssh 并收集输出（runSsh / runSshTarget 共用的执行内核）。
+ *
+ * @param invocation 完整 ssh 调用参数与环境。
+ * @param options 超时与 stdin。
+ * @returns 执行结果；任何失败都通过 `code` / `timedOut` / `spawnError` 表达，不抛异常。
+ */
+function executeSshInvocation(
+  invocation: SshInvocation,
+  options: { timeoutMs?: number; stdin?: string } = {},
+): Promise<SshExecResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise<SshExecResult>((resolve) => {
@@ -64,12 +112,6 @@ export function runSsh(
       resolve(result);
     };
 
-    // 连接参数统一由 ssh-targets 生成：ssh config 别名 / 自定义主机（端口、用户、
-    // 证书、密码 askpass）走同一套，不再在这里硬编码 "ssh" + host（§4.2）。
-    const invocation = buildSshInvocation(host, command, {
-      keepalive: true,
-      connectTimeoutSec: 8,
-    });
     const child = spawn(invocation.file, invocation.args, {
       stdio: ["pipe", "pipe", "pipe"],
       env: invocation.env,

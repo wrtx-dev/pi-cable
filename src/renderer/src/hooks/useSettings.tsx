@@ -4,7 +4,7 @@
  * 配置真源在主进程的 `config.json`（AGENTS.md §9.2），本 hook 只做三件事：
  * 1. 启动时拉取快照，并订阅主进程的变更广播；
  * 2. 把外观类配置下发到 DOM（`dark` 类、字号 CSS 变量），组件不直接碰 DOM；
- * 3. 暴露 `update` / `reset`，写回主进程。
+ * 3. 暴露 `update`，写回主进程。
  *
  * 任何组件都不得自行读写 localStorage 存业务配置。
  */
@@ -23,9 +23,7 @@ import type {
   AppSettings,
   AppSettingsPatch,
   ConfigSnapshot,
-  LanguageSetting,
   SettingsOverride,
-  SettingsSection,
 } from "@shared/types";
 
 /** 上下文值。 */
@@ -40,8 +38,6 @@ interface SettingsContextValue {
   isOverridden: (field: string) => boolean;
   /** 局部更新配置并持久化；失败时写入 `error`。 */
   update: (patch: AppSettingsPatch) => Promise<void>;
-  /** 把某一分类重置为默认值。 */
-  reset: (section: SettingsSection) => Promise<void>;
   /** 最近一次写配置失败的原因（成功一次即清空），供错误横幅展示。 */
   error: string | null;
   /** 清空错误。 */
@@ -59,7 +55,6 @@ const SettingsContext = createContext<SettingsContextValue>({
   ready: false,
   isOverridden: () => false,
   update: async () => undefined,
-  reset: async () => undefined,
   error: null,
   clearError: () => undefined,
   language: "en-US",
@@ -154,20 +149,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
   }, []);
 
   /**
-   * 重置某一分类。
-   * @param section 分类名。
-   */
-  const reset = useCallback(async (section: SettingsSection) => {
-    try {
-      const next = await window.configApi.reset(section);
-      setSnapshot(next);
-      setError(null);
-    } catch (caught) {
-      setError(readableIpcError(caught));
-    }
-  }, []);
-
-  /**
    * 判断字段是否被环境变量覆盖。
    * @param field 字段路径，例如 `backend.piPath`。
    */
@@ -194,13 +175,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }): J
       ready: snapshot !== null,
       isOverridden,
       update,
-      reset,
       error,
       clearError: () => setError(null),
       language,
       t,
     }),
-    [snapshot, isOverridden, update, reset, language, t],
+    [snapshot, isOverridden, update, language, t],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

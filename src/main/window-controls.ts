@@ -8,9 +8,9 @@
  * 渲染层无法指定窗口 —— 否则多窗口场景下就等于允许跨窗口操作。
  */
 
-import { BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow } from "electron";
 import type { NodePlatform, WindowState } from "../shared/types";
-import { IPC_PUSH, IPC_WINDOW } from "../shared/ipc-channels";
+import { IPC_PUSH } from "../shared/ipc-channels";
 
 /**
  * 把 `process.platform` 收窄为本应用支持的三种平台。
@@ -46,17 +46,6 @@ export function readState(window: BrowserWindow): WindowState {
 function pushState(window: BrowserWindow): void {
   if (window.isDestroyed()) return;
   window.webContents.send(IPC_PUSH.WINDOW_STATE, readState(window));
-}
-
-/**
- * 从事件来源解析出对应的窗口。
- *
- * @param event IPC 事件。
- * @returns 窗口实例；已销毁或来源不可识别时返回 null。
- */
-function windowFrom(event: IpcMainInvokeEvent): BrowserWindow | null {
-  const window = BrowserWindow.fromWebContents(event.sender);
-  return window && !window.isDestroyed() ? window : null;
 }
 
 export function attachWindowState(window: BrowserWindow): void {

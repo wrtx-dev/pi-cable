@@ -507,3 +507,54 @@
     opacity: 1;
   }
 }
+
+
+/**
+ * 无障碍与系统偏好（AGENTS.md §7.2.1、§7.5）。
+ *
+ * - `prefers-reduced-motion`：全局关闭过渡与动画（仅保留终态，避免流式 / 折叠 / 切换抖动）；
+ * - `prefers-contrast: more`：加深边框、次要文字与聚焦环的对比度；
+ * - `forced-colors`：Windows 高对比模式下给自绘窗口按钮可见边界与系统 Highlight 焦点框。
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border: 240 8% 55%;
+    --input: 240 8% 45%;
+    --ring: 240 10% 30%;
+    --muted-foreground: 240 6% 28%;
+  }
+
+  .dark {
+    --border: 240 8% 58%;
+    --input: 240 8% 65%;
+    --ring: 240 10% 82%;
+    --muted-foreground: 240 6% 80%;
+  }
+}
+
+@media (forced-colors: active) {
+  .window-control {
+    border: 1px solid ButtonFace;
+  }
+
+  .window-control:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

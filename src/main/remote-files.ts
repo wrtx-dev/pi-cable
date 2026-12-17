@@ -10,7 +10,6 @@
  */
 
 import { createWriteStream } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import {
   IGNORED_EXTENSIONS,
@@ -59,7 +58,7 @@ export function buildRemoteFileListScript(workspace: string, limit = LIST_LIMIT)
   const dir = quoteRemotePath(workspace);
   return [
     `cd ${dir} 2>/dev/null || exit ${EXIT_NO_DIR}`,
-    `find . -maxdepth ${MAX_DEPTH} \\( -name node_modules -o -name .git -o -name .hg -o -name .svn ` +
+    `find . -xdev -maxdepth ${MAX_DEPTH} \\( -name node_modules -o -name .git -o -name .hg -o -name .svn ` +
       `-o -name dist -o -name out -o -name build -o -name .next -o -name .venv -o -name venv ` +
       // `.pnpm-store` 这类内容寻址仓库会在几千个哈希文件上吃满 4000 条上限，
       // 补全里一条都用不上。
@@ -96,8 +95,8 @@ export function parseRemoteFileList(stdout: string, limit = LIST_LIMIT): string[
   return [...seen].sort((a, b) => a.localeCompare(b));
 }
 
-/** 缓存条目上限：与本地补全的 `MAX_CACHED_WORKSPACES` 同量级。 */
-const MAX_CACHED_WORKSPACES = 8;
+/** 缓存条目上限：上限放宽到 16 个 workspace，但条目按 LRU 淘汰（见 `store`）。 */
+const MAX_CACHED_WORKSPACES = 16;
 
 /** 失败结果的缓存时间：够挡住「每敲一个字符就重连一次」，又不至于长期误报。 */
 const FAILURE_TTL_MS = 5000;
@@ -105,23 +104,69 @@ const FAILURE_TTL_MS = 5000;
 /** 缓存：`host\u0000workspace` → 列表（或失败标记）与时间戳。 */
 const listCache = new Map<string, { at: number; files: string[]; failed: boolean }>();
 
+/** 并发合并：同一个 workspace 的并发请求只跑一次 `find`。 */
+const listInflight = new Map<string, Promise<string[]>>();
+
 /**
- * 写入缓存，超过上限时按插入顺序淘汰最早的一条。
+ * 主机配置版本：编辑 / 删除自定义主机时递增，阻止旧的在飞请求把旧结果写回缓存。
+ */
+const hostGenerations = new Map<string, number>();
+/** 全局配置版本（清空全部缓存时递增，覆盖未登记主机的旧请求）。 */
+let globalGeneration = 0;
+
+/**
+ * 写入缓存，超过上限时按最近最少使用淘汰（Map 插入顺序即 LRU 顺序）。
  *
  * @param key 缓存键。
  * @param files 文件列表（失败时为空数组）。
  * @param failed 是否是一次失败。
  */
 function store(key: string, files: string[], failed: boolean): void {
-  if (listCache.size >= MAX_CACHED_WORKSPACES && !listCache.has(key)) {
+  listCache.delete(key);
+  while (listCache.size >= MAX_CACHED_WORKSPACES) {
     const oldest = listCache.keys().next().value;
-    if (oldest !== undefined) listCache.delete(oldest);
+    if (oldest === undefined) break;
+    listCache.delete(oldest);
   }
   listCache.set(key, { at: Date.now(), files, failed });
 }
 
-/** 并发合并：同一个 workspace 的并发请求只跑一次 `find`。 */
-const listInflight = new Map<string, Promise<string[]>>();
+/**
+ * 命中缓存时更新 LRU 顺序（不延长 TTL）。
+ *
+ * @param key 缓存键。
+ * @param entry 命中的缓存条目。
+ */
+function touch(key: string, entry: { at: number; files: string[]; failed: boolean }): void {
+  listCache.delete(key);
+  listCache.set(key, entry);
+}
+
+/**
+ * 作废某台主机的远程文件列表缓存（自定义主机编辑 / 删除时调用）。
+ *
+ * 同时删掉该主机的在飞 Promise，让新的请求立刻用新配置重扫；旧请求的结果
+ * 因 generation 不匹配不会写回缓存。
+ *
+ * @param host 主机键；省略时清空全部缓存。
+ */
+export function invalidateRemoteFileList(host?: string): void {
+  if (host === undefined) {
+    listCache.clear();
+    listInflight.clear();
+    hostGenerations.clear();
+    globalGeneration += 1;
+    return;
+  }
+  const prefix = `${host}\u0000`;
+  for (const key of [...listCache.keys()]) {
+    if (key.startsWith(prefix)) listCache.delete(key);
+  }
+  for (const key of [...listInflight.keys()]) {
+    if (key.startsWith(prefix)) listInflight.delete(key);
+  }
+  hostGenerations.set(host, (hostGenerations.get(host) ?? 0) + 1);
+}
 
 /**
  * 列出远程 workspace 里的文件（带 5s 缓存与并发合并）。
@@ -137,13 +182,20 @@ export function listRemoteWorkspaceFiles(host: string, workspace: string): Promi
   const key = `${host}\u0000${workspace}`;
   const cached = listCache.get(key);
   const ttl = cached?.failed ? FAILURE_TTL_MS : CACHE_TTL_MS;
-  if (cached && Date.now() - cached.at < ttl) return Promise.resolve(cached.files);
+  if (cached && Date.now() - cached.at < ttl) {
+    touch(key, cached);
+    return Promise.resolve(cached.files);
+  }
 
   const inflight = listInflight.get(key);
   if (inflight) return inflight;
 
+  const generation = hostGenerations.get(host) ?? 0;
+  const currentGlobal = globalGeneration;
   const task = runSsh(host, buildRemoteFileListScript(workspace), { timeoutMs: 20_000 })
     .then((result) => {
+      const generationCurrent =
+        (hostGenerations.get(host) ?? 0) === generation && globalGeneration === currentGlobal;
       if (result.spawnError !== undefined || result.timedOut || result.code !== 0) {
         const detail =
           result.spawnError ??
@@ -153,15 +205,15 @@ export function listRemoteWorkspaceFiles(host: string, workspace: string): Promi
           process.stderr.write(`[remote-files] ${host}: ${detail}\n`);
         }
         // 失败也进缓存（短 TTL）：否则补全面板每敲一个字符都会重连一次。
-        store(key, [], result.code !== EXIT_NO_DIR);
+        if (generationCurrent) store(key, [], result.code !== EXIT_NO_DIR);
         return [];
       }
       const files = parseRemoteFileList(result.stdout);
-      store(key, files, false);
+      if (generationCurrent) store(key, files, false);
       return files;
     })
     .finally(() => {
-      listInflight.delete(key);
+      if (listInflight.get(key) === task) listInflight.delete(key);
     });
 
   listInflight.set(key, task);

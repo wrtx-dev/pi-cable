@@ -15,6 +15,8 @@
     "make": "electron-forge make",
     "make:dmg": "electron-forge make --targets dmg",
     "typecheck": "tsc --noEmit",
+    "lint": "node scripts/check-format.mjs && tsc --noEmit",
+    "format:check": "node scripts/check-format.mjs",
     "icons": "electron scripts/generate-icons.cjs",
     "test": "vitest run",
     "clean": "node scripts/clean.mjs out .vite",

@@ -11,10 +11,18 @@
  */
 
 import { MousePointerClick, Palette, Plug, Puzzle, Server, Sparkles, Wrench } from "lucide-react";
-import type { MessageKey, SettingsSection } from "@shared/types";
+import type { MessageKey } from "@shared/types";
 
 /** 设置页的面板标识。 */
-export type SettingsPane = SettingsSection | "tools" | "skills" | "mcp" | "ssh";
+export type SettingsPane =
+  | "appearance"
+  | "backend"
+  | "ssh"
+  | "model"
+  | "interaction"
+  | "tools"
+  | "skills"
+  | "mcp";
 
 /** 设置页的分类定义（顺序即导航顺序）。 */
 export const SETTINGS_SECTIONS: Array<{

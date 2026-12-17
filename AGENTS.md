@@ -124,19 +124,19 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 
 ### 2.2 附带能力（实现成本低，一并交付）
 
-- 左栏底部状态卡显示连接态、流式状态（`isStreaming`）、吞吐、缓存命中率与上下文占用（§7.9）。
+- 左栏底部状态卡显示连接态、吞吐（tok/s）、缓存命中率与上下文占用；生成 / 压缩状态由输入框上方的工作指示展示（§7.9）。
 - **模型与思考等级选择在输入框内**（不占状态卡），模型名旁固定带提供商徽标。
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
 - **无边框窗口 + 自绘顶区**：左栏品牌行（图标 + 名称）与主区 44px 顶行（收起侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 窗口控制）；支持拖拽区、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单。
 - **整页覆盖式设置页**：外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP 八类，
-  持久化到主进程配置文件；主页面（状态卡底部）保留一个主题循环按钮。
+  持久化到主进程配置文件；主题与语言入口在主区顶行（§7.5）与设置页「外观」。
   - 其中「工具」页只是 Pi 的**运行时开关**（RPC，无需重启）；「技能 / MCP」页只做**只读清单 +
     允许的 CLI 动作**（`pi install/remove`、`pi mcp login/logout`）。按 §0 红线，
     应用**不写** Pi 的 `settings.json` / `models.json` / `mcp.json`。
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
-- **会话列表按 Workspace 分组**：以工作目录为一级分组、会话名为二级条目，当前 workspace 置顶。
+- **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 自动展开。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
 - **运行状态信息**：workspace 绝对路径、token 吞吐（tok/s）、上下文窗口占用、累计 token 与费用统计。
@@ -146,7 +146,6 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
 - 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
-- SSH 远程控制远程机器的 `pi`：本轮只预留 `PiTransport` 传输接口（§4.2），不实现连接管理与远程目标 UI。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
 - **发行级分发**（代码签名 / 公证 / 自动更新 / 商店上架）——本轮以 `npm start` 可运行、
@@ -185,7 +184,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 │   ├─ PiService（依赖 PiTransport 接口，不直接碰进程）  │
 │   │    └─ PiTransport 实现：                          │
 │   │         ├─ LocalProcessTransport  spawn `pi --mode rpc`
-│   │         ├─ (预留) SshTransport  ssh host pi --mode rpc
+│   │         ├─ SshTransport          ssh <host> pi --mode rpc
 │   │         ├─ JSONL 帧读写（仅按 LF 切分）           │
 │   │         ├─ 请求/响应 id 关联                      │
 │   │         ├─ 事件分发 → IPC push                    │
@@ -200,10 +199,10 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 │  Renderer (React)                                    │
 │   ├─ BrandBar（左栏顶部：图标 + 产品名 + 拖拽区）         │
 │   ├─ Sidebar（机器分区 / 工作区 / 会话 / 新建 / 切换）    │
-│   ├─ StatusCard（连接态 / 吞吐 / 缓存 / ctx / 主题）      │
+│   ├─ StatusCard（连接态 / 吞吐 / 缓存 / ctx / 扩展状态）  │
 │   ├─ MainHeader（收起侧栏 / 文件夹 / 终端 / {} / 设置）     │
 │   ├─ Chat（消息流 / 流式渲染 / 工具卡片 / 思考块）      │
-│   ├─ SettingsView（整页覆盖：外观/后端/模型/交互）      │
+│   ├─ SettingsView（整页覆盖：八类设置，含 SSH/技能/MCP） │
 │   ├─ DiffPanel（edit 差异 / write 写入内容）           │
 │   └─ Composer（输入框 / 发送 / 停止 / 发送中 steer）   │
 └──────────────────────────────────────────────────────┘
@@ -219,9 +218,9 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 
 本项目在 Main 进程自实现 **`PiTransport` 接口 + `LocalProcessTransport` 实现**：直接 `spawn("pi", ["--mode","rpc", ...])` 复用官方启动器，仅实现协议要求的 JSONL 帧读写与请求关联。协议严格遵守 `docs/rpc.md`、`docs/json.md`、`docs/rpc-commands.md`。
 
-### 4.2 传输抽象与 SSH 预留（本轮只预留接口）
+### 4.2 传输抽象与 SSH 远程
 
-`PiService` 只依赖 `PiTransport` 接口，不直接触碰 `child_process`，为后续 SSH 远程控制预留扩展点。
+`PiService` 只依赖 `PiTransport` 接口，不直接触碰 `child_process`，为 SSH 远程控制提供传输抽象（M63 起 `SshTransport` 已实现）。
 
 ```ts
 interface PiTransport {
@@ -235,22 +234,26 @@ interface PiTransport {
 ```
 
 - `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; cwd?: string }`。
-- **M63 起实现 `SshTransport`**（此前只有类型预留）：
+- **M63 起实现 `SshTransport`**（本地与远程共用同一套 JSONL 协议）：
   - 主机来源两类（§7.6 SSH 设置页管理）：
     ① **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，`remote.hosts` 显式导入）；
-    ② **应用内自定义主机**（`remote.customHosts`：名称、主机地址、端口、用户、私钥/证书路径），
-       用于 ssh config 之外的主机。
+    ② **应用内自定义主机**（`remote.customHosts`：名称、主机地址、端口、用户、私钥/证书路径、
+       跳板机 `proxyJump`、主机键策略 `hostKeyPolicy`），用于 ssh config 之外的主机。
   - ssh config 别名：`ssh <alias> pi --mode rpc`，端口 / 用户 / 私钥 / ProxyJump 全部交给系统 ssh。
   - **自定义主机**：`ssh-targets.ts` 统一把资料拼成 ssh 选项：`-p <port>` / `-l <user>` /
-    `-i <展开 ~/ 的证书路径> -o IdentitiesOnly=yes` / `-o StrictHostKeyChecking=accept-new`
-    （首次连接由 ssh 自己写 known_hosts；不修改 `~/.ssh/config`）；无密码时保留 `BatchMode=yes`。
-  - **密码凭据（仅应用自有存储）**：密码不进 `config.json`、不进 argv、不回传渲染层；
+    `-i <展开 ~/ 的证书路径> -o IdentitiesOnly=yes` / `-J <proxyJump>` /
+    `-o StrictHostKeyChecking=<accept-new|strict>`（默认 `accept-new`，首次连接由 ssh 自己写
+    known_hosts；不修改 `~/.ssh/config`）；无密码 / 口令时保留 `BatchMode=yes`。
+  - **密码 / 密钥口令凭据（仅应用自有存储）**：二者都不进 `config.json`、不进 argv、不回传渲染层；
     用 Electron `safeStorage` 加密存 `userData/ssh-credentials.json`（0600，写入串行 + 原子 rename）。
-    认证走 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` + `userData/ssh-askpass.sh`（0700，
-    只打印 `$PI_CABLE_SSH_PASSWORD`），密码仅在子进程环境变量里；有密码时不设 `BatchMode=yes`。
-    - macOS `.command` 临时脚本不直接写密码：另存 0600 短命 `password` 文件，脚本 `cat` 进环境后
-      立刻删除该文件并 `rm -f "$0"`；60s 定时器与 `before-quit` 再兜底清理临时目录。
-    - 密码不能含换行或 NUL（askpass 逐行返回）；系统安全存储不可用时拒绝保存并提示改用证书。
+    认证走 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` + `userData/ssh-askpass.sh`（0700；
+    口令提示返回 `$PI_CABLE_SSH_PASSPHRASE`，其余返回 `$PI_CABLE_SSH_PASSWORD`），
+    密码 / 口令仅在子进程环境变量里；有任一时不设 `BatchMode=yes`。
+    - 自定义主机的「测试连接」由主进程用临时资料（不写入配置）+ `runSshTarget` 执行，
+      编辑且留空时沿用已保存凭据；返回远端 OS / 可读失败原因。
+    - macOS `.command` 临时脚本不直接写密码：另存 0600 短命 `password` / `passphrase` 文件，
+      脚本 `cat` 进环境后立刻删除并 `rm -f "$0"`；60s 定时器与 `before-quit` 再兜底清理临时目录。
+    - 密码 / 口令不能含换行或 NUL（askpass 逐行返回）；系统安全存储不可用时拒绝保存并提示改用证书。
   - 所有 ssh 调用（探测 / 列会话 / 远程文件 / 工作区 / PiTransport / 远程终端 / 导出 `cat`）
     都经 `ssh-targets.ts` 的 `buildSshInvocation`，不各自拼 `ssh <host>`。
   - **帧协议零改动**：stdin/stdout 直接透传，`PiService` 与 §6.2 的分帧逻辑不区分本地/远程。
@@ -311,8 +314,10 @@ pi-agent-gui/
 │  │  ├─ session-name.ts      # 会话名清洗与限长
 │  │  ├─ terminal.ts          # 终端探测与「指定工作目录」参数映射（§7.8）
 │  │  ├─ ssh-config.ts       # `~/.ssh/config` 主机发现（只读）
+│  │  ├─ ssh-exec.ts         # 统一 ssh 命令执行（runSsh / runSshTarget + 超时）
+│  │  ├─ ssh-probe.ts        # ssh 远端可用性 / OS 探测
 │  │  ├─ ssh-connections.ts  # 自定义 SSH 主机字段校验 / 归一化（§4.2）
-│  │  ├─ ssh-credentials.ts  # 自定义主机密码 safeStorage 加密存储 + askpass 脚本
+│  │  ├─ ssh-credentials.ts  # 自定义主机密码 / 密钥口令 safeStorage 加密存储 + askpass 脚本
 │  │  ├─ ssh-targets.ts      # 统一 ssh 目标解析（选项 / askpass / 保活）
 │  │  ├─ menu.ts              # macOS 最小应用菜单（§7.5）
 │  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
@@ -515,7 +520,7 @@ pi --mode rpc
 │ ▸ build-box SSH│        └────────────────────────┘          │
 │ ▸ gpu-02   4   │        Enter 发送 · Shift+Enter 换行       │
 │ ┌─────────────┐ │                                          │
-│ │ ● 未连接   ☀ │ │  ← 状态卡（两行紧凑，§7.9）               │
+│ │ ■ 未连接 —  — │ │  ← 状态卡（单行四格，§7.9）               │
 │ │ ↑—  ▤—  ◔— │ │                                          │
 │ └─────────────┘ │                                          │
 └────────────────┴──────────────────────────────────────────┘
@@ -524,7 +529,7 @@ pi --mode rpc
 - **两列到底**：左栏（240px，`--canvas` 灰）与主区（`--background` 白）都从窗口顶贯穿到底。
   两列的分界**只靠底色**，侧栏没有 `border-r`。
 - **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 28px + `Pi Cable` 18px）→
-  `＋新建工作区`（右侧带服务器图标 = 未来的「连接到主机」）→ 机器分区 / 工作区 / 会话列表 →
+  `＋新建工作区`（右侧带服务器图标；对话框内可选本机 / 已导入远程主机）→ 机器分区 / 工作区 / 会话列表 →
   底部状态卡。
 - **主区顶行 44px**：**左侧只放侧栏收起按钮**，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
@@ -623,7 +628,7 @@ Tab）不再重复消费。
 - 会话列表按 **机器分区 → Workspace → 会话** 三级（§7.7）；只有一台机器时机器分区整行不显示。
 - 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
   `⚙` 打开设置页（§7.6）。图标语义见 §7.5，不重复复用。
-- **状态卡**（左栏底部）承载连接态、吞吐、缓存命中率、上下文占用、扩展 `setStatus` 文本与主题切换（§7.9）；
+- **状态卡**（左栏底部）承载连接态、吞吐、缓存命中率、上下文占用与扩展 `setStatus` 文本（§7.9）；主题 / 语言入口在主区顶行（§7.5）；
   原来的 36px 状态栏已整条移除，**压缩按钮不再存在**（压缩入口只剩 `/` 面板的应用动作）。
 - **模型选择与思考等级放在输入框内的顶部控件行**（`ComposerSelectors`），视觉上属于输入区而不是状态卡；
   模型名左侧固定显示**提供商徽标**（等宽小字 + 弱背景），因为不同 provider 的同一模型名计费与额度不同。
@@ -721,6 +726,9 @@ Tab）不再重复消费。
 
 - **流式文本不做任何位移动画**（只追加，否则会抖）；等待态用 1.2s 呼吸点。
 - 抽屉 / 浮层不得用 `animate-in` 的缩放，只做淡入 + 位移。
+- **全局媒体查询**（`globals.css` 末尾）：`prefers-reduced-motion: reduce` 下所有元素的 transition / animation
+  时长压到 0.01ms 且只播一次；`prefers-contrast: more` 下加深 `--border` / `--muted-foreground` / `--ring`；
+  `forced-colors: active` 下补 `.window-control` 边界与 `:focus-visible` 系统 Highlight 轮廓。
 
 ### 7.3 消息渲染
 
@@ -853,6 +861,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   （例如状态卡里的「命中」、侧栏的 `SSH`），不能只靠 tooltip —— 提示要悬停才出现，等于默认不可发现。
   反例：已删除的压缩按钮曾经靠 Archive 图标 + 「压缩」短标签表达，仍被认为不可发现，最终改成只留在 `/` 面板。
 - **窗口按钮状态**：最大化图标需随窗口状态切换（`□` ⇄ `❐`），由主进程监听 `maximize` / `unmaximize` 后推送 `window:state`。
+- **窗口按钮键盘与高对比**：`WindowControls` 容器带 `role="group"` / `aria-label`；Tab 可进入，方向键循环、Home / End 跳首尾（`lib/window-controls-nav.ts` 纯函数带单测）；聚焦显示 `ring` 焦点框，hover / active 有 150ms 状态过渡；`forced-colors` 下补按钮边界与系统 Highlight 焦点框，`prefers-reduced-motion` 下过渡由全局规则压到 0。
 - 顶区不存在时（预检失败、启动中）也应照常渲染，保证窗口可拖拽、可关闭。
 
 **窗口控制 IPC（白名单）**
@@ -882,7 +891,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 设置项生效方式分两类：外观 / 交互 / 工具（运行时开关）**即刻生效**；后端 / 模型采用
   **页内草稿 + 显式保存**（保存后提示「重启 Pi 后生效」并提供「保存并重启」）。
   - 每类设置页自带「检测 / 保存 / 保存并重启」动作，**没有全局底部操作栏**。
-  - 曾规划的「重置本页」按钮尚未实现：`configApi.reset` / `ConfigStore.reset` 能力已在主进程，但没有任何界面入口（待定是补 UI 还是删掉这条通道，见 `TODO.md` P1）。
+  - 没有全局「重置本页」按钮，也不提供隐藏的重置 IPC 通道（已删除 `config:reset`）。
   - 各分类的设置项：外观 / 后端 / SSH / 模型 / 交互见下表；工具（运行时开关）见 §19；技能见 §20.1；MCP 见 §20.2。
 
 | 分类 | 设置项 | 默认值 | 生效方式 |
@@ -896,7 +905,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 立即用于**预填**「新建工作区」对话框与候选目录决议；不再参与启动自动开会话（§7.10.1） |
 | 后端 | 打开终端时使用的终端程序（空 = 自动探测；可点「检测已安装」从下拉里选） | 空 | **立即**（每次点击都重新读配置） |
 | SSH | 来自 `~/.ssh/config` 的主机（搜索筛选导入、连接状态 / 重试） | 空 | **立即**（导入后自动连接；失败可直接重试） |
-| SSH | 自定义主机：名称 / 主机地址 / 端口 / 用户名 / 密码 / 私钥证书，可新增 / 编辑 / 删除 | 空 | **立即**（保存后自动连接；密码 safeStorage 加密存 `userData/ssh-credentials.json`，不写 `config.json` 与 `~/.ssh/config`；§4.2） |
+| SSH | 自定义主机：名称 / 主机地址 / 端口 / 用户名 / 密码 / 私钥证书 / 密钥口令 / 跳板机 / 主机键策略，可新增 / 编辑 / 删除 / 测试连接 | 空 | **立即**（保存后自动连接；密码与口令 safeStorage 加密存 `userData/ssh-credentials.json`，不写 `config.json` 与 `~/.ssh/config`；§4.2） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
@@ -918,19 +927,19 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   - 「关」的轨道不能用 `bg-muted`：浅色下与背景几乎同色，看不出是个开关。
   - 深色主题下「开」的轨道是浅色，只靠颜色容易被读成「灰底 = 关」，因此开关态
     在圆点里加对勾（主题无关的明确信号）。
-- 设置页与状态卡的主题按钮共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
-- 设置 › SSH 页：① 来自 `~/.ssh/config` 的别名（与侧栏机器分区同源，状态/重试复用 `remoteSummaries`）；② 自定义主机列表（显示 `[user@]host[:port]`、密码是否已保存、证书路径、连接状态），支持新增 / 编辑 / 删除；对话框字段为名称、主机地址、端口、用户名、密码、私钥/证书（可用文件选择器）；编辑时名称锁定，密码留空表示保持不变，可勾选清除已保存密码；所有校验错误在对话框内就地显示。
+- 设置页外观与主区顶行的主题菜单共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
+- 设置 › SSH 页：① 来自 `~/.ssh/config` 的别名（与侧栏机器分区同源，状态/重试复用 `remoteSummaries`）；② 自定义主机列表（显示 `[user@]host[:port]`、密码 / 密钥口令是否已保存、证书路径、连接状态），支持新增 / 编辑 / 删除；对话框字段为名称、主机地址、端口、用户名、密码、私钥/证书（可用文件选择器）、密钥口令、跳板机（ProxyJump）与主机键校验（自动接受新键 / 严格校验）；编辑时名称锁定，密码与口令留空表示保持不变，可勾选清除已保存凭据；提供「测试连接」并就地显示成功（远端 OS）或失败原因；所有校验错误在对话框内就地显示。
 
 ### 7.7 会话列表：机器 → Workspace → 会话
 
 **分组理由**：Pi 的会话天然按工作目录分目录存放（§9.1），而一个工作目录又属于某台机器
-（本机，或将来通过 SSH 接入的远程主机，§4.2）。三层结构既对得上 Pi 的存储形态，
+（本机，或经 SSH 接入的远程主机，§4.2）。三层结构既对得上 Pi 的存储形态，
 又能在一台机器下容纳多个项目。
 
 ```
 ┌ Sidebar ──────────────────┐
 │ ▣ Pi Cable                │  ← 品牌行（§7.5）
-│ ＋ 新建工作区         ⛁    │  ← ⛁ = 连接到远程主机（待实现）
+│ ＋ 新建工作区         ⛁    │  ← ⛁ = 新建工作区（可选本机 / 已导入远程主机）
 │ ▾ 本机             13     │  ← 机器分区（可折叠、带会话总数）
 │   ▾ 📁 shop         1  ＋  │  ← 当前 workspace，自动展开；＋ 仅 hover 时显示
 │      ● 满减规则调整        │  ← 当前会话（白色 pill）
@@ -1166,7 +1175,6 @@ interface SystemPromptView {
   左上方的工作指示（§7.1）。两件事混在一行时，用户看到「生成中」分不清连接是否正常。
 - 卡片底色比 canvas 再深一档（浅色 `--canvas-sunken: 40 10% 90%`），否则 3pp 的差在浅色屏上几乎看不出是一块面板。
 - 扩展 `setStatus` 文本追加在卡片末尾（等宽小字，无则不占行，§7.11）。
-- 主题按钮无文字，图标随当前主题变化（☀ / ☾ / ▣），点击循环 浅色 → 深色 → 跟随系统，带 tooltip。
 - **没数据时不画假零值**：缓存无活动显示 `—`，刚压缩完的上下文显示 `—/window`（同下文口径）。
 - 点击上下文那行弹出 `UsagePopover`（token / 费用明细）。
 - **侧栏折叠时状态卡随之隐藏**（指标只在展开侧栏时可见）；
@@ -1225,7 +1233,7 @@ interface SystemPromptView {
   - 会话还短时 Pi 在 `compaction_end.errorMessage` 里给 `Nothing to compact (session too small)`，
     界面映射成「当前会话还短，暂时不需要压缩」，**不按故障展示**（需要主进程把 `errorMessage` 透传过来）。
   - 斜杠面板的「压缩上下文」应用动作走同一个确认框，两条入口行为一致。
-- **token 统计**：状态卡只放上下文占用与缓存命中率；点击上下文那行弹出 popover，展示 input / output / cacheRead / cacheWrite / 命中率 / total / cost 与 `contextUsage` 原文。
+- **token 统计**：状态卡展示连接态、吞吐、缓存命中率与上下文占用；点击上下文占用弹出 popover，展示 input / output / cacheRead / cacheWrite / 命中率 / total / cost 与 `contextUsage` 原文。
 - **不再有窗口宽度降级**：原「窄窗口隐藏 tok/s / 累计 token / 扩展状态」整套断点已废除 ——
   指标现在住在固定 220px 的状态卡里，宽度不会随窗口变化（侧栏折叠时整卡隐藏）。
 - **吞吐量（tok/s）口径：只算最后一条消息**（`docs/json.md` 明确「top-level `usage`
@@ -1258,7 +1266,12 @@ interface SystemPromptView {
 | 后台运行时不上 IPC | 见 §7.12：只有活动运行时的事件过 IPC，其余在主进程就丢弃（连合帧器都不进） | 多会话并行时 IPC 量与「一个会话」相当，而不是乘以会话数 |
 | 版本探测缓存 | `PiService.health()` 的 `pi --version` 结果按「可执行路径 + 会话目录」缓存 30s；`running` / `cwd` / `workspace` 每次现算；设置页「检测」（`probePath`）成功时顺手刷新缓存 | 切一次会话少 spawn 两次进程（每次数百毫秒）；实测连调两次只 spawn 一次；「检测」通过后不会继续显示安装引导页 |
 | 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次 |
-| 会话列表扫描合并 | 渲染层 `refreshSessions` 同时只跑一轮，期间的请求记「脏」标记、结束后补扫一次 | `agent_settled` / 圆点变化 / 切换运行时会同时触发刷新，不再并发扫同一目录 |
+| 会话列表扫描合并 | 渲染层 `refreshSessions` 同时只跑一轮，期间的请求记「脏」标记、结束后补扫一次；主进程 `SessionIndex.list()` 并发请求共享同一个 in-flight Promise | 多处同时刷新会话目录只扫一次 |
+| 会话索引增量刷新 | watcher 原始事件立即标脏文件路径；`list()` 只重读脏文件，未标脏条目直接复用缓存摘要；目录列表按目录 mtime 缓存；无 watcher / 丢文件名时退回全量 stat | 大量会话下内容刷新避免全量 stat / readdir；流式写盘不重复解析 |
+| 渲染层分包 | `SettingsView`、8 个设置分类、新建工作区 / 分支 / 导出 / 提示等对话框与扩展抽屉/模态按需 `lazy()` 加载；markdown 栈与 react 独立 vendor chunk | 主 chunk 484KB → 402KB（约 −17%）；设置页与对话框 chunk ≤16KB（按需加载，已双通道实测） |
+| 远程文件列表缓存 | 一次 `find -xdev`（上限 4000 / 深度 6）；缓存上限 16 个 workspace 的 LRU、失败 5s TTL；同 workspace 并发共享 Promise；编辑 / 删除主机时按 generation 失效（旧在飞结果不回写） | 切换 workspace 命中缓存不重复 ssh；无跨挂载点遍历 |
+| 远程会话列表窗口 | >1MB 文件改 `head -c 1MB` + `tail -c 64KB` 读取头 / 尾窗口；尾部无 `session_info` 时用 `grep -q` 判断是否存在再决定是否回退全扫（与本地 streamParse 同规则） | 50MB 会话避免每个 30s 轮询逐行 awk 全文 |
+| 远程主机轮询与探测 | 渲染层 30s 轮询按主机数均分整个周期错峰（`computePollStaggerMs`），首次批量加载并发上限 4；主进程 `SSH_SESSIONS` 同主机 in-flight 合并；探测成功缓存 5min、失败按 30s→60s→…→5min 退避，手动 force 重试绕过退避 | 大量自定义主机不会同时起一堆 ssh，离线主机不每 30s 重连 |
 | 载入提示 | `loadingSession` → 对话区顶部一条「正在载入会话…」，**不卸载**对话区 | 切换期间不丢滚动位置 |
 
 **注意**：裁剪只影响「主进程 → 渲染层」这一份。会话文件与 Pi 的上下文都是完整内容，
@@ -1512,6 +1525,10 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 - 多个「要数据」的请求**可以同时排队**（多个扩展，或扩展用 `Promise.all` 并发发问），
   用户可以任意顺序回答，翻页不改变队列顺序。
 - `select`：点选项即提交；键盘 `↑`/`↓`（或 `k`/`j`）移动高亮、`Enter` 选中，首尾循环。
+- **选项语义（ARIA）**：`select` 与编号选项都渲染为 `role="listbox"` + `role="option"`（不是普通按钮），
+  容器 `tabIndex=0`、`aria-labelledby` 指向题干、`aria-activedescendant` 指向当前高亮项；
+  编号多选加 `aria-multiselectable`，每项 `aria-selected` 反映勾选；打开 / 切到选项题时焦点落到 listbox，
+  鼠标按下不抢焦点，保证方向键 / 空格 / Enter 始终有效。
 - `input`：`Enter` 提交；`editor`：`Ctrl/Cmd+Enter` 提交，`Enter` 换行。
 - `Esc` = 取消（扩展收到 `undefined`），与模态里 confirm 的 `false` 语义对应。
 - 换题时重置草稿与高亮；`editor` 的 `prefill` 作为初始草稿。
@@ -1800,7 +1817,7 @@ busy = streaming                                   // 正在生成
 - 启动时 `config:get` 拉取全量配置；返回 `settings` / `update(patch)` / `reset(scope)` / `dirty`（后端类是否有未保存改动）。
 - 订阅 `config:changed` 推送，保证多窗口或外部改文件后仍一致。
 - 外观与交互类设置变化时，hook 负责把值下发到 DOM（`html` 的 `dark` 类、`--font-size-*` 变量），组件不直接操作 DOM。
-- 状态卡的主题按钮、设置页主题单选、Composer 发送键、工具卡片默认展开态均从它读取，不各自读 localStorage。
+- 主区顶行的主题 / 语言菜单、设置页主题单选、Composer 发送键、工具卡片默认展开态均从它读取，不各自读 localStorage。
 
 ## 9. 持久化：会话与配置
 
@@ -1813,7 +1830,7 @@ busy = streaming                                   // 正在生成
   渲染层收到就 `refreshSessions`。刻意**不按内容变化广播**：流式输出会不停写同一个文件，
   按内容刷新等于每 600ms 重扫一遍会话目录（大文件时是真实的 IO 灾难）。
   重命名后的名字变化由 `renameSession` 自己刷新，不依赖监控。
-- `SessionIndex`（main 进程）**流式全量扫描**每个文件（恒定内存），提取 header、最后一条 `session_info` 的名称、首条用户消息预览；按 `mtime+size` 缓存，未变化不重解析。
+- `SessionIndex`（main 进程）**流式解析**每个文件（恒定内存；首尾窗口读取、必要时回退全扫），提取 header、最后一条 `session_info` 的名称、首条用户消息预览；按 `mtime+size` 缓存解析结果与摘要，未变化不重解析；有 watcher 时只重读被标脏的文件（并发 `list()` 共享同一个 in-flight Promise）。
   - 不能只读文件头部：重命名追加的 `session_info` 可能离文件末尾很远。
 - `name` 优先取 `session_info` 记录，缺失则显示首条消息预览，再缺失才回退到目录名 + 时间。
 - 不直接改会话文件内容；重命名走 `set_session_name`（作用于当前加载会话）。
@@ -1854,10 +1871,10 @@ busy = streaming                                   // 正在生成
   | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
   | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8）；终端按活动运行时自动走本机目录或远程 `ssh -t` |
   | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
-  | `window.piSettingsApi` | Pi 自身设置 / Provider / 运行时开关（§19） |
-  | `window.skillsApi` | 技能列表、开关、安装/卸载（§20.1） |
-  | `window.mcpApi` | MCP 增删改、探测、登录/登出（§20.2） |
-  | `window.sshApi` | 自定义 SSH 主机列表（含 hasPassword，不回传密码）/ 保存 / 删除 / 私钥文件选择（§4.2） |
+  | `window.piSettingsApi` | Pi 运行时四开关读写（§19，不写 Pi 配置文件本体；由 Pi 经 RPC 自行落盘） |
+  | `window.skillsApi` | 技能只读清单 + 安装/卸载（`pi install/remove`，§20.1） |
+  | `window.mcpApi` | MCP 只读清单 + 探测 / 登录/登出（§20.2） |
+  | `window.sshApi` | 自定义 SSH 主机列表（含 hasPassword / hasPassphrase，不回传凭据）/ 保存 / 测试连接 / 删除 / 私钥文件选择（§4.2） |
 - 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
@@ -1865,9 +1882,10 @@ busy = streaming                                   // 正在生成
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
 - 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
-- SSH 凭据：密码只从渲染层单向提交到主进程（`ssh:connection-save`），主进程加密落盘后不再回读给界面；
-  只有 `ssh:connection-list` 返回 `hasPassword` 布尔值。用户名 / 主机地址 / 端口 / 路径全部经 `ssh-connections.ts`
-  校验后才进入 `ssh` 的独立 argv（主机地址拒绝 `-` 开头与空白/控制字符）；密码经环境变量 + 0700 askpass 脚本提供，
+- SSH 凭据：密码 / 密钥口令只从渲染层单向提交到主进程（`ssh:connection-save` / `ssh:connection-test`），
+  主进程加密落盘后不再回读给界面；只有 `ssh:connection-list` 返回 `hasPassword` / `hasPassphrase` 布尔值。
+  用户名 / 主机地址 / 端口 / 路径 / 跳板机全部经 `ssh-connections.ts` 校验后才进入 `ssh` 的独立 argv
+  （主机地址与跳板机拒绝 `-` 开头与空白/控制字符）；密码 / 口令经环境变量 + 0700 askpass 脚本提供，
   不出现在命令行参数里（§4.2）。
 - `shell.openExternal` 等敏感 API 仅在 main 中按白名单使用（如打开外部链接）。
   - 只放行 `http(s)`：消息内容来自模型，`file:` / 自定义 scheme 可能唤起本机应用。
@@ -1885,7 +1903,9 @@ npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app 
 npm run make             # 在 package 基础上产出 zip 与 macOS dmg（out/make，§11.1）
 npm run make:dmg          # 只产 dmg（`--targets dmg`）
 npm run typecheck        # tsc --noEmit 全量类型检查
-npm test                 # Vitest 单元测试（纯函数，<1s）
+npm run lint             # 格式卫生检查（LF/无 Tab/无行尾空白/末尾换行）+ tsc（含未用检查）
+npm run format:check     # 仅格式卫生检查（scripts/check-format.mjs）
+npm test                 # Vitest 单元测试（<5s，含假传输与真实 pi 冒烟）
 npm run clean            # 删除 out/ 与 .vite/（构建产物与 dev 缓存，可随时重建）
 npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 ```
@@ -1958,7 +1978,6 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 - 发行级分发的剩余部分：**代码签名 / 公证 / 自动更新 / 安装器（pkg）/ 商店上架**。
   dmg 自测包已产出（§11.1），但它未签名，只用于本机与内部分发。
 - 快捷键自定义、多窗口。
-- 自绘窗口按钮的动效与无障碍细节（高对比模式、键盘遍历优化）。
 
 ## 13. 编码约定
 
@@ -2053,7 +2072,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 - **一次提交只做一件事**：功能、重构、格式化不混在同一个提交里。
 - 提交只能在特性分支上产生（`master` / `develop` 上只允许合并节点，见 §15.5）。
-- 提交前必须通过 `npm run typecheck`、`npm test` 与 `npm run package`（打包校验替代已移除的 `npm run build`）。
+- 提交前必须通过 `npm run lint`（格式门禁 + `tsc --noEmit`，含 `noUnused*`）、`npm test` 与 `npm run package`（打包校验替代已移除的 `npm run build`）。
 - 不提交 `out/`、`node_modules/`、`*.log`、本机 `config.json`（已在 `.gitignore`）。
 - 只提交与本次改动相关的文件，不用 `git add -A` 一把梭。
 - 涉及需求变更时，`AGENTS.md` 的修改必须与代码在同一个提交里，保证规范与实现不脱节。
@@ -2111,7 +2130,7 @@ git push -u origin feat/<主题>      # 首个提交前就建好远端分支，�
 
 **合入 `develop` 的门禁**（五条全过才准合）
 
-1. `npm run typecheck` 零错误；
+1. `npm run lint`（格式门禁 + `tsc --noEmit`，零未使用/零类型错误）；
 2. `npm test` 全绿（新增纯逻辑必须补用例）；
 3. `npm run package` 成功；
 4. 按 §16 做双通道自测，结果已写进 `PROGRESS.md` 的验收记录；
@@ -2384,7 +2403,9 @@ v6 改为让**缆线自己走成占满画面的 π**（横梁位于 `y=320`、�
   真正的标签由 `SystemPromptDialog` 按语言取字典；未知段名回退到原始 label，保证内容不丢。
 - **同步 DOM**：`<html lang>` 要随语言更新（`useSettings` 负责），供系统朗读与表单行为使用。
 - **日期与数字**：相对时间（`time.*`）走字典；绝对日期用 `toLocaleDateString()` 并传当前语言；
-  数字一律 `toLocaleString()`，不写死分隔符。
+  数字一律 `toLocaleString()`，不写死分隔符；费用（Pi 目前只报 USD）用
+  `Intl.NumberFormat(language, { style: "currency", currency: "USD", … })` 输出（`en-US` → `$0.0123`、
+  `zh-CN` → `US$0.0123`），未知值仍显示 `—`。
 
 ### 18.4 新增文案的步骤（强制）
 

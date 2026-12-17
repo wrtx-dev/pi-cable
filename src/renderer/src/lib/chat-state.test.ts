@@ -65,7 +65,7 @@ describe("chatReducer", () => {
 
 describe("工具结果的图片与截断元信息", () => {
   it("contentImages 只收集带 ref 的图片", async () => {
-    const { contentImages, contentTruncatedChars } = await import("./chat-state");
+    const { contentImages } = await import("./chat-state");
     const images = contentImages([
       { type: "text", text: "Read image file [image/png]" },
       { type: "image", data: "", mimeType: "image/png", omitted: { base64Chars: 1000, ref: "img-1" } },

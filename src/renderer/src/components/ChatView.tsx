@@ -91,6 +91,7 @@ export function ChatView({
   retry = null,
   onCancelRetry,
   bash = null,
+  bashLive = "",
   onAbortBash,
   onDismissBash,
   compact = false,
@@ -110,6 +111,8 @@ export function ChatView({
   onCancelRetry?: () => void;
   /** 最近一次直接执行的 shell 命令（`!command`，§7.13）。 */
   bash?: BashExecution | null;
+  /** 当前 `!command` 的实时输出（`bash_execution_update` 累加）。 */
+  bashLive?: string;
   /** 中止正在运行的命令。 */
   onAbortBash?: () => void;
   /** 关闭卡片。 */
@@ -297,6 +300,7 @@ export function ChatView({
                 {bash ? (
                   <BashCard
                     execution={bash}
+                    liveOutput={bashLive}
                     onAbort={() => onAbortBash?.()}
                     onDismiss={() => onDismissBash?.()}
                   />
@@ -365,6 +369,7 @@ export function ChatView({
             {bash ? (
               <BashCard
                 execution={bash}
+                liveOutput={bashLive}
                 onAbort={() => onAbortBash?.()}
                 onDismiss={() => onDismissBash?.()}
               />

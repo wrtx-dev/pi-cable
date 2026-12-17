@@ -121,39 +121,6 @@ export const IPC_RUNTIME_EVENT = {
 } as const;
 
 /**
- * 推送型通道。主进程发出这些消息，渲染进程只订阅、不回复。
- */
-export const IPC_EVENT = {
-  /** 一个已归一化的 Pi RPC 会话事件。 */
-  SESSION_EVENT: "pi:event",
-  /** 传输层状态变化：启动中、就绪、崩溃、退出。 */
-  STATUS: "pi:status",
-  /** 子进程写入 stderr 的诊断输出。 */
-  STDERR: "pi:stderr",
-  /** 扩展 UI 请求（docs/rpc-extension-ui.md）。 */
-  EXTENSION_UI: "pi:extension-ui",
-} as const;
-
-/** 所有请求通道名的联合类型。 */
-export type IpcChannel = (typeof IPC)[keyof typeof IPC];
-
-/** 所有推送通道名的联合类型。 */
-export type IpcEventChannel = (typeof IPC_EVENT)[keyof typeof IPC_EVENT];
-
-/**
- * 扩展 UI 子协议通道（docs/rpc-extension-ui.md）。
- *
- * 对话框必须回一条响应，否则扩展会一直阻塞；因此这是「请求 / 响应」通道，
- * 而不是单向推送。
- */
-export const IPC_EXT_UI = {
-  /** 回一条 extension_ui_response。 */
-  RESPOND: "pi-ext-ui:respond",
-  /** 读取仍未回答的对话框请求（渲染层重载后恢复用）。 */
-  PENDING: "pi-ext-ui:pending",
-} as const;
-
-/**
  * 应用配置通道（AGENTS.md §9.2）。
  *
  * 配置的唯一真源在主进程的 `config.json`，渲染层只能通过这里读写，
@@ -164,8 +131,6 @@ export const IPC_CONFIG = {
   GET: "config:get",
   /** 按补丁更新配置并持久化。 */
   SET: "config:set",
-  /** 把某一分类重置为默认值。 */
-  RESET: "config:reset",
 } as const;
 
 /**
@@ -293,6 +258,8 @@ export const IPC_SSH = {
   SAVE: "ssh:connection-save",
   /** 删除自定义主机与密码。 */
   REMOVE: "ssh:connection-remove",
+  /** 测试自定义主机连接（不落盘）。 */
+  TEST: "ssh:connection-test",
   /** 选择私钥 / 证书文件。 */
   PICK_IDENTITY: "ssh:pick-identity-file",
 } as const;

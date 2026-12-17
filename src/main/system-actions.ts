@@ -257,6 +257,44 @@ export async function openTerminal(dir: string, configured = ""): Promise<string
 }
 
 /**
+ * 生成 macOS `.command` 脚本内容与需要落盘的短命密钥文件计划（纯函数，便于单测）。
+ *
+ * 通过 `open -a` 启动的终端应用不会继承本进程环境，askpass 变量必须写进脚本；
+ * 但 `PI_CABLE_SSH_PASSWORD` / `PI_CABLE_SSH_PASSPHRASE` 是凭据本体，绝不能写进
+ * `.command` 文本（即使 0700 也可能被复制/排障看到）。改为各存一个 0600 短命文件，
+ * 脚本启动时读入环境变量并立刻删除文件。
+ *
+ * @param argv 要执行的命令 argv（不含 shell 拼接）。
+ * @param envOverrides askpass 环境变量（可含两个凭据键）。
+ * @param dir 临时目录（0700）。
+ * @returns 脚本行与需要提前写入的密钥文件（path + 值）。
+ */
+export function planMacCommandScript(
+  argv: string[],
+  envOverrides: Record<string, string> | undefined,
+  dir: string,
+): { lines: string[]; secretFiles: Array<{ path: string; value: string }> } {
+  const secretSpecs = [
+    { key: "PI_CABLE_SSH_PASSWORD", fileName: "password" },
+    { key: "PI_CABLE_SSH_PASSPHRASE", fileName: "passphrase" },
+  ] as const;
+  const secretKeys = new Set<string>(secretSpecs.map((spec) => spec.key));
+  const directEnv = Object.entries(envOverrides ?? {}).filter(([key]) => !secretKeys.has(key));
+  const lines = ["#!/bin/sh", ...directEnv.map(([key, value]) => `export ${key}=${shellQuote(value)}`)];
+  const secretFiles: Array<{ path: string; value: string }> = [];
+  for (const spec of secretSpecs) {
+    const value = envOverrides?.[spec.key];
+    if (value === undefined) continue;
+    const filePath = join(dir, spec.fileName);
+    secretFiles.push({ path: filePath, value });
+    lines.push(`export ${spec.key}="$(cat ${shellQuote(filePath)})"`);
+    lines.push(`rm -f ${shellQuote(filePath)}`);
+  }
+  lines.push('rm -f "$0"', `exec ${argv.map(shellQuote).join(" ")}`);
+  return { lines, secretFiles };
+}
+
+/**
  * 在 macOS 上用临时 `.command` 脚本经 `open -a` 运行一条命令。
  *
  * 为什么用脚本：`open -a Terminal` 只能传目录，没有统一的「在指定终端里执行 argv」
@@ -280,23 +318,11 @@ async function launchMacCommandScript(
     dir = await mkdtemp(join(tmpdir(), "pi-cable-remote-term-"));
     pendingRemoteTerminalDirs.add(dir);
     const script = join(dir, "open.command");
-    // 通过 `open -a` 启动的终端应用不会继承本进程环境：askpass 相关变量必须
-    // 写进临时脚本（0700，60s 后或退出时删除）。密码**不直接写进脚本文本**：
-    // 另存一个 0600 的短命文件，脚本读取后立刻删除该文件并 `rm -f "$0"`，
-    // 这样即使遗留也只剩脚本壳，不含密码本体。
-    const directEnv = Object.entries(envOverrides ?? {}).filter(
-      ([key]) => key !== "PI_CABLE_SSH_PASSWORD",
-    );
-    const lines = ["#!/bin/sh", ...directEnv.map(([key, value]) => `export ${key}=${shellQuote(value)}`)];
-    const password = envOverrides?.PI_CABLE_SSH_PASSWORD;
-    if (password !== undefined) {
-      const passwordPath = join(dir, "password");
-      await writeFile(passwordPath, password, { encoding: "utf8", mode: 0o600 });
-      await chmod(passwordPath, 0o600);
-      lines.push(`export PI_CABLE_SSH_PASSWORD="$(cat ${shellQuote(passwordPath)})"`);
-      lines.push(`rm -f ${shellQuote(passwordPath)}`);
+    const { lines, secretFiles } = planMacCommandScript(argv, envOverrides, dir);
+    for (const file of secretFiles) {
+      await writeFile(file.path, file.value, { encoding: "utf8", mode: 0o600 });
+      await chmod(file.path, 0o600);
     }
-    lines.push('rm -f "$0"', `exec ${argv.map(shellQuote).join(" ")}`);
     await writeFile(script, `${lines.join("\n")}\n`, {
       encoding: "utf8",
       mode: 0o700,

@@ -17,15 +17,24 @@ import type { PiSessionEvent, Usage } from "../shared/types";
 /** 合帧的默认间隔：约两帧，肉眼无法察觉延迟。 */
 export const COALESCE_INTERVAL_MS = 33;
 
-/** 一段待发送的增量。 */
-interface PendingDelta {
-  /** `text` 或 `thinking`。 */
-  kind: "text" | "thinking";
-  /** 内容块下标。 */
-  contentIndex: number;
-  /** 已累加的文本。 */
-  delta: string;
-}
+/** 一段待发送的增量（文本 / 思考 / `!command` 输出）。 */
+type PendingDelta =
+  | {
+      /** `text` 或 `thinking`。 */
+      kind: "text" | "thinking";
+      /** 内容块下标。 */
+      contentIndex: number;
+      /** 已累加的文本。 */
+      delta: string;
+    }
+  | {
+      /** `bash`：RPC-only 的 `bash_execution_update` 流。 */
+      kind: "bash";
+      /** 所属 bash 命令的请求 id（协议允许缺省）。 */
+      commandId?: string;
+      /** 已累加的输出文本。 */
+      delta: string;
+    };
 
 /**
  * 把一条事件里的增量取出来（不是增量事件时返回 null）。
@@ -35,7 +44,13 @@ interface PendingDelta {
  */
 function extractDelta(
   event: PiSessionEvent,
-): { kind: "text" | "thinking"; contentIndex: number; delta: string } | null {
+):
+  | Extract<PendingDelta, { kind: "text" | "thinking" }>
+  | Extract<PendingDelta, { kind: "bash" }>
+  | null {
+  if (event.type === "bash_execution_update") {
+    return { kind: "bash", commandId: event.commandId, delta: event.delta };
+  }
   if (event.type !== "message_update") return null;
   const stream = event.assistantMessageEvent;
   if (stream.type === "text_delta") {
@@ -92,6 +107,14 @@ export function createEventCoalescer(
 
     const queued = pending.splice(0, pending.length);
     for (const segment of queued) {
+      if (segment.kind === "bash") {
+        emit({
+          type: "bash_execution_update",
+          ...(segment.commandId === undefined ? {} : { commandId: segment.commandId }),
+          delta: segment.delta,
+        });
+        continue;
+      }
       emit({
         type: "message_update",
         assistantMessageEvent:
@@ -121,7 +144,20 @@ export function createEventCoalescer(
       }
 
       const tail = pending[pending.length - 1];
-      if (tail && tail.kind === delta.kind && tail.contentIndex === delta.contentIndex) {
+      // 协议允许 `bash_execution_update` 省略 id；没有 id 时无法确认是同一条命令，
+      // 不能把相邻增量合并（否则跨命令的输出会被拼成一条）。
+      const sameBash =
+        tail?.kind === "bash" &&
+        delta.kind === "bash" &&
+        tail.commandId !== undefined &&
+        tail.commandId === delta.commandId;
+      const sameMessage =
+        tail !== undefined &&
+        tail.kind !== "bash" &&
+        delta.kind !== "bash" &&
+        tail.kind === delta.kind &&
+        tail.contentIndex === delta.contentIndex;
+      if (tail && (sameBash || sameMessage)) {
         tail.delta += delta.delta;
       } else {
         pending.push({ ...delta });

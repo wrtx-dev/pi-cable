@@ -55,6 +55,30 @@ describe("resolveSshTargetFrom", () => {
     expect(target.password).toBe("secret");
     expect(target.custom).toBe(true);
   });
+
+  it("自定义主机：跳板机 / strict 主机键 / 密钥口令进入选项与目标", () => {
+    const target = resolveSshTargetFrom(
+      "prod",
+      [
+        {
+          name: "prod",
+          hostname: "10.0.0.5",
+          proxyJump: "bastion",
+          hostKeyPolicy: "strict",
+        },
+      ],
+      () => undefined,
+      () => "key-pass",
+    );
+    expect(target.options).toEqual([
+      "-J",
+      "bastion",
+      "-o",
+      "StrictHostKeyChecking=strict",
+    ]);
+    expect(target.password).toBeUndefined();
+    expect(target.passphrase).toBe("key-pass");
+  });
 });
 
 describe("buildSshInvocation", () => {
@@ -93,8 +117,29 @@ describe("buildSshInvocation", () => {
     expect(inv.args.slice(-2)).toEqual(["10.0.0.5", "echo hi"]);
     expect(inv.env.SSH_ASKPASS).toBe("/tmp/pi-cable/ssh-askpass.sh");
     expect(inv.env.SSH_ASKPASS_REQUIRE).toBe("force");
+    expect(inv.env.LC_ALL).toBe("C");
     expect(inv.env.PI_CABLE_SSH_PASSWORD).toBe("p@ss word");
     expect(inv.askpassEnv?.PI_CABLE_SSH_PASSWORD).toBe("p@ss word");
+    expect(inv.env.PI_CABLE_SSH_PASSPHRASE).toBe("");
+  });
+
+  it("仅有密钥口令时也走 askpass（不设 BatchMode），密码 / 口令都不进 argv", () => {
+    configureSshTargets({
+      customHosts: () => [
+        { name: "enc", hostname: "enc.example.com", identityFile: "/keys/encrypted" },
+      ],
+      passwordFor: () => undefined,
+      passphraseFor: (host) => (host === "enc" ? "key pass" : undefined),
+      askpassPath: "/tmp/pi-cable/ssh-askpass.sh",
+    });
+    const inv = buildSshInvocation("enc", "true");
+    expect(inv.args).not.toContain("BatchMode=yes");
+    expect(inv.args).toContain("NumberOfPasswordPrompts=1");
+    expect(inv.args.join(" ")).not.toContain("key pass");
+    expect(inv.env.PI_CABLE_SSH_PASSPHRASE).toBe("key pass");
+    expect(inv.env.PI_CABLE_SSH_PASSWORD).toBe("");
+    expect(inv.askpassEnv?.LC_ALL).toBe("C");
+    expect(inv.askpassEnv?.PI_CABLE_SSH_PASSPHRASE).toBe("key pass");
   });
 
   it("自定义主机无密码（仅证书）：仍然 BatchMode=yes，带自定义选项", () => {

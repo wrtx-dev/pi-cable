@@ -367,7 +367,7 @@ export class PiService {
     this.setStatus({ phase: "ready" });
 
     // 四个请求彼此独立，并发发出。
-    const [state, messages, models, thinkingLevels] = await Promise.all([
+    const [, messages, models, thinkingLevels] = await Promise.all([
       this.getState(),
       this.getMessages(),
       this.getModels(),
@@ -540,8 +540,8 @@ export class PiService {
       return;
     }
 
-    // 其余都是事件。`bash_execution_update` 也带 id，
-    // 但 GUI 从不主动发 RPC `bash` 命令，因此 id 无需处理。
+    // 其余都是事件。`bash_execution_update`（RPC-only）也带 `id`：归一化后
+    // `commandId` 保留在事件上，供合帧器按命令区分并送往渲染层。
     const normalized = normalizeEvent(record);
     if (!normalized) return;
 
@@ -873,8 +873,8 @@ export class PiService {
    * 对应 TUI 输入框里的 `!command`：输出会**进入会话上下文**（下一条 prompt 时
    * 变成一条 user 消息），与模型自己调用 bash 工具的区别是——这里是用户直接执行。
    *
-   * 界面目前**不消费** `bash_execution_update`：卡片在命令结束时一次性出现，
-   * 运行中显示「等待输出…」（无流式刷新，见 TODO）。
+   * 输出通过 `bash_execution_update` 事件流式送往渲染层（每 chunk 一条 `delta`），
+   * 卡片在运行中实时追加；本方法的最终响应仍是权威结果（含退出码与截断标记）。
    *
    * @param command 要执行的命令（去掉前缀 `!` 之后的内容）。
    * @returns 输出、退出码与中止 / 截断标记。
@@ -1848,9 +1848,17 @@ export function normalizeEvent(record: PiRecord): PiSessionEvent | null {
     case "thinking_level_changed":
       return { type: "thinking_level_changed", level: String(record.level ?? "off") };
 
+    // ---- RPC-only 事件（docs/json.md "RPC-only events"）----------------
+    case "bash_execution_update":
+      return {
+        type: "bash_execution_update",
+        commandId: typeof record.id === "string" ? record.id : undefined,
+        // `delta` 是本次新增的原始输出片段；空/非字符串按空处理（不编造内容）。
+        delta: typeof record.delta === "string" ? record.delta : "",
+      };
+
     default:
-      // 未知或界面无关的事件（`entry_appended`、`extension_error`、
-      // `bash_execution_update` 等）被有意忽略。
+      // 未知或界面无关的事件（`entry_appended`、`extension_error` 等）被有意忽略。
       return null;
   }
 }

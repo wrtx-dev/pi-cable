@@ -8,17 +8,52 @@
  * 表单组件只负责渲染与收集值，写配置一律通过 `useSettings().update`。
  */
 
-import { AppearanceSettings } from "@renderer/components/settings/AppearanceSettings";
-import { McpSettings } from "@renderer/components/settings/McpSettings";
-import { SshSettings } from "@renderer/components/settings/SshSettings";
-import { SkillsSettings } from "@renderer/components/settings/SkillsSettings";
-import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
-import { BackendSettings } from "@renderer/components/settings/BackendSettings";
-import { InteractionSettings } from "@renderer/components/settings/InteractionSettings";
-import { ModelSettings } from "@renderer/components/settings/ModelSettings";
-import type { SettingsPane } from "@renderer/lib/settings-sections";
+import { Suspense, lazy } from "react";
 import { useSettings } from "@renderer/hooks/useSettings";
+import type { SettingsPane } from "@renderer/lib/settings-sections";
 import type { ModelInfo, RemoteHostSummary, SessionState } from "@shared/types";
+
+// 每个设置分类单独按需加载：打开设置页只解析当前面板，SSH / MCP / 技能等不进首屏 chunk。
+const AppearanceSettings = lazy(() =>
+  import("@renderer/components/settings/AppearanceSettings").then((m) => ({
+    default: m.AppearanceSettings,
+  })),
+);
+const BackendSettings = lazy(() =>
+  import("@renderer/components/settings/BackendSettings").then((m) => ({
+    default: m.BackendSettings,
+  })),
+);
+const SshSettings = lazy(() =>
+  import("@renderer/components/settings/SshSettings").then((m) => ({
+    default: m.SshSettings,
+  })),
+);
+const ModelSettings = lazy(() =>
+  import("@renderer/components/settings/ModelSettings").then((m) => ({
+    default: m.ModelSettings,
+  })),
+);
+const InteractionSettings = lazy(() =>
+  import("@renderer/components/settings/InteractionSettings").then((m) => ({
+    default: m.InteractionSettings,
+  })),
+);
+const ToolsSettings = lazy(() =>
+  import("@renderer/components/settings/ToolsSettings").then((m) => ({
+    default: m.ToolsSettings,
+  })),
+);
+const SkillsSettings = lazy(() =>
+  import("@renderer/components/settings/SkillsSettings").then((m) => ({
+    default: m.SkillsSettings,
+  })),
+);
+const McpSettings = lazy(() =>
+  import("@renderer/components/settings/McpSettings").then((m) => ({
+    default: m.McpSettings,
+  })),
+);
 
 /**
  * 设置页。
@@ -59,26 +94,30 @@ export function SettingsView({
       {/* 表单：分类导航在左栏（`SettingsNav`），这里只渲染选中分类的面板。 */}
       <div className="min-h-0 flex-1 overflow-y-auto bg-background px-6 py-5">
         <div className="mx-auto w-full max-w-[640px]">
-          {active === "appearance" ? <AppearanceSettings /> : null}
-          {active === "backend" ? <BackendSettings onRestartPi={onRestartPi} /> : null}
-          {active === "ssh" ? (
-            <SshSettings
-              remoteHosts={remoteHosts}
-              onRetryRemote={onRetryRemote}
-              onOpenHostImport={onManageRemoteHosts}
-            />
-          ) : null}
-          {active === "model" ? (
-            <ModelSettings
-              models={models}
-              thinkingLevels={thinkingLevels}
-              session={session}
-            />
-          ) : null}
-          {active === "interaction" ? <InteractionSettings /> : null}
-          {active === "tools" ? <ToolsSettings /> : null}
-          {active === "skills" ? <SkillsSettings /> : null}
-          {active === "mcp" ? <McpSettings /> : null}
+          <Suspense
+            fallback={<p className="text-2xs text-muted-foreground">{t("common.loading")}</p>}
+          >
+            {active === "appearance" ? <AppearanceSettings /> : null}
+            {active === "backend" ? <BackendSettings onRestartPi={onRestartPi} /> : null}
+            {active === "ssh" ? (
+              <SshSettings
+                remoteHosts={remoteHosts}
+                onRetryRemote={onRetryRemote}
+                onOpenHostImport={onManageRemoteHosts}
+              />
+            ) : null}
+            {active === "model" ? (
+              <ModelSettings
+                models={models}
+                thinkingLevels={thinkingLevels}
+                session={session}
+              />
+            ) : null}
+            {active === "interaction" ? <InteractionSettings /> : null}
+            {active === "tools" ? <ToolsSettings /> : null}
+            {active === "skills" ? <SkillsSettings /> : null}
+            {active === "mcp" ? <McpSettings /> : null}
+          </Suspense>
         </div>
       </div>
     </div>
