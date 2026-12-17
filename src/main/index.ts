@@ -31,6 +31,7 @@ import {
   IPC_PI_SETTINGS,
   IPC_PUSH,
   IPC_SKILLS,
+  IPC_SSH,
   IPC_SYSTEM,
   IPC_RUNTIME,
   IPC_RUNTIME_EVENT,
@@ -70,11 +71,14 @@ import { copyRemoteFile, expandRemoteFileMentions, listRemoteWorkspaceFiles } fr
 import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
 import { isPiConfigPath, prepareRemoteWorkspace } from "./remote-workspace";
-import { openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
+import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
 import { prepareWorkspace } from "./workspace";
+import { validateCustomSshHost } from "./ssh-connections";
+import { SshCredentialStore, ensureSshAskpassHelper } from "./ssh-credentials";
+import { configureSshTargets } from "./ssh-targets";
 import { attachWindowState, readState } from "./window-controls";
 
 /**
@@ -97,6 +101,9 @@ let sessionIndex: SessionIndex | null = null;
 
 /** 探测用的服务实例：不做会话操作，只跑 `pi --version` 与健康检查。 */
 let probeService: PiService | null = null;
+
+/** 自定义 SSH 主机的加密密码存储（userData/ssh-credentials.json）。 */
+let sshCredentials: SshCredentialStore | null = null;
 
 /** 多运行时管理器：每个并行会话一个 Pi 子进程（§7.12）。 */
 let runtimeManager: RuntimeManager | null = null;
@@ -751,6 +758,8 @@ function registerRuntimeHandlers(): void {
    */
   const assertKnownHost = async (host: string): Promise<string> => {
     if (!isValidSshAlias(host)) throw new Error(tm("main.sshHostInvalid", { host }));
+    // 自定义主机（§4.2）：来自应用自己的 config.json，不走 ~/.ssh/config。
+    if (store.current().remote.customHosts.some((item) => item.name === host)) return host;
     const known = (await listSshHosts()).hosts;
     if (!known.includes(host)) throw new Error(tm("main.sshHostUnknown", { host }));
     return host;
@@ -808,6 +817,178 @@ function registerRuntimeHandlers(): void {
   /** 远程会话列表的短 TTL 缓存：30s 轮询不该每次都付一遍扫描代价。 */
   const remoteSessionsCache = new Map<string, { at: number; payload: unknown }>();
   const REMOTE_SESSIONS_TTL_MS = 10_000;
+
+  /**
+   * 自定义 SSH 主机管理（§4.2）。
+   *
+   * 只写应用自己的 config.json 与加密凭据文件；不触碰 ~/.ssh/config 或 Pi 配置。
+   * 保存/删除后清掉该主机的探测与会话缓存，让下一次连接立刻用新参数。
+   *
+   * @param host 主机键。
+   */
+  const invalidateHostCaches = (host: string): void => {
+    probeCache.delete(host);
+    probeInflight.delete(host);
+    remoteSessionsCache.delete(host);
+  };
+
+  /**
+   * 把字段校验错误映射成可读主进程文案。
+   *
+   * @param field 失败字段。
+   * @returns 已翻译文案。
+   */
+  const customHostErrorFor = (field: string): string => {
+    switch (field) {
+      case "name":
+        return tm("main.sshHostNameInvalid");
+      case "hostname":
+        return tm("main.sshHostnameInvalid");
+      case "port":
+        return tm("main.sshPortInvalid");
+      case "username":
+        return tm("main.sshUsernameInvalid");
+      case "identityFile":
+        return tm("main.sshIdentityInvalid");
+      default:
+        return tm("main.sshConnectionInvalid");
+    }
+  };
+
+  ipcMain.handle(IPC_SSH.LIST, () =>
+    store.current().remote.customHosts.map((profile) => ({
+      ...profile,
+      hasPassword: sshCredentials?.has(profile.name) === true,
+    })),
+  );
+
+  ipcMain.handle(IPC_SSH.PICK_IDENTITY, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: tm("main.dialogPickIdentity"),
+      properties: ["openFile", "showHiddenFiles"],
+    };
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options);
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_SSH.SAVE, async (_event, rawInput: unknown) => {
+    try {
+      if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
+        return { ok: false as const, error: tm("main.sshConnectionInvalid") };
+      }
+      const input = rawInput as {
+        profile?: unknown;
+        password?: unknown;
+        editing?: unknown;
+      };
+      const validation = validateCustomSshHost(input.profile);
+      if (!validation.ok) {
+        return { ok: false as const, error: customHostErrorFor(validation.field) };
+      }
+      const profile = validation.profile;
+      const editing = input.editing === true;
+      const existing = store.current().remote.customHosts;
+      const exists = existing.some((item) => item.name === profile.name);
+      if (editing && !exists) {
+        return { ok: false as const, error: tm("main.sshHostNotFound", { name: profile.name }) };
+      }
+      if (!editing && exists) {
+        return { ok: false as const, error: tm("main.sshHostNameTaken", { name: profile.name }) };
+      }
+      if (!editing) {
+        const known = (await listSshHosts()).hosts;
+        if (known.includes(profile.name)) {
+          return { ok: false as const, error: tm("main.sshHostNameTaken", { name: profile.name }) };
+        }
+      }
+
+      // password: 字符串非空=设置/替换；null=清除；undefined/空串=保持不变。
+      let passwordChange: string | null | undefined;
+      if (input.password === null) passwordChange = null;
+      else if (typeof input.password === "string") {
+        if (input.password.length > 4096) {
+          return { ok: false as const, error: tm("main.sshConnectionInvalid") };
+        }
+        if (/[\r\n\0]/u.test(input.password)) {
+          return { ok: false as const, error: tm("main.sshPasswordInvalid") };
+        }
+        passwordChange = input.password === "" ? undefined : input.password;
+      } else if (input.password !== undefined) {
+        return { ok: false as const, error: tm("main.sshConnectionInvalid") };
+      }
+
+      const previousPassword = sshCredentials?.get(profile.name);
+      if (passwordChange !== undefined) {
+        if (!sshCredentials) {
+          return { ok: false as const, error: tm("main.sshSecretUnavailable") };
+        }
+        try {
+          if (passwordChange === null) await sshCredentials.delete(profile.name);
+          else await sshCredentials.set(profile.name, passwordChange);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return {
+            ok: false as const,
+            error:
+              detail === "SSH_SECRET_UNAVAILABLE"
+                ? tm("main.sshSecretUnavailable")
+                : detail,
+          };
+        }
+      }
+
+      const next = exists
+        ? existing.map((item) => (item.name === profile.name ? profile : item))
+        : [...existing, profile];
+      try {
+        await store.update({ remote: { customHosts: next } });
+      } catch (error) {
+        // 配置写入失败时回滚刚改的密码，避免两者不一致。
+        if (passwordChange !== undefined && sshCredentials) {
+          try {
+            if (previousPassword === undefined) await sshCredentials.delete(profile.name);
+            else await sshCredentials.set(profile.name, previousPassword);
+          } catch {
+            // 回滚失败不覆盖原始错误。
+          }
+        }
+        throw error;
+      }
+      invalidateHostCaches(profile.name);
+      return { ok: true as const, name: profile.name };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  ipcMain.handle(IPC_SSH.REMOVE, async (_event, rawName: unknown) => {
+    try {
+      if (typeof rawName !== "string" || !isValidSshAlias(rawName)) {
+        return { ok: false as const, error: tm("main.sshHostNameInvalid") };
+      }
+      const existing = store.current().remote.customHosts;
+      if (!existing.some((item) => item.name === rawName)) {
+        return { ok: false as const, error: tm("main.sshHostNotFound", { name: rawName }) };
+      }
+      await store.update({
+        remote: { customHosts: existing.filter((item) => item.name !== rawName) },
+      });
+      await sshCredentials?.delete(rawName);
+      invalidateHostCaches(rawName);
+      return { ok: true as const, name: rawName };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
 
   ipcMain.handle(IPC.SSH_SESSIONS, async (_event, host: string, force?: boolean) => {
     const cached = remoteSessionsCache.get(host);
@@ -1330,6 +1511,17 @@ async function bootstrap(): Promise<void> {
   configStore = new ConfigStore(userDataDir, app.getLocale());
   await configStore.load();
 
+  // 自定义 SSH 主机（§4.2）：加载加密密码与 askpass 辅助脚本，再交给 ssh-targets。
+  // 必须在任何 ssh 调用（probe / session list / ensure）之前完成。
+  sshCredentials = new SshCredentialStore(userDataDir);
+  await sshCredentials.load();
+  const askpassPath = await ensureSshAskpassHelper(userDataDir);
+  configureSshTargets({
+    customHosts: () => configStore?.current().remote.customHosts ?? [],
+    passwordFor: (host) => sshCredentials?.get(host),
+    askpassPath,
+  });
+
   const resolved = resolveBackend(configStore.current());
   // 会话目录可能是相对路径：Pi 按 workspace 解析，列表扫描必须用**同一个绝对路径**，
   // 否则侧边栏扫的目录与 Pi 实际写的目录不是一处（表现为「列表一直为空」）。
@@ -1541,6 +1733,8 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
   let quitting = false;
   app.on("before-quit", (event) => {
     isQuitting = true;
+    // 远程终端临时脚本（可能含短命密码文件）兜底清理，不留到系统临时目录。
+    void cleanupRemoteTerminalTempDirs();
     sessionsWatcher?.close();
     sessionsWatcher = null;
     if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);

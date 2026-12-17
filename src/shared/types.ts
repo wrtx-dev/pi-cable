@@ -1324,7 +1324,42 @@ export interface AppSettings {
   remote: RemoteSettings;
 }
 
-/** 远程主机（§4.2）：由用户显式选择要纳入界面的主机。 */
+/** 自定义 SSH 主机（不在 ~/.ssh/config 里，密码不落此结构，§4.2）。 */
+export interface CustomSshHost {
+  /** 连接键 / 显示名：在主机列表里唯一，也是 RuntimeTarget.host 的取值。 */
+  name: string;
+  /** 实际主机名或 IP（传给 ssh 的 destination，不是别名）。 */
+  hostname: string;
+  /** SSH 端口；省略用 ssh 默认（22）。 */
+  port?: number;
+  /** 登录用户名（-l）；省略用 ssh 默认。 */
+  username?: string;
+  /** 私钥 / 证书文件路径（-i，可写 ~/…）；省略用默认密钥 / agent。 */
+  identityFile?: string;
+}
+
+/** 渲染层可见的自定义主机（带「是否已保存密码」，不回传密码本体）。 */
+export interface CustomSshHostView extends CustomSshHost {
+  /** 是否已在应用凭据库（safeStorage 加密）里保存密码。 */
+  hasPassword: boolean;
+}
+
+/** 保存自定义主机的入参。 */
+export interface SshConnectionSaveInput {
+  /** 主机资料（name 是稳定键；编辑时不允许改名）。 */
+  profile: CustomSshHost;
+  /** 密码：字符串=设置/替换；null=清除；undefined=保持不变。 */
+  password?: string | null;
+  /** 新建或编辑：主进程据此拒绝「新建同名」/「编辑不存在」。 */
+  editing: boolean;
+}
+
+/** 保存 / 删除自定义主机的统一结果。 */
+export type SshConnectionResult =
+  | { ok: true; name: string }
+  | { ok: false; error: string };
+
+/** 远程主机（§4.2）：`~/.ssh/config` 导入的别名 + 应用内自定义连接。 */
 export interface RemoteSettings {
   /**
    * 用户**主动选择**导入的主机别名（来自 `~/.ssh/config`）。
@@ -1333,6 +1368,11 @@ export interface RemoteSettings {
    * 全量列出来既吵又会在启动时对每台都发起连接探测。
    */
   hosts: string[];
+  /**
+   * 用户手动配置的 SSH 主机（主机 / 用户 / 端口 / 私钥证书）。
+   * 密码不在这里：加密存放在 `userData/ssh-credentials.json`（§4.2）。
+   */
+  customHosts: CustomSshHost[];
 }
 
 /** 配置补丁：允许只更新任意深度的部分字段。 */
@@ -1527,6 +1567,18 @@ export interface SkillsApi {
   install(source: string): Promise<{ output: string; view: PiSkillsView }>;
   /** 卸载（调 `pi remove`）。 */
   remove(source: string): Promise<{ output: string; view: PiSkillsView }>;
+}
+
+/** SSH 管理桥（`window.sshApi`，§4.2）。 */
+export interface SshApi {
+  /** 列出自定义主机（附是否已保存密码）。 */
+  list(): Promise<CustomSshHostView[]>;
+  /** 新增或编辑自定义主机（含可选密码）。 */
+  save(input: SshConnectionSaveInput): Promise<SshConnectionResult>;
+  /** 删除自定义主机（同时删除其加密密码）。 */
+  remove(name: string): Promise<SshConnectionResult>;
+  /** 打开文件选择器挑选私钥/证书文件；取消返回 null。 */
+  pickIdentityFile(): Promise<string | null>;
 }
 
 /** MCP 桥。 */

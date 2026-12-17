@@ -22,6 +22,7 @@ import {
 } from "./file-mentions";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
+import { buildSshInvocation } from "./ssh-targets";
 
 /**
  * 单条消息里最多展开几个远程 `@` 引用。
@@ -190,11 +191,15 @@ export function copyRemoteFile(
    * 这里直接把 ssh 的 stdout 接到文件流。
    */
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      "ssh",
-      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, `cat -- ${quoteRemotePath(remotePath)}`],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
+    // 与 runSsh 共用 ssh-targets：自定义主机的端口 / 用户 / 证书 / 密码 askpass 都生效。
+    const invocation = buildSshInvocation(host, `cat -- ${quoteRemotePath(remotePath)}`, {
+      connectTimeoutSec: 8,
+      keepalive: true,
+    });
+    const child = spawn(invocation.file, invocation.args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: invocation.env,
+    });
     const out = createWriteStream(localPath);
     let stderr = "";
     let settled = false;

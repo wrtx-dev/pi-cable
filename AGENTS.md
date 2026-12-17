@@ -129,7 +129,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
 - **无边框窗口 + 自绘顶区**：左栏品牌行（图标 + 名称）与主区 44px 顶行（收起侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 窗口控制）；支持拖拽区、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单。
-- **整页覆盖式设置页**：外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP 七类，
+- **整页覆盖式设置页**：外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP 八类，
   持久化到主进程配置文件；主页面（状态卡底部）保留一个主题循环按钮。
   - 其中「工具」页只是 Pi 的**运行时开关**（RPC，无需重启）；「技能 / MCP」页只做**只读清单 +
     允许的 CLI 动作**（`pi install/remove`、`pi mcp login/logout`）。按 §0 红线，
@@ -194,7 +194,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 │   ├─ ConfigStore      config.json 读写 + 字段校验     │
 │   ├─ WindowControls   无边框窗口：最小化/最大化/关闭   │
 │   └─ ipcMain.handler  expose 白名单命令               │
-│        │  (contextBridge, 9 个命名空间见 §10)          │
+│        │  (contextBridge, 命名空间白名单见 §10)        │
 │  Preload ────────────────────────────────────────────│
 │        │  类型安全桥接（不暴露裸 ipc）                 │
 │  Renderer (React)                                    │
@@ -236,19 +236,30 @@ interface PiTransport {
 
 - `Target` 为判别联合：`{ kind: "local"; cwd?: string }` | `{ kind: "ssh"; host: string; cwd?: string }`。
 - **M63 起实现 `SshTransport`**（此前只有类型预留）：
-  - 主机来源：**系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，应用不存任何凭据）。
-    `ssh <alias> pi --mode rpc`，端口 / 用户 / 私钥 / ProxyJump 全部交给系统 ssh。
-  - 首个可用主机：`thinkpad`。
+  - 主机来源两类（§7.6 SSH 设置页管理）：
+    ① **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，`remote.hosts` 显式导入）；
+    ② **应用内自定义主机**（`remote.customHosts`：名称、主机地址、端口、用户、私钥/证书路径），
+       用于 ssh config 之外的主机。
+  - ssh config 别名：`ssh <alias> pi --mode rpc`，端口 / 用户 / 私钥 / ProxyJump 全部交给系统 ssh。
+  - **自定义主机**：`ssh-targets.ts` 统一把资料拼成 ssh 选项：`-p <port>` / `-l <user>` /
+    `-i <展开 ~/ 的证书路径> -o IdentitiesOnly=yes` / `-o StrictHostKeyChecking=accept-new`
+    （首次连接由 ssh 自己写 known_hosts；不修改 `~/.ssh/config`）；无密码时保留 `BatchMode=yes`。
+  - **密码凭据（仅应用自有存储）**：密码不进 `config.json`、不进 argv、不回传渲染层；
+    用 Electron `safeStorage` 加密存 `userData/ssh-credentials.json`（0600，写入串行 + 原子 rename）。
+    认证走 `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` + `userData/ssh-askpass.sh`（0700，
+    只打印 `$PI_CABLE_SSH_PASSWORD`），密码仅在子进程环境变量里；有密码时不设 `BatchMode=yes`。
+    - macOS `.command` 临时脚本不直接写密码：另存 0600 短命 `password` 文件，脚本 `cat` 进环境后
+      立刻删除该文件并 `rm -f "$0"`；60s 定时器与 `before-quit` 再兜底清理临时目录。
+    - 密码不能含换行或 NUL（askpass 逐行返回）；系统安全存储不可用时拒绝保存并提示改用证书。
+  - 所有 ssh 调用（探测 / 列会话 / 远程文件 / 工作区 / PiTransport / 远程终端 / 导出 `cat`）
+    都经 `ssh-targets.ts` 的 `buildSshInvocation`，不各自拼 `ssh <host>`。
   - **帧协议零改动**：stdin/stdout 直接透传，`PiService` 与 §6.2 的分帧逻辑不区分本地/远程。
   - **连接保活**：所有 ssh 调用带 `-o ServerAliveInterval=15 -o ServerAliveCountMax=3
     -o TCPKeepAlive=yes`（`SSH_KEEPALIVE_ARGS`）。RPC 会话经常长时间静默（模型思考、
-    用户离开），空闲连接被 NAT / 防火墙清掉会表现成「发消息没反应、几秒后进程退出」；
-    命令行设好，不要求用户自己在 `ssh_config` 里配。
-  - 前提校验：`ssh -o BatchMode=yes <alias> pi --version`，失败给出可读原因
-    （密钥未配置 / 远端无 `pi` / 主机不可达）。
-- 本轮同时实现 `LocalProcessTransport`（已有）。
-- 未来 `SshTransport`：`spawn("ssh", [host, "pi", "--mode","rpc", ...])`，stdin/stdout 直接透传。**核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
-- 连接管理、远程目标列表、SSH 鉴权（key / ssh-agent）由后续 UI 承载；本轮仅在 `PiApi` / 类型层预留 `Target`，不暴露到界面。
+    用户离开），空闲连接被 NAT / 防火墙清掉会表现成「发消息没反应、几秒后进程退出」。
+  - 前提校验：`ssh … pi --version` 探测，失败给出可读原因（密钥未配置 / 远端无 `pi` / 主机不可达）。
+- **核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
+- 主机选择、自定义主机增删改与密码管理在 **设置 › SSH**（§7.6）；应用**不写** `~/.ssh/config`，渲染层也永远拿不到密码明文（§10）。
 
 ## 5. 目录结构
 
@@ -299,6 +310,10 @@ pi-agent-gui/
 │  │  ├─ file-mentions.ts     # `@file` 展开与 workspace 文件列表（§7.1）
 │  │  ├─ session-name.ts      # 会话名清洗与限长
 │  │  ├─ terminal.ts          # 终端探测与「指定工作目录」参数映射（§7.8）
+│  │  ├─ ssh-config.ts       # `~/.ssh/config` 主机发现（只读）
+│  │  ├─ ssh-connections.ts  # 自定义 SSH 主机字段校验 / 归一化（§4.2）
+│  │  ├─ ssh-credentials.ts  # 自定义主机密码 safeStorage 加密存储 + askpass 脚本
+│  │  ├─ ssh-targets.ts      # 统一 ssh 目标解析（选项 / askpass / 保活）
 │  │  ├─ menu.ts              # macOS 最小应用菜单（§7.5）
 │  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
 │  │  ├─ pi-mcp.ts           # MCP 只读清单 / 探测 / 登录登出（§20.2）
@@ -338,6 +353,7 @@ pi-agent-gui/
 │     │  │  │  ├─ ModelSettings.tsx
 │     │  │  │  ├─ SettingRow.tsx     # 设置项行容器（标签 / 说明 / 环境变量覆盖提示）
 │     │  │  │  ├─ InteractionSettings.tsx
+│     │  │  │  ├─ SshSettings.tsx     # SSH 管理：ssh config 主机 + 自定义主机（§4.2、§7.6）
 │     │  │  │  ├─ ToolsSettings.tsx   # 仅运行时四开关（§19）
 │     │  │  │  ├─ SkillsSettings.tsx  # 只读清单 + pi install/remove
 │     │  │  │  └─ McpSettings.tsx     # 只读清单 + 探测 / 登录登出
@@ -364,6 +380,7 @@ pi-agent-gui/
 │     │  │  ├─ CompactDialog.tsx     # 压缩确认框（§7.9）
 │     │  │  ├─ SessionInfoDialog.tsx # 会话信息（§7.13，对齐 TUI /session）
 │     │  │  ├─ NewWorkspaceDialog.tsx # 新建工作区（目标主机 + 选目录/手输 → 切过去 → 新会话，§7.10）
+│     │  │  ├─ SshConnectionDialog.tsx # 自定义 SSH 主机编辑（密码 / 用户 / 端口 / 证书，§4.2）
 │     │  │  ├─ WelcomeView.tsx        # 启动欢迎页：继续上次 / 最近工作区（本机+远程）/ 新建工作区（§7.10.1）
 │     │  │  ├─ ForkDialog.tsx        # 分叉选择（§7.13，对齐 TUI /fork）
 │     │  │  ├─ TreeDialog.tsx        # 会话树只读视图（§7.13，对齐 TUI /tree）
@@ -860,13 +877,13 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   设置导航照常工作 —— 用户正是在「后端」页里修 `pi` 路径与会话目录；
   把设置一起挡住会让「找不到 pi」变成死局（打包版实测踩过）。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
-- 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / 模型 / 交互 / 工具 / 技能 / MCP），右栏是表单；
+- 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP），右栏是表单；
   内容区最大宽度 ~640px，左栏宽 240px（与 chat 态一致，切换视图时列宽不跳）。
 - 设置项生效方式分两类：外观 / 交互 / 工具（运行时开关）**即刻生效**；后端 / 模型采用
   **页内草稿 + 显式保存**（保存后提示「重启 Pi 后生效」并提供「保存并重启」）。
   - 每类设置页自带「检测 / 保存 / 保存并重启」动作，**没有全局底部操作栏**。
   - 曾规划的「重置本页」按钮尚未实现：`configApi.reset` / `ConfigStore.reset` 能力已在主进程，但没有任何界面入口（待定是补 UI 还是删掉这条通道，见 `TODO.md` P1）。
-  - 各分类的设置项：外观 / 后端 / 模型 / 交互见下表；工具（运行时开关）见 §19；技能见 §20.1；MCP 见 §20.2。
+  - 各分类的设置项：外观 / 后端 / SSH / 模型 / 交互见下表；工具（运行时开关）见 §19；技能见 §20.1；MCP 见 §20.2。
 
 | 分类 | 设置项 | 默认值 | 生效方式 |
 |---|---|---|---|
@@ -878,7 +895,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 后端 | 会话目录（空 = `~/.pi/agent/sessions`） | 空 | 保存后**重启应用**生效（列表扫描器与 `--session-dir` 在启动时定值；页面会显示待生效提示） |
 | 后端 | 工作目录（空 = 启动应用时 cwd） | 空 | 立即用于**预填**「新建工作区」对话框与候选目录决议；不再参与启动自动开会话（§7.10.1） |
 | 后端 | 打开终端时使用的终端程序（空 = 自动探测；可点「检测已安装」从下拉里选） | 空 | **立即**（每次点击都重新读配置） |
-| 后端 | 远程主机（已导入主机列表、连接状态 / 错误与重试、搜索筛选管理对话框） | 空 | **立即**（管理对话框保存后自动连接；失败行可就地重试；具体见 §7.10.1） |
+| SSH | 来自 `~/.ssh/config` 的主机（搜索筛选导入、连接状态 / 重试） | 空 | **立即**（导入后自动连接；失败可直接重试） |
+| SSH | 自定义主机：名称 / 主机地址 / 端口 / 用户名 / 密码 / 私钥证书，可新增 / 编辑 / 删除 | 空 | **立即**（保存后自动连接；密码 safeStorage 加密存 `userData/ssh-credentials.json`，不写 `config.json` 与 `~/.ssh/config`；§4.2） |
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
@@ -901,7 +919,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   - 深色主题下「开」的轨道是浅色，只靠颜色容易被读成「灰底 = 关」，因此开关态
     在圆点里加对勾（主题无关的明确信号）。
 - 设置页与状态卡的主题按钮共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
-- 设置页不展示 SSH 相关项（本轮仅预留接口，§4.2）。
+- 设置 › SSH 页：① 来自 `~/.ssh/config` 的别名（与侧栏机器分区同源，状态/重试复用 `remoteSummaries`）；② 自定义主机列表（显示 `[user@]host[:port]`、密码是否已保存、证书路径、连接状态），支持新增 / 编辑 / 删除；对话框字段为名称、主机地址、端口、用户名、密码、私钥/证书（可用文件选择器）；编辑时名称锁定，密码留空表示保持不变，可勾选清除已保存密码；所有校验错误在对话框内就地显示。
 
 ### 7.7 会话列表：机器 → Workspace → 会话
 
@@ -926,8 +944,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 **机器分区**
 
-- 数据来源：本机一台 + **系统 `~/.ssh/config` 里的 `Host` 别名**（只读解析，§4.2）。
-  不做主机增删改，也不在应用里存凭据 —— 用户沿用自己已有的 ssh 配置。
+- 数据来源：本机一台 + 已导入的 `~/.ssh/config` Host 别名（只读解析）+ 应用内自定义主机（§4.2、§7.6）。
+  `~/.ssh/config` 本身仍只读、不改写；自定义主机资料存应用 `config.json`，密码加密存 `userData/ssh-credentials.json`。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
 - 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
 - 远程主机连接失败时，分区内显示错误原因与就地「重试」按钮（重发 `sshSessions`，不等 30s 轮询）。
@@ -1048,14 +1066,17 @@ interface WorkspaceGroup {
 
 - 入口与安全边界：`system:open-terminal` **仍不接受渲染层参数**；主进程查活动运行时条目，
   有 `host` 时取运行时的 `host` 与远端 `workspace`（`isValidSshAlias` 再校验一次），
-  拼出 argv `["ssh", "-t", host, "cd '<workspace>' && exec \"${SHELL:-/bin/sh}\" -l"]`
-  以**独立参数**交给终端，不经 shell 拼接；工作区单引号转义（`shellQuote`）。
+  由 `ssh-targets.ts` 的 `buildSshInvocation(..., { tty: true })` 生成完整 argv（含自定义主机的
+  `-p/-l/-i` 等选项），以**独立参数**交给终端，不经 shell 拼接；工作区单引号转义（`shellQuote`）。
 - 终端程序解析沿用设置页 `backend.terminal` → `$TERMINAL` → 已知终端探测：
   - 已知 CLI 终端映射「运行命令」参数（`ghostty -e`、`gnome-terminal --`、`konsole -e`、
     `xfce4-terminal -x`、`kitty` 位置参数、`alacritty -e`、`wezterm start --`、`foot` 位置参数、
     `tilix -e`、`terminator -x`、`xterm -e`、`x-terminal-emulator -e`、`wt new-tab --`）；
-  - macOS 的 `.app`（含默认 `Terminal.app`）：在临时目录写一个 `0700` 的 `.command` 脚本
-    （内容只含 `exec ssh …`）并用 `open -a <app> <script>` 启动，60 秒后清理；
+  - macOS 的 `.app`（含默认 `Terminal.app`）：在 0700 临时目录写 `.command` 脚本并用
+    `open -a <app> <script>` 启动，60 秒后（或应用退出时）清理；密码不直接写进脚本，
+    另存 0600 短命文件，脚本读入环境变量后自删该文件并 `rm -f "$0"`；
+  - 带密码的自定义主机：终端子进程环境带 `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force`；
+    `.app` 路径把这些变量导出进脚本（密码仍走上述短命文件）；
   - 未知终端无法可靠传命令：返回可读错误（不静默、不硬塞参数）；
   - 本机目录打开的旧路径保持不变。
 - 远程终端脱离主进程（detached + unref）；ssh 退出不影响会话，关掉终端也不影响 Pi 子进程。
@@ -1815,6 +1836,9 @@ busy = streaming                                   // 正在生成
   - 被环境变量覆盖的项在设置页显示为只读并注明原因，不静默忽略。
 - 启动顺序：`ConfigStore` 加载 → 取 `piPath` / `sessionDir` / `cwd` → 检查 `system-prompt-append.md` → 构造 `Target` 与 `SessionIndex` → `health()` → `start()`。
 - 附加系统指令**不放进 `config.json`**：它是大段文本且需要作为文件路径传给 CLI，独立为 `userData/system-prompt-append.md`（§7.8）。
+- **SSH 凭据**：自定义主机资料（`remote.customHosts`：名称 / 主机地址 / 端口 / 用户名 / 身份文件）在 `config.json`；
+  密码绝不进 `config.json`，由 `SshCredentialStore` 用 Electron `safeStorage` 加密存 `userData/ssh-credentials.json`（0600），
+  `config:reset("remote")` 不会删密码文件（残留密钥不可用于无对应主机的连接；删除自定义主机时才删对应项）。
 - 渲染层**不得**直接读写 localStorage 存业务配置；`localStorage` 仅可用于无语义的界面偏好（如侧边栏折叠态、workspace 分组折叠态）。
 
 ## 10. 安全
@@ -1833,6 +1857,7 @@ busy = streaming                                   // 正在生成
   | `window.piSettingsApi` | Pi 自身设置 / Provider / 运行时开关（§19） |
   | `window.skillsApi` | 技能列表、开关、安装/卸载（§20.1） |
   | `window.mcpApi` | MCP 增删改、探测、登录/登出（§20.2） |
+  | `window.sshApi` | 自定义 SSH 主机列表（含 hasPassword，不回传密码）/ 保存 / 删除 / 私钥文件选择（§4.2） |
 - 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
@@ -1840,6 +1865,10 @@ busy = streaming                                   // 正在生成
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
 - 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
+- SSH 凭据：密码只从渲染层单向提交到主进程（`ssh:connection-save`），主进程加密落盘后不再回读给界面；
+  只有 `ssh:connection-list` 返回 `hasPassword` 布尔值。用户名 / 主机地址 / 端口 / 路径全部经 `ssh-connections.ts`
+  校验后才进入 `ssh` 的独立 argv（主机地址拒绝 `-` 开头与空白/控制字符）；密码经环境变量 + 0700 askpass 脚本提供，
+  不出现在命令行参数里（§4.2）。
 - `shell.openExternal` 等敏感 API 仅在 main 中按白名单使用（如打开外部链接）。
   - 只放行 `http(s)`：消息内容来自模型，`file:` / 自定义 scheme 可能唤起本机应用。
   - 必须挂 `will-navigate` 拦截：窗口一旦导航到远程页面，preload 仍会注入，
@@ -1850,6 +1879,7 @@ busy = streaming                                   // 正在生成
 ```bash
 npm install
 npm start                # Electron Forge 开发模式（Vite dev server + HMR）
+npm run dev              # 同 npm start（别名）
 npm run start:no-sandbox # 同上，关闭 Chromium 沙箱（SUID sandbox 未配置时使用）
 npm run package          # 打包到 out/Pi Cable-<platform>-<arch>/（含 .app / 可执行文件）
 npm run make             # 在 package 基础上产出 zip 与 macOS dmg（out/make，§11.1）
@@ -1915,8 +1945,8 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
 
 ## 12. 未来扩展（本轮不做）
 
-- SSH 远程控制远程机器的 `pi`：**已开工（M63，分支 `feat/ssh-remote`）**。主机列表来自系统
-  `~/.ssh/config`，界面侧就是已有的机器分区（§7.7）；连接管理 / 凭据不在应用内实现。
+- SSH 远程（M63 / M66 / M68 已交付）：`SshTransport`、机器分区、远程文件/导出/终端、
+  设置 › SSH 页的 ssh config 主机导入与自定义主机（主机/端口/用户/密码/证书，§4.2）。
 - 文件树 / 项目目录选择器 / 多 workspace。
 - 会话树的可交互视图与分支导航（`/tree` 只读 + 从消息分叉）。
 - 图片输入、语音输入。

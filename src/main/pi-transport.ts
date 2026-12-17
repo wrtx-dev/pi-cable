@@ -11,7 +11,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
-import { SSH_KEEPALIVE_ARGS } from "./ssh-exec";
+import { buildSshInvocation } from "./ssh-targets";
 import { tm } from "./i18n";
 
 /**
@@ -211,30 +211,33 @@ export class LocalProcessTransport implements PiTransport {
     const isSsh = target.kind === "ssh";
 
     // 本地：显式传入 > 环境变量 > PATH 上的 `pi`。
-    // 远程：可执行文件名固定为 `pi`（远端 PATH 决定位置），本地配置不继承。
+    // 远程：可执行文件名固定为 `ssh`（连接参数统一由 ssh-targets 解析，§4.2）。
     const exe = isSsh
       ? "ssh"
       : options.piPath?.trim() || process.env.PI_GUI_PI_PATH?.trim() || "pi";
 
     // 附加参数紧跟基础参数：顺序对 CLI 解析无影响，
     // 但保持「基础在前」便于阅读进程列表时排查。
-    const args = isSsh
-      ? [
-          // BatchMode 禁止口令交互：没有可用 key 时立即失败，而不是挂在终端等输入。
-          "-o",
-          "BatchMode=yes",
-          // 保活：RPC 会话常有长时间静默，空闲连接被 NAT 清掉会表现成「发消息没反应」。
-          ...SSH_KEEPALIVE_ARGS,
-          target.host,
-          // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
-          // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
-          buildRemoteCommand(
-            [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
-            target.cwd,
-            options.remotePathPrefix?.trim(),
-          ),
-        ]
-      : [...RPC_ARGS, ...(options.extraArgs ?? [])];
+    let args: string[];
+    let env: NodeJS.ProcessEnv = process.env;
+    if (target.kind === "ssh") {
+      // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
+      // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
+      // `buildSshInvocation` 负责 BatchMode / 保活 / 自定义主机选项与 askpass 环境。
+      const invocation = buildSshInvocation(
+        target.host,
+        buildRemoteCommand(
+          [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
+          target.cwd,
+          options.remotePathPrefix?.trim(),
+        ),
+        { keepalive: true },
+      );
+      args = invocation.args;
+      env = invocation.env;
+    } else {
+      args = [...RPC_ARGS, ...(options.extraArgs ?? [])];
+    }
 
     // 使用 `spawn`（而非 `exec`）保持 stdout 为可流式读取的流，
     // 这是协议持续排空管道的要求。
@@ -243,7 +246,7 @@ export class LocalProcessTransport implements PiTransport {
       cwd: isSsh ? undefined : target.cwd,
       // stderr 同样接管：无人读取的 stderr 管道也会让子进程阻塞。
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env,
     });
     this.child = child;
 

@@ -17,6 +17,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { resolveLanguage, type Language } from "../shared/i18n";
 import { setMainLanguage } from "./i18n";
+import { normalizeCustomSshHost } from "./ssh-connections";
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -78,6 +79,8 @@ export function defaultSettings(): AppSettings {
     remote: {
       // 默认不导入任何远程主机：由用户在「主机」对话框里显式勾选（§4.2）。
       hosts: [],
+      // 应用内自定义 SSH 主机（主机/用户/端口/证书；密码单独加密存储）。
+      customHosts: [],
     },
     interaction: {
       sendKey: "enter",
@@ -218,6 +221,28 @@ export function normalizeSettings(raw: unknown): AppSettings {
             ),
           ]
         : defaults.remote.hosts,
+      // 自定义主机：逐条归一化；与 ssh config 导入别名冲突 / 互相重复的条目丢弃
+      // （§4.2：统一以 name 作为连接键，解析器优先自定义会掩盖别名）。
+      customHosts: (() => {
+        const imported = new Set(
+          Array.isArray(remote?.hosts)
+            ? remote.hosts
+                .filter((host): host is string => typeof host === "string")
+                .map((host) => host.trim())
+                .filter((host) => host !== "")
+            : [],
+        );
+        const seen = new Set<string>();
+        const list = [];
+        const raw = Array.isArray(remote?.customHosts) ? remote.customHosts : [];
+        for (const item of raw) {
+          const profile = normalizeCustomSshHost(item);
+          if (!profile || imported.has(profile.name) || seen.has(profile.name)) continue;
+          seen.add(profile.name);
+          list.push(profile);
+        }
+        return list;
+      })(),
     },
     interaction: {
       sendKey: SEND_KEYS.includes(interaction.sendKey as never)
