@@ -106,6 +106,17 @@ describe("RuntimeManager.ensure", () => {
     expect(manager.list()).toHaveLength(1);
   });
 
+  it("moveTo 对远端 workspace 不做本机 normalize/resolve", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure(
+      { workspace: "/srv/remote//app", host: "thinkpad" },
+      start,
+    );
+    expect(manager.moveTo(info.id, "/srv/remote//next")).toBe(true);
+    expect(manager.info(info.id)?.workspace).toBe("/srv/remote//next");
+    expect(manager.info(info.id)?.host).toBe("thinkpad");
+  });
+
   it("不同 freshKey 的新会话各自起一个进程（点了要有反应）", async () => {
     // 未落盘的新会话：会话键停在 `#new`，正是会「点了没反应」的场景。
     const { manager, created, start } = setup({ sessionFile: undefined });
@@ -210,6 +221,38 @@ describe("RuntimeManager.ensure", () => {
     expect(created).toHaveLength(2);
     expect(second.info.id).not.toBe(first.info.id);
     expect(manager.list()).toHaveLength(1);
+  });
+
+  it("复用时进程已死 + 并发 ensure：只重建一个进程（共用 in-flight）", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    await manager.ensure({ workspace: "/w" }, start);
+    // 让复用分支的 getState 统一失败（模拟刚退出），并发两次 ensure。
+    created[0].started = false;
+    const [a, b] = await Promise.all([
+      manager.ensure({ workspace: "/w" }, start),
+      manager.ensure({ workspace: "/w" }, start),
+    ]);
+
+    expect(created).toHaveLength(2);
+    expect(a.info.id).toBe(b.info.id);
+    expect(manager.list()).toHaveLength(1);
+  });
+
+  it("复用等待 getState 期间被 disposeAll：不返回死运行时也不重建进程", async () => {
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    await manager.ensure({ workspace: "/w" }, start);
+    const first = created[0]!;
+    let release: ((value: SessionState) => void) | undefined;
+    first.getState = () =>
+      new Promise<SessionState>((resolve) => {
+        release = resolve;
+      });
+
+    const pending = manager.ensure({ workspace: "/w" }, start);
+    await manager.disposeAll();
+    release?.(state({ sessionFile: undefined }));
+    await expect(pending).rejects.toThrow();
+    expect(created).toHaveLength(1);
   });
 
   it("同一会话复用已有进程，不重复启动", async () => {

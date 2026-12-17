@@ -189,4 +189,71 @@ describe("listSessions 脚本实跑（本机 sh）", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "超大文件走 head/tail 窗口：尾部 session_info 与头部 preview 都能解析",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "pi-cable-remote-big-"));
+      try {
+        const header = JSON.stringify({ type: "session", version: 3, cwd: "/p-big" });
+        const user = JSON.stringify({
+          type: "message",
+          message: { role: "user", content: [{ type: "text", text: "大文件预览" }] },
+        });
+        const filler = JSON.stringify({ type: "message", message: { role: "assistant", content: [] } });
+        const body = Array.from({ length: 20_000 }, () => filler).join("\n");
+        const info = JSON.stringify({ type: "session_info", name: "大文件会话" });
+        const filePath = join(dir, "big 'named' file.jsonl");
+        writeFileSync(filePath, `${header}\n${user}\n${body}\n${info}\n`, "utf8");
+        const os = process.platform === "darwin" ? "Darwin" : "Linux";
+        const script = buildListSessionsScript(dir, os);
+        expect(script).toContain("head -c 1048576");
+        expect(script).toContain("tail -c 65536");
+        const stdout = execFileSync("sh", ["-c", script], { encoding: "utf-8" });
+        const rows = parseRemoteSessionRows(stdout);
+        expect(rows.find((row) => row.path.endsWith("big 'named' file.jsonl"))).toMatchObject({
+          cwd: "/p-big",
+          name: "大文件会话",
+          preview: "大文件预览",
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "session_info 埋在超大文件中间时回退全扫，不丢名称",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "pi-cable-remote-mid-"));
+      try {
+        const header = JSON.stringify({ type: "session", version: 3, cwd: "/p-mid" });
+        const user = JSON.stringify({
+          type: "message",
+          message: { role: "user", content: "中间命名预览" },
+        });
+        const filler = JSON.stringify({ type: "message", message: { role: "assistant", content: [] } });
+        const half = Array.from({ length: 10_000 }, () => filler).join("\n");
+        const info = JSON.stringify({ type: "session_info", name: "中间名字" });
+        const filePath = join(dir, "big-mid.jsonl");
+        writeFileSync(
+          filePath,
+          `${header}\n${user}\n${half}\n${info}\n${half}\n`,
+          "utf8",
+        );
+        const os = process.platform === "darwin" ? "Darwin" : "Linux";
+        const stdout = execFileSync("sh", ["-c", buildListSessionsScript(dir, os)], {
+          encoding: "utf-8",
+        });
+        const rows = parseRemoteSessionRows(stdout);
+        expect(rows.find((row) => row.path.endsWith("big-mid.jsonl"))).toMatchObject({
+          cwd: "/p-mid",
+          name: "中间名字",
+          preview: "中间命名预览",
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

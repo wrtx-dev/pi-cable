@@ -14,11 +14,14 @@ import { safeStorage } from "electron";
 const CREDENTIALS_FILE = "ssh-credentials.json";
 /** askpass 辅助脚本文件名（只从环境变量读密码，不含密码本体）。 */
 const ASKPASS_FILE = "ssh-askpass.sh";
+/** 私钥口令在内部 Map 里的键后缀（NUL 不会出现在主机名里）。 */
+const PASSPHRASE_SUFFIX = "\u0000passphrase";
 
 /** 凭据存储：内存缓存 + 加密落盘。 */
 export class SshCredentialStore {
   private readonly filePath: string;
-  private passwords = new Map<string, string>();
+  /** 主机密码与密钥口令共用一张表，靠键后缀区分。 */
+  private secrets = new Map<string, string>();
   /** 写入串行化，避免并发 set/delete 的临时文件互踩。 */
   private chain: Promise<void> = Promise.resolve();
 
@@ -45,10 +48,10 @@ export class SshCredentialStore {
       const entries = JSON.parse(plain) as unknown;
       if (!entries || typeof entries !== "object" || Array.isArray(entries)) return;
       const next = new Map<string, string>();
-      for (const [host, password] of Object.entries(entries as Record<string, unknown>)) {
-        if (host !== "" && typeof password === "string") next.set(host, password);
+      for (const [key, value] of Object.entries(entries as Record<string, unknown>)) {
+        if (key !== "" && typeof value === "string") next.set(key, value);
       }
-      this.passwords = next;
+      this.secrets = next;
     } catch {
       // 损坏 / 密钥变化：当作没有保存过密码；不覆盖现场文件，用户重新保存即可。
     }
@@ -56,17 +59,22 @@ export class SshCredentialStore {
 
   /** 是否已为某台主机保存密码。 */
   has(host: string): boolean {
-    return this.passwords.has(host);
+    return this.secrets.has(host);
+  }
+
+  /** 是否已保存私钥口令。 */
+  hasPassphrase(host: string): boolean {
+    return this.secrets.has(`${host}${PASSPHRASE_SUFFIX}`);
   }
 
   /** 取密码（仅主进程内使用，绝不回传渲染层）。 */
   get(host: string): string | undefined {
-    return this.passwords.get(host);
+    return this.secrets.get(host);
   }
 
-  /** 已保存密码的主机名列表（诊断 / 派生视图用）。 */
-  list(): string[] {
-    return [...this.passwords.keys()];
+  /** 取私钥口令（仅主进程内使用，绝不回传渲染层）。 */
+  getPassphrase(host: string): string | undefined {
+    return this.secrets.get(`${host}${PASSPHRASE_SUFFIX}`);
   }
 
   /**
@@ -75,22 +83,73 @@ export class SshCredentialStore {
    * @param host 主机键。
    * @param password 明文密码。
    */
-  async set(host: string, password: string): Promise<void> {
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error("SSH_SECRET_UNAVAILABLE");
-    }
-    this.passwords.set(host, password);
-    await this.persist();
+  set(host: string, password: string): Promise<void> {
+    return this.setSecret(host, password);
+  }
+
+  /** 保存 / 替换私钥口令。 */
+  setPassphrase(host: string, passphrase: string): Promise<void> {
+    return this.setSecret(`${host}${PASSPHRASE_SUFFIX}`, passphrase);
   }
 
   /**
-   * 删除某台主机的密码（没有时什么也不做）。
+   * 删除某台主机的登录密码（没有时什么也不做；不影响密钥口令）。
    *
    * @param host 主机键。
    */
-  async delete(host: string): Promise<void> {
-    if (!this.passwords.delete(host)) return;
-    await this.persist();
+  delete(host: string): Promise<void> {
+    return this.removeSecrets([host]);
+  }
+
+  /** 删除某台主机的密钥口令（不影响登录密码）。 */
+  deletePassphrase(host: string): Promise<void> {
+    return this.removeSecrets([`${host}${PASSPHRASE_SUFFIX}`]);
+  }
+
+  /** 删除某台主机的全部凭据（删除自定义主机时用）。 */
+  deleteAll(host: string): Promise<void> {
+    return this.removeSecrets([host, `${host}${PASSPHRASE_SUFFIX}`]);
+  }
+
+  /**
+   * 删除若干凭据键；仅当持久化成功后才真正从内存移除，失败时回滚内存。
+   *
+   * 若先删内存再 persist 失败，重试会因内存已空而跳过 persist，磁盘密文永远残留。
+   *
+   * @param keys 内部凭据键列表。
+   */
+  private async removeSecrets(keys: string[]): Promise<void> {
+    const removed = new Map<string, string>();
+    for (const key of keys) {
+      const value = this.secrets.get(key);
+      if (value !== undefined) {
+        removed.set(key, value);
+        this.secrets.delete(key);
+      }
+    }
+    if (removed.size === 0) return;
+    try {
+      await this.persist();
+    } catch (error) {
+      for (const [key, value] of removed) this.secrets.set(key, value);
+      throw error;
+    }
+  }
+
+  private async setSecret(key: string, value: string): Promise<void> {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error("SSH_SECRET_UNAVAILABLE");
+    }
+    const hadPrevious = this.secrets.has(key);
+    const previous = this.secrets.get(key);
+    this.secrets.set(key, value);
+    try {
+      await this.persist();
+    } catch (error) {
+      if (hadPrevious && previous !== undefined) this.secrets.set(key, previous);
+      else this.secrets.delete(key);
+      throw error;
+    }
   }
 
   /**
@@ -102,7 +161,7 @@ export class SshCredentialStore {
     this.chain = this.chain
       .catch(() => undefined)
       .then(async () => {
-        const data = safeStorage.encryptString(JSON.stringify(Object.fromEntries(this.passwords)));
+        const data = safeStorage.encryptString(JSON.stringify(Object.fromEntries(this.secrets)));
         await mkdir(dirname(this.filePath), { recursive: true });
         const tmp = `${this.filePath}.tmp`;
         await writeFile(tmp, JSON.stringify({ version: 1, data: data.toString("base64") }), {
@@ -130,7 +189,7 @@ export async function ensureSshAskpassHelper(userDataDir: string): Promise<strin
   await mkdir(dirname(filePath), { recursive: true });
   await writeFile(
     filePath,
-    "#!/bin/sh\nprintf '%s\\n' \"$PI_CABLE_SSH_PASSWORD\"\n",
+    "#!/bin/sh\ncase \"$1\" in\n  *[Pp]assphrase*) printf '%s\\n' \"$PI_CABLE_SSH_PASSPHRASE\" ;;\n  *) printf '%s\\n' \"$PI_CABLE_SSH_PASSWORD\" ;;\nesac\n",
     { encoding: "utf8", mode: 0o700 },
   );
   await chmod(filePath, 0o700);

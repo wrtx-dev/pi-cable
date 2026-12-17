@@ -466,7 +466,15 @@ export type PiSessionEvent =
   | { type: "summarization_retry_finished" }
   // ---- 其他状态 ----
   | { type: "session_info_changed"; name?: string }
-  | { type: "thinking_level_changed"; level: string };
+  | { type: "thinking_level_changed"; level: string }
+  // ---- RPC-only 事件（docs/json.md "RPC-only events"）----
+  /**
+   * `bash` 命令的流式输出增量（每条 chunk 一个事件）。
+   *
+   * `commandId` 对应发起命令的请求 id；界面目前按「一次只跑一条 `!command`」
+   * 归并到当前卡片，保留字段便于未来区分并发命令。
+   */
+  | { type: "bash_execution_update"; commandId?: string; delta: string };
 
 // ---------------------------------------------------------------------------
 // 扩展 UI 子协议（docs/rpc-extension-ui.md）
@@ -1324,6 +1332,9 @@ export interface AppSettings {
   remote: RemoteSettings;
 }
 
+/** 自定义主机的 SSH 主机键校验策略（`StrictHostKeyChecking`）。 */
+export type SshHostKeyPolicy = "accept-new" | "strict";
+
 /** 自定义 SSH 主机（不在 ~/.ssh/config 里，密码不落此结构，§4.2）。 */
 export interface CustomSshHost {
   /** 连接键 / 显示名：在主机列表里唯一，也是 RuntimeTarget.host 的取值。 */
@@ -1336,23 +1347,36 @@ export interface CustomSshHost {
   username?: string;
   /** 私钥 / 证书文件路径（-i，可写 ~/…）；省略用默认密钥 / agent。 */
   identityFile?: string;
+  /** 跳板机（ssh `-J`，如 `bastion` 或 `user@host:22`）；省略直连。 */
+  proxyJump?: string;
+  /** 主机键校验策略；省略按 `accept-new`（首次连接自动接受新键）。 */
+  hostKeyPolicy?: SshHostKeyPolicy;
 }
 
-/** 渲染层可见的自定义主机（带「是否已保存密码」，不回传密码本体）。 */
+/** 渲染层可见的自定义主机（带凭据是否已保存，不回传密码本体）。 */
 export interface CustomSshHostView extends CustomSshHost {
-  /** 是否已在应用凭据库（safeStorage 加密）里保存密码。 */
+  /** 是否已在应用凭据库（safeStorage 加密）里保存登录密码。 */
   hasPassword: boolean;
+  /** 是否已保存私钥口令。 */
+  hasPassphrase: boolean;
 }
 
-/** 保存自定义主机的入参。 */
+/** 保存 / 测试自定义主机的入参。 */
 export interface SshConnectionSaveInput {
   /** 主机资料（name 是稳定键；编辑时不允许改名）。 */
   profile: CustomSshHost;
-  /** 密码：字符串=设置/替换；null=清除；undefined=保持不变。 */
+  /** 登录密码：字符串=设置/替换；null=清除；undefined=保持不变。 */
   password?: string | null;
+  /** 私钥口令：字符串=设置/替换；null=清除；undefined=保持不变。 */
+  passphrase?: string | null;
   /** 新建或编辑：主进程据此拒绝「新建同名」/「编辑不存在」。 */
   editing: boolean;
 }
+
+/** 测试连接结果（成功带远端 OS 一行，失败给可读原因）。 */
+export type SshTestResult =
+  | { ok: true; info: string }
+  | { ok: false; error: string };
 
 /** 保存 / 删除自定义主机的统一结果。 */
 export type SshConnectionResult =
@@ -1383,9 +1407,6 @@ export interface AppSettingsPatch {
   interaction?: Partial<InteractionSettings>;
   remote?: Partial<RemoteSettings>;
 }
-
-/** 配置的分类名，用于「重置本页」。 */
-export type SettingsSection = keyof AppSettings;
 
 /** 被环境变量覆盖的字段说明，用于设置页显示只读状态。 */
 export interface SettingsOverride {
@@ -1426,8 +1447,6 @@ export interface ConfigApi {
   get(): Promise<ConfigSnapshot>;
   /** 按补丁更新配置并持久化，返回更新后的完整快照。 */
   set(patch: AppSettingsPatch): Promise<ConfigSnapshot>;
-  /** 把某一分类重置为默认值，返回更新后的完整快照。 */
-  reset(section: SettingsSection): Promise<ConfigSnapshot>;
   /** 订阅配置变化（可能来自其它窗口或外部编辑文件）。 */
   onChanged(listener: (snapshot: ConfigSnapshot) => void): () => void;
 }
@@ -1575,8 +1594,10 @@ export interface SshApi {
   list(): Promise<CustomSshHostView[]>;
   /** 新增或编辑自定义主机（含可选密码）。 */
   save(input: SshConnectionSaveInput): Promise<SshConnectionResult>;
-  /** 删除自定义主机（同时删除其加密密码）。 */
+  /** 删除自定义主机（同时删除其加密密码与口令）。 */
   remove(name: string): Promise<SshConnectionResult>;
+  /** 测试连接（可不保存直接试；编辑且对应凭据留空时复用已保存凭据）。 */
+  test(input: SshConnectionSaveInput): Promise<SshTestResult>;
   /** 打开文件选择器挑选私钥/证书文件；取消返回 null。 */
   pickIdentityFile(): Promise<string | null>;
 }

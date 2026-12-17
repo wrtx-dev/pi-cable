@@ -7,6 +7,12 @@ const delta = (text: string, index = 0): PiSessionEvent => ({
   assistantMessageEvent: { type: "text_delta", contentIndex: index, delta: text },
 });
 
+const bashDelta = (text: string, commandId?: string): PiSessionEvent => ({
+  type: "bash_execution_update",
+  ...(commandId === undefined ? {} : { commandId }),
+  delta: text,
+});
+
 describe("createEventCoalescer", () => {
   it("相邻同块增量合并成一条", () => {
     const out: PiSessionEvent[] = [];
@@ -54,6 +60,42 @@ describe("createEventCoalescer", () => {
     expect(out).toHaveLength(1);
     c.dispose();
     vi.useRealTimers();
+  });
+
+  it("bash_execution_update 按 commandId 合并，无 id 不合并，且不与 message_update 混并", () => {
+    const out: PiSessionEvent[] = [];
+    const c = createEventCoalescer((e) => out.push(e), 1000);
+    c.push(bashDelta("a\n", "req-1"));
+    c.push(bashDelta("b\n", "req-1"));
+    c.push(bashDelta("c\n", "req-2"));
+    c.push(bashDelta("lost"));
+    c.push(bashDelta("d"));
+    c.push(bashDelta("e"));
+    c.push(delta("text"));
+    c.flush();
+    expect(out).toHaveLength(6);
+    expect(out[0]).toMatchObject({ type: "bash_execution_update", commandId: "req-1", delta: "a\nb\n" });
+    expect(out[1]).toMatchObject({ type: "bash_execution_update", commandId: "req-2", delta: "c\n" });
+    expect(out[2]).toMatchObject({ type: "bash_execution_update", delta: "lost" });
+    expect(out[3]).toMatchObject({ type: "bash_execution_update", delta: "d" });
+    expect(out[4]).toMatchObject({ type: "bash_execution_update", delta: "e" });
+    expect(out[5].type).toBe("message_update");
+    c.dispose();
+  });
+
+  it("缺少 commandId 的相邻 bash 增量不合并（无法确认同一条命令）", () => {
+    const out: PiSessionEvent[] = [];
+    const c = createEventCoalescer((e) => out.push(e), 1000);
+    c.push(bashDelta("a\n"));
+    c.push(bashDelta("b\n"));
+    c.push(bashDelta("c\n", "req-1"));
+    c.push(bashDelta("d\n", "req-1"));
+    c.flush();
+    expect(out).toHaveLength(3);
+    expect(out[0]).toMatchObject({ type: "bash_execution_update", delta: "a\n" });
+    expect(out[1]).toMatchObject({ type: "bash_execution_update", delta: "b\n" });
+    expect(out[2]).toMatchObject({ type: "bash_execution_update", commandId: "req-1", delta: "c\nd\n" });
+    c.dispose();
   });
 
   it("dispose 之后不再发送", () => {

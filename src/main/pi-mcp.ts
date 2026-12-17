@@ -9,7 +9,6 @@
  * - 输出回传界面，便于排障。
  */
 
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   PiMcpProbeResult,

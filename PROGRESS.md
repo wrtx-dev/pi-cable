@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-17（M67：图标改版 v6；M68：设置 › SSH 管理 + 自定义主机）
+最后更新：2026-12-18（M73：GitHub Actions release 分支自动打包 + Windows MSIX）
 
 ---
 
@@ -21,7 +21,7 @@
 | M7 Pi 设置与 Provider | 工具集、运行时开关、settings.json 镜像、models.json provider（§19） | 已完成 |
 | M8 Skills 与 MCP | 技能列表/开关/安装、MCP 增删改/开关/探测/登录（§20） | 已完成 |
 | M9 待办收尾 | 补验 P0、补完 Pi 设置 UI、分包与会话菜单、MCP 项目级编辑 | 已完成 |
-| M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 未开始（本轮仅预留接口） |
+| M10 SSH 远程 | `SshTransport` + 远程目标管理 UI | 已完成（M63/M66/M68 交付） |
 | M11 打包发布 | electron-builder 发行包、自动更新 | 未开始（明确不在本轮范围；dmg 自测包见 M64） |
 | M12 缓存命中率 | 状态栏会话缓存命中率、浮层明细（会话累计 + 本轮） | 已完成 |
 | M13 启动健壮性 | `lastWorkspace` 失效时跳过并回退（§7.10） | 已完成 |
@@ -62,9 +62,9 @@
 | M56 多会话并行专项评审 | 对「一个会话一个子进程」这条路做专项 review 并连续修复：并发 ensure 起两个进程、启动中被回收、复用失败报错、合帧器泄漏、后台事件挤占 IPC、`pi --version` 每次切会话重跑、文件列表整树重扫、扫描风暴、无运行时静默吞字（§7.9、§7.12） | 已完成 |
 | M61 启动欢迎页 | 启动不自动载入上次会话；无运行时显示欢迎页（载入上次会话 / 从新工作区开始），失败原因就地显示；结束最后一个运行时后回到欢迎页 | 已完成 |
 | M60 分组行视觉 | 组标题去分隔线、计数改纯数字（0 不显示）、当前 workspace 只留 3px 竖条、顶部新建工作区改幽灵按钮+细边 | 已完成 |
-| M63 SSH 远程 | `SshTransport`（`ssh <alias> pi --mode rpc`）+ ssh config 主机发现 + 机器分区真正生效；首个目标 `thinkpad`（§4.2、§7.7） | 进行中（连远端 / 列会话 / 打开会话 / 远程新建工作区均已打通；远程会话内的工具改动审查未单独验证） |
-| M62 界面重构 | 两列布局（左栏 canvas 灰 / 主区白，无分隔线）、品牌进左栏顶部、主区 44px 顶行（收起 + 文件夹/终端/{}/设置）、状态栏 → 左下状态卡（含单键主题循环）、工具卡与 diff 去边框、机器分区 → 工作区 → 会话三级侧栏、空会话输入框居中（§7.1、§7.1.1、§7.2、§7.5、§7.7、§7.8、§7.9） | 进行中 |
-| M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 进行中 |
+| M63 SSH 远程 | `SshTransport`（`ssh <alias> pi --mode rpc`）+ ssh config 主机发现 + 机器分区真正生效；首个目标 `thinkpad`（§4.2、§7.7） | 已完成（真实远端端到端见 TODO P0 人工项） |
+| M62 界面重构 | 两列布局（左栏 canvas 灰 / 主区白，无分隔线）、品牌进左栏顶部、主区 44px 顶行（收起 + 文件夹/终端/{}/设置）、状态栏 → 左下状态卡、工具卡与 diff 去边框、机器分区 → 工作区 → 会话三级侧栏、空会话输入框居中（§7.1、§7.1.1、§7.2、§7.5、§7.7、§7.8、§7.9） | 已完成 |
+| M59 侧边栏工作区入口 | 顶部「新建工作区」（对话框：选目录/手输 → 校验创建 → 切过去 → 新会话）；历史工作区的「新建会话」改为组标题右侧 + 按钮（tooltip）；空 workspace 补组并滚入视野 | 已完成 |
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 | M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
@@ -72,6 +72,10 @@
 | M66 SSH 完善 | 设置页远程主机管理（搜索/状态/重试）、远程会话终端（`ssh -t`）、远程 `@` 合并单次 ssh、远程会话列表合并进程、机器分区折叠过渡与失败就地重试（§4.2、§7.6、§7.7、§7.8） | 已完成（真实终端窗口见 TODO P0 人工项） |
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
+| M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：release 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（远端 Windows/Linux runner 首次实际构建待触发 release 分支验证） |
+| M72 子代理复审修复 | 子代理只读复审发现 13 项（3 High / 6 Medium / 4 Low）：抽屉按键冒泡与 IME、single-choice 点击提交、runtime moveTo 远端路径、reuse 竞态、SessionIndex dirty/fullRescan/cwd/空名校验、formatCost locale 缓存、SSH_SESSIONS in-flight、coalescer 无 id 合并、SSH 删除凭据回滚；逐项单独修复 + 独立子代理复核全部通过（§7.5、§7.9、§7.11、§9.1） | 已完成（67 文件 / 511 例全绿） |
+| M71 P3 可处理项 | 扩展抽屉 `listbox` / `option` + `aria-activedescendant` 与焦点管理；费用按界面语言 `Intl.NumberFormat`（USD）；全局 reduced-motion / high-contrast / forced-colors 规则；自绘窗口按钮焦点环、方向键/Home/End 遍历与高对比边界；英文措辞自动审校与小修（§7.2.1、§7.5、§7.11、§18.3） | 已完成（英文母语者终审与新增语言留 TODO P3） |
+| M70 P2 性能与技术债清理 | `SessionIndex` 并发合并 + watcher 增量刷新 + 目录 mtime 缓存；渲染层设置/对话框按需分包（主 chunk 484→402KB）；远程文件列表 LRU/失效/-xdev；远程会话大文件 head/tail 窗口；自定义主机轮询错峰 + 批量并发 4 + 探测失败退避 + 会话请求合并 | 已完成 | `!command` 实时输出；空态输入框 220ms 停靠过渡；移除无 UI 的配置重置通道；`RuntimeManager.ensure` 复用并发竞态；严格未用检查 + 零依赖格式门禁；补 5 个模块单测；自定义 SSH 密钥口令 / ProxyJump / 主机键策略 / 测试连接；用户消息可选中复制；README/AGENTS 漂移校正；`pi -p` 独立评审修复 3 项（§4.2、§7.1.1、§7.6、§7.9、§7.13、§11） | 已完成（真实主机高级字段见 TODO P0） |
 
 ## 2. 验收记录
 
@@ -2440,6 +2444,188 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   `~/` 展开、`accept-new` 仅影响 known_hosts、主进程 IPC 入参校验、配置归一化冲突丢弃、`redline` 写允许清单。
   独立评审补做记在 `TODO.md` P1.2（M66/M68）。
 
+### M69 P1 待办清理 + 用户消息可选中复制（§7.1、§7.1.1、§7.13、§4.2、§11）
+
+**改动**
+
+- `!command` 实时输出：主进程 `normalizeEvent` 消费 RPC-only `bash_execution_update`，合帧器按 `commandId` 合并；
+  渲染层累积 `bashLive`（尾部 64KB，在 `runBash` / 运行时切换时清空）并交给 `BashCard` 运行中显示；
+  两条 `!command` 并发由 App 拒绝并提示先停止上一条。
+- 空会话输入框停靠：`App` 用底部弹性占位（`data-empty-dock-spacer`）做 `flex-grow 1 → 0` 的 220ms 过渡，
+  抽屉 / widget 存在时不启用居中。
+- 配置重置：删除无 UI 入口的 `ConfigStore.reset`、`config:reset`、`SettingsSection` 与 preload/renderer API。
+- `RuntimeManager.ensure`：把已有运行时的「复用 + 复用失败重建」与新建一起纳入同一个 in-flight Promise，
+  避免复用失败时并发调用各起一个进程。
+- 死代码与门禁：清理严格模式报出的未使用导入 / 常量 / 死函数；`tsconfig.json` 开启
+  `noUnusedLocals` / `noUnusedParameters`；新增 `scripts/check-format.mjs`（LF / 无 Tab / 无行尾空白 / 末尾换行），
+  `npm run lint` 与 `npm run format:check` 纳入脚本。
+- 补单测：`system-prompt.test.ts`、`config-store.test.ts`、`display-payload.test.ts`、
+  `pi-runtime-settings.test.ts`、`ssh-credentials.test.ts`（测试文件均用假 `safeStorage` 验证加密落盘与 0600）。
+- 自定义 SSH 进阶：`CustomSshHost` 新增 `proxyJump` / `hostKeyPolicy`；凭据存储拆分登录密码与密钥口令
+  （`safeStorage` 同文件不同键；askpass 脚本按口令/密码提示返回对应环境变量）；`ssh-targets` 生成
+  `-J` 与 `StrictHostKeyChecking=<accept-new|strict>`；新增 `IPC_SSH.TEST`（不落盘，编辑留空沿用已保存凭据）；
+  `SshConnectionDialog` 增字段、主机键策略选择与「测试连接」/结果就地展示。
+- 用户消息可选中：`MessageItem` 的 `UserBubble` 补 `selectable`（body 默认 `user-select: none`）。
+- 文档漂移：README 过期描述、AGENTS §2.3/§4.1/§4.2/§5/§7.6/§7.9/§10 与 PROGRESS 状态校正；
+  `TODO.md` 完成项删除。
+- `pi -p` 独立评审三项修复（2026-12-17）：
+  - `system-actions.ts`：macOS `.command` 脚本之前只把 `PI_CABLE_SSH_PASSWORD` 改走短命文件，
+    `PI_CABLE_SSH_PASSPHRASE` 仍明文进脚本；抽出纯函数 `planMacCommandScript`，两者都只写
+    0600 短命文件、脚本读取后立即删除，并补 `system-actions.test.ts`。
+  - `ssh-connections.ts`：`isValidProxyJump` 逐段拒绝以 `-` 开头（`ok,-oProxyCommand=...` 曾可通过），
+    补单测。
+  - `ssh-targets.ts`：askpass 依赖提示词 `passphrase` 区分口令/密码，非英文 locale 会误返回登录密码；
+    askpass 环境固定 `LC_ALL=C`，补单测。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| `!command` 运行中实时输出 | 生产构建（隔离 userData + 假 pi，端口 9333）：`!echo p1-live` 运行中抓到 `[data-bash-live]` = `live-line-1`，随后累计 3 行，最终响应到达后 live 节点移除、卡片显示完整输出；合帧器单测覆盖按 `commandId` 合并且不与 message 混并 | 通过 |
+| 空态居中 → 底部停靠过渡 | 生产构建 880×600 + 假 pi 空消息：`spacer` `flexGrow=1`、`transition: flex-grow 0.22s`、输入框 `top=260.6`；发送后 30ms `flexGrow=0.755`、`top=276.0`，500ms 后 `flexGrow=0`、`top=445.2`、`bottom=559.2`（在 600 内） | 通过 |
+| 配置重置通道移除 | 全仓检索无 `config:reset` / `SettingsSection` / `.reset` 调用；`npm run typecheck` 零错误；设置页与 preload 桥正常启动 | 通过 |
+| `RuntimeManager.ensure` 复用失败并发 | `runtime-manager.test.ts` 新增「复用时进程已死 + 并发 ensure：只重建一个进程（共用 in-flight）」；18 项通过 | 通过 |
+| 未使用清理 + lint/format 门禁 | `tsconfig.json` 开启 `noUnusedLocals` / `noUnusedParameters`；`npm run lint`（格式脚本 + `tsc --noEmit`）通过；`npm run format:check` 通过；`npm test` 62 文件 / 481 例全绿 | 通过 |
+| 缺失模块单测 | `system-prompt` 6、`config-store` 7、`display-payload` 7、`pi-runtime-settings` 3、`ssh-credentials` 3 全部通过（含密码/口令分开、0600、无明文、askpass 脚本 0700 与分支） | 通过 |
+| 自定义 SSH 高级字段 + 测试连接（生产通道） | 生产构建（端口 9333 + 假 ssh）：打开设置 › SSH › 添加自定义主机，填 `p1ssh/10.9.9.9:2222/deploy`、密码 `login-secret`、证书 `/tmp/…/id_test`、口令 `key-secret`、跳板机 `bastion:2200`、严格校验；点「测试连接」显示 `Connected: Linux`；假 ssh 日志含 `-p 2222 -l deploy -i … -o IdentitiesOnly=yes -J bastion:2200 -o StrictHostKeyChecking=strict`，env 含 `SSH_ASKPASS=…/ssh-askpass.sh`、`PI_CABLE_SSH_PASSWORD=login-secret`、`PI_CABLE_SSH_PASSPHRASE=key-secret`，argv 无任何凭据；脚本权限 700 | 通过 |
+| 自定义 SSH 保存与凭据落盘边界 | 保存后对话框关闭、行显示 `p1ssh/Custom/deploy@10.9.9.9:2222/Password saved/Key passphrase saved/…/0 sessions`；`config.json` 只含 `name/hostname/port/username/identityFile/proxyJump/hostKeyPolicy`，无密码/口令；`ssh-credentials.json` 权限 600 且无明文；`sshApi.list` 返回 `hasPassword`/`hasPassphrase` 布尔值（不返回明文） | 通过 |
+| 自定义 SSH 错误路径（dev 通道） | dev（端口 9334 + 假 ssh）：`fail.example` 测试连接返回 `error` 并显示 `Connection failed: SSH connection test failed: Permission denied (publickey).`，对话框保持打开；随后填非法跳板机 `-bad` 保存，就地显示 `Invalid jump host: must not be empty or start with -, and must not contain whitespace or control characters` | 通过 |
+| 用户消息可选择复制 | 生产构建（端口 9333）：用户气泡 `user-select: text` / `cursor: text`；Range 选中内容等于「请复制这段用户消息 P1_COPY_ME」；`document.execCommand("copy")` 后 `navigator.clipboard.readText()` 读回同一文本。dev 通道（端口 9334）复测选中同样通过 | 通过 |
+| 双通道启动与无异常 | 生产构建 final 重启页面加载正常；dev（`electron-forge start`，端口 9334）页面 `http://localhost:5173/` 渲染、`DataTransfer` 桥正常；`Runtime.enable + Log.enable + Page.reload` 后无异常/console error/日志错误 | 通过 |
+| 文档漂移校正 | 核对 README、AGENTS §2.3/§4.1/§4.2/§5/§7.6/§7.9/§10/§11 与 PROGRESS 状态；`npm run lint` / `npm test` / `npm run package` 通过 | 通过 |
+| 独立评审（SSH 敏感改动） | `pi_subagent` 两次超时后改用 bash 非交互会话 `timeout 280 pi --no-session -p ...`：输出 3 项真实缺陷（`.command` 明文口令、ProxyJump 后段 `-` 注入、askpass 非英文 locale 误判），全部修复并补单测；`npm run lint` / `npm test` / `npm run package` 通过 | 通过 |
+
+
+### M70 P2 性能与技术债清理（§4.2、§7.9、§9.1）
+
+**改动**
+
+- `SessionIndex`：`list()` 增加 in-flight Promise 合并；主进程 `fs.watch` 回调立即标脏具体文件路径
+  （丢文件名时 `markAllChanged` 全量校验），watcher 模式下未标脏条目直接复用缓存摘要；
+  目录 `.jsonl` 列表按目录 mtime 缓存；watcher 不可用 / 报错时退回全量 stat，保证与磁盘一致。
+  同时保留 `mtime+size` 解析缓存与 `cwd` realpath 缓存。
+- 渲染层分包：`App` 中 `SettingsView` 与所有按需对话框（设置页、分支 / 树 / 会话信息 /
+  压缩 / 系统提示 / 新建工作区 / 远程主机 / 远程工作区 / 重命名 / 确认框 / 扩展抽屉与告警模态）
+  改为 `React.lazy()`；`SettingsView` 内部再把 8 个设置分类各自拆成按需 chunk；静态保留核心
+  对话区、输入区、扩展通知/小组件与欢迎页。
+- 远程文件列表（`remote-files.ts`）：缓存上限 16 个 workspace，命中时更新 LRU 顺序（不延长 TTL）；
+  同 workspace 的并发请求共享 Promise；导出 `invalidateRemoteFileList(host?)`，主进程编辑 / 删除
+  自定义主机时按 host generation 失效，阻止旧在飞请求写回缓存；`find` 增加 `-xdev` 不跨挂载点。
+- 远程会话列表（`remote-sessions.ts`）：>1MB 的文件不再 awk 逐行全扫，改为 `head -c 1048576`
+  + `tail -c 65536` 窗口；头部缺 preview/header 时回退全扫，尾部无 `session_info` 时先用
+  `grep -q` 确认全文是否存在再决定回退；文件名通过 awk `shq()` 单引号转义（含空格 / 引号已实测）。
+- 远程主机缓存与 30s 轮询：主进程 `probeHost(host, force)` 失败按 30s→60s→120s→240s→5min 退避、
+  成功缓存 5min，手动刷新（force）绕过退避；`SSH_SESSIONS` 同主机 in-flight 合并并带 generation
+  防止旧请求污染缓存；`invalidateHostCaches` 同时清探测 / 会话 / 文件缓存。渲染层 30s 轮询按主机数
+  在整个周期均分错峰（`lib/poll-schedule.ts`，带单测），首次批量加载并发上限 4。
+- 文档：本文件、`AGENTS.md` §7.9 / §9.1、`TODO.md` 同步。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 会话列表并发合并 / 增量刷新 | `session-index.test.ts` 6 例：并发 `list()` 返回同一 Promise 结果、watcher 标脏只更新对应文件（未标脏文件保持缓存，标脏后才更新）；`npm test` 全绿 | 通过 |
+| 渲染层分包 | `npx vite build --config vite.renderer.config.ts`：主 index chunk 从 `484K`（495,519B）降到 `402.14 kB`（约 −17%）；设置 / 对话框拆成 1.1K–15.8K 按需 chunk；markdown/react vendor 保持不变。生产构建实测懒加载：新建工作区对话框、扩展 select 抽屉 + confirm 模态、System Prompt 弹窗、设置页 8 个分类、SSH 自定义主机对话框、会话树 / 压缩 / 会话信息对话框全部打开并关闭成功；dev 通道设置 8 分类 + SSH 页面加载正常 | 通过 |
+| 远程文件列表缓存 | `remote-files-cache.test.ts` 5 例（缓存命中 / 同 workspace 并发共享 / invalidate 重扫 / 在飞旧结果不写回 / 跨主机不误伤）与 `remote-files.test.ts`（`-xdev` + 实跑 find）通过 | 通过 |
+| 远程会话大文件窗口 | `remote-sessions.test.ts` 19 例：>1MB 且带空格 / 引号文件名的会话通过 head/tail 拿到 cwd / 名称 / 预览；`session_info` 埋在中间时 grep 回退全扫仍能找到名称 | 通过 |
+| 主机轮询 / 探测缓存优化 | `poll-schedule.test.ts` 3 例（0/1 不错峰、多主机按 30s 均分、极多主机最小 1ms）；tsc 检查主进程 inflight / 退避 / generation 代码；打包与 dev 启动无控制台异常 | 通过 |
+| 回归与门禁 | `npm run lint` 通过；`npm test` 65 文件 / 496 例全绿；`npm run package` 成功；dev（`electron-forge start`）与生产 `.app` 启动渲染、打开设置 / 懒加载面板无异常 | 通过 |
+| macOS dmg 重建（M70 后） | `npm run make:dmg` 成功产出 `out/make/dmg/arm64/Pi Cable-0.1.0-arm64.dmg`（119M，SHA-256 `833e1d786202437e9f09221bdbcf36c30dedb9af8413aa6b439a11a1d682260a`）；`hdiutil verify` VALID；app 为 ad-hoc 重签（`Identifier=com.picable.app`，未公证） | 通过（实机拖入 Applications 安装仍见 TODO P0 人工项） |
+
+
+### M71 P3 可处理项（§7.2.1、§7.5、§7.11、§18.3）
+
+**改动**
+
+- 扩展提问抽屉语义：`select` 与编号选项从普通 `<button>` 改为 `role="listbox"` +
+  `role="option"`；listbox 可聚焦、`aria-labelledby` 指向题干、`aria-activedescendant` 指向当前高亮项；
+  多选带 `aria-multiselectable`、每项 `aria-selected`；打开 / 切到选项题时焦点自动落到 listbox，
+  选项 `onMouseDown` 不抢焦点，方向键 / 空格 / Enter 始终生效（`ExtensionUiDrawer.tsx`）。
+- 费用格式化：`formatCost(value, locale)` 改用缓存 `Intl.NumberFormat`（USD、固定 4 位小数；
+  0 用 2 位、极小小值仍给 `< …0.0001`、未知 `—`）；`UsagePopover` 与 `session-info`
+  使用当前语言，`en-US` → `$0.0123`，`zh-CN` → `US$0.0123`。
+- 全局无障碍 CSS（`globals.css` 末尾）：
+  - `prefers-reduced-motion: reduce`：所有元素 transition / animation 压到 0.01ms、只播一次；
+  - `prefers-contrast: more`：加深 `--border` / `--input` / `--ring` / `--muted-foreground`（浅色与深色各一套）；
+  - `forced-colors: active`：`.window-control` 边界、hover 使用系统 Highlight、`:focus-visible` 系统轮廓。
+- 自绘窗口按钮（`MainHeader.tsx`）：容器 `role="group"` + `aria-label={t("window.controls")}`；
+  按钮加 `focus-visible` 焦点环、150ms hover/active 过渡与 `active:scale-95`；方向键循环 / Home / End
+  由纯函数 `lib/window-controls-nav.ts` 计算（带 4 例单测）；高对比模式下有可见边界。
+- 英文文案审校（可自动 + 人工初筛部分）：扫描 687 个键确认 enUS 与 zhCN 键集一致、
+  占位符一致、无中文残留、无常见拼写错误；统一/修正几处明显措辞：
+  `settings.backend.terminalDesc` 的 "title-bar" → "top-bar"、`groupDesc` 的语义、
+  `usage.cacheHitTurn` 的 "Current turn"、`main.sshSecretUnavailable` 覆盖密钥口令等。
+  母语者终审与新增语言仍留 TODO P3。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 抽屉 listbox / option 语义与键盘 | 生产构建 + 假 pi：`select` 抽屉出现 `role=listbox`（可聚焦、`aria-activedescendant=ext-ui-option-0` 且目标存在）、3 个 `role=option`、选项内无 `<button data-option-index>`；ArrowDown 后 `aria-activedescendant=ext-ui-option-1` 且该项 `aria-selected=true`，Enter 提交后切到下一题；编号多选 `aria-multiselectable=true`、空格切换 `aria-selected`、Enter 关闭抽屉 | 通过 |
+| 费用 locale 格式化 | 单测（session-info.test）：`formatCost` en/zh 用例通过；生产构建 UI：英文「Session info」显示 `$0.0123`，`window.configApi.set({appearance:{language:"zh-CN"}})` 后切换为中文界面并显示 `US$0.0123` | 通过 |
+| 高对比 / 减少动态效果 | CDP `Emulation.setEmulatedMedia`（reduce / contrast / forced-colors）：`matchMedia` 三者均为 true；`--border` 从 `240 6% 90%` 变 `240 8% 55%`；设置按钮 transitionDuration 从 `0.15s` 变 `1e-05s`；forced-colors 规则已加载 | 通过 |
+| 自绘窗口按钮键盘逻辑 | `window-controls-nav.test.ts` 4 例（方向键循环、上下键、组外进入、Home/End 与忽略其它键）；窗口按钮样式与 `role=group` 经 tsc 与打包通过 | 通过（macOS 无自绘按钮，Layout 交互经纯函数单测） |
+| 英文自动审校 | 脚本扫描 687 键：键集一致、占位符一致、enUS 无中文（语言名「简体中文」为显式自名除外）、无常见拼写错误；人工初筛并修正 5 处明显措辞 | 通过（母语者终审见 TODO P3） |
+| 回归与门禁 | `npm run lint`；`npm test` 66 文件 / 501 例全绿；`npm run package` 成功；dev / 生产 `.app` 启动无异常 | 通过 |
+
+
+### M72 子代理复审（2026-12-18，逐项修复 + 逐项独立复核）
+
+**审核方式**：只读 `reviewer` 子代理按模块分片审核未提交改动；子代理只返回真实缺陷。
+部分大文件首轮超时后改为聚焦范围/单文件审核。每条修复前保存基线、修复后仅把
+**本次修复 diff 与目的**交给独立 `reviewer` 子代理复核；第 11 项首次复核发现更深层
+`deleteAll` 内存先删问题，补修后再次复核通过。
+
+**发现与修复（全部关闭）**
+
+| # | 级别 | 发现（文件） | 修复 | 独立复核 |
+|---|---|---|---|---|
+| 1 | High | `ExtensionUiDrawer` 外层 `handleKeyDown` 拦截底部按钮的 Enter/Space（取消/提交/翻页/手动输入被误触发） | Escape 后判断 `closest("button, a, [role='button']")` 直接放行 | 通过 |
+| 2 | High | `ExtensionUiDrawer` 输入法组词中 Enter / Esc 被当作提交 / 取消 | `handleKeyDown` 与 `handleInputKeyDown` 开头 `isComposing` 直接返回 | 通过 |
+| 3 | High | `runtime-manager` `moveTo` 对远端 POSIX workspace 也执行本机 `resolve/normalize` | `entry.host ? workspace : normalize(resolve(workspace))` + 远端 moveTo 测试 | 通过 |
+| 4 | Medium | `runtime-manager` `reuse` 等待 `getState` 期间条目被 dispose 仍返回已摘除 runtime | 拆出 catch；成功后检查 `entries.has(entry.id)`，不在则抛 `runtimeGone` + dispose 竞态测试 | 通过 |
+| 5 | Medium | `SessionIndex.scan` 扫描期间新到 dirty/fullRescan 标记被本轮收尾清掉 | dirty 改 path→version Map，scan 开头快照版本，清理仅版本未变时进行；fullRescanVersion 同理；补两项竞态测试 | 通过 |
+| 6 | Medium | `markFileChanged` 用 `resolve(filePath)` 按进程 cwd 解析相对 watcher 路径 | 改为 `resolve(this.rootDir, filePath)` + 相对路径测试 | 通过 |
+| 7 | Medium | 扩展编号单选题点击选项只选中不提交，违反 §7.11「点击即提交」 | 新增 `clickChoice`：单选点击直接 `respondDrawer(key)`，多选仍 toggle；键盘 Space/Enter 不变 | 通过 |
+| 8 | Medium | `formatCost` 缓存键用 `locale ?? "en-US"` 但传给 `Intl` 的是原始 `locale`（默认非英文系统会污染 en-US 缓存） | 统一 `resolvedLocale` 用于缓存键与 `Intl.NumberFormat` + mock 测试 | 通过 |
+| 9 | Medium | `SSH_SESSIONS` in-flight 未区分 force/generation，手动 force 复用旧轮询或旧配置任务 | in-flight 存 `{generation, force, task}`；force 不并入非 force；新增 epoch 保证只有最新任务写缓存 | 通过 |
+| 10 | Low | `event-coalescer` 缺省 `commandId` 的相邻 bash 增量仍合并（跨命令输出拼接） | `sameBash` 要求 `tail.commandId !== undefined`；更新/新增 coalescer 测试 | 通过 |
+| 11 | Low | `IPC_SSH.REMOVE` 先写配置再删凭据，删除凭据失败造成「主机已删、密文残留且重试无法清理」 | 保存旧凭据→先 `deleteAll`（失败返回）→写配置（失败尽力恢复凭据）→清缓存；`SshCredentialStore.delete*/setSecret` 改为 persist 失败回滚内存 + 失败重试测试 | 通过（第 2 轮复核） |
+| 12 | Low | `SessionIndex` cwd realpath 永久缓存，软链改向返回旧目标（注释称会重新解析） | cwd 缓存加 30s TTL；缓存不再存 canonical summary，`summaryFor` 每次按需重建 cwd + 软链改向测试 | 通过（同时修正 JSDoc 位置） |
+| 13 | Low | `session_info` 空名不清除旧显示名 | name 为字符串且 trim 为空时 `found.name = undefined` + 空名清除测试（与 Pi 自身 `entry.name?.trim() || undefined` 同口径） | 通过 |
+
+**验收**
+
+- 逐项修复后均运行对应 Vitest 用例与 `npm run lint`；每项复核子代理只收到该次修复说明并确认通过。
+- 最终回归：`npm run lint` 通过；`npm test` **67 文件 / 511 例全绿**；`npm run package` 成功。
+
+
+### M73 GitHub Actions 自动打包（§11.2）
+
+**改动**
+
+- 新增 `.github/workflows/release-package.yml`：`push` 到 `release` / `release/**` 自动触发（另保留
+  `workflow_dispatch`）；`validate` job 运行 `npm ci` / `npm run lint` / `npm test`，macOS / Windows /
+  Linux 三个打包 job 依赖它。
+- `forge.config.ts` 新增 `MakerSquirrel`（Windows `PiCableSetup.exe`）、`MakerDeb` / `MakerRpm`
+  （Linux `pi-cable` deb/rpm、`bin: "Pi Cable"`）；保留 `MakerZIP` / `MakerDMG`；`package.json`
+  增加 `homepage`、`icons:msix`、`package:msix` 脚本与作者的包元数据。
+- 新增 `scripts/package-msix.mjs`（Windows 打包目录 → staging + `AppxManifest.xml` + `makeappx.exe`；
+  支持 `--stage-only`）、`scripts/generate-msix-assets.cjs` + `resources/msix/Assets/*`（50/44/150）、
+  `scripts/prepare-msix-signing.ps1`（正式 secrets 证书或 CI 自签证书）与 `scripts/sign-msix.ps1`
+  （signtool 签名 + 包结构校验）；Windows job 额外上传 `.cer` 公钥供测试机信任。
+- `AGENTS.md` §5 / §11.2 与文档同步。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 工作流语法与触发配置 | `ruby -ryaml` 解析成功；触发器含 `release` / `release/**`，jobs 为 validate + 三平台打包 | 通过（本地静态校验；首次远端运行需 push release 分支） |
+| macOS 本地打包回归 | `npm run make`：`out/make/dmg/arm64/Pi Cable-0.1.0-arm64.dmg` + `out/make/zip/darwin/arm64/...zip` 成功；`npm run lint` 通过；`npm test` 67 文件 / 511 例全绿 | 通过 |
+| MSIX staging / 清单 | `node scripts/package-msix.mjs --stage-only --package-dir <fake win32 dir> --arch x64` 生成 staging、`AppxManifest.xml` XML 解析通过、Assets 50/44/150 尺寸正确；`npm run icons:msix` 可重复生成 | 通过 |
+| Windows/Linux 实际构建 | `package-windows` / `package-linux` 需 GitHub runner（MakeAppx/signtool/rpmbuild/Squirrel）；本地只有 mac 环境无法运行 | 未验证（首次 release 分支运行确认） |
+
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2447,8 +2633,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 项 | 现状 | 待办 |
 |---|---|---|
 | 设置页分类导航 | **已并入左栏**（`SettingsNav`，与侧栏同宽、品牌行原地不动；分类状态提升到 `App`）。本条保留作历史记录 | 无 |
-| 机器分区（本机 / 远程） | 形态与折叠已实现（`MachineSection`），但只有「本机」一台，因此分区行永不渲染（符合「单机不显示」规则）；SSH 传输层仍是 §4.2 预留 | 待 §4.2 实现后接真实主机列表 |
-| 动效 | 已实做：hover / 聚焦颜色过渡、新会话占位、侧栏 hover 显示 `+`、**侧栏折叠宽度过渡**（200ms）、**工作区展开/收起高度过渡**（150ms）；**未做**：空态 → 底部停靠的 220ms 过渡、机器分区的高度过渡 | 按 §7.2.1 表格补剩下两项 |
+| 机器分区（本机 / 远程） | 形态与折叠已实现（`MachineSection`）；SSH 传输层与远程主机列表已在 M63/M66/M68 交付（单机时分区行仍按规则不渲染） | 无 |
+| 动效 | 已实做：hover / 聚焦颜色过渡、新会话占位、侧栏 hover 显示 `+`、侧栏折叠宽度过渡（200ms）、工作区展开/收起高度过渡（150ms）、机器分区高度过渡、空态 → 底部停靠的 220ms 过渡（M69） | 无 |
 | 状态卡高度 | 首版五行 + 分隔线 + 独立主题行共 ~130px，在 820px 高窗口里又高又空（截图对照后发现）；已改成两行紧凑（~62px）并同步 §7.9 | 已修（待双通道复验） |
 | 双通道自测 | `typecheck` / `test` / `package` 三绿，dev 实机截图逐页核对过；打包产物已能启动（M64 用 dmg 里的 app 实测 12s 存活，早先的「AMFI 拦截」未复现），但仍缺一次真实会话的双通道对照 | 见 `TODO.md` P0 |
 | SSH 会话列表 | 已定方案 A：探测 OS → 按 `stat` 方言一条 ssh 回传 TSV。`thinkpad` 实测 99 条会话可列出 | 通过（`npm test` 含 shell 实跑用例；真机 `ssh thinkpad` 冒烟） |
@@ -2630,6 +2816,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |
 | 2026-12-17 | 图标改版（M67）：工作区当时被另一会话切到 `feat/ssh-custom-hosts` 且有未提交改动，因此从 `develop`（`338a8d2`）在其他目录建 `git worktree` 开 `feat/icon-refresh` 完成改动与验证，`--no-ff` 合回 `develop` 并推送；不触碰那个工作区 | `feat/icon-refresh` → `develop` |
 | 2026-12-06 | dmg 打包（M64）直接提交在 `feat/ssh-remote` 上，未单开特性分支：本次改动只有 `forge.config.ts` / `package.json` / 文档，但文档改动建立在 SSH 分支的 `PROGRESS.md` / `AGENTS.md` 现状之上（从 `develop` 切分支会造成大段上下文冲突），且 dmg 产物与 SSH 代码无耦合。验证口径不变（§16 双通道 + 三绿） | `feat/ssh-remote` |
 | 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |

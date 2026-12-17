@@ -80,6 +80,44 @@ describe("validateCustomSshHost", () => {
   it("IPv6 主机地址可接受", () => {
     expect(validateCustomSshHost({ name: "v6", hostname: "2001:db8::1" }).ok).toBe(true);
   });
+
+  it("接受跳板机与主机键校验策略，并拒绝非法值", () => {
+    expect(
+      validateCustomSshHost({
+        name: "jump",
+        hostname: "app.internal",
+        proxyJump: "user@bastion:2222",
+        hostKeyPolicy: "strict",
+      }),
+    ).toEqual({
+      ok: true,
+      profile: {
+        name: "jump",
+        hostname: "app.internal",
+        proxyJump: "user@bastion:2222",
+        hostKeyPolicy: "strict",
+      },
+    });
+    expect(
+      validateCustomSshHost({ name: "jump", hostname: "h", proxyJump: "-oProxyCommand=x" }),
+    ).toEqual({ ok: false, field: "proxyJump" });
+    expect(
+      validateCustomSshHost({ name: "jump", hostname: "h", proxyJump: "a, ,b" }),
+    ).toEqual({ ok: false, field: "proxyJump" });
+    expect(
+      validateCustomSshHost({
+        name: "jump",
+        hostname: "h",
+        proxyJump: "ok,-oProxyCommand=id",
+      }),
+    ).toEqual({ ok: false, field: "proxyJump" });
+    expect(
+      validateCustomSshHost({ name: "jump", hostname: "h", proxyJump: "bastion\n-oX" }),
+    ).toEqual({ ok: false, field: "proxyJump" });
+    expect(
+      validateCustomSshHost({ name: "jump", hostname: "h", hostKeyPolicy: "off" }),
+    ).toEqual({ ok: false, field: "hostKeyPolicy" });
+  });
 });
 
 describe("normalizeCustomSshHost", () => {
@@ -105,7 +143,27 @@ describe("normalizeCustomSshHost", () => {
         hostname: " h.example ",
         port: 2200,
         username: " u ",
+        proxyJump: " bastion ",
+        hostKeyPolicy: "strict",
       }),
-    ).toEqual({ name: "ok", hostname: "h.example", port: 2200, username: "u" });
+    ).toEqual({
+      name: "ok",
+      hostname: "h.example",
+      port: 2200,
+      username: "u",
+      proxyJump: "bastion",
+      hostKeyPolicy: "strict",
+    });
+  });
+
+  it("非法跳板机 / 主机键策略被忽略而不丢弃整条主机", () => {
+    expect(
+      normalizeCustomSshHost({
+        name: "ok",
+        hostname: "h",
+        proxyJump: "-bad",
+        hostKeyPolicy: "insecure",
+      }),
+    ).toEqual({ name: "ok", hostname: "h" });
   });
 });

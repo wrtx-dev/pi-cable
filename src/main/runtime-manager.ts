@@ -233,25 +233,30 @@ export class RuntimeManager {
   ): Promise<EnsureRuntimeResult> {
     const key = RuntimeManager.keyOf(options);
 
-    // ① 同一次会话已经有启动在进行：复用它，绝不再起第二个进程。
+    // ① 同一次会话已经有 ensure 在进行：复用它，绝不再起第二个进程。
     const inflight = this.inflight.get(key);
     if (inflight) return inflight;
 
-    // ② 复用已存在的运行时；它已经死了（进程刚退出）就摘掉重建。
-    const existingId = this.byKey.get(key);
-    const existing = existingId ? this.entries.get(existingId) : undefined;
-    if (existing) {
-      const reused = await this.reuse(existing);
-      if (reused) return reused;
-    }
+    // 整个 ensure（复用 + 失败后重建）都在同一个 in-flight Promise 里：
+    // 只保护「新建」会让并发的复用同时失败后各建一个进程（评审第 1 轮 #4）。
+    const task = (async (): Promise<EnsureRuntimeResult> => {
+      // ② 复用已存在的运行时；它已经死了（进程刚退出）就摘掉重建。
+      const existingId = this.byKey.get(key);
+      const existing = existingId ? this.entries.get(existingId) : undefined;
+      if (existing) {
+        const reused = await this.reuse(existing);
+        if (reused) return reused;
+      }
+      // ③ 新起一个进程。
+      return this.create(key, options, start);
+    })();
 
-    // ③ 新起一个进程。
-    const created = this.create(key, options, start);
-    this.inflight.set(key, created);
+    this.inflight.set(key, task);
     try {
-      return await created;
+      return await task;
     } finally {
-      this.inflight.delete(key);
+      // 只清理自己登记的那条：正常路径别人不会再覆盖；保留这层判断防未来改动。
+      if (this.inflight.get(key) === task) this.inflight.delete(key);
     }
   }
 
@@ -267,14 +272,18 @@ export class RuntimeManager {
    */
   private async reuse(entry: RuntimeEntry): Promise<EnsureRuntimeResult | null> {
     this.pin(entry);
+    let state: SessionState;
     try {
-      const state = await entry.service.getState();
-      this.refreshFlags(entry, state.isStreaming);
-      return { info: this.toInfo(entry), state };
+      state = await entry.service.getState();
     } catch {
       await this.dispose(entry.id);
       return null;
     }
+    // 等待 getState 期间运行时可能已被显式关闭 / disposeAll 摘除：
+    // 不能把已摘除的 runtimeId 交回渲染层，也不应重新建一个新进程。
+    if (!this.entries.has(entry.id)) throw new Error(tm("main.runtimeGone"));
+    this.refreshFlags(entry, state.isStreaming);
+    return { info: this.toInfo(entry), state };
   }
 
   /**
@@ -411,7 +420,9 @@ export class RuntimeManager {
   moveTo(runtimeId: string, workspace: string): boolean {
     const entry = this.entries.get(runtimeId);
     if (!entry) return false;
-    entry.workspace = normalize(resolve(workspace));
+    // 远端 workspace 是 POSIX 路径：本机 resolve/normalize 会改写它
+    //（尤其 Windows 会变成 C:\…），导致会话键与运行时查找错乱。
+    entry.workspace = entry.host ? workspace : normalize(resolve(workspace));
     this.reindex(entry);
     return true;
   }

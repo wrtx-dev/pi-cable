@@ -7,7 +7,7 @@
  * 输出原样展示（可选中复制）：它是命令的真实结果，不做任何裁剪以外的加工。
  */
 
-import { CircleStop, Terminal } from "lucide-react";
+import { Terminal } from "lucide-react";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn } from "@renderer/lib/utils";
 import type { BashResult } from "@shared/types";
@@ -31,10 +31,13 @@ export interface BashExecution {
  */
 export function BashCard({
   execution,
+  liveOutput = "",
   onAbort,
   onDismiss,
 }: {
   execution: BashExecution;
+  /** 运行中由 `bash_execution_update` 累加的实时输出。 */
+  liveOutput?: string;
   onAbort: () => void;
   onDismiss: () => void;
 }): JSX.Element {
@@ -96,9 +99,12 @@ export function BashCard({
         )}
       </div>
 
-      {result && result.output !== "" ? (
-        <pre className="selectable mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2 py-1 font-mono text-2xs leading-relaxed">
-          {result.output}
+      {(running ? liveOutput : result?.output ?? "") !== "" ? (
+        <pre
+          className="selectable mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2 py-1 font-mono text-2xs leading-relaxed"
+          data-bash-live={running ? "" : undefined}
+        >
+          {running ? liveOutput : result?.output ?? ""}
         </pre>
       ) : running ? (
         <p className="mt-1 text-2xs text-muted-foreground">{t("bash.waiting")}</p>

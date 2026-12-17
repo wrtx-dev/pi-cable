@@ -1,0 +1,140 @@
+name: Release Package
+
+# 由 release 分支自动触发（release 与 release/**）。
+on:
+  push:
+    branches:
+      - release
+      - "release/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint and typecheck
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+
+  package-macos:
+    name: Package macOS (dmg + zip)
+    needs: validate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build macOS installers
+        run: npm run make
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-cable-macos
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/make/dmg/**/*.dmg
+            out/make/zip/darwin/**/*.zip
+
+  package-windows:
+    name: Package Windows (Setup + zip + MSIX)
+    needs: validate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build Windows installers (Squirrel + zip)
+        run: npm run make
+      - name: Prepare MSIX signing certificate
+        shell: powershell
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/prepare-msix-signing.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build MSIX package
+        shell: powershell
+        run: |
+          npm run package:msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Sign MSIX
+        shell: powershell
+        run: |
+          $msix = Get-ChildItem -Path "out/make/msix" -Filter "*.msix" -Recurse | Select-Object -First 1
+          if (-not $msix) { throw "MSIX artifact not found under out/make/msix" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/sign-msix.ps1 -MsixPath $msix.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload Windows installer and zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-cable-windows
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/make/squirrel.windows/**/*
+            out/make/zip/win32/**/*.zip
+      - name: Upload Windows MSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-cable-windows-msix
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/make/msix/**/*.msix
+            out/make/msix/**/*.cer
+
+  package-linux:
+    name: Package Linux (deb + rpm + zip)
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot
+      - name: Install dependencies
+        run: npm ci
+      - name: Build Linux installers
+        run: npm run make
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-cable-linux
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            out/make/deb/**/*.deb
+            out/make/rpm/**/*.rpm
+            out/make/zip/linux/**/*.zip
