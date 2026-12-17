@@ -9,8 +9,9 @@
  * 这一行**不显示会话名，也不显示 workspace 名**：workspace 只体现在侧栏分组标题上，
  * 会话名只在侧栏条目里。顶行越空，品牌与内容才越显眼（§7.1）。
  *
- * `minimal` 是欢迎页专用形态：不放任何工具、不画分割线，只保留窗口按钮
- * （§7.10.1）—— Windows/Linux 是无边框窗口，没有系统按钮，缺了就无法关窗。
+ * `minimal` 是欢迎页专用形态：不画分割线，只保留右上角「设置」入口与
+ * 窗口按钮（§7.10.1）——设置页要能从欢迎页进入（后端路径 / 主题 / 语言都靠它），
+ * Windows/Linux 是无边框窗口，没有系统按钮，缺了就无法关窗。
  */
 
 import {
@@ -167,7 +168,7 @@ function IconAction({
 /**
  * 主区顶行。
  *
- * @param props.minimal 欢迎页形态：不放工具、不画分割线，只留窗口按钮。
+ * @param props.minimal 欢迎页形态：不画分割线，只保留设置入口与窗口按钮。
  * @param props.view 当前视图，决定左侧按钮是「折叠侧栏」还是「返回对话」。
  * @param props.sidebarCollapsed 侧栏是否已折叠（决定折叠按钮图标与 tooltip 文案）。
  * @param props.hasLeftColumn 左侧是否存在栏内容；macOS 无左栏时要给红绿灯让位。
@@ -193,7 +194,7 @@ export function MainHeader({
   onOpenTerminal,
   onOpenFolder,
 }: {
-  /** 欢迎页形态：无工具、无分割线，只留窗口按钮。 */
+  /** 欢迎页形态：无分割线，只留设置入口与窗口按钮。 */
   minimal?: boolean;
   view: "chat" | "settings";
   sidebarCollapsed: boolean;
@@ -289,7 +290,13 @@ export function MainHeader({
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-center">
-        {minimal ? null : (
+        {minimal ? (
+          // 欢迎页只保留设置入口：后端路径、主题、语言都在设置页里，
+          // 没有入口的话没有运行时的时候用户无处可去（§7.10.1）。
+          <IconAction label={t("titlebar.settings")} onClick={onOpenSettings}>
+            <Settings className="size-4" />
+          </IconAction>
+        ) : (
           <>
             {/* 文件夹 / 终端操作的是**本机**路径：远程会话里点了只会打开一个
                 不存在的目录，因此不渲染（§4.2）。 */}

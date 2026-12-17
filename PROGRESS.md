@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-06（M64：macOS dmg 自测安装包）
+最后更新：2026-12-17（M65：起始页改版 B2 + 远程工作区）
 
 ---
 
@@ -68,6 +68,7 @@
 | M58 落实「不侵入 Pi」红线 | 按 §0 移除写 Pi 配置文件的功能：`settings.json` 镜像 / `models.json` Provider / Skills 开关 / MCP 写盘 / `/import`；保留运行时四开关（Pi 落盘）与允许的 CLI；新增红线守卫测试 | 已完成（settings/models、skills、mcp、/import 已移除；红线守卫测试入档） |
 | M57 用 RPC 复刻 TUI 命令 | 逐条实现可用 RPC 完成的内置命令（§7.13）：`/copy`、`/session`、`/compact [instructions]`、取消重试、模型/思考循环、`/export`、`/import`、`/fork`、`/clone`、`/tree`（只读）、`/reload`、`!command`；每条带单测 + 真进程冒烟 + 界面验证 + 子代理评审 | 已完成（11 条；不可用 RPC 复刻的 `/trust`、`/scoped-models`、`/login`、`/share`、`/bug`、`/changelog` 已记录理由） |
 | M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
+| M65 起始页改版（B2） | 欢迎页改为「继续上次会话 + 最近工作区（本机与已导入远程主机混排，2×2 取前 4）+ 新建工作区」；机器徽标与远程完整 POSIX 路径；顶栏保留设置入口；新建工作区对话框支持选择目标主机（§7.10、§7.10.1） | 已完成 |
 
 ## 2. 验收记录
 
@@ -2219,6 +2220,65 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 - 只产 arm64（本机架构），未做 universal 与 x64 交叉构建。
 - `CFBundleIdentifier` 仍是 packager 默认的 `com.electron.pi-cable`，未定产品级 id（改它会动到
   代码签名与后续公证的标识，留到有证书时一并定）。
+
+### M65 起始页改版（B2）＋ 远程工作区（§7.10.1、§7.10）
+
+**需求**：原欢迎页只有两个整行大按钮，无法直接看到并选择历史工作区，也无法表达
+「最近工作区在远程主机上」；按用户选定的 B2 原型（`docs/prototypes/welcome-b2.svg`）
+重排布局与信息层级，并补齐远程工作区与远程新建工作区入口。
+
+**改动**
+
+- 布局（B2）：内容块最大宽 720px、窗口内上下居中（`m-auto`，880×600 放不下时内容区滚动）；
+  品牌改为 32px 图标 + 18px 名称同行居中；主入口为白底 1px 边框 + 轻阴影的三层卡片
+  （eyebrow / 会话名 / 机器徽标 + 工作区名 + 时间，整卡可点、右侧「继续」为视觉靶心）；
+  最近工作区为 2×2 网格（348×116、gap 24/16、`bg-muted` 无边框）；新建工作区为 64px 整行卡片；
+  页脚环境信息固定在底部。
+- 新模型 `lib/welcome.ts`（纯函数 + 9 例单测）：本机与远程会话按 `host + NUL + path` 复合键分组，
+  远程不传本机 `homeDir`（不误缩写远端路径），跨主机按最近活动时间排序，取前 4 个并保留总数，
+  「上次会话」取全局最新（可以是远程）；过滤缺少 `cwd` 的损坏会话。
+- `WelcomeView.tsx`：主入口三态（读取失败 / 正在读取（含远程连接与配置未就绪）/ 没有历史），
+  加载中禁用主入口与工作区卡片；工作区卡片显示机器徽标（多机时本机显示「本机」，远程显示
+  Server 图标 + 主机名 + `SSH`）、路径（本机 `~` 缩写、远程完整远端路径）、最新会话与相对时间；
+  点击卡片按 `{ workspace, host?, sessionFile, createDirectory:false }` 载入该工作区最新会话。
+- 远程状态：连接中的主机显示「正在连接 {host}…」；失败显示「{host} 未连接：{原因}」+「重试」
+  （调用 `loadHostSessions(host, true)`）。
+- 顶栏：`MainHeader minimal` 在欢迎页只保留右上角「设置」入口与 Windows/Linux 窗口按钮；
+  仍不画分割线（设置页此前从欢迎页不可达）。
+- 新建工作区对话框：新增 `hosts` 与 `onCreate(path, host?)`；`remote.hosts` 非空时显示目标主机
+  选择（本机 / 各远程主机），切主机清空路径与错误，远端隐藏目录选择器并用远端文案；
+  `App.createWorkspace` 远端分支走 `sshPrepareWorkspace(host, path, true)` →
+  `ensure({ host, workspace, createDirectory:false, freshKey })`。
+- 失败原因保留：`welcomeError` 改为只在真正进入运行时（`runtimes.activeId !== null`）时清除，
+  欢迎页 ↔ 设置页往返不再吞掉上一次载入失败的原因。
+- 文档：`AGENTS.md` §5 / §7.2 / §7.10 / §7.10.1 / §17.7 同步；`BrandBar` 注释 56→32。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 欢迎页 B2 布局与默认态 | 生产构建（`out/Pi Cable-darwin-arm64/Pi Cable.app`）＋ 隔离 `PI_GUI_SESSION_DIR=/tmp/pc-welcome-ui/sessions`（11 个虚构会话 / 4 工作区），CDP 读回：`[data-welcome]` 存在；主卡 y=208；4 张卡片 348×116，网格 2×2（gap 24/16）；新建卡 720×64；1180×820 截图与 `welcome-b2.svg` 一致；暗色注入 `.dark` 后层级正常 | 通过 |
+| 继续上次会话（本机 / 远程） | 单测覆盖跨主机取最新；假 ssh（`SHELL` + fake `ssh`，主机 `thinkpad` 返回 2 条会话，mtime 最新）生产构建实测：主卡显示 `支付回调重试` + `thinkpad SSH` + `api-gateway · 刚刚`；本地不存在目录点击后下方出现「工作目录不存在：…」，停留欢迎页 | 通过 |
+| 最近工作区混排、排序、截断 | 单测 9 例（跨主机排序 / 复合键 / 远程不缩写 / limit 与 total / multiMachine / 空 cwd 过滤 / 空列表）；假 ssh 生产构建实测卡片顺序 `api-gateway(thinkpad) → shop(本机) → percho(thinkpad) → pi-cable(本机)`，右上 `最近 4 个 / 共 6 个`，本机卡 `本机` 徽标、远程卡 `thinkpad SSH` + `/srv/apps/api-gateway` | 通过 |
+| 远程加载中 / 失败 / 重试 | 假 ssh 列表命令延时 3s：本地 4 卡已出但均 `disabled`，主卡显示「正在读取历史会话…」且禁用，页脚上方显示「正在连接 thinkpad…」；加载完成后恢复可点并换成远程主卡。临时配置 `remote.hosts=["build-box"]`（不在 ssh config）：显示 `build-box 未连接："build-box" 不在 ~/.ssh/config 里，拒绝连接` +「重试」，无远程卡、本机卡显示 `本机` 徽标 | 通过 |
+| 设置入口与失败原因保留 | 生产构建点击右上角设置 → 设置页渲染（外观分类可见）→ 返回按钮回欢迎页；主入口失败后在欢迎页显示错误 → 进设置 → 返回：错误仍在 | 通过 |
+| 新建工作区对话框主机选择 | 临时配置 `remote.hosts=["build-box"]`：对话框显示目标主机 pills（本机 / build-box）；选 build-box 后标题「在 build-box 上新建工作区」、说明/占位符/提示切远端、目录选择按钮隐藏；切回本机恢复；Esc 关闭；`hosts=[]` 时为单机旧对话框（本机后台验证）。远端创建链路由 `createWorkspace` 代码路径 + 既有 `sshPrepareWorkspace` 单测核对 | 通过 |
+| 最小窗口 880×600 | CDP `Emulation.setDeviceMetricsOverride(880,600)`：内容区 `overflow-y:auto`（scrollHeight 655 > clientHeight 523），页脚固定底部，滚到底后新建卡完整可见（top 478.9 / bottom 542.9 ≤ 页脚 567.2），无横向溢出（docScrollWidth 880） | 通过 |
+| dev 通道 | `npx electron-forge start -- --user-data-dir=/tmp/pc-welcome-dev2 --remote-debugging-port=9225` + 隔离会话目录：`http://localhost:5173/`，`[data-welcome]`、4 张卡片、6 个桥齐全、header 仅「设置」、无运行时异常 | 通过 |
+| 生产通道 | `npm run package` 成功；`out/Pi Cable-darwin-arm64/Pi Cable.app/Contents/MacOS/Pi Cable` 直接启动，逐项完成上述界面 / 失败 / 远程 / 设置交互验证并截图核对 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm test` 55 文件 / 427 例全绿；Tailwind 生成物含 `h-\[116px\]` / `max-w-\[720px\]` / `text-\[9.5px\]` / `rounded-\[14px\]` 等新类 | 通过 |
+
+**评审记录（独立 reviewer 子代理）**
+
+| 发现 | 处理 |
+|---|---|
+| 中：远程主机仍在连接时主入口已可点，会把仅本机结果当成「全局最近」并点错会话 | `App` 汇总 `welcomeLoading = 本机会话扫描 / 配置未就绪 / 远程加载中`；`WelcomeView` 加载期间禁用主入口与工作区卡片，主卡标题显示「正在读取历史会话…」且不展示临时本地会话名，按钮弱化为 muted |
+| 中：欢迎页 → 设置 → 返回会清掉 `welcomeError`（旧版无设置入口不可达，本次新增后成为回归） | `welcomeError` 改为仅在 `runtimes.activeId !== null` 时清除；已在生产构建重测「失败 → 设置 → 返回」错误保留 |
+| 中低：`settings === null` 时把「配置未读到」当成没有远程主机，可能闪现「还没有历史会话」 | `!settings` 计入 `welcomeLoading`，主卡走读取中态，不显示错误结论 |
+| 低：`BrandBar` 注释仍写欢迎页图标 56px | 改为 32px；`AGENTS.md` §17.7 措辞同步 |
+| 低：缺 M65 进度与验收/评审记录（§14/§16/§15.5 门禁） | 本节 + 里程碑 M65 + 上述验收记录补齐 |
+
+> 清理：测试用的临时会话目录 / 临时 userData / 假 ssh 脚本均位于 `/tmp/pc-welcome-ui`、`/tmp/pc-welcome-dev2`，测试结束已删除；测试启动的子进程已结束。
 
 ## 3. 已知问题
 

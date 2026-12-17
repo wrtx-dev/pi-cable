@@ -49,7 +49,7 @@ import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
-import { pickLatestSession } from "@renderer/lib/session-groups";
+import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
 import type { RemoteHostSessions, SessionSummary } from "@shared/types";
 
@@ -165,12 +165,12 @@ export function App(): JSX.Element {
   // `booted`：主进程里可能已有活着的运行时（渲染层重载 / dev HMR），
   // 而 boot 要等两次 IPC。不等它落定就渲染，会先闪一帧欢迎页再跳回会话。
   const showWelcome = booted && runtimes.activeId === null && view === "chat";
-  // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「重新进入欢迎页」时清：
+  // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「跳到设置页」或「重新进入欢迎页」时清：
   // 从欢迎页切到设置页再回来，若把错误清掉、而横幅在欢迎页又被抑制，
-  // 那次失败就彻底无声了（评审记录）。
+  // 那次失败就彻底无声了（评审记录 + 独立评审第 2 条）。
   useEffect(() => {
-    if (!showWelcome) setWelcomeError(null);
-  }, [showWelcome]);
+    if (runtimes.activeId !== null) setWelcomeError(null);
+  }, [runtimes.activeId]);
   useEffect(() => {
     if (!showWelcome) return;
     let cancelled = false;
@@ -192,9 +192,6 @@ export function App(): JSX.Element {
       cancelled = true;
     };
   }, [showWelcome]);
-
-  // 上次活动过的会话：列表按创建时间排序，不能直接用第一条（§7.10.1）。
-  const lastSession = useMemo(() => pickLatestSession(welcomeSessions), [welcomeSessions]);
 
   /**
    * 侧栏折叠状态。
@@ -746,12 +743,31 @@ export function App(): JSX.Element {
    *
    * 「换工作区」必然是新的 pi 子进程（cwd 在启动时确定，§7.10），
    * 因此这里直接 ensure：成功后对话框关闭，失败就地显示原因。
+   * 目标主机可以是本机（undefined）或已导入的远程主机（字符串，§4.2）。
    *
-   * @param path 用户输入或选择的目录。
+   * @param path 用户输入或选择的目录（远端为远端 POSIX 路径）。
+   * @param host 远程主机别名；省略表示本机。
    * @returns 成功 / 失败原因。
    */
   const createWorkspace = useCallback(
-    async (path: string): Promise<CreateWorkspaceResult> => {
+    async (path: string, host?: string): Promise<CreateWorkspaceResult> => {
+      if (host) {
+        try {
+          // 远端没有本机目录选择器：由主进程 `ssh mkdir -p` + `pwd -P` 规范化路径，
+          // 避免 `~/proj` 与绝对路径被算成两个运行时键（§7.12）。
+          const prepared = await window.piApi.sshPrepareWorkspace(host, path, true);
+          if (!prepared.ok) return { ok: false, error: prepared.error };
+          const result = await runtimes.ensure({
+            host,
+            workspace: prepared.path,
+            createDirectory: false,
+            freshKey: String(Date.now()),
+          });
+          return result.ok ? { ok: true } : { ok: false, error: result.error };
+        } catch (cause) {
+          return { ok: false, error: readableIpcError(cause) };
+        }
+      }
       // 路径校验只在主进程做一次（`prepareWorkspace`：绝对路径 / 可创建 / 可写，
       // 并支持 `~/` 展开）；`ensure` 把失败原因带回来，直接显示在对话框里。
       const result = await runtimes.ensure({ workspace: path });
@@ -1090,6 +1106,27 @@ export function App(): JSX.Element {
   );
 
   /**
+   * 欢迎页模型：本机 + 已导入远程主机的最近工作区、全局上次会话与多机标记。
+   *
+   * 复合键必须带主机（同一路径在不同机器上是两个工作区），排序与截断都收在
+   * 纯函数里以便单测（`lib/welcome.ts`）。
+   */
+  const welcomeModel = useMemo(
+    () =>
+      buildWelcomeWorkspaces({
+        localSessions: welcomeSessions,
+        remoteHosts: remoteSummaries,
+        homeDir: health?.homeDir,
+      }),
+    [welcomeSessions, remoteSummaries, health?.homeDir],
+  );
+  const lastSession = welcomeModel.latest;
+  // 欢迎页的所有历史来源（本机会话扫描 / 配置读取 / 已导入远程主机连接）都落定之前，
+  // 不能把「暂时只有本机结果」当成全局最近会话，也不能断言「还没有历史会话」（§7.10.1）。
+  const welcomeLoading =
+    welcomeSessionsLoading || !settings || remoteSummaries.some((item) => item.loading === true);
+
+  /**
    * 重命名当前会话；成功且是远程会话时刷新该主机的列表。
    *
    * 远程列表来自 `sshSessions` 的快照，不刷新就会一直显示旧名字。
@@ -1209,21 +1246,36 @@ export function App(): JSX.Element {
   );
 
   /**
-   * 载入上次会话（欢迎页主入口）。
+   * 载入欢迎页上的一条会话（主入口「继续上次会话」或工作区卡片）。
    *
    * 会话所在目录**不创建**：目录被删掉时应给可读错误，而不是在原地
    * 新建一个空目录、把 agent 的操作范围换到别处（§7.10）。
+   * 远程会话必须带上 host，否则主进程会拿远端路径在本机起一个 pi 进程（§7.14）。
+   *
+   * @param target 会话引用（含主机归属）；undefined 时什么都不做。
    */
-  const loadLastSession = useCallback(async (): Promise<void> => {
-    if (!lastSession) return;
-    setWelcomeError(null);
-    const result = await runtimes.ensure({
-      workspace: lastSession.cwd,
-      sessionFile: lastSession.path,
-      createDirectory: false,
-    });
-    if (!result.ok) setWelcomeError(result.error);
-  }, [lastSession, runtimes]);
+  const loadWelcomeSession = useCallback(
+    async (target: WelcomeSessionRef | undefined): Promise<void> => {
+      if (!target) return;
+      setWelcomeError(null);
+      const result = await runtimes.ensure({
+        workspace: target.session.cwd,
+        host: target.host,
+        sessionFile: target.session.path,
+        createDirectory: false,
+      });
+      if (!result.ok) setWelcomeError(result.error);
+    },
+    [runtimes],
+  );
+
+  /**
+   * 载入上次会话（欢迎页主入口）。
+   */
+  const loadLastSession = useCallback(
+    () => loadWelcomeSession(lastSession),
+    [lastSession, loadWelcomeSession],
+  );
 
   // 启动中：给出明确反馈，避免用户误以为界面卡死。
   // 注意顶行仍然渲染，保证窗口可拖拽、可关闭（§7.5）。
@@ -1426,10 +1478,10 @@ export function App(): JSX.Element {
         {/* 内容列：顶行 + （对话 | 设置）两选一。 */}
         <div className="flex min-w-0 flex-1 flex-col bg-background">
           {/* 主区顶行：左侧只放收起/展开，右侧四个工具图标（§7.5）。
-              欢迎页**不放任何工具、也不画分割线**（§7.10.1）：
-              那里没有任何运行时可操作，留一条纯拖拽区就够了。 */}
+              欢迎页**不画分割线，只保留设置入口与窗口按钮**（§7.10.1）：
+              没有运行时可操作，但设置页是改后端路径 / 主题 / 语言的唯一入口。 */}
           {showWelcome ? (
-            // 欢迎页：无工具、无分割线，只保留窗口按钮（Windows/Linux 无边框窗口
+            // 欢迎页：无分割线，只保留设置入口与窗口按钮（Windows/Linux 无边框窗口
             // 没有系统按钮，缺了就无法最小化/关闭 —— 评审发现的硬伤）。
             <MainHeader
               minimal
@@ -1516,13 +1568,19 @@ export function App(): JSX.Element {
           {showWelcome ? (
             <WelcomeView
               lastSession={lastSession}
+              workspaces={welcomeModel.workspaces}
+              totalWorkspaces={welcomeModel.totalWorkspaces}
+              multiMachine={welcomeModel.multiMachine}
+              remoteHosts={remoteSummaries}
               sessionsError={welcomeSessionsError}
-              sessionsLoading={welcomeSessionsLoading}
+              sessionsLoading={welcomeLoading}
               homeDir={health?.homeDir}
               busy={switching}
               error={welcomeError}
               onLoadLast={() => void loadLastSession()}
+              onLoadSession={(target) => void loadWelcomeSession(target)}
               onNewWorkspace={() => setNewWorkspaceOpen(true)}
+              onRetryRemote={(host) => void loadHostSessions(host, true)}
               footer={
                 health?.version
                   ? `pi ${health.version} · ${health.sessionDir}`
@@ -1741,6 +1799,7 @@ export function App(): JSX.Element {
         onOpenChange={setNewWorkspaceOpen}
         busy={switching}
         onCreate={createWorkspace}
+        hosts={settings?.remote.hosts ?? []}
         // 设置页固定的工作目录作为预填值（§7.6）：该设置不再参与启动自动开会话（§7.10.1）。
         initialPath={settings?.backend.cwd.trim() ?? ""}
       />
