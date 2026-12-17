@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M74：0.2.0 发布到 master + release/0.2.0 打包通过）
+最后更新：2026-12-18（M75：release/* 自动发布 GitHub Release，0.2.0 已上线）
 
 ---
 
@@ -73,8 +73,8 @@
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
-| M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发 | 已完成（流程已实现，随 release/* 自动执行） |
-| M74 0.2.0 发布 | `package.json` 0.2.0 + 发布说明；合并 `develop` → `master`（`65a8b9c`），标签 `v0.2.0`；`release/*` 统一触发：`release/0.2.0` 打包通过（run 50119156647，macOS/Windows/MSIX/Linux 全绿）；修复 npm 10 lock、RPM 4.18 spec 工作目录、Linux CI 错误注解 | 已完成（产物仅 GitHub Actions artifacts；未做 Apple 公证 / Windows 正式签名 / Store 上架） |
+| M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
+| M74 0.2.0 发布 | `package.json` 0.2.0 + 发布说明；合并 `develop` → `master`（`65a8b9c`），标签 `v0.2.0`；`release/*` 统一触发：`release/0.2.0` 打包通过（run 50119156647，macOS/Windows/MSIX/Linux 全绿）；修复 npm 10 lock、RPM 4.18 spec 工作目录、Linux CI 错误注解 | 已完成（首次产物在 Actions artifacts；随后由 M75 发布到 GitHub Release；未做 Apple 公证 / Windows 正式签名 / Store 上架） |
 | M72 子代理复审修复 | 子代理只读复审发现 13 项（3 High / 6 Medium / 4 Low）：抽屉按键冒泡与 IME、single-choice 点击提交、runtime moveTo 远端路径、reuse 竞态、SessionIndex dirty/fullRescan/cwd/空名校验、formatCost locale 缓存、SSH_SESSIONS in-flight、coalescer 无 id 合并、SSH 删除凭据回滚；逐项单独修复 + 独立子代理复核全部通过（§7.5、§7.9、§7.11、§9.1） | 已完成（67 文件 / 511 例全绿） |
 | M71 P3 可处理项 | 扩展抽屉 `listbox` / `option` + `aria-activedescendant` 与焦点管理；费用按界面语言 `Intl.NumberFormat`（USD）；全局 reduced-motion / high-contrast / forced-colors 规则；自绘窗口按钮焦点环、方向键/Home/End 遍历与高对比边界；英文措辞自动审校与小修（§7.2.1、§7.5、§7.11、§18.3） | 已完成（英文母语者终审与新增语言留 TODO P3） |
 | M70 P2 性能与技术债清理 | `SessionIndex` 并发合并 + watcher 增量刷新 + 目录 mtime 缓存；渲染层设置/对话框按需分包（主 chunk 484→402KB）；远程文件列表 LRU/失效/-xdev；远程会话大文件 head/tail 窗口；自定义主机轮询错峰 + 批量并发 4 + 探测失败退避 + 会话请求合并 | 已完成 | `!command` 实时输出；空态输入框 220ms 停靠过渡；移除无 UI 的配置重置通道；`RuntimeManager.ensure` 复用并发竞态；严格未用检查 + 零依赖格式门禁；补 5 个模块单测；自定义 SSH 密钥口令 / ProxyJump / 主机键策略 / 测试连接；用户消息可选中复制；README/AGENTS 漂移校正；`pi -p` 独立评审修复 3 项（§4.2、§7.1.1、§7.6、§7.9、§7.13、§11） | 已完成（真实主机高级字段见 TODO P0） |
@@ -2645,6 +2645,21 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 - 说明：macOS dmg/zip 仍为 ad-hoc 重签未公证；Windows Squirrel 未签名、MSIX 使用 CI 自签证书（未配置 secrets 时）；Microsoft Store 上架仍未满足（见 `docs/beta-and-microsoft-store-readiness.md`）；P0 人工验收项保留在 `TODO.md`。
 
 
+### M75 GitHub Release 自动发布（2026-12-18）
+
+- `.github/workflows/release-package.yml` 新增 `publish-release` job（`needs` 三个平台打包 job，仅 `release/*` 分支执行，job 权限 `contents: write`）：
+  - `actions/checkout@v4` 读取版本号与 `docs/release-<version>.md`；
+  - `actions/download-artifact@v4`（`merge-multiple: true`）汇总四个 artifacts；
+  - 已存在 Release 时 `gh release edit` 更新发布说明并 `gh release upload --clobber` 更新资产；tag 已存在但 Release 未建时不带 `--target` 创建；tag 不存在时用 `--target "$GITHUB_SHA"` 创建；
+  - 发布资产校验值以 Release 页面显示为准（`docs/release-0.2.0.md` 不再固定某次 run 的 SHA-256）。
+- 0.2.0 发布结果：Run **50126382413**（`release/0.2.0` @ `27bc3a5`）`validate` / `package-macos` / `package-windows` / `package-linux` / `publish-release` 全 success；GitHub Release <https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0> 已上线，共 11 个资产：
+  - `Pi.Cable-0.2.0-arm64.dmg`（124,334,804 B）、`Pi.Cable-darwin-arm64-0.2.0.zip`（123,477,825 B）
+  - `PiCableSetup.exe`（143,230,976 B）、`Pi.Cable-win32-x64-0.2.0.zip`（147,370,291 B）、`PiCable-0.2.0-full.nupkg`（142,309,092 B）、`RELEASES`（78 B）
+  - `Pi.Cable-0.2.0-x64.msix`（152,552,141 B）、`pi-cable-msix-cert.cer`（762 B）
+  - `pi-cable_0.2.0_amd64.deb`（93,092,944 B）、`pi-cable-0.2.0-1.x86_64.rpm`（103,331,954 B）、`Pi.Cable-linux-x64-0.2.0.zip`（128,670,914 B）
+- 发布重试记录：Run 50121950697 的 `package-macos` 因 macOS arm64 runner 容量不足排队 15 分钟后被取消（GitHub 注解 `The job was not acquired by Runner ...`），其余 job 成功；删除并重建远端 `release/0.2.0` 分支指向同一提交触发 Run 50126382413 后成功。该容量约束属 GitHub 环境问题，非工作流缺陷。
+- 验证：使用 GitHub API 核对 Release `tag_name=v0.2.0`、`draft=false`、`prerelease=false`、11 资产及 SHA-256 digest；`releases/tag/v0.2.0` 与 dmg 下载链接均返回 HTTP 200。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2760,6 +2775,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | Wayland 下 SIGSEGV | 无 `--ozone-platform=x11` 时启动即崩溃或白屏 | 加 `-- --ozone-platform=x11` |
 | GitHub 不可达 | electron 33.x 二进制下载超时 | 锁定本机缓存已有的 `electron@43.3.0` |
 | `--disable-gpu` 无法截图 | 软件合成下 `Page.captureScreenshot` 卡住 | 仅影响自动化截图，不影响人工使用 |
+| GitHub macOS arm64 runner 容量不足 | `package-macos` 可能排队约 15 分钟后被 GitHub 取消（`The job was not acquired by Runner`），导致 Release 不发布 | 重新触发 `release/*` 构建（或重跑工作流）；发布 job 会等待三平台打包全部成功，失败时不会生成不完整 Release |
 
 ### 迁移相关
 
@@ -2835,6 +2851,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-18 | **0.2.0 发布到 GitHub Releases（M75）**：新增 `publish-release` job 并合并到 `master`（`27bc3a5`）；重打 tag `v0.2.0`；`release/0.2.0` 重建触发 **Run 50126382413**，全部 job success；GitHub Release `v0.2.0` 上线（11 个资产），`publish-release` 自动创建 Release 并上传全部平台安装包与 MSIX 证书公钥。 | `develop` @ `4d93dd9` → `master` @ `27bc3a5`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-18 | **发布 0.2.0**：合并 `develop`（`c1fe4d2`）到 `master`（`--no-ff`，发布合并节点 `65a8b9c`）并推送；打 `v0.2.0` 标签；创建/推送 `release/0.2.0` 触发 GitHub Actions **Run 50119156647**（`validate` + `package-macos` + `package-windows` + `package-linux` 全 success），产出 artifacts：`pi-cable-macos`（236MB，sha256 `e363d10e…`）、`pi-cable-windows`（412MB，sha256 `7528415b…`）、`pi-cable-windows-msix`（145MB，sha256 `8a929a38…`）、`pi-cable-linux`（310MB，sha256 `13f7b6ce…`）。发布前修复：npm 10 lock 同步（`@types/react@19.3.4`）、Linux CI 错误注解捕获、RPM 4.18 `%mkbuilddir` spec 源路径（`resources/rpm/spec.ejs`）；`release/*` 触发条件统一。门禁：lint / test 67 文件 511 例 / package 通过，本地 mac `npm run make` + MSIX stage-only 通过；初版 tag 在失败 run 后于修复提交上重打（尚未对外分发）。 | `develop` @ `c1fe4d2` → `master` @ `65a8b9c`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |
 | 2026-12-17 | 图标改版（M67）：工作区当时被另一会话切到 `feat/ssh-custom-hosts` 且有未提交改动，因此从 `develop`（`338a8d2`）在其他目录建 `git worktree` 开 `feat/icon-refresh` 完成改动与验证，`--no-ff` 合回 `develop` 并推送；不触碰那个工作区 | `feat/icon-refresh` → `develop` |
