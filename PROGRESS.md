@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M75：release/* 自动发布 GitHub Release，0.2.0 已上线）
+最后更新：2026-12-18（M76：过程折叠区标题吸顶 + 收起回位）
 
 ---
 
@@ -73,6 +73,7 @@
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
+| M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
 | M74 0.2.0 发布 | `package.json` 0.2.0 + 发布说明；合并 `develop` → `master`（`65a8b9c`），标签 `v0.2.0`；`release/*` 统一触发：`release/0.2.0` 打包通过（run 50119156647，macOS/Windows/MSIX/Linux 全绿）；修复 npm 10 lock、RPM 4.18 spec 工作目录、Linux CI 错误注解 | 已完成（首次产物在 Actions artifacts；随后由 M75 发布到 GitHub Release；未做 Apple 公证 / Windows 正式签名 / Store 上架） |
 | M72 子代理复审修复 | 子代理只读复审发现 13 项（3 High / 6 Medium / 4 Low）：抽屉按键冒泡与 IME、single-choice 点击提交、runtime moveTo 远端路径、reuse 竞态、SessionIndex dirty/fullRescan/cwd/空名校验、formatCost locale 缓存、SSH_SESSIONS in-flight、coalescer 无 id 合并、SSH 删除凭据回滚；逐项单独修复 + 独立子代理复核全部通过（§7.5、§7.9、§7.11、§9.1） | 已完成（67 文件 / 511 例全绿） |
@@ -2659,6 +2660,19 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - `pi-cable_0.2.0_amd64.deb`（93,092,944 B）、`pi-cable-0.2.0-1.x86_64.rpm`（103,331,954 B）、`Pi.Cable-linux-x64-0.2.0.zip`（128,670,914 B）
 - 发布重试记录：Run 50121950697 的 `package-macos` 因 macOS arm64 runner 容量不足排队 15 分钟后被取消（GitHub 注解 `The job was not acquired by Runner ...`），其余 job 成功；删除并重建远端 `release/0.2.0` 分支指向同一提交触发 Run 50126382413 后成功。该容量约束属 GitHub 环境问题，非工作流缺陷。
 - 验证：使用 GitHub API 核对 Release `tag_name=v0.2.0`、`draft=false`、`prerelease=false`、11 资产及 SHA-256 digest；`releases/tag/v0.2.0` 与 dmg 下载链接均返回 HTTP 200。
+
+### M76 过程折叠区：展开后吸顶 + 收起回位（2026-12-18）
+
+- 问题：工具调用合并过程在展开后会变得很长，想再次收起必须一路滚回分组标题。
+- 实现：
+  - `ChatView` 虚拟列表行从 `transform: translateY(row.start)` 改为 `top: row.start`（`position:absolute`），避免 transform 祖先让 `position: sticky` 吸附位置偏移；
+  - `CollapsedSection` 展开时标题条 `sticky top-0 z-20 bg-muted shadow-sm`，右侧显示「收起」文案，左侧 chevron 随展开旋转；
+  - 展开态 `useLayoutEffect` 监听 `open: true → false`，用 `lib/chat-scroll.ts` 的 `revealCollapsedHeaderScrollTop` 把标题条滚回滚动容器顶部（从展开内容深处收起时不会跳丢）；
+  - i18n 新增 `chat.collapseGroup`（收起 / Collapse）；AGENTS §7.3 同步。
+- 验证：
+  - `npm run lint` 通过；`npm test` 68 文件 / 514 例全绿（新增 `chat-scroll.test.ts` 3 例）。
+  - 打包版（`out/Pi Cable-darwin-arm64`，隔离 `--user-data-dir` + 合成 30 次 bash 会话）：展开后滚到 `scrollTop=700`，标题条 `getBoundingClientRect().top` = 44 = 滚动容器顶部；鼠标真实点击吸顶标题后状态变 closed，`scrollTop` 回到 66、标题条 top 仍为 44；截图确认吸顶条外观与内容滚动其下正常。
+  - dev 通道（`electron-forge start` + CDP 9334）：相同流程结果一致（open 时 stickyTop=scrollerTop=44；点击收起后 scrollTop=66、triggerTopAfter=44）。
 
 ## 3. 已知问题
 

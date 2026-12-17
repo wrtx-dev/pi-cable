@@ -6,8 +6,8 @@
  * - 用户向上滚动查看历史时停止跟随，并显示「回到底部」按钮。
  */
 
-import { ArrowDown, Sparkles, Terminal } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ChevronRight, Sparkles, Terminal } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CompactionRunningCard } from "@renderer/components/CompactionCard";
 import { BashCard, type BashExecution } from "@renderer/components/BashCard";
 import { RetryCard } from "@renderer/components/RetryCard";
@@ -21,6 +21,7 @@ import {
   CollapsibleTrigger,
 } from "@renderer/components/ui/collapsible";
 import { splitIntoSections, type ChatSection } from "@renderer/lib/chat-sections";
+import { revealCollapsedHeaderScrollTop } from "@renderer/lib/chat-scroll";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
@@ -265,6 +266,7 @@ export function ChatView({
     >
       <div
         ref={scrollRef}
+        data-chat-scroller=""
         onScroll={handleScroll}
         // 用户一动手就结束程序化滚动的保护窗口：否则窗口内的上滚被静默忽略，
         // 下一次内容增长又把人拽回底部（§7.1 语义）。
@@ -323,12 +325,14 @@ export function ChatView({
                     key={`${sessionKey}:${section.key}`}
                     data-index={row.index}
                     ref={virtualizer.measureElement}
+                    // 用 `top` 而不是 `transform: translateY(...)`：展开后的过程标题需要
+                    // `position: sticky` 吸附在滚动区顶部；被 transform 的祖先会成为新的
+                    // 定位基准，导致标题条随 row.start 偏移（实测吸附位置错位）。
                     style={{
                       position: "absolute",
-                      top: 0,
+                      top: row.start,
                       left: 0,
                       width: "100%",
-                      transform: `translateY(${row.start}px)`,
                     }}
                     className="pb-3"
                   >
@@ -437,6 +441,26 @@ function CollapsedSection({
 }): JSX.Element {
   const { t } = useSettings();
   const stats = section.stats ?? { messages: 0, toolCalls: 0, thinking: 0 };
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  /** 上一次的展开态：只在「展开 → 收起」时修正滚动位置。 */
+  const wasOpenRef = useRef(open);
+
+  useLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!wasOpen || open) return;
+    const trigger = triggerRef.current;
+    const scroller = trigger?.closest<HTMLElement>("[data-chat-scroller]");
+    if (!trigger || !scroller) return;
+    const triggerRect = trigger.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const next = revealCollapsedHeaderScrollTop(
+      scroller.scrollTop,
+      triggerRect.top,
+      scrollerRect.top,
+    );
+    if (next !== scroller.scrollTop) scroller.scrollTop = next;
+  }, [open]);
 
   /*
    * 有工具正在执行时，标题改成「正在执行：bash」——
@@ -462,16 +486,33 @@ function CollapsedSection({
           });
 
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
+    <Collapsible open={open} onOpenChange={onOpenChange} data-process-group="">
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted"
+          ref={triggerRef}
+          data-process-trigger=""
+          className={cn(
+            "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors",
+            open
+              ? "sticky top-0 z-20 bg-muted shadow-sm"
+              : "bg-muted/40 hover:bg-muted",
+          )}
         >
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 transition-transform",
+              open && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
           {running.size > 0 ? (
             <span className="size-1.5 shrink-0 animate-pulse-dot rounded-full bg-foreground" />
           ) : null}
-          <span className="truncate">{label}</span>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {open ? (
+            <span className="shrink-0 text-2xs">{t("chat.collapseGroup")}</span>
+          ) : null}
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2 space-y-3 border-l-2 border-border/60 pl-3">
