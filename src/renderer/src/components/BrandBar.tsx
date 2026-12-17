@@ -18,7 +18,7 @@ const MAC_TRAFFIC_LIGHT_HEIGHT = 44;
 /**
  * 应用标记。
  *
- * @param props.size 渲染尺寸（px）；品牌行 28、欢迎页 56。
+ * @param props.size 渲染尺寸（px）；品牌行 28、欢迎页 32。
  */
 export function AppMark({ size = 28 }: { size?: number }): JSX.Element {
   return (

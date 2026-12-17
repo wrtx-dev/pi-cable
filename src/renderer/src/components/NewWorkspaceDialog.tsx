@@ -8,7 +8,7 @@
  * （§7.10），所以「换一个项目」必然是一次新的运行时启动 —— 这里把这一步明确讲出来。
  */
 
-import { FolderOpen, Loader2 } from "lucide-react";
+import { FolderOpen, Loader2, Server } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@renderer/components/ui/button";
 import {
@@ -20,6 +20,7 @@ import {
 import { Input } from "@renderer/components/ui/input";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readableIpcError } from "@renderer/lib/pi-errors";
+import { cn } from "@renderer/lib/utils";
 
 /** 创建结果：成功关闭对话框，失败就地显示原因。 */
 export type CreateWorkspaceResult = { ok: true } | { ok: false; error: string };
@@ -30,7 +31,9 @@ export type CreateWorkspaceResult = { ok: true } | { ok: false; error: string };
  * @param props.open 是否打开。
  * @param props.onOpenChange 开关变化。
  * @param props.busy 主进程正在切换 / 启动运行时（禁用提交）。
- * @param props.onCreate 创建并切换（由 `App` 实现：校验路径 → ensure → 新会话）。
+ * @param props.onCreate 创建并切换（由 `App` 实现：本机校验路径 / 远端 ssh 准备目录 →
+ *   ensure → 新会话）；第二个参数为远程主机别名，undefined 表示本机。
+ * @param props.hosts 可选的已导入远程主机（§4.2）：为空时不渲染主机选择（单机形态）。
  * @param props.initialPath 打开时预填的路径（取设置页的后端「工作目录」；
  *   留空则清空）。设置项不再参与启动自动开会话（§7.10.1），预填是它仍然可见的方式之一。
  */
@@ -39,17 +42,21 @@ export function NewWorkspaceDialog({
   onOpenChange,
   busy,
   onCreate,
+  hosts = [],
   initialPath = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   busy: boolean;
-  onCreate: (path: string) => Promise<CreateWorkspaceResult>;
+  onCreate: (path: string, host?: string) => Promise<CreateWorkspaceResult>;
+  hosts?: string[];
   initialPath?: string;
 }): JSX.Element {
   const { t } = useSettings();
   /** 用户输入 / 选择器返回的路径。 */
   const [path, setPath] = useState("");
+  /** 目标主机：undefined = 本机；字符串为已导入的远程主机别名。 */
+  const [host, setHost] = useState<string | undefined>(undefined);
   /** 就地显示的失败原因。 */
   const [error, setError] = useState<string | null>(null);
   /**
@@ -69,6 +76,7 @@ export function NewWorkspaceDialog({
     // 若把它放进依赖，用户正输入的路径会被悄悄清掉。
     if (open && !wasOpenRef.current) {
       setPath(initialPath);
+      setHost(undefined);
       setError(null);
     }
     wasOpenRef.current = open;
@@ -90,6 +98,21 @@ export function NewWorkspaceDialog({
   };
 
   /**
+   * 切换目标主机。
+   *
+   * 路径语义随主机变化（本机绝对路径 vs 远端 POSIX 路径），切换时清空输入与错误，
+   * 避免把本机路径直接当远端路径提交（§7.10.1）。
+   *
+   * @param next 目标主机；undefined 表示本机。
+   */
+  const changeHost = (next: string | undefined): void => {
+    if (next === host) return;
+    setHost(next);
+    setPath("");
+    setError(null);
+  };
+
+  /**
    * 提交创建。
    */
   const submit = async (): Promise<void> => {
@@ -100,7 +123,7 @@ export function NewWorkspaceDialog({
     setCreating(true);
     setError(null);
     try {
-      const result = await onCreate(value);
+      const result = await onCreate(value, host);
       if (result.ok) onOpenChange(false);
       else setError(result.error);
     } catch (cause) {
@@ -118,12 +141,67 @@ export function NewWorkspaceDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t("common.close")} className="max-w-md" data-new-workspace="">
-        <DialogTitle className="text-sm">{t("sidebar.newWorkspaceTitle")}</DialogTitle>
+        <DialogTitle className="text-sm">
+          {host ? t("remoteWorkspace.title", { host }) : t("sidebar.newWorkspaceTitle")}
+        </DialogTitle>
         <DialogDescription className="mt-1 text-2xs leading-relaxed">
-          {t("sidebar.newWorkspaceDesc")}
+          {host ? t("remoteWorkspace.hint") : t("sidebar.newWorkspaceDesc")}
         </DialogDescription>
 
         <div className="mt-3 space-y-2">
+          {/* 目标主机：只有导入了远程主机才出现选择器；单机用户看到的对话框不变。 */}
+          {hosts.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-2xs text-muted-foreground">
+                {t("sidebar.newWorkspaceHost")}
+              </div>
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label={t("sidebar.newWorkspaceHost")}
+              >
+                <button
+                  type="button"
+                  onClick={() => changeHost(undefined)}
+                  disabled={disabled}
+                  aria-pressed={host === undefined}
+                  data-new-workspace-host=""
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-md px-2 text-2xs font-medium transition-colors",
+                    "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "disabled:pointer-events-none disabled:opacity-60",
+                    host === undefined
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {t("sidebar.localHost")}
+                </button>
+                {hosts.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => changeHost(item)}
+                    disabled={disabled}
+                    aria-pressed={host === item}
+                    data-new-workspace-host={item}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-md px-2 text-2xs font-medium transition-colors",
+                      "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      "disabled:pointer-events-none disabled:opacity-60",
+                      host === item
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    <Server className="size-3 shrink-0" />
+                    <span className="font-mono">{item}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <Input
             autoFocus
             value={path}
@@ -137,25 +215,32 @@ export function NewWorkspaceDialog({
                 void submit();
               }
             }}
-            placeholder={t("sidebar.newWorkspacePlaceholder")}
-            aria-label={t("sidebar.newWorkspaceTitle")}
+            placeholder={
+              host ? t("remoteWorkspace.placeholder") : t("sidebar.newWorkspacePlaceholder")
+            }
+            aria-label={
+              host ? t("remoteWorkspace.title", { host }) : t("sidebar.newWorkspaceTitle")
+            }
             spellCheck={false}
             className="font-mono text-xs"
           />
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void pickDirectory()}
-              disabled={disabled}
-            >
-              <FolderOpen className="size-3.5" />
-              {t("sidebar.newWorkspacePick")}
-            </Button>
+            {/* 本机才有目录选择器；远端路径只能手输（§4.2）。 */}
+            {host ? null : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void pickDirectory()}
+                disabled={disabled}
+              >
+                <FolderOpen className="size-3.5" />
+                {t("sidebar.newWorkspacePick")}
+              </Button>
+            )}
             <span className="text-2xs text-muted-foreground">
-              {t("sidebar.newWorkspaceHint")}
+              {host ? t("remoteWorkspace.createHint") : t("sidebar.newWorkspaceHint")}
             </span>
           </div>
 
