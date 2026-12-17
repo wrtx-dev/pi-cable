@@ -2630,6 +2630,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |
 | 2026-12-17 | 图标改版（M67）：工作区当时被另一会话切到 `feat/ssh-custom-hosts` 且有未提交改动，因此从 `develop`（`338a8d2`）在其他目录建 `git worktree` 开 `feat/icon-refresh` 完成改动与验证，`--no-ff` 合回 `develop` 并推送；不触碰那个工作区 | `feat/icon-refresh` → `develop` |
 | 2026-12-06 | dmg 打包（M64）直接提交在 `feat/ssh-remote` 上，未单开特性分支：本次改动只有 `forge.config.ts` / `package.json` / 文档，但文档改动建立在 SSH 分支的 `PROGRESS.md` / `AGENTS.md` 现状之上（从 `develop` 切分支会造成大段上下文冲突），且 dmg 产物与 SSH 代码无耦合。验证口径不变（§16 双通道 + 三绿） | `feat/ssh-remote` |
 | 2026-12-01 | 全量评审（M46）走文档分支：从 `develop`（`427ca62`）切出 `docs/review-m46`，只改 `AGENTS.md` / `PROGRESS.md` / `TODO.md`，`--no-ff` 合回 `develop`。无代码变更，因此不跑 GUI 双通道自测 | `develop` @ `427ca62` → `docs/review-m46` |
