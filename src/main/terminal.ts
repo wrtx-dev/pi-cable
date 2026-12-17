@@ -21,6 +21,8 @@ export interface TerminalLaunch {
   args: string[];
   /** 是否让子进程直接继承这个工作目录（未知终端靠它兜底）。 */
   cwd?: string;
+  /** 自定义子进程环境（远程终端带 askpass 时传入；省略沿用 process.env）。 */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** 已知终端的「指定工作目录」参数。 */
@@ -100,10 +102,27 @@ export function knownTerminalCommandArgs(
  * @param workspace 远端 POSIX 路径。
  * @returns 可直接交给终端运行的 argv（首项为 `ssh`）。
  */
-export function remoteTerminalArgv(host: string, workspace: string): string[] {
+/**
+ * 构造远程终端在远端执行的命令字符串。
+ *
+ * @param workspace 远端 POSIX 工作区路径。
+ * @returns 可直接作为 ssh 最后一个参数的远端命令。
+ */
+export function remoteTerminalCommand(workspace: string): string {
   // 绝对 POSIX 路径以 `/` 开头，不需要 `--`（部分远端 sh 的 cd 不支持该选项）。
-  const remoteCommand = `cd ${shellQuote(workspace)} && exec "\${SHELL:-/bin/sh}" -l`;
-  return ["ssh", "-t", host, remoteCommand];
+  return `cd ${shellQuote(workspace)} && exec "\${SHELL:-/bin/sh}" -l`;
+}
+
+/**
+ * 构造（ssh config 别名场景下的）远程终端 argv；实际调用在 system-actions 里
+ * 通过 `buildSshInvocation` 解析自定义主机选项与 askpass。
+ *
+ * @param host ssh 别名。
+ * @param workspace 远端 workspace 绝对路径。
+ * @returns argv。
+ */
+export function remoteTerminalArgv(host: string, workspace: string): string[] {
+  return ["ssh", "-t", host, remoteTerminalCommand(workspace)];
 }
 
 /**

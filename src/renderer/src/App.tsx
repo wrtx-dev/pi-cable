@@ -795,6 +795,20 @@ export function App(): JSX.Element {
     Record<string, RemoteHostSessions | "loading">
   >({});
 
+  /**
+   * 所有已配置的远程主机键：~/.ssh/config 导入别名 + 应用内自定义主机。
+   * 去重保持稳定顺序（自定义名称保存时已保证不与 ssh 别名冲突）。
+   */
+  const configuredRemoteHosts = useMemo(
+    () => [
+      ...new Set([
+        ...(settings?.remote.hosts ?? []),
+        ...(settings?.remote.customHosts ?? []).map((item) => item.name),
+      ]),
+    ],
+    [settings?.remote.hosts, settings?.remote.customHosts],
+  );
+
   /** 连接状态提示（主区顶部中间，§4.2）；`loading` 不自动消失。 */
   const [connToast, setConnToast] = useState<ConnectionToastState | null>(null);
   const connToastTimer = useRef<number | null>(null);
@@ -940,7 +954,12 @@ export function App(): JSX.Element {
         for (const { host, result } of results) next[host] = result;
         return next;
       });
-      for (const host of pending) loadingHosts.current.delete(host);
+      for (const host of pending) {
+        loadingHosts.current.delete(host);
+        // 在飞期间收到的强制刷新（例如刚保存自定义主机触发的重试）不能丢：
+        // 批量加载结束后补跑一次（与 loadHostSessions 的 pendingForce 同一语义）。
+        if (pendingForce.current.delete(host)) void loadHostSessions(host, true);
+      }
 
       const ok = results.filter((item) => item.result.ok);
       const failed = results.length - ok.length;
@@ -963,13 +982,13 @@ export function App(): JSX.Element {
             : t("ssh.connectedMany", { count: String(ok.length), sessions: String(sessions) }),
       });
     },
-    [remoteSessions, showConnToast, t],
+    [remoteSessions, showConnToast, t, loadHostSessions],
   );
 
   useEffect(() => {
     if (!settings) return;
-    void loadHostsBatch(settings.remote.hosts);
-  }, [loadHostsBatch, settings]);
+    void loadHostsBatch(configuredRemoteHosts);
+  }, [loadHostsBatch, settings, configuredRemoteHosts]);
 
   /**
    * 远程运行时换了会话文件（新建会话落盘、fork / clone）时，刷新该主机列表。
@@ -1045,7 +1064,7 @@ export function App(): JSX.Element {
    * 避免用户切到别的应用后还在后台反复连 ssh。
    */
   useEffect(() => {
-    const hosts = settings?.remote.hosts ?? [];
+    const hosts = configuredRemoteHosts;
     if (hosts.length === 0) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
@@ -1054,7 +1073,7 @@ export function App(): JSX.Element {
       for (const host of hosts) void loadHostSessionsRef.current(host, true, true, true);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [settings?.remote.hosts]);
+  }, [configuredRemoteHosts]);
 
   /** 「导入远程主机」对话框：读取全部 ssh 主机，由用户勾选。 */
   const [hostsDialogOpen, setHostsDialogOpen] = useState(false);
@@ -1084,12 +1103,17 @@ export function App(): JSX.Element {
    */
   const saveHosts = useCallback(
     async (hosts: string[]) => {
+      const customNames = new Set((settings?.remote.customHosts ?? []).map((item) => item.name));
       await update({ remote: { hosts } });
       setRemoteSessions((previous) =>
-        Object.fromEntries(Object.entries(previous).filter(([host]) => hosts.includes(host))),
+        Object.fromEntries(
+          Object.entries(previous).filter(
+            ([host]) => hosts.includes(host) || customNames.has(host),
+          ),
+        ),
       );
     },
-    [update],
+    [update, settings?.remote.customHosts],
   );
 
   /**
@@ -1097,12 +1121,12 @@ export function App(): JSX.Element {
    */
   const remoteSummaries = useMemo(
     () =>
-      (settings?.remote.hosts ?? []).map((host) => {
+      configuredRemoteHosts.map((host) => {
         const entry = remoteSessions[host];
         if (entry === undefined || entry === "loading") return { host, loading: true };
         return { host, sessions: entry.sessions, ok: entry.ok, error: entry.error };
       }),
-    [remoteSessions, settings?.remote.hosts],
+    [remoteSessions, configuredRemoteHosts],
   );
 
   /**
@@ -1805,7 +1829,7 @@ export function App(): JSX.Element {
         onOpenChange={setNewWorkspaceOpen}
         busy={switching}
         onCreate={createWorkspace}
-        hosts={settings?.remote.hosts ?? []}
+        hosts={configuredRemoteHosts}
         // 设置页固定的工作目录作为预填值（§7.6）：该设置不再参与启动自动开会话（§7.10.1）。
         initialPath={settings?.backend.cwd.trim() ?? ""}
       />

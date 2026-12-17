@@ -10,6 +10,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { buildSshInvocation, SSH_KEEPALIVE_ARGS } from "./ssh-targets";
+
+export { SSH_KEEPALIVE_ARGS };
 
 /** 一次远程命令的执行结果。 */
 export interface SshExecResult {
@@ -30,23 +33,6 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /** 默认超时：一条远程命令不该拖太久。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
-
-/**
- * 所有 ssh 调用共用的保活参数。
- *
- * 为什么需要：RPC 会话会长时间静默（模型思考、用户离开），NAT / 防火墙常把空闲
- * 连接表项清掉，表现是「发消息没反应，几秒后进程退出」。`ServerAliveInterval`
- * 每 15s 发一次探测，连续 3 次无响应才判定断开；`TCPKeepAlive` 兜住更底层的空闲。
- * 命令行里不设置这些时，用户只能在 ssh_config 里自己配 —— 不该要求他们这么做。
- */
-export const SSH_KEEPALIVE_ARGS = [
-  "-o",
-  "ServerAliveInterval=15",
-  "-o",
-  "ServerAliveCountMax=3",
-  "-o",
-  "TCPKeepAlive=yes",
-] as const;
 
 /**
  * 在远程主机上执行一条命令。
@@ -78,12 +64,16 @@ export function runSsh(
       resolve(result);
     };
 
-    const child = spawn(
-      "ssh",
-      // BatchMode：没有可用 key 就直接失败，不挂在终端等口令。
-      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ...SSH_KEEPALIVE_ARGS, host, command],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
+    // 连接参数统一由 ssh-targets 生成：ssh config 别名 / 自定义主机（端口、用户、
+    // 证书、密码 askpass）走同一套，不再在这里硬编码 "ssh" + host（§4.2）。
+    const invocation = buildSshInvocation(host, command, {
+      keepalive: true,
+      connectTimeoutSec: 8,
+    });
+    const child = spawn(invocation.file, invocation.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: invocation.env,
+    });
 
     child.stdout.on("data", (chunk: Buffer) => {
       // 上限：本模块的输出会被拼成字符串交给调用方，无上限时一条 `cat` 大文件

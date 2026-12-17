@@ -70,6 +70,9 @@ const WRITE_ALLOWED = new Set([
   // 远程终端在系统临时目录写 0700 的 `.command` 脚本（60s 后删除）；
   // 只执行 `ssh -t`，不触碰 Pi 的配置/会话目录（§7.8）。
   "system-actions.ts",
+  // 应用自己的 SSH 凭据存储（userData/ssh-credentials.json，safeStorage 加密）
+  // 与 askpass 辅助脚本；不触碰 Pi 配置目录（§4.2、§0）。
+  "ssh-credentials.ts",
 ]);
 
 describe("红线守卫（§0：不侵入 Pi）", () => {

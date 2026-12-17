@@ -284,3 +284,15 @@ export const IPC_MCP = {
   /** 取消登录。 */
   CANCEL_LOGIN: "mcp:cancel-login",
 } as const;
+
+/** SSH 管理通道（§4.2）：应用自有配置与加密凭据，不写 ~/.ssh/config / Pi 配置。 */
+export const IPC_SSH = {
+  /** 列出自定义主机（带 hasPassword）。 */
+  LIST: "ssh:connection-list",
+  /** 保存 / 更新自定义主机与可选密码。 */
+  SAVE: "ssh:connection-save",
+  /** 删除自定义主机与密码。 */
+  REMOVE: "ssh:connection-remove",
+  /** 选择私钥 / 证书文件。 */
+  PICK_IDENTITY: "ssh:pick-identity-file",
+} as const;

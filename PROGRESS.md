@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-17（M67：图标改版 v6 —— 缆线成 π + 大插头格）
+最后更新：2026-12-17（M67：图标改版 v6；M68：设置 › SSH 管理 + 自定义主机）
 
 ---
 
@@ -70,6 +70,7 @@
 | M64 macOS dmg 安装包 | Forge 增加 `@electron-forge/maker-dmg`：卷名 / 卷图标 / `ULFO` 格式，`npm run make` 同时产出 zip 与 dmg，另给 `npm run make:dmg`（§11.1） | 已完成（未签名，未公证） |
 | M65 起始页改版（B2） | 欢迎页改为「继续上次会话 + 最近工作区（本机与已导入远程主机混排，2×2 取前 4）+ 新建工作区」；机器徽标与远程完整 POSIX 路径；顶栏保留设置入口；新建工作区对话框支持选择目标主机（§7.10、§7.10.1） | 已完成 |
 | M66 SSH 完善 | 设置页远程主机管理（搜索/状态/重试）、远程会话终端（`ssh -t`）、远程 `@` 合并单次 ssh、远程会话列表合并进程、机器分区折叠过渡与失败就地重试（§4.2、§7.6、§7.7、§7.8） | 已完成（真实终端窗口见 TODO P0 人工项） |
+| M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 
 ## 2. 验收记录
@@ -2377,6 +2378,67 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 **评审记录**
 
 - 纯几何 + 渐变资产变更，不涉及 IPC / 并发 / 路径 / 凭据；按 §16.4 无需独立评审。
+
+### M68 设置 › SSH 管理 + 自定义主机（§4.2、§7.6）
+
+**需求**：设置里增加独立的 SSH 管理入口；除导入 `~/.ssh/config` 的别名外，支持用户手工输入
+**主机地址、端口、用户名、密码、私钥/证书**来连接 ssh config 之外的主机，且不能把密码明文
+写进 `config.json` 或泄露给渲染层。
+
+**改动**
+
+- 设置页新增第 8 个分类 **SSH**（`SshSettings.tsx`，位于后端与模型之间）：
+  - 来自 `~/.ssh/config` 的别名：状态 / 会话数 / 重试 + 「选择主机…」（复用 `RemoteHostsDialog`）；
+  - 自定义主机列表：显示 `[user@]host[:port]`、密码是否已保存、证书路径、连接状态 / 重试；
+    支持新增、编辑（名称锁定、密码留空保持 / 勾选清除）、删除（`ConfirmDialog`）。
+  - `SshConnectionDialog.tsx`：名称 / 主机地址 / 端口 / 用户名 / 密码 / 私钥证书（文件选择器）。
+- 数据模型：`RemoteSettings.customHosts: CustomSshHost[]`（name/hostname/port?/username?/identityFile?），
+  `ConfigStore` 校验归一化（非法条目/字段丢弃，别名冲突与重名丢弃）；默认 `[]`。
+- 凭据：新 `ssh-credentials.ts`：
+  - 密码用 Electron `safeStorage` 加密存 `userData/ssh-credentials.json`（0600，临时文件 + rename + 写入串行链）；
+  - `ssh-askpass.sh`（0700，只打印 `$PI_CABLE_SSH_PASSWORD`）在 bootstrap 创建；
+  - 渲染层只有 `window.sshApi.list()` 的 `hasPassword`，`save/remove/pickIdentityFile` 不返回密码。
+- 统一连接解析：新 `ssh-targets.ts`（`resolveSshTarget` / `buildSshInvocation`）：
+  - 自定义主机拼 `-p <port>`、`-l <user>`、`-i <展开 ~/> -o IdentitiesOnly=yes`、
+    `-o StrictHostKeyChecking=accept-new`（首次连接由 ssh 自己写 known_hosts，不改 `~/.ssh/config`）；
+  - 有密码时不加 `BatchMode=yes`，加 `-o NumberOfPasswordPrompts=1` 并通过环境
+    `SSH_ASKPASS` / `SSH_ASKPASS_REQUIRE=force` / `PI_CABLE_SSH_PASSWORD` 认证；密码不进 argv；
+  - `ssh-exec.ts`、`pi-transport.ts`、`remote-files.ts` 的 `cat`、`system-actions.ts` 的远程终端
+    （含 `.app` 导出 askpass 环境）全部改走该构造器；`assertKnownHost` 接受自定义主机（仅配置里存在）。
+  - 保存 / 删除后清理 probe / remoteSessions 缓存；`SshSettings` 保存后调用 `onRetryRemote` 强制重连。
+  - macOS `.app` 的 `.command` 脚本不直接写密码：另存 0600 短命 `password` 文件，脚本读入环境变量后
+    立刻删除该文件并 `rm -f "$0"`；60s 定时器 + `before-quit` 的 `cleanupRemoteTerminalTempDirs` 兜底清理。
+  - 密码禁止换行 / NUL；字段错误（名称非法/占用、地址、端口、用户名、证书路径）由主进程返回可读中文。
+- `App.tsx`：`configuredRemoteHosts` 合并 ssh 别名与自定义主机（启动/30s 轮询/新建工作区主机选择都包含）；
+  `loadHostsBatch` 处理在飞期间收到的 `pendingForce`。
+- `package.json`：新增 `npm run dev` 别名（= `electron-forge start`，带 `predev` 沙箱检查）。
+- `AGENTS.md` §4.2/§5/§7.6/§7.7/§7.8/§9.2/§10/§11/§12、README 八类设置同步；`redline.test.ts` 把
+  `ssh-credentials.ts` 加入写文件允许清单并注明只写应用凭据。
+
+**验收记录**
+
+| 需求 | 验证方式 | 结果 |
+|---|---|---|
+| 设置 › SSH 页与导航 | 生产构建 + CDP：设置导航顺序 `外观/后端/SSH/模型/交互/工具/技能/MCP`；SSH 页渲染 `[data-ssh-imported]`（空态）+ `[data-ssh-custom]`（空态）+「添加自定义主机…」 | 通过 |
+| 新增自定义主机（主机/端口/用户/密码/证书） | 打开对话框填 `prod-box / 10.0.0.9 / 2222 / deploy / s3cret-pw / /tmp/…/fake-key` 保存：对话框关闭；行显示 `prod-box | 自定义 | deploy@10.0.0.9:2222 | 密码已保存 | /tmp/…/fake-key | 1 个会话`；假 ssh 日志首条参数含 `-o NumberOfPasswordPrompts=1`（无 BatchMode）`-p 2222 -l deploy -i /tmp/…/fake-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new 10.0.0.9`，不含密码；`PASSWORD_LEN=9`、`ASKPASS=…/ssh-askpass.sh`、`REQUIRE=force` | 通过 |
+| 密码加密与落盘边界 | 检查 `config.json`：`remote.customHosts` 仅 name/hostname/port/username/identityFile，无密码；`ssh-credentials.json` 存在且不含明文 `s3cret-pw`；`ssh-askpass.sh` 权限 `700`；渲染层 `sshApi.list()` 仅返回 `hasPassword: true` | 通过 |
+| 自定义主机进入会话/欢迎页 | 保存后返回欢迎页：主卡为 `自定义主机会话 / prod-box SSH / custom-app · 刚刚`，最近工作区卡片显示 `prod-box SSH` + `/srv/custom-app` | 通过 |
+| 编辑保持密码 | 编辑对话框：名称 disabled、密码为空且占位「已保存（留空保持不变）」、显示清除复选框；把端口改为 2223 保存：行更新为 `deploy@10.0.0.9:2223` +「密码已保存」；假 ssh 新参数含 `-p 2223`；`config.json` 端口已更新 | 通过 |
+| 删除 | 点删除 → 确认框说明 → 确认：行消失、显示自定义空态；`config.json` 的 `customHosts` 变 `[]`；`ssh-credentials.json` 变为空映射密文；`ssh-remote-sessions`/probe 缓存被清理 | 通过 |
+| 校验错误就地显示 | 名称填 `thinkpad`（真实 ssh config 别名）保存：`[data-ssh-error]` 显示「名称「thinkpad」已被使用…」；端口 `99999` 显示「端口必须是 1–65535 的整数」 | 通过 |
+| 纯逻辑/配置单测 | `ssh-connections.test.ts` 6 例（合法/字段错误/IPv6/归一化）、`ssh-targets.test.ts` 5 例（别名/custom 选项/密码走 env 不进 argv/BatchMode 规则）、`config-store.remote.test.ts` 新增 3 例（customHosts 校验/合并/冲突丢弃）；`npm test` 57 文件 / 449 例全绿 | 通过 |
+| 回归 | `npm run typecheck` 零错误；`npm run package` 成功 | 通过 |
+| dev 通道（`npm run dev`） | `npm run dev -- -- --user-data-dir=/tmp/pc-ssh-custom/userdata --remote-debugging-port=9230` + 假 ssh/pi：页面 `http://localhost:5173/`；SSH 页桥可用；`window.sshApi.save` 建 `dev-box` 返回 `{ok:true}`；`list()` 返回 `hasPassword:true`；SSH 页行 `dev-box | 自定义 | devuser@10.0.0.9:2200 | 密码已保存 | 1 个会话`；无运行时异常。改动收尾后再次启动 dev（端口 9232）确认 `window.sshApi` 桥与页面正常、无异常 | 通过 |
+| 重启后密码仍可解密 | 生产构建重启同一 userData（端口 9231）：`sshApi.list()` 仍返回 `hasPassword: true`；SSH 页行显示 `密码已保存 | 1 个会话`（假 ssh 重新连接成功）；`ssh-askpass.sh` 仍为 700 | 通过 |
+| 生产通道 | `out/Pi Cable-darwin-arm64/Pi Cable.app`（端口 9229）完成上述新增/编辑/删除/欢迎页/错误路径实测 | 通过 |
+| 真实主机密码 / 证书认证 | 假 ssh 验证了参数与 askpass 环境；未对真实 ssh 主机做密码/私钥登录测试 | 未验证（记 `TODO.md` P0 人工项） |
+
+**评审记录**
+
+- `pi -p` 独立评审再次超时（120s 无输出），未完成；实现者自查覆盖：safeStorage 加密范围与文件权限、
+  密码不出现在 argv/config/渲染层返回、临时 `.command` 与密码文件自删 + 退出兜底、自定义字段与选项注入边界、
+  `~/` 展开、`accept-new` 仅影响 known_hosts、主进程 IPC 入参校验、配置归一化冲突丢弃、`redline` 写允许清单。
+  独立评审补做记在 `TODO.md` P1.2（M66/M68）。
 
 ## 3. 已知问题
 

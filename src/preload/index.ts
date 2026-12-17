@@ -21,6 +21,7 @@ import {
   IPC_MCP,
   IPC_PI_SETTINGS,
   IPC_SKILLS,
+  IPC_SSH,
   IPC_PUSH,
   IPC_SYSTEM,
   IPC_WINDOW,
@@ -61,6 +62,7 @@ import type {
   PiSettingsApi,
   PiSkillsView,
   SkillsApi,
+  SshApi,
   TransportStatus,
   WindowApi,
   WindowState,
@@ -312,6 +314,17 @@ const systemApi = {
   openFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_FOLDER),
 };
 
+/**
+ * SSH 管理桥：`window.sshApi`（§4.2）。
+ * 密码只经此桥单向写入主进程加密存储，绝不回读。
+ */
+const sshApi: SshApi = {
+  list: () => ipcRenderer.invoke(IPC_SSH.LIST),
+  save: (input) => ipcRenderer.invoke(IPC_SSH.SAVE, input),
+  remove: (name) => ipcRenderer.invoke(IPC_SSH.REMOVE, name),
+  pickIdentityFile: () => ipcRenderer.invoke(IPC_SSH.PICK_IDENTITY),
+};
+
 // 以隔离上下文方式挂到 window 上；`exposeInMainWorld` 只在隔离上下文中可用。
 contextBridge.exposeInMainWorld("piApi", piApi);
 contextBridge.exposeInMainWorld("runtimeApi", runtimeApi);
@@ -322,3 +335,4 @@ contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
 contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);
 contextBridge.exposeInMainWorld("skillsApi", skillsApi);
 contextBridge.exposeInMainWorld("mcpApi", mcpApi);
+contextBridge.exposeInMainWorld("sshApi", sshApi);

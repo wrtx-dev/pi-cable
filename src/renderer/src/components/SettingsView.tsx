@@ -10,6 +10,7 @@
 
 import { AppearanceSettings } from "@renderer/components/settings/AppearanceSettings";
 import { McpSettings } from "@renderer/components/settings/McpSettings";
+import { SshSettings } from "@renderer/components/settings/SshSettings";
 import { SkillsSettings } from "@renderer/components/settings/SkillsSettings";
 import { ToolsSettings } from "@renderer/components/settings/ToolsSettings";
 import { BackendSettings } from "@renderer/components/settings/BackendSettings";
@@ -59,12 +60,12 @@ export function SettingsView({
       <div className="min-h-0 flex-1 overflow-y-auto bg-background px-6 py-5">
         <div className="mx-auto w-full max-w-[640px]">
           {active === "appearance" ? <AppearanceSettings /> : null}
-          {active === "backend" ? (
-            <BackendSettings
-              onRestartPi={onRestartPi}
+          {active === "backend" ? <BackendSettings onRestartPi={onRestartPi} /> : null}
+          {active === "ssh" ? (
+            <SshSettings
               remoteHosts={remoteHosts}
-              onManageRemoteHosts={onManageRemoteHosts}
               onRetryRemote={onRetryRemote}
+              onOpenHostImport={onManageRemoteHosts}
             />
           ) : null}
           {active === "model" ? (

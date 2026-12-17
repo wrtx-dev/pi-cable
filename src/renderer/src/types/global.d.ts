@@ -12,6 +12,7 @@ import type {
   McpApi,
   PiApi,
   PiSettingsApi,
+  SshApi,
   SkillsApi,
   TerminalCandidate,
   WindowApi,
@@ -56,6 +57,8 @@ declare global {
     skillsApi: SkillsApi;
     /** MCP 服务器（§20.2）。 */
     mcpApi: McpApi;
+    /** SSH 自定义主机管理（§4.2）。 */
+    sshApi: SshApi;
   }
 }
 

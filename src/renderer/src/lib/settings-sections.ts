@@ -10,11 +10,11 @@
  * 按 §0 红线，应用**不写** Pi 的配置文件。
  */
 
-import { MousePointerClick, Palette, Plug, Puzzle, Sparkles, Wrench } from "lucide-react";
+import { MousePointerClick, Palette, Plug, Puzzle, Server, Sparkles, Wrench } from "lucide-react";
 import type { MessageKey, SettingsSection } from "@shared/types";
 
 /** 设置页的面板标识。 */
-export type SettingsPane = SettingsSection | "tools" | "skills" | "mcp";
+export type SettingsPane = SettingsSection | "tools" | "skills" | "mcp" | "ssh";
 
 /** 设置页的分类定义（顺序即导航顺序）。 */
 export const SETTINGS_SECTIONS: Array<{
@@ -31,6 +31,7 @@ export const SETTINGS_SECTIONS: Array<{
     icon: Palette,
   },
   { key: "backend", labelKey: "settings.nav.backend", icon: Plug },
+  { key: "ssh", labelKey: "settings.nav.ssh", icon: Server },
   { key: "model", labelKey: "settings.nav.model", icon: Sparkles },
   {
     key: "interaction",

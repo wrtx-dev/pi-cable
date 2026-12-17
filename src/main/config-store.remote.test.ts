@@ -31,3 +31,40 @@ describe("remote.hosts", () => {
     expect(next.remote.hosts).toEqual(["b"]);
   });
 });
+
+
+describe("remote.customHosts", () => {
+  it("默认没有自定义主机；补丁改 hosts 时保留已有 customHosts", () => {
+    expect(defaultSettings().remote.customHosts).toEqual([]);
+    const withCustom = mergePatch(defaultSettings(), {
+      remote: { customHosts: [{ name: "prod", hostname: "10.0.0.5", port: 2222 }] },
+    });
+    const next = mergePatch(withCustom, { remote: { hosts: ["thinkpad"] } });
+    expect(next.remote.customHosts).toEqual([
+      { name: "prod", hostname: "10.0.0.5", port: 2222 },
+    ]);
+  });
+
+  it("归一化时丢弃非法条目、重复名称，以及与 ssh 别名冲突的自定义主机", () => {
+    const settings = normalizeSettings({
+      remote: {
+        hosts: ["thinkpad"],
+        customHosts: [
+          { name: "prod", hostname: "10.0.0.5", port: 22, username: "deploy" },
+          { name: "prod", hostname: "10.0.0.6" },
+          { name: "thinkpad", hostname: "10.0.0.7" },
+          { name: "-bad", hostname: "h" },
+          { name: "nocwd" },
+          "garbage",
+        ],
+      },
+    });
+    expect(settings.remote.customHosts).toEqual([
+      { name: "prod", hostname: "10.0.0.5", port: 22, username: "deploy" },
+    ]);
+  });
+
+  it("customHosts 不是数组时退回空列表", () => {
+    expect(normalizeSettings({ remote: { customHosts: "x" } }).remote.customHosts).toEqual([]);
+  });
+});

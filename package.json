@@ -7,6 +7,8 @@
   "license": "MIT",
   "scripts": {
     "start": "electron-forge start",
+    "predev": "node scripts/check-sandbox.mjs",
+    "dev": "electron-forge start",
     "start:no-sandbox": "electron-forge start -- --no-sandbox",
     "prestart": "node scripts/check-sandbox.mjs",
     "package": "electron-forge package",

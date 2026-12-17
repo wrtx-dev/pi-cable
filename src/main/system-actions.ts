@@ -17,11 +17,12 @@ import { join } from "node:path";
 import { shell } from "electron";
 import { tm } from "./i18n";
 import { isValidSshAlias } from "./ssh-config";
+import { buildSshInvocation } from "./ssh-targets";
 import {
   defaultTerminalLaunch,
   knownTerminalArgs,
   knownTerminalCommandArgs,
-  remoteTerminalArgv,
+  remoteTerminalCommand,
   resolveConfiguredTerminal,
   resolveConfiguredTerminalCommand,
   shellQuote,
@@ -49,6 +50,23 @@ const AUTO_TERMINALS = [
   "terminator",
   "xterm",
 ];
+
+/** 尚未清理的远程终端临时目录（含 `.command` 与短命密码文件），退出时兜底删除。 */
+const pendingRemoteTerminalDirs = new Set<string>();
+
+/**
+ * 清理所有尚未回收的远程终端临时目录。
+ *
+ * 正常路径由 60s 定时器（或脚本自删）处理；应用退出/崩溃前再兜底一次，
+ * 避免含密码的文件留在系统临时目录里。
+ */
+export async function cleanupRemoteTerminalTempDirs(): Promise<void> {
+  const dirs = [...pendingRemoteTerminalDirs];
+  pendingRemoteTerminalDirs.clear();
+  await Promise.all(
+    dirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => undefined)),
+  );
+}
 
 /**
  * 判断可执行文件是否存在于 PATH 中。
@@ -86,7 +104,12 @@ async function isExecutable(bin: string): Promise<boolean> {
  * @param args 参数数组。
  * @returns 启动成功返回 null，失败返回可读错误信息。
  */
-function launchDetached(bin: string, args: string[], cwd?: string): Promise<string | null> {
+function launchDetached(
+  bin: string,
+  args: string[],
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
     /** 只结算一次，避免 spawn 事件与异步 error 互相覆盖。 */
@@ -103,8 +126,9 @@ function launchDetached(bin: string, args: string[], cwd?: string): Promise<stri
         detached: true,
         // 未知终端靠继承 cwd 打开到目标目录；已知终端会用各自的参数，cwd 兜底也无害。
         cwd,
-        // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置。
-        env: process.env,
+        // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置；
+        // 远程终端带 askpass 时传入含 SSH_ASKPASS / 密码变量的副本。
+        env: env ?? process.env,
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
@@ -168,7 +192,7 @@ async function runLaunch(launch: TerminalLaunch): Promise<string | null> {
   if (!launch.file.includes("/") && launch.file !== "open" && launch.file !== "cmd") {
     if (!(await isExecutable(launch.file))) return tm("main.termNotFound");
   }
-  return launchDetached(launch.file, launch.args, launch.cwd);
+  return launchDetached(launch.file, launch.args, launch.cwd, launch.env);
 }
 
 /**
@@ -249,29 +273,53 @@ async function launchMacCommandScript(
   app: string,
   extraArgs: string[],
   argv: string[],
+  envOverrides?: Record<string, string>,
 ): Promise<string | null> {
   let dir: string | null = null;
   try {
     dir = await mkdtemp(join(tmpdir(), "pi-cable-remote-term-"));
+    pendingRemoteTerminalDirs.add(dir);
     const script = join(dir, "open.command");
-    await writeFile(script, `#!/bin/sh\nexec ${argv.map(shellQuote).join(" ")}\n`, {
+    // 通过 `open -a` 启动的终端应用不会继承本进程环境：askpass 相关变量必须
+    // 写进临时脚本（0700，60s 后或退出时删除）。密码**不直接写进脚本文本**：
+    // 另存一个 0600 的短命文件，脚本读取后立刻删除该文件并 `rm -f "$0"`，
+    // 这样即使遗留也只剩脚本壳，不含密码本体。
+    const directEnv = Object.entries(envOverrides ?? {}).filter(
+      ([key]) => key !== "PI_CABLE_SSH_PASSWORD",
+    );
+    const lines = ["#!/bin/sh", ...directEnv.map(([key, value]) => `export ${key}=${shellQuote(value)}`)];
+    const password = envOverrides?.PI_CABLE_SSH_PASSWORD;
+    if (password !== undefined) {
+      const passwordPath = join(dir, "password");
+      await writeFile(passwordPath, password, { encoding: "utf8", mode: 0o600 });
+      await chmod(passwordPath, 0o600);
+      lines.push(`export PI_CABLE_SSH_PASSWORD="$(cat ${shellQuote(passwordPath)})"`);
+      lines.push(`rm -f ${shellQuote(passwordPath)}`);
+    }
+    lines.push('rm -f "$0"', `exec ${argv.map(shellQuote).join(" ")}`);
+    await writeFile(script, `${lines.join("\n")}\n`, {
       encoding: "utf8",
       mode: 0o700,
     });
     await chmod(script, 0o700);
     const error = await launchDetached("open", ["-a", app, ...extraArgs, script]);
     if (error) {
+      pendingRemoteTerminalDirs.delete(dir);
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       return error;
     }
     const cleanupDir = dir;
     const timer = setTimeout(() => {
+      pendingRemoteTerminalDirs.delete(cleanupDir);
       void rm(cleanupDir, { recursive: true, force: true }).catch(() => undefined);
     }, 60_000);
     timer.unref();
     return null;
   } catch (cause) {
-    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    if (dir) {
+      pendingRemoteTerminalDirs.delete(dir);
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
     return tm("main.remoteTerminalScriptFailed", {
       detail: cause instanceof Error ? cause.message : String(cause),
     });
@@ -297,27 +345,32 @@ export async function openRemoteTerminal(
 ): Promise<string | null> {
   if (!isValidSshAlias(host)) return tm("main.sshHostInvalid", { host });
   if (dir.trim() === "") return tm("main.termDirMissing", { path: dir });
-  const argv = remoteTerminalArgv(host, dir);
+  // 自定义主机（端口 / 用户 / 证书 / 密码 askpass）与 ssh config 别名走同一解析器。
+  const invocation = buildSshInvocation(host, remoteTerminalCommand(dir), {
+    tty: true,
+    keepalive: true,
+  });
+  const argv = [invocation.file, ...invocation.args];
 
   if (process.platform === "darwin") {
     const requested = configured.trim() || process.env.TERMINAL?.trim() || "";
     if (requested !== "") {
       const parsed = splitCommand(requested);
       if (parsed?.file.endsWith(".app")) {
-        return launchMacCommandScript(parsed.file, parsed.args, argv);
+        return launchMacCommandScript(parsed.file, parsed.args, argv, invocation.askpassEnv);
       }
       const launch = resolveConfiguredTerminalCommand("darwin", requested, argv);
-      if (launch) return runLaunch(launch);
+      if (launch) return runLaunch({ ...launch, env: invocation.env });
       return tm("main.remoteTerminalUnsupported", {
         terminal: parsed?.file ?? requested,
       });
     }
-    return launchMacCommandScript("Terminal", [], argv);
+    return launchMacCommandScript("Terminal", [], argv, invocation.askpassEnv);
   }
 
   if (configured.trim() !== "") {
     const launch = resolveConfiguredTerminalCommand(process.platform, configured, argv);
-    if (launch) return runLaunch(launch);
+    if (launch) return runLaunch({ ...launch, env: invocation.env });
     return tm("main.remoteTerminalUnsupported", {
       terminal: splitCommand(configured)?.file ?? configured,
     });
@@ -326,7 +379,7 @@ export async function openRemoteTerminal(
   const envTerminal = process.env.TERMINAL?.trim() ?? "";
   if (envTerminal !== "") {
     const launch = resolveConfiguredTerminalCommand(process.platform, envTerminal, argv);
-    if (launch) return runLaunch(launch);
+    if (launch) return runLaunch({ ...launch, env: invocation.env });
     return tm("main.remoteTerminalUnsupported", {
       terminal: splitCommand(envTerminal)?.file ?? envTerminal,
     });
@@ -334,7 +387,9 @@ export async function openRemoteTerminal(
 
   if (process.platform === "win32") {
     const wt = knownTerminalCommandArgs("wt");
-    if (wt && (await isExecutable("wt"))) return runLaunch({ file: "wt", args: wt(argv) });
+    if (wt && (await isExecutable("wt"))) {
+      return runLaunch({ file: "wt", args: wt(argv), env: invocation.env });
+    }
     return tm("main.remoteTerminalUnsupported", { terminal: "cmd" });
   }
 
@@ -344,10 +399,10 @@ export async function openRemoteTerminal(
     const real = await resolveRealPath(bin);
     const realMapper = real ? knownTerminalCommandArgs(real) : undefined;
     if (real && realMapper && !real.endsWith(`/${bin}`)) {
-      return runLaunch({ file: real, args: realMapper(argv) });
+      return runLaunch({ file: real, args: realMapper(argv), env: invocation.env });
     }
     const mapper = knownTerminalCommandArgs(bin);
-    if (mapper) return runLaunch({ file: bin, args: mapper(argv) });
+    if (mapper) return runLaunch({ file: bin, args: mapper(argv), env: invocation.env });
   }
   return tm("main.termNotFound");
 }

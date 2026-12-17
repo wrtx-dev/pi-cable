@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-17（M66 SSH 完善；真实终端窗口等 P0 人工验收仍在）
+> 最后更新：2026-12-17（M68 设置 › SSH + 自定义主机；真实终端窗口、真实 SSH 主机认证等 P0 人工验收仍在）
 
 ## P0 — 落实「不侵入 Pi」红线（AGENTS.md §0）
 
@@ -75,6 +75,8 @@
 | 导出 `.jsonl` | `/` 面板导出 → 本地文件完整 |
 | `/reload` | 远程会话重载后仍在侧栏、可继续对话 |
 | 远程终端真实窗口（M66） | 在远程会话点 `⌨`：macOS Terminal / 已配置 `.app` 应打开新窗口并停在远端 workspace（自动化已用假 `open` / 假 kitty 验证脚本权限与 argv，但未真实点开窗口）；Linux 各已知终端同理 |
+| 自定义 SSH 主机真实连接（M68） | 自动化用假 ssh 验证了选项 / askpass 环境变量 / 密码加密落盘 / 增删改与欢迎页；真实主机密码认证与私钥证书连接尚未对真机验证 | 在真实主机上通过「设置 › SSH › 添加自定义主机」分别用密码与私钥文件各连一次：应显示会话列表、可打开会话与远程终端；重启应用后密码仍可连接（safeStorage 解密）；删除主机后密码不可再用 |
+| `accept-new` 写 known_hosts | 自定义主机首次连接会由 ssh 自己写入 `~/.ssh/known_hosts`（不改 `~/.ssh/config`）；需确认用户可接受且主机键变化时仍拒绝 | 首次连接新主机应成功；之后修改 known_hosts 里的键应报主机键不匹配 |
 
 
 | 项 | 说明 | 验证方式 |
@@ -124,7 +126,7 @@
 | `$TERMINAL` 绝对路径被丢弃 | `system-actions.ts:195-200` 只取 basename 查 PATH，绝对路径与带参数的写法都被忽略（§7.8） |
 | 5 个模块缺单测 | `system-prompt.ts`（段重放）、`config-store.ts`（normalize/merge）、`display-payload.ts`、`throughput.ts`、`pi-runtime-settings.ts` |
 | 无 lint / format 门禁 | 无 eslint / prettier；`noUnusedLocals: false` 使上两类问题能长期存在 |
-| SSH 完善（M66）独立评审补做 | 2026-12-17 的 reviewer 子代理与 `pi -p` 两次只读评审调用均超时（无输出）；M66 已做实现者逐文件自查 + 435 例单测，待评审服务恢复后补一次独立 review（重点 `remote-files.ts` 批量脚本、`system-actions.ts` 远程终端、`remote-sessions.ts` awk 脚本） |
+| SSH 完善（M66/M68）独立评审补做 | 2026-12-17 的 reviewer 子代理与 `pi -p` 多次只读评审调用均超时（无输出）；M66 已做实现者逐文件自查 + 435 例单测；M68 已做逐文件自查 + 449 例单测，待评审服务恢复后补一次独立 review（重点 `ssh-credentials.ts`、`ssh-targets.ts`、`ssh-connections.ts`、`remote-files.ts` 批量脚本、`system-actions.ts` 远程终端） |
 
 ## P2 — 多语言收尾
 
