@@ -27,6 +27,8 @@ GitHub Release：<https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.1>
 - `npm run package`：通过
 - dev 与打包版通过 CDP 实测：短 / 长会话展开时 `scrollTop` 保持、标题吸顶、
   收起回位、正确显示「回到底部」；截图目视确认吸顶样式
+- GitHub Actions Run **50138919493**（`release/0.2.1` @ `ab46db6`）：validate / macOS /
+  Windows+MSIX / Linux / publish-release 全 success；GitHub Release `v0.2.1` 自动上线
 
 ## 已知限制
 
