@@ -6,9 +6,9 @@
  * `pi --version` 并汇报结果。
  */
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { trackChild } from "./child-registry";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { tm } from "./i18n";
 import type { HealthReport } from "../shared/types";
 
@@ -40,44 +40,98 @@ export async function runPiVersion(
   // 一次读取并复用：家目录在整个进程生命周期内不会变。
   const homeDir = homedir();
 
-  return new Promise<HealthReport>((resolve) => {
-    const child = execFile(
-      exe,
-      ["--version"],
-      { timeout: PROBE_TIMEOUT_MS, env: process.env },
-      (error, stdout, stderr) => {
-        if (error) {
-          // 这里的 ENOENT 表示可执行文件不存在；
-          // 其他失败说明文件存在但无法运行，两者需要不同的提示。
-          const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-          resolve({
-            ok: false,
-            piPath: missing ? undefined : exe,
-            sessionDir,
-            cwd,
-            homeDir,
-            // 由 PiService.health() 覆盖为真实决议结果；probe 本身不读配置。
-            workspace: { path: null, source: "none" },
-            message: missing
-              ? tm("main.piPathMissing", { exe })
-              : tm("main.piVersionFailed", { exe, detail: (stderr || error.message).trim() }),
-          });
-          return;
-        }
+  /** 复用的失败报告骨架。 */
+  const failure = (detail: string | undefined, missing = false): HealthReport => ({
+    ok: false,
+    piPath: missing ? undefined : exe,
+    sessionDir,
+    cwd,
+    homeDir,
+    // 由 PiService.health() 覆盖为真实决议结果；probe 本身不读配置。
+    workspace: { path: null, source: "none" },
+    message: missing
+      ? tm("main.piPathMissing", { exe })
+      : tm("main.piVersionFailed", { exe, detail: detail ?? "" }),
+  });
 
-        resolve({
-          ok: true,
-          piPath: exe,
-          version: stdout.trim().split("\n")[0] || "unknown",
-          sessionDir,
-          cwd,
-          homeDir,
-          // 同上：真实决议由调用方覆盖。
-          workspace: { path: null, source: "none" },
-        });
-      },
-    );
+  // 退出清理已开始：不再 spawn 新的探测进程。
+  if (isTerminating()) return failure(tm("main.appQuitting"));
+
+  return new Promise<HealthReport>((resolve) => {
+    // 改用 spawn 并设置独立进程组：`pi --version` 若是会派生子进程的包装器，
+    // 退出清理 / 超时也能用整组信号终止（execFile 类型不支持 detached）。
+    const child = spawn(exe, ["--version"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+      detached: process.platform !== "win32",
+    });
     // 登记到退出清理表：退出时仍在跑的 `pi --version` 也要被终止。
-    trackChild(child);
+    trackChild(child, { group: true });
+
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    /** 输出上限，避免异常包装器刷屏撑爆内存。 */
+    const LIMIT = 256 * 1024;
+
+    /**
+     * 只结算一次。
+     * @param error 失败原因；成功为 null。
+     * @param timedOut 是否因超时强杀。
+     */
+    const finish = (error: Error | null, timedOut = false): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (error) {
+        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+        const stderr = Buffer.concat(stderrChunks).toString("utf-8");
+        resolve(
+          failure(
+            timedOut ? "timeout" : (stderr || error.message).trim(),
+            missing,
+          ),
+        );
+        return;
+      }
+      const stdout = Buffer.concat(stdoutChunks).toString("utf-8");
+      resolve({
+        ok: true,
+        piPath: exe,
+        version: stdout.trim().split("\n")[0] || "unknown",
+        sessionDir,
+        cwd,
+        homeDir,
+        // 同上：真实决议由调用方覆盖。
+        workspace: { path: null, source: "none" },
+      });
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdoutBytes < LIMIT) {
+        stdoutChunks.push(chunk);
+        stdoutBytes += chunk.length;
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderrBytes < LIMIT) {
+        stderrChunks.push(chunk);
+        stderrBytes += chunk.length;
+      }
+    });
+    child.on("error", (error) => finish(error));
+    child.on("close", (code) => {
+      if (code === 0) finish(null);
+      else finish(new Error(`exit ${code ?? "null"}`));
+    });
+    timer = setTimeout(() => {
+      // 整组强杀：不让包装器派生的子进程在超时 / 退出后成为孤儿。
+      killChildProcessTree(child, "SIGKILL");
+      finish(new Error("timeout"), true);
+    }, PROBE_TIMEOUT_MS);
   });
 }

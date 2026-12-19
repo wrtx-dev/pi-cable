@@ -2716,6 +2716,13 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 `--user-data-dir` + 自定义不可达主机 `slowhost` 触发在途 ssh 轮询，并建立真实 Pi 运行时 + 正在执行的 `sleep 30` 工具）：退出前确认存在 `ssh ... 10.255.255.1`、`pi`、`/bin/bash -c sleep 30`、`sleep 30`；单次 `app.quit()`（与 Cmd+Q 的 `role: quit` 同一路径）后应用 ~300ms 退出，`ps` 检查以上进程全部消失、无 PPID=1 残留。
   - dev 通道（`npm start` + 隔离 `--user-data-dir`，真实 Pi 运行时 + `sleep 30`）：退出后应用退出、`ps` 无 `pi` / `sleep 30` / `ssh` 残留；窗口标题与 `window.runtimeApi` 正常、无未捕获异常。
   - 独立评审（§16.4）：首轮 7 条（进程组孙进程漏杀、Windows 先杀组长导致 `/T` 失效、超时路径只杀组长、清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理删除远程终端脚本竞态、测试覆盖不足）——除「退出清理删除远程终端临时目录」保留既有 §4.2/§7.8 约定外全部修复并补测试；详见审查记录。
+  - 第二轮独立评审（合入 `develop` 后，提交 `c65b07a` 的完整 diff）：4 条已修 ——
+    ① 远程终端启动与退出清理竞态（`mkdtemp` / 写密码文件落在清理快照之后）：`system-actions.ts` 增加退出标志，清理后 `launchMacCommandScript` 在每个 await 后检查并自删半成品目录，`cleanupRemoteTerminalTempDirs` 多轮快照；新增 `main.appQuitting` 中英文案。
+    ② `path-env` 三个 spawn 与 `probe` 的 `pi --version` 未按进程组跟踪：全部改 `detached` + `trackChild(..., { group: true })`，`probe.ts` 由 `execFile` 改为 `spawn` 以便整组强杀与超时/退出清理一致。
+    ③ `probe` / `path-env` 未在 spawn 前检查 `isTerminating()`：补短路，`terminateTrackedChildren` 末尾等待 `pendingKills`，杜绝退出清理完成后又拉起探测进程。
+    ④ 回归测试补齐：新增 `child-registry-retained.test.ts`（组长先退出、孙进程仍存活 → 退出清理仍杀整组）、`child-registry-sync.test.ts`（`killTrackedChildrenSync` 与退出后新登记子进程立即退出）。
+    - 未修 1 条并记为已知限制：Windows 无进程组 / Job Object 支持，父进程先退出时的后代无法用 `taskkill /T` 重新定位（见 §3 平台限制与 `TODO.md` P4）；POSIX 路径完整覆盖。
+  - 第二轮验证：`npm run lint` 通过；`npm test` 72 文件 / 523 例全绿；`npm run package` 通过；打包产物（隔离 user-data-dir + `--use-mock-keychain`）验证 `piApi.health()`（新 spawn 探针）返回 `1.8.0`，建立真实 Pi 运行时 + `sleep 30` + 在途 ssh 后单次 `app.quit()` 无任何残留；dev 通道同样验证 `health()` 正常、退出无残留。
 - 无需求变更（纯缺陷修复）；沿用 `AGENTS.md` §0 / §7.12 / §16。
 
 ## 3. 已知问题
@@ -2784,7 +2791,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
-| 2026-12-19 | `fix/quit-lingering-processes`（M79，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
+| 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
+| 2026-12-19 | `fix/quit-review-findings`（M79 第二轮，独立 subagent 复审 `c65b07a`） | 4 条可修：远程终端临时目录创建与退出清理竞态、`path-env`/`probe` 未按进程组跟踪、`probe`/`path-env` 退出期间仍会 spawn 且 `pendingKills` 未等待、回归测试缺组长先退出/同步强杀；1 条平台限制：Windows 无 Job Object 时父进程先退出后无法定位孙进程 | 4 条全部修复并补测试（`system-actions` 退出标志 + 多轮快照、`path-env`/`probe` 改 detached+group+`isTerminating` 短路、`terminateTrackedChildren` 等 `pendingKills`、新增 `child-registry-retained` / `child-registry-sync` 测试）；Windows 限制记入 §3 与 `TODO.md` P4；lint/test/package 与双通道复验通过 |
 | 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
 | 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
 | 2026-12-04 | 第二轮修复的 diff（第三轮评审） | 4 条：force 被在飞守卫吞掉、远程 `/reload` 丢 `remotePiPath`、`.pi` 守卫只看输入串（符号链接绕过）且 ENSURE 不过 prepare、`pi-cli.ts` 同类多字节解码缺陷 | 全部修复：pending-force 补跑、`RuntimeEntry.remotePiPath` 持久化并在 reload 复用、ENSURE 走 `prepareRemoteWorkspace`（`pwd -P` 后再判 `.pi`）、`pi-cli` 改 Buffer 收集 |
@@ -2886,6 +2894,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 项 | 现状 | 影响 |
 |---|---|---|
+| Windows 进程树清理 | Windows 无进程组，`taskkill /T /F` 只能从仍存活的父进程枚举后代；若父包装进程先退出，剩余孙进程无法再定位（POSIX 由进程组轮询覆盖）。彻底解决需原生 Job Object（`KILL_ON_JOB_CLOSE`）或原生依赖 | 记入 `TODO.md` P4；Windows 上退出时仍会强杀所有存活父进程及其当前后代 |
 | Forge 8 dev 不自动重启主进程 | `@electron-forge/plugin-vite` 在 dev 把 main/preload 构建放进子进程，`hotRestart` 在子进程里调 `requestAppRestart()` 找不到 handler（实测 PID 不变，TTY 与非 TTY 都一样） | 改完主进程需在 Forge 交互界面按 `r` 或重跑 `npm start`；electron-vite 时代的自动重启已不可用 |
 | `tool_call` 修改后的参数不可见 | 扩展就地改 `event.input` 会生效，但 `tool_execution_start` 早于 `tool_call`，`bash` 的 `toolResult.details` 为 `null`，会话与事件里都没有最终参数 | 「修改后执行」时工具卡片仍显示模型原始命令，输出却来自新命令，看起来对不上；缓解：扩展自行 `notify` 新命令 |
 

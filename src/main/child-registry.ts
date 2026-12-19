@@ -307,6 +307,11 @@ export async function terminateTrackedChildren(
     await waitUntilClear(leftovers, KILL_WAIT_MS);
   }
 
+  // 清理期间新登记的迟到子进程（trackChild 已立即强杀）也要等它们被回收。
+  for (let round = 0; round < 5 && pendingKills.size > 0; round += 1) {
+    await Promise.allSettled([...pendingKills]);
+  }
+
   // 已彻底清干净的条目及时摘掉（含组长退出后为等孙进程而保留的轮询定时器）。
   for (const entry of [...tracked.values()]) {
     if (entryClear(entry)) forget(entry);
