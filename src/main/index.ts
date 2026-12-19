@@ -45,6 +45,7 @@ import type {
   SessionState,
 } from "../shared/types";
 import { checkWritableTargetReal } from "./pi-agent-config";
+import { killTrackedChildrenSync, terminateTrackedChildren } from "./child-registry";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { defaultExportName } from "./export-path";
 import { performExport } from "./export-session";
@@ -1933,6 +1934,8 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
       // 启动阶段失败（配置损坏、目录打不开）此前会静默不建窗口 —— 用户只看到白屏。
       const message = error instanceof Error ? error.message : String(error);
       dialog.showErrorBox("Pi Cable 启动失败", message);
+      // 启动失败也不留孤儿（例如 PATH 探测的登录 shell 还没退出）。
+      killTrackedChildrenSync();
       app.exit(1);
     });
 
@@ -1942,26 +1945,47 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
   });
 
   /**
-   * 退出前停掉全部 Pi 子进程，避免留下一批孤儿。
+   * 退出清理状态机。
    *
-   * 必须 `preventDefault` + await：`void disposeAll()` 之后进程立刻退出，
-   * 子进程的 SIGTERM 来不及发完就成了孤儿（评审第 1 轮 #2）。
-   * 3s 兜底：某个子进程赖着不退时不能让应用永远关不掉。
+   * 第一次 `before-quit` 先拦住退出，等全部外部子进程停干净再放行：
+   * - Pi 运行时（`runtimeManager.disposeAll`）；
+   * - 登记在册的一次性进程（ssh 探测 / 会话扫描、`pi` CLI、`pi --version`），
+   *   它们不在运行时管理器里，早先退出后会以 PPID=1 存活，macOS 26/27
+   *   会据此弹「Pi Cable 仍在后台运行」；
+   * - 远程终端临时目录（可能含短命密码文件）。
+   *
+   * 反复按 Cmd+Q 时同样拦住并复用同一份清理，不允许绕过清理提前退出。
+   * 清理完成后再调一次 `app.quit()`；5s 硬兜底会先同步强杀剩余子进程再退出，
+   * 避免 `app.exit(0)` 把它们留成孤儿。
    */
-  let quitting = false;
+  let quitCleanup: "idle" | "running" | "done" = "idle";
   app.on("before-quit", (event) => {
     isQuitting = true;
-    // 远程终端临时脚本（可能含短命密码文件）兜底清理，不留到系统临时目录。
-    void cleanupRemoteTerminalTempDirs();
+    if (quitCleanup === "done") return;
+    event.preventDefault();
+    if (quitCleanup === "running") return;
+    quitCleanup = "running";
+
+    // 退出后不再需要监听会话目录变化；只关一次。
     sessionsWatcher?.close();
     sessionsWatcher = null;
-    if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
-    if (quitting || !runtimeManager) return;
-    quitting = true;
-    event.preventDefault();
-    const timer = setTimeout(() => app.exit(0), 3000);
-    void runtimeManager.disposeAll().finally(() => {
-      clearTimeout(timer);
+    if (sessionsBroadcastTimer !== null) {
+      clearTimeout(sessionsBroadcastTimer);
+      sessionsBroadcastTimer = null;
+    }
+
+    const hardExitTimer = setTimeout(() => {
+      killTrackedChildrenSync();
+      app.exit(0);
+    }, 5_000);
+
+    void Promise.allSettled([
+      runtimeManager?.disposeAll() ?? Promise.resolve(),
+      terminateTrackedChildren(),
+      cleanupRemoteTerminalTempDirs(),
+    ]).then(() => {
+      clearTimeout(hardExitTimer);
+      quitCleanup = "done";
       app.quit();
     });
   });

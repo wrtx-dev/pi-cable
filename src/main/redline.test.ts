@@ -155,6 +155,8 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
       "probe.ts",
       "pi-cli.ts",
       "pi-transport.ts",
+      // 一次性子进程登记表（只做进程信号与登记，不触碰 Pi 配置）。
+      "child-registry.ts",
       "system-actions.ts",
       "ssh-probe.ts",
       "ssh-exec.ts",

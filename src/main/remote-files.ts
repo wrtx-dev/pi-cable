@@ -11,6 +11,7 @@
 
 import { createWriteStream } from "node:fs";
 import { spawn } from "node:child_process";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import {
   IGNORED_EXTENSIONS,
   looksBinary,
@@ -22,6 +23,7 @@ import {
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 import { buildSshInvocation } from "./ssh-targets";
+import { tm } from "./i18n";
 
 /**
  * 单条消息里最多展开几个远程 `@` 引用。
@@ -243,6 +245,11 @@ export function copyRemoteFile(
    * 这里直接把 ssh 的 stdout 接到文件流。
    */
   return new Promise((resolve, reject) => {
+    // 应用已在退出清理：不再 spawn 新的 ssh。
+    if (isTerminating()) {
+      reject(new Error(tm("main.transportNotRunning")));
+      return;
+    }
     // 与 runSsh 共用 ssh-targets：自定义主机的端口 / 用户 / 证书 / 密码 askpass 都生效。
     const invocation = buildSshInvocation(host, `cat -- ${quoteRemotePath(remotePath)}`, {
       connectTimeoutSec: 8,
@@ -251,7 +258,11 @@ export function copyRemoteFile(
     const child = spawn(invocation.file, invocation.args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: invocation.env,
+      // 独立进程组：退出清理时整组终止，不留 ssh / 远端 cat 的本地端进程。
+      detached: process.platform !== "win32",
     });
+    // 登记到退出清理表：远程导出 / `@` 读取的 ssh 最长可挂 120s。
+    trackChild(child, { group: true });
     const out = createWriteStream(localPath);
     let stderr = "";
     let settled = false;
@@ -274,7 +285,7 @@ export function copyRemoteFile(
     child.stdout.pipe(out);
 
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       done(new Error(`读取远端会话文件超时：${host}`));
     }, 120_000);
 

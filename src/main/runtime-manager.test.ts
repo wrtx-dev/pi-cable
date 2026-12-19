@@ -255,6 +255,56 @@ describe("RuntimeManager.ensure", () => {
     expect(created).toHaveLength(1);
   });
 
+  it("复用等待 getState 期间被 disposeAll 且 getState 失败：不重建进程", async () => {
+    // 真实的 `PiService.stop()` 会用 TransportGoneError 拒掉在途 getState；
+    // 旧实现把这次失败当成「进程刚好死掉」，随即在 disposeAll 之后重建一个。
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    await manager.ensure({ workspace: "/w" }, start);
+    const first = created[0]!;
+    let fail: ((error: Error) => void) | undefined;
+    first.getState = () =>
+      new Promise<SessionState>((_resolve, reject) => {
+        fail = reject;
+      });
+
+    const pending = manager.ensure({ workspace: "/w" }, start);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.disposeAll();
+    fail?.(new Error("Pi 未运行"));
+
+    await expect(pending).rejects.toThrow();
+    expect(created).toHaveLength(1);
+  });
+
+  it("disposeAll 之后再 ensure 直接拒绝，不再起新进程", async () => {
+    const { manager, created, start } = setup();
+    await manager.disposeAll();
+
+    await expect(manager.ensure({ workspace: "/w" }, start)).rejects.toThrow();
+    expect(created).toHaveLength(0);
+  });
+
+  it("create 正在启动时 disposeAll：启动完成后不放回索引也不重建", async () => {
+    const { manager, created, start } = setup();
+    let releaseStart: (() => void) | undefined;
+    const slowStart: typeof start = async (service, options) => {
+      await new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      return start(service, options);
+    };
+
+    const pending = manager.ensure({ workspace: "/w" }, slowStart);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.disposeAll();
+    releaseStart?.();
+
+    await expect(pending).rejects.toThrow();
+    expect(created).toHaveLength(1);
+    expect(created[0]?.stopped).toBe(true);
+    expect(manager.list()).toHaveLength(0);
+  });
+
   it("同一会话复用已有进程，不重复启动", async () => {
     const { manager, created, start } = setup({ sessionFile: undefined });
     const first = await manager.ensure({ workspace: "/w" }, start);

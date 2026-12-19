@@ -10,6 +10,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import {
   buildSshInvocation,
   buildSshInvocationForTarget,
@@ -99,6 +100,11 @@ function executeSshInvocation(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise<SshExecResult>((resolve) => {
+    // 应用已在退出清理：不再 spawn 新的 ssh（调用方也不再需要结果）。
+    if (isTerminating()) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: false });
+      return;
+    }
     let settled = false;
     // 必须按 Buffer 收集：`chunk.toString("utf-8")` 逐个拼接会把跨块的多字节字符
     // 解成 U+FFFD（中文文件 / 会话文件导出都会损坏）—— 评审发现。
@@ -115,7 +121,11 @@ function executeSshInvocation(
     const child = spawn(invocation.file, invocation.args, {
       stdio: ["pipe", "pipe", "pipe"],
       env: invocation.env,
+      // 独立进程组：退出清理时能连同 ssh 派生的 ProxyCommand 等子进程一起终止。
+      detached: process.platform !== "win32",
     });
+    // 登记到退出清理表：应用退出时仍在飞的 ssh 探测 / 会话扫描不能变成孤儿进程。
+    trackChild(child, { group: true });
 
     child.stdout.on("data", (chunk: Buffer) => {
       // 上限：本模块的输出会被拼成字符串交给调用方，无上限时一条 `cat` 大文件
@@ -142,7 +152,8 @@ function executeSshInvocation(
     });
 
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      // 整组强杀：只杀组长会把 ssh 派生的 ProxyCommand 等子进程漏成孤儿。
+      killChildProcessTree(child, "SIGKILL");
       finish({ code: null, ...collect(), timedOut: true });
     }, timeoutMs);
 

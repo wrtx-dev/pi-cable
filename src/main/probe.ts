@@ -8,6 +8,7 @@
 
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
+import { trackChild } from "./child-registry";
 import { tm } from "./i18n";
 import type { HealthReport } from "../shared/types";
 
@@ -40,7 +41,7 @@ export async function runPiVersion(
   const homeDir = homedir();
 
   return new Promise<HealthReport>((resolve) => {
-    execFile(
+    const child = execFile(
       exe,
       ["--version"],
       { timeout: PROBE_TIMEOUT_MS, env: process.env },
@@ -76,5 +77,7 @@ export async function runPiVersion(
         });
       },
     );
+    // 登记到退出清理表：退出时仍在跑的 `pi --version` 也要被终止。
+    trackChild(child);
   });
 }

@@ -14,6 +14,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { tm } from "./i18n";
 
 /** 一次 CLI 调用的结果。 */
@@ -62,7 +63,8 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
 
   return new Promise<PiCliResult>((resolve) => {
     // 已经取消（例如用户在对话框里点了取消后才走到这里）：直接返回，不 spawn。
-    if (options.signal?.aborted === true) {
+    // 应用退出清理中也一样：退出后不再起新的 pi 子命令。
+    if (options.signal?.aborted === true || isTerminating()) {
       resolve({ code: null, stdout: "", stderr: "", timedOut: false, cancelled: true });
       return;
     }
@@ -71,7 +73,11 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
+      // 独立进程组：killing 整组时能带上 npm / 浏览器回调服务等孙进程。
+      detached: process.platform !== "win32",
     });
+    // 登记到退出清理表：`pi mcp login` 可以等待 300s，退出时不能把它留成孤儿。
+    trackChild(child, { group: true });
 
     // 与 ssh-exec 同一课：逐块 `toString("utf8")` 拼接会在块边界把多字节字符
     // 解成 U+FFFD，`mcp list --json` 会因此 JSON.parse 失败（评审发现）。
@@ -107,13 +113,9 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       });
     };
 
-    /** 超时或取消：强杀子进程。 */
+    /** 超时或取消：整组强杀（连同 npm / 浏览器回调服务等孙进程）。 */
     const kill = (): void => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // 已退出。
-      }
+      killChildProcessTree(child, "SIGKILL");
     };
 
     const timer = setTimeout(() => {

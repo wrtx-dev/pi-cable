@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M78：0.2.1 发布并自动上线 GitHub Release）
+最后更新：2026-12-19（M79：修复 Cmd+Q 后残留子进程 / macOS 后台运行提示）
 
 ---
 
@@ -74,6 +74,7 @@
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
 | M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
+| M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2697,6 +2698,26 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 首次 Run 50137926822 的 `package-macos` 因 GitHub macOS arm64 runner 容量排队（其余 job 已完成），按 M75 记录的方式删除并重建 `release/0.2.1` 重新触发后成功。
   - 资产：`Pi.Cable-0.2.1-arm64.dmg`（124,333,474 B，sha256 `06cf1a99…`）、`Pi.Cable-darwin-arm64-0.2.1.zip`（123,478,203 B）、`PiCableSetup.exe`（143,231,488 B）、`Pi.Cable-win32-x64-0.2.1.zip`（147,370,705 B）、`PiCable-0.2.1-full.nupkg`（142,309,473 B）、`RELEASES`（78 B）、`Pi.Cable-0.2.1-x64.msix`（152,552,479 B）、`pi-cable-msix-cert.cer`（762 B）、`pi-cable_0.2.1_amd64.deb`（93,095,560 B）、`pi-cable-0.2.1-1.x86_64.rpm`（103,332,226 B）、`Pi.Cable-linux-x64-0.2.1.zip`（128,671,301 B）；GitHub API 已核对全部 digest，Release 页面与 dmg 下载链接均返回 HTTP 200。
 - 已知限制沿用 0.2.0：macOS dmg/zip 为 ad-hoc 重签未公证；Windows Squirrel 未签名、MSIX 为 CI 自签证书；Microsoft Store 仍未满足上架条件；P0 人工验收项保留在 `TODO.md`。
+### M79 退出时清理全部外部子进程（2026-12-19）
+
+- 现象：macOS 上按一次 Cmd+Q 退出后，系统有时提示「Pi Cable 仍在后台运行」。macOS 26/27 会在应用退出后仍有它派生的进程存活时给出该提示。
+- 根因（实测复现）：
+  1. `before-quit` 只调 `RuntimeManager.disposeAll()`，而 `ssh` 探测 / 会话扫描（最长 30s）、`pi` CLI（`pi mcp login` 最长 300s）、`pi --version`（5s）等一次性子进程不在管理器中；退出后留下 PPID=1 的孤儿。打包产物实测：退出时在途的 `ssh ... 10.255.255.1` 在 app 退出后仍存活。
+  2. `RuntimeManager.disposeAll()` 先清空表再停进程且没有「已退出」标志：在途 `ensure` 的 `reuse()` 遇到 `getState()` 被 `stop()` 拒绝时走「复用失败就重建」，会在退出清理后重新 spawn。
+  3. `PiService.start()` 在 spawn 前有多个 await；退出清理在这段窗口调 `stop()` 时看到 `transport === null` 直接返回，随后 `start()` 仍 spawn。
+- 修复：
+  - 新增 `src/main/child-registry.ts`：登记所有一次性子进程（ssh-exec / pi-cli / probe / remote-files / path-env / pi-transport），`detached` 进程组跟踪（组长退出但孙进程仍在时保留条目并复查），退出时 SIGTERM → 2.3s → SIGKILL 并等待整组消失；`terminating` 后新登记的子进程立即强杀且清理会等其回收；超时/取消路径统一整组 kill；Windows 用 `taskkill /T /F`。
+  - `RuntimeManager` 增加 `disposed` 标志（`disposeAll` 置位后 `ensure` / `reuse` / `create` 一律拒绝），`reuse` 在条目已被摘除或正在退出时不再重建。
+  - `PiService` 增加 `startGeneration` 代际：`start()` 先取代际再停旧进程，`stop()` 递增代际；所有 await 之后及 spawn 前检查，失效即抛 `TransportGoneError`、绝不 spawn；`stopCurrent()` 与外部 `stop()` 分离。
+  - `src/main/index.ts` before-quit 改为清理状态机：首次 `preventDefault` 并行等待 `disposeAll` + `terminateTrackedChildren` + `cleanupRemoteTerminalTempDirs`，完成后 `app.quit()`；重复 Cmd+Q 继续拦住同一轮清理；5s 硬兜底先 `killTrackedChildrenSync()` 再 `app.exit(0)`；启动失败分支同样同步清理。
+  - 单测：`child-registry.test.ts`（组长/孙进程忽略 SIGTERM → 整组升级 SIGKILL、清理期间新登记子进程被回收）、`pi-service.start-race.test.ts`（await 窗口 / 旧 transport 停止窗口 / transport.start 期间被 stop 均不 spawn）、`runtime-manager.test.ts`（`disposeAll` 期间 `getState` 失败 / `create` 启动中 / 清理后再 ensure 均不重建）。
+- 验证：
+  - `npm run lint` 通过；`npm test` 70 文件 / 521 例全绿；`npm run package` 通过。
+  - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 `--user-data-dir` + 自定义不可达主机 `slowhost` 触发在途 ssh 轮询，并建立真实 Pi 运行时 + 正在执行的 `sleep 30` 工具）：退出前确认存在 `ssh ... 10.255.255.1`、`pi`、`/bin/bash -c sleep 30`、`sleep 30`；单次 `app.quit()`（与 Cmd+Q 的 `role: quit` 同一路径）后应用 ~300ms 退出，`ps` 检查以上进程全部消失、无 PPID=1 残留。
+  - dev 通道（`npm start` + 隔离 `--user-data-dir`，真实 Pi 运行时 + `sleep 30`）：退出后应用退出、`ps` 无 `pi` / `sleep 30` / `ssh` 残留；窗口标题与 `window.runtimeApi` 正常、无未捕获异常。
+  - 独立评审（§16.4）：首轮 7 条（进程组孙进程漏杀、Windows 先杀组长导致 `/T` 失效、超时路径只杀组长、清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理删除远程终端脚本竞态、测试覆盖不足）——除「退出清理删除远程终端临时目录」保留既有 §4.2/§7.8 约定外全部修复并补测试；详见审查记录。
+- 无需求变更（纯缺陷修复）；沿用 `AGENTS.md` §0 / §7.12 / §16。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2761,11 +2782,10 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 ### 审查记录（§16.4）
 
-| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
-
-
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-19 | `fix/quit-lingering-processes`（M79，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
+| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
 | 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
 | 2026-12-04 | 第二轮修复的 diff（第三轮评审） | 4 条：force 被在飞守卫吞掉、远程 `/reload` 丢 `remotePiPath`、`.pi` 守卫只看输入串（符号链接绕过）且 ENSURE 不过 prepare、`pi-cli.ts` 同类多字节解码缺陷 | 全部修复：pending-force 补跑、`RuntimeEntry.remotePiPath` 持久化并在 reload 复用、ENSURE 走 `prepareRemoteWorkspace`（`pwd -P` 后再判 `.pi`）、`pi-cli` 改 Buffer 收集 |
 
