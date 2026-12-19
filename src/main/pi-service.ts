@@ -174,6 +174,17 @@ export class PiService {
   private detachers: Array<() => void> = [];
 
   /**
+   * 启动代际计数：`stop()` 会递增它，使所有在途的 `start()` 立刻失效。
+   *
+   * 为什么必须有：`start()` 在 spawn 之前要等文件 stat / 配置目录校验（多个 await）。
+   * 退出清理正好发生在这些 await 之间时，`stop()` 看到 `transport === null`
+   * 会直接返回；随后 `start()` 继续执行并 spawn 出一个没人管的 pi 子进程 ——
+   * 主进程退出后它成为孤儿，macOS 会据此提示「应用仍在后台运行」。
+   * 每个 await 之后检查代际，失效就抛 `TransportGoneError`，绝不 spawn。
+   */
+  private startGeneration = 0;
+
+  /**
    * `pi --version` 探测结果缓存（见 `health()`）。
    *
    * 键是「可执行路径 + 会话目录」：只有这两者变化才需要重新跑一次探测。
@@ -250,7 +261,12 @@ export class PiService {
       extraCliArgs?: string[];
     } = {},
   ): Promise<StartResult> {
-    await this.stop();
+    // 先取代际、再停旧进程：本方法自己触发的停止走 stopCurrent()，不会把自己作废；
+    // 但若这个 await 期间有外部 stop()（退出清理），代际会被递增，
+    // 下面的检查会发现并立刻放弃，绝不 spawn。
+    const generation = ++this.startGeneration;
+    await this.stopCurrent();
+    this.assertStartCurrent(generation);
 
     this.setStatus({ phase: "starting" });
 
@@ -263,6 +279,7 @@ export class PiService {
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = host ? [] : (await this.appendPromptArgs()).slice();
+    this.assertStartCurrent(generation);
     // 调用方追加的参数（`--approve` 等）：本地与远端都要带上。
     extraArgs.push(...(options.extraCliArgs ?? []));
 
@@ -283,6 +300,7 @@ export class PiService {
     // 远程不做这项校验：它保护的是**本机**的 Pi 配置目录，远端路径在这里无从 realpath。
     if (!host && effectiveCwd !== undefined) {
       const cwdGuard = await checkWritableTargetReal(effectiveCwd);
+      this.assertStartCurrent(generation);
       if (cwdGuard) {
         this.setStatus({ phase: "error", message: cwdGuard });
         throw new Error(cwdGuard);
@@ -305,6 +323,7 @@ export class PiService {
       // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录
       //（唯一豁免：Pi 自己的 `<agentDir>/sessions`）。
       const guard = await checkWritableTargetReal(sessionDir, { allowDefaultSessions: true });
+      this.assertStartCurrent(generation);
       if (guard) {
         this.setStatus({ phase: "error", message: guard });
         throw new Error(guard);
@@ -319,12 +338,15 @@ export class PiService {
         (info) => info.isDirectory(),
         () => false,
       );
+      this.assertStartCurrent(generation);
       if (!isDirectory) {
         this.setStatus({ phase: "error", message: tm("main.cwdMissing", { path: target.cwd }) });
         throw new Error(tm("main.cwdMissing", { path: target.cwd }));
       }
     }
 
+    // 最后一处 await 之后、spawn 之前再确认一次：退出清理期间绝不留下新进程。
+    this.assertStartCurrent(generation);
     const transport = this.createTransport();
     this.transport = transport;
 
@@ -350,10 +372,22 @@ export class PiService {
       this.detachTransport();
       // 失败后不要把半启动的传输层留在字段里：isRunning() 虽然会是 false，
       // 但任何依赖「transport 即运行中」的代码都不该看到它。
-      this.transport = null;
+      if (this.transport === transport) this.transport = null;
+      // 若这轮启动已被 stop() 作废：保持 stop() 写入的 idle 状态，不再报错成 error。
+      if (generation !== this.startGeneration) {
+        throw new TransportGoneError(tm("main.transportNotRunning"));
+      }
       const message = error instanceof Error ? error.message : String(error);
       this.setStatus({ phase: "error", message });
       throw error;
+    }
+
+    // 进程刚启动就被 stop() 作废（退出清理 / 重启）：把刚拉起的传输层停掉。
+    if (generation !== this.startGeneration) {
+      this.detachTransport();
+      if (this.transport === transport) this.transport = null;
+      await transport.stop().catch(() => undefined);
+      throw new TransportGoneError(tm("main.transportNotRunning"));
     }
 
     // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
@@ -454,11 +488,35 @@ export class PiService {
   }
 
   /**
+   * 让本轮（或正在进行的）启动失效：退出清理与 stop() 据此拦住 spawn。
+   *
+   * @param generation `start()` 捕获的代际。
+   * @throws 代际已变（被 stop() 作废）时抛出 `TransportGoneError`。
+   */
+  private assertStartCurrent(generation: number): void {
+    if (generation === this.startGeneration) return;
+    throw new TransportGoneError(tm("main.transportNotRunning"));
+  }
+
+  /**
    * 停止子进程，并让所有在途请求失败。
    *
-   * 可重复调用；已停止时是空操作。
+   * 可重复调用；已停止时是空操作。即使还没 spawn（transport 为 null），
+   * 也会递增启动代际，让在途的 `start()` 在下一个 await 之后立刻放弃。
    */
   async stop(): Promise<void> {
+    // 无论当前有没有 transport，都作废在途的 start()（见 startGeneration 注释）。
+    this.startGeneration += 1;
+    await this.stopCurrent();
+  }
+
+  /**
+   * 停掉当前传输层（不递增启动代际）。
+   *
+   * 仅供 `stop()` 与 `start()` 开头复用：`start()` 需要停旧进程，但不能作废
+   * 自己刚捕获的代际；外部 `stop()` 仍通过递增代际使在途 `start()` 失效。
+   */
+  private async stopCurrent(): Promise<void> {
     const transport = this.transport;
     if (!transport) {
       this.setStatus({ phase: "idle" });

@@ -11,6 +11,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { buildSshInvocation } from "./ssh-targets";
 import { tm } from "./i18n";
 
@@ -198,6 +199,10 @@ export class LocalProcessTransport implements PiTransport {
     if (this.child) {
       throw new Error(tm("main.transportAlreadyStarted"));
     }
+    // 应用已在退出清理：不再 spawn 新的 pi / ssh 传输层。
+    if (isTerminating()) {
+      throw new Error(tm("main.transportNotRunning"));
+    }
 
     // 重置每一轮运行的状态，确保崩溃后重启时从干净状态开始。
     this.decoder = new JsonlDecoder();
@@ -247,8 +252,12 @@ export class LocalProcessTransport implements PiTransport {
       // stderr 同样接管：无人读取的 stderr 管道也会让子进程阻塞。
       stdio: ["pipe", "pipe", "pipe"],
       env,
+      // 独立进程组：退出时整组终止（ssh 的 ProxyCommand、远端链路一并断开）。
+      detached: process.platform !== "win32",
     });
     this.child = child;
+    // 登记到退出清理表：即使退出清理漏掉了某个运行时，也不会留下 pi 子进程。
+    trackChild(child, { group: true });
 
     // stdin 必须挂 error 监听：子进程在我们「检查 writable → 写入」之间退出时，
     // 内核会异步抛 EPIPE，未监听就是**未捕获异常**，直接崩溃整个主进程
@@ -406,19 +415,12 @@ export class LocalProcessTransport implements PiTransport {
       }
 
       // 第 2 步：礼貌信号，同样会启动有序退出流程。
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // 已经退出。
-      }
+      // 用整组信号：只杀组长会把 ssh 的本地子进程漏成孤儿。
+      killChildProcessTree(child, "SIGTERM");
 
       // 第 3 步：强制结束。挂死的进程不能把应用退出流程卡住。
       const killTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // 已经退出。
-        }
+        killChildProcessTree(child, "SIGKILL");
         finish();
       }, STOP_GRACE_MS);
     });

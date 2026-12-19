@@ -17,6 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { delimiter } from "node:path";
+import { killChildProcessTree, trackChild } from "./child-registry";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -105,12 +106,13 @@ function loginShellPath(shell: string): Promise<string | null> {
     const child = spawn(shell, ["-ilc", 'printf "%s\\n" "$PATH" 2>/dev/null'], {
       stdio: ["ignore", "pipe", "ignore"],
     });
+    trackChild(child);
 
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
 
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(null);
     }, LOGIN_SHELL_TIMEOUT_MS);
 
@@ -199,8 +201,9 @@ function isSshAgent(socket: string): Promise<boolean> {
       stdio: ["ignore", "ignore", "ignore"],
       env: { ...process.env, SSH_AUTH_SOCK: socket },
     });
+    trackChild(child);
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(false);
     }, 2000);
     child.on("error", () => {
@@ -225,10 +228,11 @@ function readLaunchctlEnv(name: string): Promise<string | null> {
     const child = spawn("/bin/launchctl", ["getenv", name], {
       stdio: ["ignore", "pipe", "ignore"],
     });
+    trackChild(child);
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(null);
     }, 2000);
     child.on("error", () => {
