@@ -17,7 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { delimiter } from "node:path";
-import { killChildProcessTree, trackChild } from "./child-registry";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +98,7 @@ function candidateDirs(platform: NodeJS.Platform = process.platform): string[] {
  * @returns PATH 字符串；失败或超时返回 null。
  */
 function loginShellPath(shell: string): Promise<string | null> {
+  if (isTerminating()) return Promise.resolve(null);
   return new Promise((resolve) => {
     // `-i` 让 .zshrc / .bashrc 参与（nvm、fnm 大多装在这里）；
     // `2>/dev/null` 是 POSIX sh 语法，bash/zsh 同样可用。
@@ -105,8 +106,10 @@ function loginShellPath(shell: string): Promise<string | null> {
     // 而这里要跑的是 shell 内建命令（且输出可能带 rc 横幅，需要自己收集）。
     const child = spawn(shell, ["-ilc", 'printf "%s\\n" "$PATH" 2>/dev/null'], {
       stdio: ["ignore", "pipe", "ignore"],
+      // 独立进程组：rc 文件派生的子进程在超时 / 退出清理时也要一起终止。
+      detached: process.platform !== "win32",
     });
-    trackChild(child);
+    trackChild(child, { group: true });
 
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -195,13 +198,15 @@ export async function ensureSshAgent(): Promise<void> {
  * @returns 是 agent 时 true。
  */
 function isSshAgent(socket: string): Promise<boolean> {
+  if (isTerminating()) return Promise.resolve(false);
   return new Promise((resolve) => {
     // 退出码：0 = 有密钥，1 = agent 在但没密钥（都算可用），2+ = 连不上。
     const child = spawn("/usr/bin/ssh-add", ["-l"], {
       stdio: ["ignore", "ignore", "ignore"],
       env: { ...process.env, SSH_AUTH_SOCK: socket },
+      detached: process.platform !== "win32",
     });
-    trackChild(child);
+    trackChild(child, { group: true });
     const timer = setTimeout(() => {
       killChildProcessTree(child, "SIGKILL");
       resolve(false);
@@ -224,11 +229,13 @@ function isSshAgent(socket: string): Promise<boolean> {
  * @returns 值；未设置或命令失败时 null。
  */
 function readLaunchctlEnv(name: string): Promise<string | null> {
+  if (isTerminating()) return Promise.resolve(null);
   return new Promise((resolve) => {
     const child = spawn("/bin/launchctl", ["getenv", name], {
       stdio: ["ignore", "pipe", "ignore"],
+      detached: process.platform !== "win32",
     });
-    trackChild(child);
+    trackChild(child, { group: true });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     const timer = setTimeout(() => {

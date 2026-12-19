@@ -55,17 +55,32 @@ const AUTO_TERMINALS = [
 const pendingRemoteTerminalDirs = new Set<string>();
 
 /**
+ * 是否已开始退出清理。
+ *
+ * 置位后 `launchMacCommandScript` 在每个 await 之后检查并自行删除半成品目录：
+ * 否则「点击远程终端后立刻 Cmd+Q」时，mkdtemp / 写密码文件的异步流程可能落在
+ * 退出清理快照之后，应用退出后 60s 定时器（unref）永远不会执行，
+ * 含凭据的临时目录就留在 /tmp 里。
+ */
+let remoteTerminalCleanupStarted = false;
+
+/**
  * 清理所有尚未回收的远程终端临时目录。
  *
  * 正常路径由 60s 定时器（或脚本自删）处理；应用退出/崩溃前再兜底一次，
- * 避免含密码的文件留在系统临时目录里。
+ * 避免含密码的文件留在系统临时目录里。标记退出开始后，在途的启动流程
+ * 会自行清理半成品目录，因此这里多取几轮快照兜住竞态。
  */
 export async function cleanupRemoteTerminalTempDirs(): Promise<void> {
-  const dirs = [...pendingRemoteTerminalDirs];
-  pendingRemoteTerminalDirs.clear();
-  await Promise.all(
-    dirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => undefined)),
-  );
+  remoteTerminalCleanupStarted = true;
+  for (let round = 0; round < 3; round += 1) {
+    const dirs = [...pendingRemoteTerminalDirs];
+    pendingRemoteTerminalDirs.clear();
+    if (dirs.length === 0) break;
+    await Promise.all(
+      dirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => undefined)),
+    );
+  }
 }
 
 /**
@@ -314,20 +329,27 @@ async function launchMacCommandScript(
   envOverrides?: Record<string, string>,
 ): Promise<string | null> {
   let dir: string | null = null;
+  /** 退出清理已开始：不再继续写文件 / 启动终端（由 catch 统一删除半成品目录）。 */
+  const bailIfQuitting = (): void => {
+    if (remoteTerminalCleanupStarted) throw new Error(tm("main.appQuitting"));
+  };
   try {
     dir = await mkdtemp(join(tmpdir(), "pi-cable-remote-term-"));
+    bailIfQuitting();
     pendingRemoteTerminalDirs.add(dir);
     const script = join(dir, "open.command");
     const { lines, secretFiles } = planMacCommandScript(argv, envOverrides, dir);
     for (const file of secretFiles) {
       await writeFile(file.path, file.value, { encoding: "utf8", mode: 0o600 });
       await chmod(file.path, 0o600);
+      bailIfQuitting();
     }
     await writeFile(script, `${lines.join("\n")}\n`, {
       encoding: "utf8",
       mode: 0o700,
     });
     await chmod(script, 0o700);
+    bailIfQuitting();
     const error = await launchDetached("open", ["-a", app, ...extraArgs, script]);
     if (error) {
       pendingRemoteTerminalDirs.delete(dir);

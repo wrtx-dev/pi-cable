@@ -642,6 +642,7 @@ const zhCN = {
   // ---- 主进程产生的错误（会显示在界面上）----
   "main.piPathMissing": '找不到 "pi" 可执行文件（"{exe}"）。请安装 Pi，或设置 PI_GUI_PI_PATH。',
   "main.piVersionFailed": '"{exe} --version" 执行失败：{detail}',
+  "main.appQuitting": "应用正在退出，已取消该操作。",
   "main.piStartFailed": "启动 Pi 失败：{detail}",
   "main.piStartNotFound":
     '无法启动 "pi"（{exe}）：可执行文件不在 PATH 上，或工作目录不存在。请检查安装，或在「设置 › 后端」核对可执行文件路径与工作目录。',
@@ -1400,6 +1401,7 @@ const enUS: Record<MessageKey, string> = {
 
   "main.piPathMissing": 'Could not find the "pi" executable ("{exe}"). Install Pi or set PI_GUI_PI_PATH.',
   "main.piVersionFailed": '"{exe} --version" failed: {detail}',
+  "main.appQuitting": "The app is quitting — this action was cancelled.",
   "main.piStartFailed": "Failed to start Pi: {detail}",
   "main.piStartNotFound":
     'Could not start "pi" ({exe}): the executable is not on PATH, or the working directory does not exist. Check the install, or verify both paths in Settings › Backend.',
