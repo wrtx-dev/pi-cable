@@ -11,6 +11,7 @@ import {
   APP_ACTIONS,
   buildFileItems,
   buildSlashItems,
+  parseAppActionInput,
   type AppActionLabelKey,
 } from "./composer-palette";
 import { translate } from "@shared/i18n";
@@ -71,6 +72,44 @@ describe("buildSlashItems", () => {
     ]);
   });
 
+  it("应用动作标签是英文斜杠命令（中文界面下也用 /compact、/copy…）", () => {
+    const items = buildSlashItems([], "", translator("zh-CN"));
+    const actions = items.filter((item) => item.action);
+    expect(actions.map((item) => item.label)).toEqual([
+      "/compact",
+      "/copy",
+      "/export",
+      "/fork",
+      "/clone",
+      "/tree",
+      "/reload",
+      "/trust",
+      "/session",
+      "/new",
+      "/name",
+    ]);
+    for (const item of actions) {
+      expect(item.label).toMatch(/^\/[a-z]+$/u);
+      expect(item.hint).toContain("应用动作（本机执行）");
+    }
+  });
+
+  it("中文界面下也能用英文命令名 / 动作名筛选应用动作", () => {
+    expect(buildSlashItems([], "copy", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "copy",
+    ]);
+    expect(buildSlashItems([], "clone", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "clone",
+    ]);
+    // 动作 id 也参与匹配：/name 的动作 id 是 renameSession，敲 rename 也能找到。
+    expect(buildSlashItems([], "rename", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "renameSession",
+    ]);
+    expect(
+      buildSlashItems([], "session", translator("zh-CN")).map((item) => item.action),
+    ).toEqual(["sessionInfo", "newSession", "renameSession"]);
+  });
+
   it("命令条目带 `/` 前缀并保留来源（决定图标）", () => {
     const items = buildSlashItems(commands, "", translator("zh-CN"));
     const commandItems = items.filter((item) => item.command);
@@ -117,10 +156,23 @@ describe("buildSlashItems", () => {
     }
   });
 
-  it("应用动作的提示统一标注「本机执行」", () => {
-    const items = buildSlashItems([], "", translator("en-US"));
-    const actionHints = new Set(items.filter((item) => item.action).map((item) => item.hint));
-    expect(actionHints).toEqual(new Set(["App action (runs locally)"]));
+  it("与 Pi 命令同名时，精确查询让应用动作排前（回车执行动作而不是插入命令）", () => {
+    const sameName = [
+      { name: "copy", source: "extension" as const, description: "Extension copy" },
+    ];
+    const items = buildSlashItems(sameName, "copy", translator("zh-CN"));
+    expect(items.map((item) => item.kind)).toEqual(["action", "extension"]);
+    expect(items[0]?.label).toBe("/copy");
+  });
+
+  it("应用动作的说明是本地化描述 + 统一标注「本机执行」", () => {
+    const en = buildSlashItems([], "", translator("en-US"));
+    const compact = en.find((item) => item.action === "compact");
+    expect(compact?.hint).toBe("Compact context · App action (runs locally)");
+
+    const zh = buildSlashItems([], "", translator("zh-CN"));
+    const copy = zh.find((item) => item.action === "copy");
+    expect(copy?.hint).toBe("复制最后回复 · 应用动作（本机执行）");
   });
 });
 
@@ -133,5 +185,32 @@ describe("buildFileItems", () => {
 
     expect(items.map((item) => item.kind)).toEqual(["directory", "file"]);
     expect(items.map((item) => item.file?.path)).toEqual(["src", "README.md"]);
+  });
+});
+
+describe("parseAppActionInput（键盘直输英文斜杠命令）", () => {
+  it("识别精确命令与可选参数（/compact、/name）", () => {
+    expect(parseAppActionInput("/compact")).toEqual({ action: "compact", argument: "" });
+    expect(parseAppActionInput("/compact 只关注错误处理")).toEqual({
+      action: "compact",
+      argument: "只关注错误处理",
+    });
+    expect(parseAppActionInput("/COMPACT focus on errors")).toEqual({
+      action: "compact",
+      argument: "focus on errors",
+    });
+    expect(parseAppActionInput("/name 重构鉴权模块")).toEqual({
+      action: "renameSession",
+      argument: "重构鉴权模块",
+    });
+    expect(parseAppActionInput("/copy ")).toEqual({ action: "copy", argument: "" });
+  });
+
+  it("前导空白 / 未知命令 / 无参动作带多余参数都不当作应用动作", () => {
+    expect(parseAppActionInput("  /copy")).toBeNull();
+    expect(parseAppActionInput("/unknown")).toBeNull();
+    expect(parseAppActionInput("/copy extra")).toBeNull();
+    expect(parseAppActionInput("普通消息")).toBeNull();
+    expect(parseAppActionInput("/name")).toEqual({ action: "renameSession", argument: "" });
   });
 });

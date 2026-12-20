@@ -267,7 +267,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const [bashLive, setBashLive] = useState("");
   const [stderrTail, setStderrTail] = useState("");
 
-  // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（App 会清空卡片）。
+  // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（卡片状态按 runtimeId 保留在 App）。
   useEffect(() => {
     setBashLive("");
   }, [runtimeId]);

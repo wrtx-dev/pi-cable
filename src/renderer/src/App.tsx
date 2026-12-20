@@ -348,13 +348,50 @@ export function App(): JSX.Element {
   const newSessionRef = useRef(false);
   /** `freshKey` 的自增序号：同一毫秒内连点也不会撞键。 */
   const newSessionSeqRef = useRef(0);
-  /** 直接执行的 shell 命令（`!command`）。 */
-  const [bash, setBash] = useState<BashExecution | null>(null);
-  // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
-  // 而且切回来时会与持久化的 bashExecution 气泡重复显示。
+  /**
+   * 各运行时自己的 `!command` 卡片状态（按 runtimeId 索引）。
+   *
+   * 不能做成全局单例：生成中的运行时会留在后台，用户切到别的会话后它的 bash
+   * 仍在执行；若结果写回全局卡片，就会串到新会话，卡片上的「中止」也会打到
+   * 当前会话而不是发起命令的那个运行时。切换会话只切换显示的条目，切回原会话
+   * 时卡片仍在（实时输出不重放，最终结果仍按所属 runtimeId 落入）。
+   */
+  const [bashByRuntime, setBashByRuntime] = useState<Record<string, BashExecution | undefined>>({});
+  const activeRuntimeId = runtimes.activeId ?? "";
+  /** 当前显示会话的 `!command` 状态。 */
+  const bash = activeRuntimeId === "" ? null : bashByRuntime[activeRuntimeId] ?? null;
+
+  /**
+   * 更新某个运行时的 `!command` 状态；传 null 清除该运行时的卡片。
+   *
+   * @param runtimeId 所属运行时 id。
+   * @param execution 新状态；null 表示关闭卡片。
+   */
+  const setBashFor = useCallback((runtimeId: string, execution: BashExecution | null): void => {
+    setBashByRuntime((previous) => {
+      if (execution === null) {
+        if (!(runtimeId in previous)) return previous;
+        const next = { ...previous };
+        delete next[runtimeId];
+        return next;
+      }
+      return { ...previous, [runtimeId]: execution };
+    });
+  }, []);
+
+  // 运行时被关闭后清掉对应卡片，避免 Map 留垃圾；切到后台但仍在列表里的会话保留。
   useEffect(() => {
-    setBash(null);
-  }, [runtimes.activeId]);
+    const alive = new Set(runtimes.runtimes.map((item) => item.id));
+    setBashByRuntime((previous) => {
+      const kept: Record<string, BashExecution | undefined> = {};
+      let changed = false;
+      for (const [id, value] of Object.entries(previous)) {
+        if (alive.has(id)) kept[id] = value;
+        else changed = true;
+      }
+      return changed ? kept : previous;
+    });
+  }, [runtimes.runtimes]);
 
   /** 分叉选择框。 */
   const [forkOpen, setForkOpen] = useState(false);
@@ -395,8 +432,22 @@ export function App(): JSX.Element {
 
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
-  /** 压缩上下文确认框（入口只有 `/` 面板的应用动作，§7.9）。 */
+  /** 压缩上下文确认框（入口只有 `/` 面板的应用动作与 `/compact` 键盘命令，§7.9）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+  /** 打开压缩确认框时的预填自定义指令（`/compact <说明>` 用；普通打开为空串）。 */
+  const [compactSeed, setCompactSeed] = useState("");
+  /** 打开重命名对话框时的名称预填（`/name <名称>` 用；null 表示用当前会话名）。 */
+  const [renameSeed, setRenameSeed] = useState<string | null>(null);
+
+  /**
+   * 打开压缩确认框，可选预填自定义指令（对齐 TUI `/compact [instructions]`）。
+   *
+   * @param instructions 预填指令；省略表示空白。
+   */
+  const openCompact = useCallback((instructions = ""): void => {
+    setCompactSeed(instructions);
+    setCompactingOpen(true);
+  }, []);
 
   /**
    * 侧栏宽度过渡期间内容仍然挂载，因此折叠时必须 `inert`：
@@ -538,17 +589,9 @@ export function App(): JSX.Element {
    *
    * 解析放在纯函数里（`lib/bash-input.ts`）：`!` 前缀是 bash 模式，
    * 其余照常发给模型。`!` 后面为空时不发送、也不清空输入框（由 Composer 回填）。
+   * 生成中的 `!command` 由 Composer 分流到本函数（不经过 steer / follow-up），
+   * 因此也可以在回合运行期间直接执行。
    */
-  /**
-   * 生成中收到 `!command`：明确拒绝，而不是把命令当普通文本发给模型。
-   *
-   * 抛错是为了让 Composer 把文本回填到输入框（否则用户的命令会凭空消失）。
-   */
-  const rejectBashWhileStreaming = useCallback(() => {
-    setActionError(t("bash.blockedWhileStreaming"));
-    throw new Error(t("bash.blockedWhileStreaming"));
-  }, [t]);
-
   /**
    * 历史发送记录（旧 → 新）：↑ / ↓ 在输入框里翻，含 `!command` 直接执行的命令。
    *
@@ -585,8 +628,12 @@ export function App(): JSX.Element {
         throw new Error(t("bash.emptyCommand"));
       }
 
-      if (bash?.running) {
-        // 同时只跑一条 `!command`：多条并发时实时输出无法按卡片归属，
+      // 卡片按运行时保存：以发起命令时的活动运行时为准，切走也不会串到新会话。
+      const runtimeId = runtimes.activeId;
+      if (runtimeId === null) throw new Error(t("main.runtimeGone"));
+      const currentBash = bashByRuntime[runtimeId];
+      if (currentBash?.running) {
+        // 同一运行时同时只跑一条 `!command`：多条并发时实时输出无法按卡片归属，
         // 中止按钮也会指错；抛出后 Composer 把文本回填输入框。
         setActionError(t("bash.alreadyRunning"));
         throw new Error(t("bash.alreadyRunning"));
@@ -595,43 +642,36 @@ export function App(): JSX.Element {
       const command = parsed.command;
       // `!command` 与普通 prompt 共用同一份历史（用户要的就是「刚执行过什么」）。
       recordHistory(text);
-      setBash({ command, running: true });
+      setBashFor(runtimeId, { command, running: true });
       // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
-      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
+      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再按所属运行时更新卡片。
       void controller.runBash(command).then((result) => {
-        setBash({ command, running: false, result });
+        setBashFor(runtimeId, { command, running: false, result });
         // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
         void controller.refreshSessions();
       });
     },
-    [bash, controller, t],
+    [bashByRuntime, controller, recordHistory, runtimes.activeId, setBashFor, t],
   );
 
   /**
    * 生成中发送引导 / 跟进。
    *
-   * 与 `sendMessage` 一样先解析 `!`：否则命令会被当成普通文本发给模型。
+   * 只收普通文本：`!command` 在 Composer 分流时就走 `sendMessage` 直接执行
+   * RPC `bash`，不会进入这里（不会作为引导/跟进发给模型）。
    */
   const sendSteer = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
       await controller.steer(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller],
   );
 
   const sendFollowUp = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
       await controller.followUp(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller],
   );
 
   /**
@@ -667,13 +707,13 @@ export function App(): JSX.Element {
    * @param id 动作标识。
    */
   const runAppAction = useCallback(
-    (id: AppActionId) => {
+    (id: AppActionId, argument?: string) => {
       // 用 switch 而不是 if/else 链：新增动作时若漏了分支，`default` 里的
       // `satisfies never` 会直接编译失败，而不是默默掉进最后一个分支（曾把
       // 「未实现的动作」变成「弹重命名框」）。
       switch (id) {
         case "compact":
-          setCompactingOpen(true);
+          openCompact(argument?.trim() ? argument.trim() : "");
           return;
         case "copy":
           void copyLastReply();
@@ -776,6 +816,8 @@ export function App(): JSX.Element {
           }
           return;
         case "renameSession":
+          // `/name <名称>`：打开重命名对话框并预填参数；`/name` 无参数沿用当前名称。
+          setRenameSeed(argument?.trim() ? argument.trim() : null);
           setRenaming(true);
           return;
         default: {
@@ -785,7 +827,7 @@ export function App(): JSX.Element {
       }
     },
     // `bash` 必须在依赖里：重载 / 信任要判断「`!command` 正在跑」，漏了它判定会过期。
-    [bash, chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
+    [bash, chat.streaming, controller, copyLastReply, openCompact, runtimes, showNotice, t, workspace],
   );
 
   /**
@@ -1761,7 +1803,9 @@ export function App(): JSX.Element {
                     retry={chat.retry}
                     bash={bash}
                     onAbortBash={() => void controller.abortBash()}
-                    onDismissBash={() => setBash(null)}
+                    onDismissBash={() => {
+                      if (activeRuntimeId !== "") setBashFor(activeRuntimeId, null);
+                    }}
                     onCancelRetry={() => {
                       // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
                       // （仓库里所有「操作后消失」的控件都做这件事）。
@@ -1897,7 +1941,11 @@ export function App(): JSX.Element {
         open={compactingOpen}
         stats={controller.stats}
         compacting={chat.compacting}
-        onOpenChange={setCompactingOpen}
+        initialInstructions={compactSeed}
+        onOpenChange={(open) => {
+          setCompactingOpen(open);
+          if (!open) setCompactSeed("");
+        }}
         onConfirm={(customInstructions) => void controller.compact(customInstructions)}
       />
 
@@ -1982,8 +2030,11 @@ export function App(): JSX.Element {
 
       <RenameSessionDialog
         open={renaming}
-        initial={session?.sessionName ?? ""}
-        onOpenChange={setRenaming}
+        initial={renameSeed ?? session?.sessionName ?? ""}
+        onOpenChange={(open) => {
+          setRenaming(open);
+          if (!open) setRenameSeed(null);
+        }}
         onSubmit={renameSession}
       />
 

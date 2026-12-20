@@ -12,6 +12,32 @@ export type ComposerInput =
   /** `!` 之后没有内容：不发送，也不清空输入框。 */
   | { kind: "empty-bash" };
 
+/** 输入框提交后的分流目标（用于「生成中发送」的三选一）。 */
+export type ComposerRoute = "send" | "steer" | "followUp";
+
+/**
+ * 决定一次提交该走哪条通道（AGENTS.md §7.1）。
+ *
+ * 空闲时一律 `send`；生成中普通文本按设置路由到 steer / followUp，
+ * 但 **`!command`（含空的 `!`）始终走 `send`**：它要直接调用 RPC `bash`
+ * 或报「缺少命令」，绝不能作为引导 / 跟进文本发给模型。生成中执行
+ * `!command` 是允许的——Pi 会并行执行并把结果在回合结束后补进上下文。
+ *
+ * @param raw 输入框原文（已 trim）。
+ * @param streaming 当前是否在生成。
+ * @param streamingMode 生成中的默认语义。
+ * @returns 分流目标。
+ */
+export function routeComposerInput(
+  raw: string,
+  streaming: boolean,
+  streamingMode: "steer" | "followUp",
+): ComposerRoute {
+  if (!streaming) return "send";
+  if (parseComposerInput(raw).kind !== "prompt") return "send";
+  return streamingMode === "steer" ? "steer" : "followUp";
+}
+
 /**
  * 解析输入框内容。
  *

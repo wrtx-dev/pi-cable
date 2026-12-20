@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-19（M79：修复 Cmd+Q 后残留子进程 / macOS 后台运行提示）
+最后更新：2026-12-20（M80：生成中执行 !command；斜杠命令全英文）
 
 ---
 
@@ -75,6 +75,7 @@
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
 | M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
 | M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
+| M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2725,6 +2726,23 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 第二轮验证：`npm run lint` 通过；`npm test` 72 文件 / 523 例全绿；`npm run package` 通过；打包产物（隔离 user-data-dir + `--use-mock-keychain`）验证 `piApi.health()`（新 spawn 探针）返回 `1.8.0`，建立真实 Pi 运行时 + `sleep 30` + 在途 ssh 后单次 `app.quit()` 无任何残留；dev 通道同样验证 `health()` 正常、退出无残留。
 - 无需求变更（纯缺陷修复）；沿用 `AGENTS.md` §0 / §7.12 / §16。
 
+### M80 生成中执行 `!command` 与英文斜杠命令（2026-12-20）
+
+- 需求：
+  1. 输入框 `!command` 在本轮（turn）生成过程中也能直接执行；
+  2. 斜杠命令全英文，方便键盘操作。
+- 实现：
+  - `lib/bash-input.ts` 新增纯函数 `routeComposerInput(raw, streaming, mode)`：空闲 / 非 prompt 一律 `send`；生成中普通文本按设置走 `steer` / `followUp`，**`!command`（含空 `!`）始终走 `send`**（直接 RPC `bash` / 报缺少命令），不会被当普通文本发给模型；
+  - `Composer` 用该函数分流提交（保留原始文本再判第 0 列 `!`，防止先 trim 绕过保护）；生成中空输入占位符提示 `!command` 可直接执行，输入 `!` 时右下提示切换为「直接执行、不打断本轮」（`composer.hintBashStreaming`）；
+  - `App` 移除「生成中拒绝 `!command`」的 `rejectBashWhileStreaming` 与 `bash.blockedWhileStreaming` 文案；`sendSteer` / `sendFollowUp` 只负责普通文本，`sendMessage` 的 bash 分支在生成中同样可用（同一运行时同时只跑一条）；`!command` 状态按 `runtimeId` 保存，切换会话不会把结果/中止串到别的运行时；
+  - `composer-palette.ts` 的 `APP_ACTIONS` 增加英文 `command` 字段（对齐 TUI：`compact/copy/export/fork/clone/tree/reload/trust/session/new/name`），标签一律渲染为 `/${command}`；右侧说明改为「当前语言描述 · 应用动作（本机执行）」；过滤同时匹配英文命令名、动作 id（如 `rename`、`sessionInfo`）与本地化说明；与 Pi 命令同名时精确输入让应用动作排前；新增 `parseAppActionInput` 支持键盘直输 `/compact <说明>`（预填压缩确认框）与 `/name <名称>`（预填重命名框）；
+  - 同步 `AGENTS.md` §7.1（生成中 `!command`、英文斜杠命令标签/过滤/键盘直输、第 0 列规则、按运行时卡片）与 §7.13（英文命令名约定、`!command` 状态）。
+- 验证：
+  - `npm run lint` 通过；`npm test` 72 文件 / **532 例全绿**（新增 `routeComposerInput` 6 例、`buildSlashItems` 英文标签/过滤/说明/同名优先 4 例、`parseAppActionInput` 2 例）；`npm run package` 通过。
+  - 独立评审（§16.4）：发现 5 条（跨运行时 `!command` 卡片串会话高、`!` 占位符分支不可见、前导空白规则不一致、`/compact <说明>` / `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分）均已在同一分支修复并补测；修复后双通道复验见下。
+  - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi，CDP 驱动）：中文界面输入 `/` 显示 `/compact`、`/copy`…`/name` 英文标签与中文说明；`/compact dev focus` 回车打开压缩确认框并预填 `dev focus`；发起 6s 流式回合期间空输入框占位符含「!命令可直接执行」，输入 `!echo dev-hi` 后右下提示切为「不影响当前生成」，回车出现 BashCard「执行成功 / hi from bash」且回合仍在生成中，假 pi 日志为 `prompt` → `bash:echo dev-hi`（无 steer / follow-up）。
+  - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 user-data-dir + 同一假 pi）：`/compact focus on errors` 预填压缩框、`/name prefilled-name` 预填重命名框；流式回合中前导空白 `   !echo nope` 按普通文本走 steer（假 pi 日志 `steer:!echo nope`，未被当 bash），随后第 0 列 `!echo packaged2` 直接执行并显示「执行成功」，回合仍在生成；退出后无残留进程。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2791,6 +2809,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-20 | `feat/bash-during-turn-english-slash`（M80，独立 subagent 只读评审） | 5 条：跨运行时 `!command` 卡片串会话（高）、`!` 占位符分支不可见、前导空白规则在解析/Composer/测试间矛盾、`/compact <说明>` 与 `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分 | 全部修复：`!command` 按 runtimeId 保存卡片与结果/中止隔离；生成中占位符直接说明 `!command` 可执行，`!` 时改右下提示；Composer 保留原文再判第 0 列 `!`；`parseAppActionInput` 支持 `/compact`、`/name` 参数并预填对话框；同名冲突精确匹配时应用动作排前；补单测并双通道复测通过 |
 | 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
 | 2026-12-19 | `fix/quit-review-findings`（M79 第二轮，独立 subagent 复审 `c65b07a`） | 4 条可修：远程终端临时目录创建与退出清理竞态、`path-env`/`probe` 未按进程组跟踪、`probe`/`path-env` 退出期间仍会 spawn 且 `pendingKills` 未等待、回归测试缺组长先退出/同步强杀；1 条平台限制：Windows 无 Job Object 时父进程先退出后无法定位孙进程 | 4 条全部修复并补测试（`system-actions` 退出标志 + 多轮快照、`path-env`/`probe` 改 detached+group+`isTerminating` 短路、`terminateTrackedChildren` 等 `pendingKills`、新增 `child-registry-retained` / `child-registry-sync` 测试）；Windows 限制记入 §3 与 `TODO.md` P4；lint/test/package 与双通道复验通过 |
 | 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |

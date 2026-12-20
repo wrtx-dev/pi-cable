@@ -3,9 +3,10 @@
  *
  * 交互约定（AGENTS.md §7.1、§7.6）：
  * - 发送键由设置决定（Enter 或 Ctrl+Enter），Shift+Enter 始终换行；
- * - **生成中**发送不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
+ * - **生成中**发送普通文本不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
  *   `引导（steer）` 在本轮工具调用后立刻插入，`跟进（follow-up）` 等本轮结束；
  *   默认语义来自设置，输入区可临时切换，切换只影响这一次发送；
+ *   `!command` 例外：生成中仍直接走 RPC `bash`，不进入 steer / follow-up；
  * - 已排队的消息以 chip 形式挂在输入框上方，可一键清空（清掉的文本回填输入框）；
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
@@ -13,12 +14,14 @@
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
+import { routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
   type PaletteItem,
   type PaletteMode,
   buildFileItems,
   buildSlashItems,
+  parseAppActionInput,
 } from "@renderer/lib/composer-palette";
 import { Textarea } from "@renderer/components/ui/textarea";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -63,7 +66,8 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调；
+ *   第二个参数是键盘直输 `/compact <说明>`、`/name <名称>` 时的可选参数。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
  */
@@ -103,7 +107,7 @@ export function Composer({
   toolbar?: React.ReactNode;
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
-  onAppAction: (id: AppActionId) => void;
+  onAppAction: (id: AppActionId, argument?: string) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
    *
@@ -302,7 +306,10 @@ export function Composer({
    * 空内容不发送；发送期间禁用重复提交，避免同一条消息被提交两次。
    */
   const submit = useCallback(async () => {
-    const text = value.trim();
+    // 保留原始文本：`!command` 必须位于第 0 列（前导空白按普通文本），
+    // 若先 trim 再解析，粘贴的缩进 `!` 片段会被误当成 shell 执行。
+    const raw = value;
+    const text = raw.trim();
     if (!text || busy) return;
 
     setBusy(true);
@@ -313,20 +320,30 @@ export function Composer({
     setHistoryIndex(null);
     historyDraftRef.current = "";
     try {
-      // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
-      if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
-      else await onSend(text);
+      // 应用动作的英文斜杠命令可以直接键盘输入并回车执行（含 `/compact <说明>`、
+      // `/name <名称>` 的参数形式）；面板选中时走 pickPaletteItem，这里补上参数路径。
+      const appCommand = parseAppActionInput(raw);
+      if (appCommand) {
+        onAppAction(appCommand.action, appCommand.argument);
+        return;
+      }
+      // 生成中必须显式声明语义，否则 Pi 会直接拒绝普通 prompt；
+      // 但 `!command` 例外：它走 onSend（RPC `bash`），可以在本轮运行中直接执行。
+      const route = routeComposerInput(raw, streaming, streamingMode);
+      if (route === "steer") await onSteer(raw);
+      else if (route === "followUp") await onFollowUp(raw);
+      else await onSend(raw);
     } catch {
       // 发送失败时把文本还给用户，避免内容丢失 —— 但**只在输入框仍为空时**回填：
       // await 期间用户可能已经敲了新内容，无条件 setValue 会把新草稿整块抹掉
-      //（评审第 4 轮 #1）。
-      setValue((current) => (current === "" ? text : current));
+      //（评审第 4 轮 #1）。回填原始文本，保持前导空白与 `!` 语义不变。
+      setValue((current) => (current === "" ? raw : current));
     } finally {
       setBusy(false);
       // 提交后重新聚焦，保持连续输入的节奏。
       textareaRef.current?.focus();
     }
-  }, [busy, onFollowUp, onSend, onSteer, streaming, streamingMode, value]);
+  }, [busy, onAppAction, onFollowUp, onSend, onSteer, streaming, streamingMode, value]);
 
   /**
    * 清空排队消息，并把被清掉的文本回填到输入框。
@@ -674,9 +691,13 @@ export function Composer({
             {streaming
               ? [
                   escStops ? t("composer.hintStop") : "",
-                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
-                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
-                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
+                  // `!command` 在生成中直接走 bash，不进入 steers / follow-up：
+                  // 提示必须跟着变，否则用户会误以为这条也会排队或引导本轮。
+                  value.startsWith("!")
+                    ? t("composer.hintBashStreaming")
+                    : // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
+                      // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
+                      t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
                 ]
                   .filter(Boolean)
                   .join(" · ")
