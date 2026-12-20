@@ -127,9 +127,8 @@ const zhCN = {
   // ---- 输入区 ----
   "composer.placeholder": "向 Pi 描述你的任务…",
   "composer.placeholderStreaming": "生成中：输入要追加的内容（排队，不打断本轮）…",
-  "composer.placeholderSteer": "生成中：输入引导，本轮工具调用后立刻插入…",
-  "composer.placeholderFollowUp": "生成中：输入跟进，本轮结束后投递…",
-  "composer.placeholderBashStreaming": "生成中：输入 !命令，直接执行（不打断本轮）…",
+  "composer.placeholderSteer": "生成中：输入引导，本轮工具调用后立刻插入（!命令可直接执行）…",
+  "composer.placeholderFollowUp": "生成中：输入跟进，本轮结束后投递（!命令可直接执行）…",
   "composer.placeholderNoRuntime": "没有运行中的会话，先在侧边栏点开一个会话…",
   "composer.send": "发送",
   "composer.sendTooltip": "发送（Enter）",
@@ -892,9 +891,8 @@ const enUS: Record<MessageKey, string> = {
 
   "composer.placeholder": "Tell Pi what to do…",
   "composer.placeholderStreaming": "Generating: type an instruction to queue…",
-  "composer.placeholderSteer": "Generating: steer — inserted after this turn's tool calls…",
-  "composer.placeholderFollowUp": "Generating: follow-up — delivered after this turn…",
-  "composer.placeholderBashStreaming": "Generating: type !command to run it now without stopping this turn…",
+  "composer.placeholderSteer": "Generating: steer — inserted after this turn's tool calls (!command runs now)…",
+  "composer.placeholderFollowUp": "Generating: follow-up — delivered after this turn (!command runs now)…",
   "composer.placeholderNoRuntime": "No running session — open one from the sidebar first…",
   "composer.send": "Send",
   "composer.sendTooltip": "Send (Enter)",

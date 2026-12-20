@@ -28,6 +28,7 @@ import type { SessionStats } from "@shared/types";
  * @param props.open 是否打开。
  * @param props.stats 当前统计（用于展示压缩前的上下文占用）。
  * @param props.compacting 是否已经 在压缩（按钮置灰）。
+ * @param props.initialInstructions 打开时预填的自定义指令（`/compact <说明>` 用）。
  * @param props.onOpenChange 开关变化。
  * @param props.onConfirm 确认压缩（带回自定义指令；空串表示不指定）。
  */
@@ -35,25 +36,28 @@ export function CompactDialog({
   open,
   stats,
   compacting,
+  initialInstructions = "",
   onOpenChange,
   onConfirm,
 }: {
   open: boolean;
   stats: SessionStats | null;
   compacting: boolean;
+  initialInstructions?: string;
   onOpenChange: (open: boolean) => void;
   onConfirm: (customInstructions: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
   const context = stats?.contextUsage;
   /** 自定义压缩指令（对应 TUI `/compact <instructions>`）。 */
-  const [instructions, setInstructions] = useState("");
+  const [instructions, setInstructions] = useState(initialInstructions);
 
-  // 关闭时清空：下一次打开从空白开始，上一次的指令不该悄悄沿用。
-  // 放在「关闭」而不是「打开」这一拍 —— 打开时清空会让第一帧先画出旧文本再擦掉。
+  // 打开时按预填值（`/compact <说明>`）或空白初始化；关闭时清空，
+  // 下一次普通打开不会沿用上一次的指令。放在「打开/关闭」双分支，
+  // 避免预填文本第一帧被旧值覆盖。
   useEffect(() => {
-    if (!open) setInstructions("");
-  }, [open]);
+    setInstructions(open ? initialInstructions : "");
+  }, [initialInstructions, open]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

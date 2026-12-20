@@ -135,7 +135,59 @@ export function buildSlashItems(
     action: action.id,
   }));
 
-  return [...commandItems, ...actionItems];
+  const merged = [...commandItems, ...actionItems];
+  if (needle === "") return merged;
+
+  // 应用动作与同名 Pi 命令（扩展 / 模板）冲突时，精确输入该命令名让应用动作排前：
+  // 面板总是先插命令、再执行动作，否则 `/copy` ⏎ 会插入文本而不是执行动作。
+  const exactActions = merged.filter(
+    (item) => item.kind === "action" && item.label.slice(1).toLowerCase() === needle,
+  );
+  if (exactActions.length === 0) return merged;
+  const promoted = new Set(exactActions);
+  return [...exactActions, ...merged.filter((item) => !promoted.has(item))];
+}
+
+/**
+ * 一次提交被识别为应用动作命令的结果（含可选参数）。
+ *
+ * 只识别 `/command [argument]` 形式：命令在第一个字符、名称与 `APP_ACTIONS.command`
+ * 精确匹配（大小写不敏感）。应用动作同时出现在 `/` 面板和键盘直输里，
+ * 中文界面下也能直接敲 `/compact 只关注错误处理` 或 `/name 新名字` 后回车。
+ */
+export interface ParsedAppActionInput {
+  /** 命中的应用动作。 */
+  action: AppActionId;
+  /** 命令后的可选参数（已 trim；空串表示没有参数）。 */
+  argument: string;
+}
+
+/**
+ * 解析一条提交文本是否是应用动作命令。
+ *
+ * 规则（与 §7.1、§7.13 对齐）：
+ * - 必须以 `/` 开头（第 0 列，前导空白按普通文本）；
+ * - 命令名匹配 `APP_ACTIONS.command`；
+ * - 只有表格里带可选参数的 `/compact [instructions]` 与 `/name [name]`
+ *   接受参数；其他动作带多余参数时返回 null（交给 Pi 当普通输入处理，
+ *   避免把 `/copy some text` 这类消息截走）。
+ *
+ * @param raw 输入框原始文本（不要预先 trim 掉前导空白）。
+ * @returns 命中时返回动作与参数；否则 null。
+ */
+export function parseAppActionInput(raw: string): ParsedAppActionInput | null {
+  if (!raw.startsWith("/")) return null;
+  // 只去掉尾部空白，保留前导空白用于判断「必须在第 0 列」。
+  const match = /^\/(\S+)(?:[ \t]+([\s\S]*))?$/u.exec(raw.trimEnd());
+  if (!match) return null;
+  const name = (match[1] ?? "").toLowerCase();
+  const action = APP_ACTIONS.find((item) => item.command === name);
+  if (!action) return null;
+  const argument = (match[2] ?? "").trim();
+  if (argument !== "" && action.id !== "compact" && action.id !== "renameSession") {
+    return null;
+  }
+  return { action: action.id, argument };
 }
 
 /**

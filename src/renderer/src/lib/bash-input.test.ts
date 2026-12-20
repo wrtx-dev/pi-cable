@@ -1,8 +1,9 @@
 /**
  * `!command` 的解析（AGENTS.md §7.13）。
  *
- * 这里的边界都很实际：`!` 后面只有空格时不能执行空命令、`!` 前有空格时仍算
- * bash 模式（用户先敲了空格再敲叹号很常见）、`!!` 不是「转义」。
+ * 这里的边界都很实际：`!` 后面只有空格时不能执行空命令、`!` 必须在第 0 列
+ * （前导空白按普通文本，避免粘贴缩进的代码片段被当作 shell 执行）、
+ * `!!` 不是「转义」。
  */
 
 import { describe, expect, it } from "vitest";
@@ -66,5 +67,12 @@ describe("routeComposerInput（生成中分流）", () => {
     expect(routeComposerInput("!git status", true, "steer")).toBe("send");
     expect(routeComposerInput("!git status", true, "followUp")).toBe("send");
     expect(routeComposerInput("!   ", true, "steer")).toBe("send");
+  });
+});
+
+describe("routeComposerInput 与原始前导空白", () => {
+  it("前导空白保留普通文本语义（不在生成中被当成 bash）", () => {
+    expect(routeComposerInput("   !ls", true, "steer")).toBe("steer");
+    expect(routeComposerInput("   !ls", false, "steer")).toBe("send");
   });
 });
