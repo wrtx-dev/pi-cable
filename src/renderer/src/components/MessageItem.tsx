@@ -14,6 +14,7 @@ import { Suspense, lazy, memo } from "react";
 import { ThinkingBlock } from "@renderer/components/ThinkingBlock";
 import { CompactionSummaryCard } from "@renderer/components/CompactionCard";
 import { ToolCallCard } from "@renderer/components/ToolCallCard";
+import { BashCard } from "@renderer/components/BashCard";
 import type { ChatEntry, ToolRun } from "@renderer/lib/chat-state";
 import { imageMarkerText } from "@renderer/lib/image-marker";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -169,37 +170,27 @@ function AssistantBubble({
 /**
  * 直接执行 shell 命令的消息块。
  *
+ * 与实时执行中的 `BashCard` 共用同一组件：命令结束后临时卡片转成
+ * `bashExecution` 消息条目，外观不应发生跳变；只是没有关闭按钮。
+ *
  * @param props.message shell 执行消息。
  */
 function BashBubble({ message }: { message: BashExecutionMessage }): JSX.Element {
-  const { t } = useSettings();
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border">
-      <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
-        <span className="font-mono text-2xs text-muted-foreground">$</span>
-        <span className="truncate font-mono text-xs">{message.command}</span>
-        {/* 退出码非 0 时用危险色提示，便于快速定位失败命令。 */}
-        <span
-          className={cn(
-            "ml-auto shrink-0 font-mono text-2xs",
-            message.exitCode === 0 ? "text-muted-foreground" : "text-destructive",
-          )}
-        >
-          {message.cancelled ? t("tool.failed") : `exit ${message.exitCode ?? "?"}`}
-        </span>
-      </div>
-      {message.output.trim() !== "" ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs leading-relaxed">
-          {message.output}
-        </pre>
-      ) : null}
-      {message.truncated ? (
-        <div className="border-t border-border px-3 py-1 text-2xs text-muted-foreground">
-          {t("tool.truncated")}
-          {message.fullOutputPath ? ` ${message.fullOutputPath}` : ""}
-        </div>
-      ) : null}
-    </div>
+    <BashCard
+      historical
+      execution={{
+        command: message.command,
+        running: false,
+        result: {
+          output: message.output,
+          exitCode: message.exitCode,
+          cancelled: message.cancelled,
+          truncated: Boolean(message.truncated),
+          fullOutputPath: message.fullOutputPath,
+        },
+      }}
+    />
   );
 }
 

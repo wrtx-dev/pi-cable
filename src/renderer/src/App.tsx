@@ -12,6 +12,7 @@ import { ChatView } from "@renderer/components/ChatView";
 import { Composer } from "@renderer/components/Composer";
 import type { BashExecution } from "@renderer/components/BashCard";
 import { parseComposerInput } from "@renderer/lib/bash-input";
+import { bashExecutionMatchesResult } from "@renderer/lib/chat-state";
 import type { CreateWorkspaceResult } from "@renderer/components/NewWorkspaceDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
@@ -360,6 +361,9 @@ export function App(): JSX.Element {
   const activeRuntimeId = runtimes.activeId ?? "";
   /** 当前显示会话的 `!command` 状态。 */
   const bash = activeRuntimeId === "" ? null : bashByRuntime[activeRuntimeId] ?? null;
+  /** 当前活动运行时的 ref：异步 `!command` 完成时据此判断结果是否属于前台会话。 */
+  const activeRuntimeRef = useRef<string | null>(runtimes.activeId);
+  activeRuntimeRef.current = runtimes.activeId;
 
   /**
    * 更新某个运行时的 `!command` 状态；传 null 清除该运行时的卡片。
@@ -378,6 +382,28 @@ export function App(): JSX.Element {
       return { ...previous, [runtimeId]: execution };
     });
   }, []);
+
+  /**
+   * 真正显示的 `!command` 卡片。
+   *
+   * 后台完成的卡片与切回后 `get_messages` 带回的 `bashExecution` 历史可能重合：
+   * 若历史里已经有同一条结果，就不再显示临时卡片，避免同一命令出现两张。
+   */
+  const visibleBash = useMemo(() => {
+    if (!bash || bash.running || !bash.result || bash.result.error !== undefined) return bash;
+    const shown = chat.entries.some(
+      (entry) =>
+        entry.message.role === "bashExecution" &&
+        bashExecutionMatchesResult(entry.message, bash.command, bash.result!),
+    );
+    return shown ? null : bash;
+  }, [bash, chat.entries]);
+
+  // 历史已包含该结果时清掉残留的临时卡片状态，避免之后再次切入又冒出来。
+  useEffect(() => {
+    if (activeRuntimeId === "" || !bash || bash.running || bash.result?.error !== undefined) return;
+    if (visibleBash === null) setBashFor(activeRuntimeId, null);
+  }, [activeRuntimeId, bash, setBashFor, visibleBash]);
 
   // 运行时被关闭后清掉对应卡片，避免 Map 留垃圾；切到后台但仍在列表里的会话保留。
   useEffect(() => {
@@ -646,7 +672,17 @@ export function App(): JSX.Element {
       // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
       // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再按所属运行时更新卡片。
       void controller.runBash(command).then((result) => {
-        setBashFor(runtimeId, { command, running: false, result });
+        // 命令结束：正常结果转成与 Pi 历史同构的 `bashExecution` 消息条目，
+        // 卡片按时间顺序留在消息流里；否则完成后的临时卡片会一直钉在输入框上方，
+        // 新消息只能插在它前面，还会让 ChatView 在空态 / 非空两棵根节点间切换闪烁。
+        // 只有仍在显示该运行时的前台（且无 IPC 错误）才能安全写入当前 chat reducer。
+        if (result.error === undefined && activeRuntimeRef.current === runtimeId) {
+          controller.appendBashExecution(command, result);
+          setBashFor(runtimeId, null);
+        } else {
+          // 后台完成或 IPC 失败：保留卡片（失败可手动关闭；后台成功在切回时可见）。
+          setBashFor(runtimeId, { command, running: false, result });
+        }
         // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
         void controller.refreshSessions();
       });
@@ -744,7 +780,7 @@ export function App(): JSX.Element {
           return;
         }
         case "fork":
-          if (chat.streaming) {
+          if (chat.streaming || bash?.running) {
             setActionError(t("error.branchWhileStreaming"));
             return;
           }
@@ -781,8 +817,9 @@ export function App(): JSX.Element {
           setTreeOpen(true);
           return;
         case "clone": {
-          // 生成中不做这类操作：它会换掉会话文件并整体回填，把在途的流丢掉。
-          if (chat.streaming) {
+          // 生成中或 `!command` 运行中不做这类操作：它会换掉会话文件并整体回填，
+          // 把在途的流 / bash 结果丢进错误的会话。
+          if (chat.streaming || bash?.running) {
             setActionError(t("error.branchWhileStreaming"));
             return;
           }
@@ -1537,7 +1574,7 @@ export function App(): JSX.Element {
     !chat.streaming &&
     chat.retry === null &&
     !chat.compacting &&
-    bash === null;
+    visibleBash === null;
 
   /**
    * 空会话居中布局是否生效。
@@ -1801,7 +1838,7 @@ export function App(): JSX.Element {
                     workspace={workspace}
                     streaming={chat.streaming}
                     retry={chat.retry}
-                    bash={bash}
+                    bash={visibleBash}
                     onAbortBash={() => void controller.abortBash()}
                     onDismissBash={() => {
                       if (activeRuntimeId !== "") setBashFor(activeRuntimeId, null);
@@ -1952,7 +1989,7 @@ export function App(): JSX.Element {
       <TreeDialog
         open={treeOpen}
         onOpenChange={setTreeOpen}
-        forkDisabled={chat.streaming}
+        forkDisabled={chat.streaming || Boolean(bash?.running)}
         load={controller.getTree}
         onFork={async (entryId) => {
           const outcome = await controller.forkFrom(entryId);

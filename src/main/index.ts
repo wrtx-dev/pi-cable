@@ -595,7 +595,9 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
       // 那种情况也算「有任务」，不能回收进程。
       runtimeManager?.update(runtimeId, {
         streaming: false,
-        busy: service.getPendingExtensionUi().length > 0,
+        busy:
+          service.getPendingExtensionUi().length > 0 ||
+          service.isBashRunning?.() === true,
       });
       // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
       // 但「跑完」不等于「可以回收」：若还在等扩展提问的回答（busy），回收会连带
@@ -640,7 +642,9 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     // notify / setStatus 这类一次性通知不阻塞扩展命令，不能拿它们点圆点 ——
     // 否则 notify 之后没有对应的回答事件，圆点会一直亮着（实测踩到过）。
     runtimeManager?.update(runtimeId, {
-      busy: service.getPendingExtensionUi().length > 0,
+      busy:
+        service.getPendingExtensionUi().length > 0 ||
+        service.isBashRunning?.() === true,
     });
   });
 }
@@ -1451,7 +1455,7 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.ABORT_RETRY, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abortRetry(),
   );
-  ipcMain.handle(IPC_RUNTIME.BASH, (_event, runtimeId: string, command: unknown) => {
+  ipcMain.handle(IPC_RUNTIME.BASH, async (_event, runtimeId: string, command: unknown) => {
     // 渲染层不可信（§10）：命令必须是字符串，且给个长度上限
     // （误粘贴整份文件会变成一条超长命令行）。
     if (typeof command !== "string" || command.trim() === "") {
@@ -1462,7 +1466,15 @@ function registerRuntimeHandlers(): void {
     if (command.length > BASH_COMMAND_LIMIT) {
       throw new Error(tm("main.commandTooLong", { limit: BASH_COMMAND_LIMIT }));
     }
-    return requireRuntime(runtimeId).service.runBash(command);
+    const entry = requireRuntime(runtimeId);
+    const task = entry.service.runBash(command);
+    // 运行中标记为有任务：切到别的会话时 `canRecycle` 不能把这条 `!command` 回收杀掉。
+    manager.refreshBusy(runtimeId);
+    try {
+      return await task;
+    } finally {
+      manager.refreshBusy(runtimeId);
+    }
   });
   ipcMain.handle(IPC_RUNTIME.ABORT_BASH, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abortBash(),

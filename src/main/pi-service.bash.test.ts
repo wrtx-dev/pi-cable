@@ -86,14 +86,30 @@ describe("PiService.runBash", () => {
     expect(result.exitCode).toBeUndefined();
   });
 
-  it("输出被截断时保留标记", async () => {
+  it("输出被截断时保留标记与完整输出路径", async () => {
     const { service } = await createService({
       output: "partial",
       exitCode: 0,
       cancelled: false,
       truncated: true,
+      fullOutputPath: "/tmp/pi-bash-full.log",
     });
-    await expect(service.runBash("seq 1 100000")).resolves.toMatchObject({ truncated: true });
+    await expect(service.runBash("seq 1 100000")).resolves.toMatchObject({
+      truncated: true,
+      fullOutputPath: "/tmp/pi-bash-full.log",
+    });
+  });
+
+  it("runBash 期间 isBashRunning 为 true，结束后（含 stop 拒绝）复位", async () => {
+    const { service, fake } = await createService({ output: "", cancelled: false, truncated: false });
+    expect(service.isBashRunning()).toBe(false);
+    // 不回包：模拟命令仍在跑。
+    fake.handle = () => undefined;
+    const pending = service.runBash("sleep 5");
+    expect(service.isBashRunning()).toBe(true);
+    await service.stop();
+    await expect(pending).rejects.toThrow();
+    expect(service.isBashRunning()).toBe(false);
   });
 
   it("字段缺失时给出安全的默认值（输出空串、无退出码）", async () => {

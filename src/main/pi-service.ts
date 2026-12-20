@@ -173,6 +173,9 @@ export class PiService {
   /** 当前传输层各个监听器的解绑函数。 */
   private detachers: Array<() => void> = [];
 
+  /** 正在运行的 `!command` 数量（`runBash` 通过 RPC 等待响应期间 > 0）。 */
+  private bashRunning = 0;
+
   /**
    * 启动代际计数：`stop()` 会递增它，使所有在途的 `start()` 立刻失效。
    *
@@ -938,19 +941,40 @@ export class PiService {
    * @returns 输出、退出码与中止 / 截断标记。
    */
   async runBash(command: string): Promise<BashResult> {
-    const data = await this.request<{
-      output?: unknown;
-      exitCode?: unknown;
-      cancelled?: unknown;
-      truncated?: unknown;
-    }>("bash", { command }, BASH_TIMEOUT_MS);
+    this.bashRunning += 1;
+    try {
+      const data = await this.request<{
+        output?: unknown;
+        exitCode?: unknown;
+        cancelled?: unknown;
+        truncated?: unknown;
+        fullOutputPath?: unknown;
+      }>("bash", { command }, BASH_TIMEOUT_MS);
 
-    return {
-      output: typeof data?.output === "string" ? data.output : "",
-      exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
-      cancelled: data?.cancelled === true,
-      truncated: data?.truncated === true,
-    };
+      return {
+        output: typeof data?.output === "string" ? data.output : "",
+        exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
+        cancelled: data?.cancelled === true,
+        truncated: data?.truncated === true,
+        ...(typeof data?.fullOutputPath === "string"
+          ? { fullOutputPath: data.fullOutputPath }
+          : {}),
+      };
+    } finally {
+      this.bashRunning = Math.max(0, this.bashRunning - 1);
+    }
+  }
+
+  /**
+   * 是否有 `!command` 正在运行。
+   *
+   * 运行时管理器据此把会话视为「有任务」：切走时不能回收子进程，否则
+   * `!sleep …` 会被连带杀掉、结果丢失（§7.12 / §7.13）。
+   *
+   * @returns 正在运行 bash 时 true。
+   */
+  isBashRunning(): boolean {
+    return this.bashRunning > 0;
   }
 
   /**

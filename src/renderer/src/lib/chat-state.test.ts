@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatReducer, initialChatState } from "./chat-state";
+import { bashExecutionMatchesResult, chatReducer, initialChatState } from "./chat-state";
 import type { AssistantMessage, UserMessage } from "@shared/types";
 
 const userMessage = (text: string, timestamp: number): UserMessage => ({
@@ -60,6 +60,59 @@ describe("chatReducer", () => {
     const state = chatReducer(initialChatState, { type: "reset", entries: [] });
     expect(state.entries).toHaveLength(0);
     expect(state.toolRuns).toEqual({});
+  });
+
+  it("appendBashExecution 把完成的 !command 追加为消息尾部的 bashExecution 条目", () => {
+    let state = chatReducer(initialChatState, {
+      type: "event",
+      event: { type: "message_start", message: userMessage("先问一句", 1) },
+    });
+    state = chatReducer(state, {
+      type: "appendBashExecution",
+      command: "echo hi",
+      timestamp: 123,
+      result: { output: "hi\n", exitCode: 0, cancelled: false, truncated: false },
+    });
+    expect(state.entries).toHaveLength(2);
+    expect(state.entries[1]).toMatchObject({
+      key: "entry-2",
+      streaming: false,
+      message: {
+        role: "bashExecution",
+        command: "echo hi",
+        output: "hi\n",
+        exitCode: 0,
+        cancelled: false,
+        truncated: false,
+        timestamp: 123,
+      },
+    });
+    // 后续新消息排在 bashExecution 之后，卡片不再钉在输入框上方。
+    state = chatReducer(state, {
+      type: "event",
+      event: { type: "message_start", message: userMessage("后续消息", 2) },
+    });
+    expect(state.entries.map((entry) => entry.message.role)).toEqual([
+      "user",
+      "bashExecution",
+      "user",
+    ]);
+    expect(state.nextKey).toBe(4);
+  });
+
+  it("appendBashExecution 忽略 IPC 失败结果（不伪造没有退出码的历史消息）", () => {
+    const state = chatReducer(initialChatState, {
+      type: "appendBashExecution",
+      command: "echo hi",
+      result: {
+        output: "",
+        cancelled: false,
+        truncated: false,
+        error: "runtime gone",
+      },
+    });
+    expect(state.entries).toHaveLength(0);
+    expect(state.nextKey).toBe(1);
   });
 });
 
@@ -273,5 +326,45 @@ describe("重试的收尾", () => {
     const cancelled = chatReducer(startRetry(), { type: "clearRetry" });
     const started = chatReducer(cancelled, { type: "event", event: { type: "agent_start" } });
     expect(started.retryCancelled).toBe(false);
+  });
+});
+
+describe("bashExecutionMatchesResult（后台完成卡片与历史去重）", () => {
+  it("命令 / 输出 / 退出码一致时命中，display-payload 截断的历史也算命中", () => {
+    const base = {
+      role: "bashExecution" as const,
+      command: "echo hi",
+      output: "hi\n",
+      exitCode: 0,
+      cancelled: false,
+      truncated: false,
+      timestamp: 1,
+    };
+    const result = { output: "hi\n", exitCode: 0, cancelled: false, truncated: false };
+    expect(bashExecutionMatchesResult(base, "echo hi", result)).toBe(true);
+    expect(bashExecutionMatchesResult(base, "echo other", result)).toBe(false);
+
+    // 历史被主进程裁到 64KB（truncated 也被 display-payload 改写成对象）。
+    const huge = "x".repeat(64 * 1024);
+    const truncatedHistory = {
+      ...base,
+      output: huge,
+      truncated: { fullChars: huge.length + 10 } as unknown as boolean,
+    };
+    expect(
+      bashExecutionMatchesResult(
+        truncatedHistory,
+        "echo hi",
+        { output: huge + "0123456789", exitCode: 0, cancelled: false, truncated: false },
+      ),
+    ).toBe(false);
+    // 截断标记不一致（结果本身未截断）不应视为同一条。
+    expect(
+      bashExecutionMatchesResult(
+        truncatedHistory,
+        "echo hi",
+        { output: huge + "0123456789", exitCode: 0, cancelled: false, truncated: true },
+      ),
+    ).toBe(true);
   });
 });

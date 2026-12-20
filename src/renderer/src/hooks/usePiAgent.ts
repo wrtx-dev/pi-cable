@@ -157,6 +157,12 @@ export interface PiAgentController {
    * @returns 输出 / 退出码 / 中止与截断标记。
    */
   runBash: (command: string) => Promise<BashResult>;
+  /**
+   * 把一条已完成的 `!command` 结果追加到消息流（`bashExecution` entry）。
+   *
+   * 只能由当前活动运行时调用：dispatch 作用于本 hook 当前显示的会话。
+   */
+  appendBashExecution: (command: string, result: BashResult) => void;
   /** 中止正在运行的 bash。 */
   abortBash: () => Promise<void>;
   /** 新建会话。 */
@@ -266,6 +272,12 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    */
   const [bashLive, setBashLive] = useState("");
   const [stderrTail, setStderrTail] = useState("");
+  /**
+   * 会话快照加载中：此时到达的 `!command` 结果先排队，等 `reset` 落地后再追加，
+   * 否则会被随后返回的旧快照整体覆盖掉（切走再切回时容易撞上）。
+   */
+  const loadInFlightRef = useRef(false);
+  const pendingBashResultsRef = useRef<Array<{ command: string; result: BashResult }>>([]);
 
   // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（卡片状态按 runtimeId 保留在 App）。
   useEffect(() => {
@@ -402,6 +414,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       return;
     }
     let cancelled = false;
+    loadInFlightRef.current = true;
+    pendingBashResultsRef.current = [];
 
     /**
      * 拉取该运行时的完整快照。
@@ -442,6 +456,18 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
 
+        // 加载期间完成的 `!command` 在 `reset` 之后按顺序补进新列表。
+        const pendingBash = pendingBashResultsRef.current.splice(0);
+        loadInFlightRef.current = false;
+        for (const item of pendingBash) {
+          dispatch({
+            type: "appendBashExecution",
+            command: item.command,
+            result: item.result,
+            timestamp: Date.now(),
+          });
+        }
+
         await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
       } catch (error) {
         if (cancelled) return;
@@ -451,6 +477,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         });
       } finally {
         if (!cancelled) {
+          loadInFlightRef.current = false;
           bootedRef.current = true;
           setBooting(false);
         }
@@ -470,6 +497,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
      */
     return () => {
       cancelled = true;
+      loadInFlightRef.current = false;
+      pendingBashResultsRef.current = [];
     };
   }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
 
@@ -797,6 +826,21 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     },
     [reportError, runtimeId],
   );
+
+  /**
+   * 把已完成的 `!command` 追加为 `bashExecution` 消息条目。
+   *
+   * 卡片的短命 `BashCard` 只在运行中 / 失败时需要；正常结束后转成消息流条目，
+   * 由 `MessageItem` 的 `BashBubble` 按历史会话同一形态渲染，后续消息排在后面。
+   */
+  const appendBashExecution = useCallback((command: string, result: BashResult): void => {
+    if (result.error !== undefined) return;
+    if (loadInFlightRef.current) {
+      pendingBashResultsRef.current.push({ command, result });
+      return;
+    }
+    dispatch({ type: "appendBashExecution", command, result, timestamp: Date.now() });
+  }, []);
 
   const abortBash = useCallback(async () => {
     if (runtimeId === "") return;
@@ -1158,6 +1202,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       clearQueue,
       stop,
       runBash,
+      appendBashExecution,
       abortBash,
       abortRetry,
       newSession,
@@ -1203,6 +1248,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       clearQueue,
       stop,
       runBash,
+      appendBashExecution,
       abortBash,
       abortRetry,
       newSession,

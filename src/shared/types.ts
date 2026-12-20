@@ -1190,6 +1190,8 @@ export interface BashResult {
   cancelled: boolean;
   /** 输出是否被截断（完整内容在 Pi 的临时文件里，界面只提示）。 */
   truncated: boolean;
+  /** 截断时完整输出的落盘路径（docs/rpc-commands.md `bash` 响应）。 */
+  fullOutputPath?: string;
   /**
    * 执行失败的原因（IPC 失败 / 超时 / 运行时已结束）。
    *

@@ -33,6 +33,9 @@ interface FakeService {
   stopped: boolean;
   /** 是否已经「启动」（仅用于断言不应该在启动前拉状态）。 */
   started: boolean;
+  /** 模拟 `!command` 是否正在跑。 */
+  bashRunning: boolean;
+  isBashRunning(): boolean;
   getState(): Promise<SessionState>;
   stop(): Promise<void>;
   getPendingExtensionUi(): unknown[];
@@ -62,6 +65,8 @@ function setup(options: { sessionFile?: string } = {}): {
       const service: FakeService = {
         stopped: false,
         started: false,
+        bashRunning: false,
+        isBashRunning: () => service.bashRunning,
         getState: async () => {
           // 真实实现里 transport 还没起来时 `getState()` 会抛「Pi 未运行」，
           // 这里用同一语义模拟：调用方（ensure）必须在启动完成之后才拉状态。
@@ -207,6 +212,22 @@ describe("RuntimeManager.ensure", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("有 `!command` 在跑时不能按空闲回收", async () => {
+    const { manager, created, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    manager.acknowledge(info.id);
+    // 刚 ensure 完仍在保护窗口；这里直接构造一个已过保护窗口的条目验证 bash 判据。
+    const fake = created[0] as FakeService;
+    fake.bashRunning = true;
+    expect(manager.canRecycle(info.id)).toBe(false);
+    // 即使 busy 未同步，也要动态检查 service.isBashRunning()。
+    manager.update(info.id, { busy: false });
+    expect(manager.canRecycle(info.id)).toBe(false);
+    fake.bashRunning = false;
+    manager.refreshBusy(info.id);
+    expect(manager.canRecycle(info.id)).toBe(true);
   });
 
   it("复用失败（进程刚好退出）时摘掉重建，而不是把报错抛给界面", async () => {
