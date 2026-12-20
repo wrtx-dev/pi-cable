@@ -403,7 +403,28 @@ export class RuntimeManager {
     if (!entry) return false;
     if (entry.starting) return false;
     if (entry.streaming || entry.busy) return false;
+    // `!command` 正在执行也算有任务（空闲会话切走时不能把它的 shell 一起回收杀）。
+    if (entry.service.isBashRunning?.() === true) return false;
     return Date.now() >= entry.pinnedUntil;
+  }
+
+  /**
+   * 重新计算并广播某个运行时的 `busy` 标记（例如 `!command` 开始 / 结束时）。
+   *
+   * 只有真的变化才通知，避免侧边栏圆点与 `runtime:info` 抖动。
+   *
+   * @param runtimeId 运行时 id。
+   */
+  refreshBusy(runtimeId: string): void {
+    const entry = this.entries.get(runtimeId);
+    if (!entry) return;
+    const busy =
+      entry.streaming ||
+      entry.service.getPendingExtensionUi().length > 0 ||
+      entry.service.isBashRunning?.() === true;
+    if (busy === entry.busy) return;
+    entry.busy = busy;
+    this.onStatus(runtimeId, busy);
   }
 
   /**
@@ -463,7 +484,10 @@ export class RuntimeManager {
    */
   private refreshFlags(entry: RuntimeEntry, streaming: boolean): void {
     entry.streaming = streaming;
-    entry.busy = streaming || entry.service.getPendingExtensionUi().length > 0;
+    entry.busy =
+      streaming ||
+      entry.service.getPendingExtensionUi().length > 0 ||
+      entry.service.isBashRunning?.() === true;
   }
 
   /**

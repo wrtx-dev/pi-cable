@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-20（M80：生成中执行 !command；斜杠命令全英文）
+最后更新：2026-12-20（M81：!command 完成卡片进入消息流，修复残留与闪烁）
 
 ---
 
@@ -76,6 +76,7 @@
 | M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
 | M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
 | M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
+| M81 `!command` 完成卡片进入消息流 | 修复 `!command` 完成后临时 `BashCard` 一直钉在输入框上方、新消息只能插在其前面且界面闪烁：正常结束后追加为 `bashExecution` 消息条目（与历史重载同构），按时间顺序留在消息流；空态 / 非空不再因残留卡片切换渲染树（§7.1、§7.13） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2743,6 +2744,21 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi，CDP 驱动）：中文界面输入 `/` 显示 `/compact`、`/copy`…`/name` 英文标签与中文说明；`/compact dev focus` 回车打开压缩确认框并预填 `dev focus`；发起 6s 流式回合期间空输入框占位符含「!命令可直接执行」，输入 `!echo dev-hi` 后右下提示切为「不影响当前生成」，回车出现 BashCard「执行成功 / hi from bash」且回合仍在生成中，假 pi 日志为 `prompt` → `bash:echo dev-hi`（无 steer / follow-up）。
   - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 user-data-dir + 同一假 pi）：`/compact focus on errors` 预填压缩框、`/name prefilled-name` 预填重命名框；流式回合中前导空白 `   !echo nope` 按普通文本走 steer（假 pi 日志 `steer:!echo nope`，未被当 bash），随后第 0 列 `!echo packaged2` 直接执行并显示「执行成功」，回合仍在生成；退出后无残留进程。
 
+### M81 `!command` 完成卡片进入消息流（2026-12-20）
+
+- 现象：`!command` 结束后临时 `BashCard` 一直留在页尾（空会话时贴在输入框上方，有消息时仍排在所有消息之后）；有新消息时 ChatView 还要从空态分支切到虚拟列表分支，卡片被重挂、界面闪烁。
+- 修复：
+  - `chat-state.ts` 新增 `appendBashExecution` action：正常结束的 `!command` 结果追加为与 Pi 历史同构的 `bashExecution` 消息条目（`timestamp`、`nextKey` 递增；IPC 失败结果忽略，不伪造无退出码历史消息）；
+  - `usePiAgent` 暴露 `appendBashExecution`；`App` 在结果返回时按 `activeRuntimeRef` 判断：前台正常结果追加条目并清除临时卡片状态；后台完成 / IPC 失败仍保留可关闭卡片兜底；切回加载历史时若 `get_messages` 已带回同一条结果，`bashExecutionMatchesResult` 去重并清除临时卡片；加载快照期间到达的本地结果排队到 `reset` 之后追加，避免被旧快照覆盖；
+  - `BashCard` 支持 `historical` 与可选 `onAbort` / `onDismiss`；`MessageItem` 的 `BashBubble` 改为复用同一 `BashCard`（无关闭按钮、保留截断路径），完成前后外观一致；`runBash` 归一化补 `fullOutputPath`；
+  - 独立评审（§16.4）发现并补修：`!command` 未计入运行时 busy（空闲会话切走会被回收杀掉，已加 `service.isBashRunning()` 到 `canRecycle` / `busy` / `refreshBusy`）、后台完成切回后临时卡片与历史重复（去重）、加载快照覆盖本地结果（排队）、`/clone` / `/fork` 未拦 bash 运行（对齐 `error.branchWhileStreaming`）；
+  - 单测：`chat-state.test.ts` 覆盖完成追加、后续消息排序、IPC 失败忽略、历史去重匹配；`pi-service.bash.test.ts` 覆盖 `fullOutputPath` 与 `isBashRunning`（含 stop 后复位）；`runtime-manager.test.ts` 覆盖 bash 运行中不可回收；同步 `AGENTS.md` §7.1、§7.12、§7.13。
+- 验证：
+  - `npm run lint` 通过；`npm test` 72 文件 / **537 例全绿**；`npm run package` 通过。
+  - 打包产物（隔离 user-data-dir + 假 pi，CDP）：空会话执行 `!echo bug-test` 完成后 `[data-bash-card]` = 0、`[data-bash-history]` = 1，卡片位于消息流顶部（距输入框 539px）；再发送新消息后该卡片 DOM 节点仍 `isConnected`（未重挂），仍为 1 条历史卡片且位于后续消息之前；流式回合中执行 `!echo during-stream` 完成后同样转为历史条目（无 live card），回合继续生成。
+  - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi）：`!echo dev-bug` 完成后 live card = 0、history card = 1，内容与成功状态正确。
+  - 已知限制：流式回合中完成的 `!command` 本地即时追加到当前消息末尾；Pi 在 `agent_end` 时才把同一条 `bashExecution` 补到本轮末尾，若本轮之后还有多段助手消息，切走/重载后该卡片位置可能后移（内容不丢）。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2809,6 +2825,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
 | 2026-12-20 | `feat/bash-during-turn-english-slash`（M80，独立 subagent 只读评审） | 5 条：跨运行时 `!command` 卡片串会话（高）、`!` 占位符分支不可见、前导空白规则在解析/Composer/测试间矛盾、`/compact <说明>` 与 `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分 | 全部修复：`!command` 按 runtimeId 保存卡片与结果/中止隔离；生成中占位符直接说明 `!command` 可执行，`!` 时改右下提示；Composer 保留原文再判第 0 列 `!`；`parseAppActionInput` 支持 `/compact`、`/name` 参数并预填对话框；同名冲突精确匹配时应用动作排前；补单测并双通道复测通过 |
 | 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
 | 2026-12-19 | `fix/quit-review-findings`（M79 第二轮，独立 subagent 复审 `c65b07a`） | 4 条可修：远程终端临时目录创建与退出清理竞态、`path-env`/`probe` 未按进程组跟踪、`probe`/`path-env` 退出期间仍会 spawn 且 `pendingKills` 未等待、回归测试缺组长先退出/同步强杀；1 条平台限制：Windows 无 Job Object 时父进程先退出后无法定位孙进程 | 4 条全部修复并补测试（`system-actions` 退出标志 + 多轮快照、`path-env`/`probe` 改 detached+group+`isTerminating` 短路、`terminateTrackedChildren` 等 `pendingKills`、新增 `child-registry-retained` / `child-registry-sync` 测试）；Windows 限制记入 §3 与 `TODO.md` P4；lint/test/package 与双通道复验通过 |

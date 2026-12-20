@@ -11,6 +11,8 @@ import { buildImageMarker } from "@renderer/lib/image-marker";
 import type {
   AgentMessage,
   AssistantMessage,
+  BashExecutionMessage,
+  BashResult,
   AssistantStreamEvent,
   ContentBlock,
   ImageContent,
@@ -124,7 +126,16 @@ export type ChatAction =
   | { type: "clearError" }
   | { type: "markStopped" }
   /** 用户主动取消重试（`abort_retry`）：只摘掉重试卡片，不改变流式标志。 */
-  | { type: "clearRetry" };
+  | { type: "clearRetry" }
+  /**
+   * 把一条已完成的 `!command` 结果追加为真正的消息条目（`bashExecution`）。
+   *
+   * 完成后不能再以页尾临时卡片（`BashCard`）常驻：它会一直钉在输入框上方，
+   * 新消息还只能插到它前面，并让 ChatView 在空态 / 非空两棵根节点间切换闪烁。
+   * 追加成与 Pi 历史落盘同构的 `bashExecution` 条目后，卡片按时间顺序进入消息流，
+   * 后续消息自然排在它后面。
+   */
+  | { type: "appendBashExecution"; command: string; result: BashResult; timestamp?: number };
 
 /** 初始状态：空会话、无工具、空闲。 */
 export const initialChatState: ChatState = {
@@ -265,6 +276,39 @@ function toEntries(
 }
 
 /**
+ * 判断一条历史 `bashExecution` 消息是否就是本次已完成的 `!command` 结果。
+ *
+ * 后台完成时 UI 仍保留着本地完成的卡片、而切回该运行时后 `get_messages`
+ * 又带回同一条历史；两侧比对命令、退出码与输出即可避免重复显示。
+ * `truncated` 在主进程展示裁剪后可能是 `{ fullChars }` 对象，按真值比较。
+ *
+ * @param message 历史消息。
+ * @param command 命令文本。
+ * @param result 本次结果。
+ * @returns 同一条结果时 true。
+ */
+export function bashExecutionMatchesResult(
+  message: BashExecutionMessage,
+  command: string,
+  result: BashResult,
+): boolean {
+  if (message.command !== command) return false;
+  if (message.exitCode !== result.exitCode) return false;
+  if (message.cancelled !== result.cancelled) return false;
+  const truncated =
+    typeof message.truncated === "object" ? true : message.truncated === true;
+  if (truncated !== result.truncated) return false;
+  if (message.output === result.output) return true;
+  // 历史载荷可能被 display-payload 截到 64KB：本地结果以前缀开头也视为同一条。
+  return (
+    message.output !== "" &&
+    result.output.startsWith(message.output) &&
+    (typeof message.truncated === "object" ||
+      message.output.length >= 64 * 1024)
+  );
+}
+
+/**
  * 聊天状态归并器。
  *
  * @param state 旧状态。
@@ -322,6 +366,32 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             ),
           }
         : state;
+
+    case "appendBashExecution": {
+      // 失败结果（IPC 错误 / 运行时已结束）没有对应的 Pi 历史消息，不伪造
+      // bashExecution（它要求合法退出码）；由调用方保留可关闭的错误卡片。
+      if (action.result.error !== undefined) return state;
+      const message: BashExecutionMessage = {
+        role: "bashExecution",
+        command: action.command,
+        output: action.result.output,
+        exitCode: action.result.exitCode,
+        cancelled: action.result.cancelled,
+        truncated: action.result.truncated,
+        ...(action.result.fullOutputPath === undefined
+          ? {}
+          : { fullOutputPath: action.result.fullOutputPath }),
+        timestamp: action.timestamp ?? Date.now(),
+      };
+      return {
+        ...state,
+        entries: [
+          ...state.entries,
+          { key: `entry-${state.nextKey}`, message, streaming: false },
+        ],
+        nextKey: state.nextKey + 1,
+      };
+    }
 
     case "event":
       return applyEvent(state, action.event, action.at ?? 0);
