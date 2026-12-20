@@ -69,19 +69,27 @@ export interface PaletteItem {
  *
  * 顺序原则：会话内的空间管理（压缩）→ 取出内容（复制 / 导出）→ 查看状态（会话信息）
  * → 会话级操作（新建 / 重命名）。
+ *
+ * `command` 是与 Pi TUI 对应的**英文斜杠命令名**（§7.1、§7.13）：
+ * 面板里一律显示 `/command`，方便中文界面下也能用英文键盘直接定位与执行；
+ * 本地化文案只放在右侧说明里。
  */
-export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLabelKey }> = [
-  { id: "compact", labelKey: "palette.actionCompact" },
-  { id: "copy", labelKey: "palette.actionCopy" },
-  { id: "export", labelKey: "palette.actionExport" },
-  { id: "fork", labelKey: "palette.actionFork" },
-  { id: "clone", labelKey: "palette.actionClone" },
-  { id: "tree", labelKey: "palette.actionTree" },
-  { id: "reload", labelKey: "palette.actionReload" },
-  { id: "trust", labelKey: "palette.actionTrust" },
-  { id: "sessionInfo", labelKey: "palette.actionSessionInfo" },
-  { id: "newSession", labelKey: "palette.actionNew" },
-  { id: "renameSession", labelKey: "palette.actionRename" },
+export const APP_ACTIONS: ReadonlyArray<{
+  id: AppActionId;
+  command: string;
+  labelKey: AppActionLabelKey;
+}> = [
+  { id: "compact", command: "compact", labelKey: "palette.actionCompact" },
+  { id: "copy", command: "copy", labelKey: "palette.actionCopy" },
+  { id: "export", command: "export", labelKey: "palette.actionExport" },
+  { id: "fork", command: "fork", labelKey: "palette.actionFork" },
+  { id: "clone", command: "clone", labelKey: "palette.actionClone" },
+  { id: "tree", command: "tree", labelKey: "palette.actionTree" },
+  { id: "reload", command: "reload", labelKey: "palette.actionReload" },
+  { id: "trust", command: "trust", labelKey: "palette.actionTrust" },
+  { id: "sessionInfo", command: "session", labelKey: "palette.actionSessionInfo" },
+  { id: "newSession", command: "new", labelKey: "palette.actionNew" },
+  { id: "renameSession", command: "name", labelKey: "palette.actionRename" },
 ];
 
 /**
@@ -92,7 +100,7 @@ export const APP_ACTIONS: ReadonlyArray<{ id: AppActionId; labelKey: AppActionLa
  *
  * @param commands Pi 提供的命令（已按查询过滤）。
  * @param query 当前查询串（不含 `/`），用于过滤动作名。
- * @param t 翻译函数（动作名要本地化）。
+ * @param t 翻译函数（动作说明按界面语言本地化；命令名始终保持英文）。
  * @returns 候选列表。
  */
 export function buildSlashItems(
@@ -109,13 +117,23 @@ export function buildSlashItems(
   }));
 
   const needle = query.trim().toLowerCase();
-  const actionItems: PaletteItem[] = APP_ACTIONS.map((action) => ({
+  const actionItems: PaletteItem[] = APP_ACTIONS.filter((action) => {
+    if (needle === "") return true;
+    // 英文命令名、动作 id（如 rename / sessionInfo）与本地化说明都可匹配：
+    // 中文界面下敲 `/copy` 必须命中，敲中文「复制」也保留原有习惯。
+    return (
+      action.command.toLowerCase().includes(needle) ||
+      action.id.toLowerCase().includes(needle) ||
+      t(action.labelKey).toLowerCase().includes(needle)
+    );
+  }).map((action) => ({
     key: `action:${action.id}`,
-    label: t(action.labelKey),
-    hint: t("palette.appAction"),
+    // 标签始终是英文斜杠命令（§7.1）：面板里的可输入/可筛选对象全英文。
+    label: `/${action.command}`,
+    hint: `${t(action.labelKey)} · ${t("palette.appAction")}`,
     kind: "action" as const,
     action: action.id,
-  })).filter((item) => needle === "" || item.label.toLowerCase().includes(needle));
+  }));
 
   return [...commandItems, ...actionItems];
 }

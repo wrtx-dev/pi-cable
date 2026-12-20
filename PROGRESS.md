@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-19（M79：修复 Cmd+Q 后残留子进程 / macOS 后台运行提示）
+最后更新：2026-12-20（M80：生成中执行 !command；斜杠命令全英文）
 
 ---
 
@@ -75,6 +75,7 @@
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
 | M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
 | M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
+| M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2724,6 +2725,22 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - 未修 1 条并记为已知限制：Windows 无进程组 / Job Object 支持，父进程先退出时的后代无法用 `taskkill /T` 重新定位（见 §3 平台限制与 `TODO.md` P4）；POSIX 路径完整覆盖。
   - 第二轮验证：`npm run lint` 通过；`npm test` 72 文件 / 523 例全绿；`npm run package` 通过；打包产物（隔离 user-data-dir + `--use-mock-keychain`）验证 `piApi.health()`（新 spawn 探针）返回 `1.8.0`，建立真实 Pi 运行时 + `sleep 30` + 在途 ssh 后单次 `app.quit()` 无任何残留；dev 通道同样验证 `health()` 正常、退出无残留。
 - 无需求变更（纯缺陷修复）；沿用 `AGENTS.md` §0 / §7.12 / §16。
+
+### M80 生成中执行 `!command` 与英文斜杠命令（2026-12-20）
+
+- 需求：
+  1. 输入框 `!command` 在本轮（turn）生成过程中也能直接执行；
+  2. 斜杠命令全英文，方便键盘操作。
+- 实现：
+  - `lib/bash-input.ts` 新增纯函数 `routeComposerInput(raw, streaming, mode)`：空闲 / 非 prompt 一律 `send`；生成中普通文本按设置走 `steer` / `followUp`，**`!command`（含空 `!`）始终走 `send`**（直接 RPC `bash` / 报缺少命令），不会被当普通文本发给模型；
+  - `Composer` 用该函数分流提交；输入以 `!` 开头且生成中时，占位符与右下提示切换为「直接执行、不打断本轮」；新增 `composer.placeholderBashStreaming` / `composer.hintBashStreaming` 中英文案；
+  - `App` 移除「生成中拒绝 `!command`」的 `rejectBashWhileStreaming` 与 `bash.blockedWhileStreaming` 文案；`sendSteer` / `sendFollowUp` 只负责普通文本，`sendMessage` 的 bash 分支在生成中同样可用（保留同时只跑一条 `!command` 的限制）；
+  - `composer-palette.ts` 的 `APP_ACTIONS` 增加英文 `command` 字段（对齐 TUI：`compact/copy/export/fork/clone/tree/reload/trust/session/new/name`），标签一律渲染为 `/${command}`；右侧说明改为「当前语言描述 · 应用动作（本机执行）」；过滤同时匹配英文命令名、动作 id（如 `rename`、`sessionInfo`）与本地化说明；
+  - 同步 `AGENTS.md` §7.1（生成中 `!command`、英文斜杠命令标签与过滤）与 §7.13（英文命令名约定、`!command` 状态）。
+- 验证：
+  - `npm run lint` 通过；`npm test` 72 文件 / **528 例全绿**（新增 `routeComposerInput` 5 例、`buildSlashItems` 英文标签/过滤/说明 3 例）；`npm run package` 通过。
+  - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi，CDP 驱动）：中文界面输入 `/` 显示 `/compact`、`/copy`…`/name` 英文标签与中文说明；输入 `/compact` 按 Enter 打开压缩确认框并清空输入框；发起 6s 流式回合期间输入 `!echo hi2`，占位符切换为「生成中：输入 !命令…」且提示含「不影响当前生成」，回车后出现 BashCard「执行成功 / hi from bash」，假 pi 日志为 `prompt` → `bash:echo hi2`（无 `steer` / `follow_up`），提交后仍处于生成中。
+  - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 user-data-dir + 同一假 pi）：同样验证 `/copy` 行、`/compact` 键盘确认框、流式中 `!echo packaged-hi` 直接执行并返回 `hi from bash`，生成未被打断；退出后无残留进程。
 
 ## 3. 已知问题
 

@@ -3,9 +3,10 @@
  *
  * 交互约定（AGENTS.md §7.1、§7.6）：
  * - 发送键由设置决定（Enter 或 Ctrl+Enter），Shift+Enter 始终换行；
- * - **生成中**发送不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
+ * - **生成中**发送普通文本不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
  *   `引导（steer）` 在本轮工具调用后立刻插入，`跟进（follow-up）` 等本轮结束；
  *   默认语义来自设置，输入区可临时切换，切换只影响这一次发送；
+ *   `!command` 例外：生成中仍直接走 RPC `bash`，不进入 steer / follow-up；
  * - 已排队的消息以 chip 形式挂在输入框上方，可一键清空（清掉的文本回填输入框）；
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
@@ -13,6 +14,7 @@
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
+import { routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
   type PaletteItem,
@@ -313,8 +315,11 @@ export function Composer({
     setHistoryIndex(null);
     historyDraftRef.current = "";
     try {
-      // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
-      if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
+      // 生成中必须显式声明语义，否则 Pi 会直接拒绝普通 prompt；
+      // 但 `!command` 例外：它走 onSend（RPC `bash`），可以在本轮运行中直接执行。
+      const route = routeComposerInput(text, streaming, streamingMode);
+      if (route === "steer") await onSteer(text);
+      else if (route === "followUp") await onFollowUp(text);
       else await onSend(text);
     } catch {
       // 发送失败时把文本还给用户，避免内容丢失 —— 但**只在输入框仍为空时**回填：
@@ -576,7 +581,9 @@ export function Composer({
                 disabled
                   ? t("composer.placeholderNoRuntime")
                   : streaming
-                    ? t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
+                    ? value.trimStart().startsWith("!")
+                      ? t("composer.placeholderBashStreaming")
+                      : t(streamingMode === "steer" ? "composer.placeholderSteer" : "composer.placeholderFollowUp")
                     : t("composer.placeholder")
               }
               rows={1}
@@ -674,9 +681,13 @@ export function Composer({
             {streaming
               ? [
                   escStops ? t("composer.hintStop") : "",
-                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
-                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
-                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
+                  // `!command` 在生成中直接走 bash，不进入 steers / follow-up：
+                  // 提示必须跟着变，否则用户会误以为这条也会排队或引导本轮。
+                  value.trimStart().startsWith("!")
+                    ? t("composer.hintBashStreaming")
+                    : // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
+                      // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
+                      t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
                 ]
                   .filter(Boolean)
                   .join(" · ")

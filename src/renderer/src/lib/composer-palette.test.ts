@@ -71,6 +71,44 @@ describe("buildSlashItems", () => {
     ]);
   });
 
+  it("应用动作标签是英文斜杠命令（中文界面下也用 /compact、/copy…）", () => {
+    const items = buildSlashItems([], "", translator("zh-CN"));
+    const actions = items.filter((item) => item.action);
+    expect(actions.map((item) => item.label)).toEqual([
+      "/compact",
+      "/copy",
+      "/export",
+      "/fork",
+      "/clone",
+      "/tree",
+      "/reload",
+      "/trust",
+      "/session",
+      "/new",
+      "/name",
+    ]);
+    for (const item of actions) {
+      expect(item.label).toMatch(/^\/[a-z]+$/u);
+      expect(item.hint).toContain("应用动作（本机执行）");
+    }
+  });
+
+  it("中文界面下也能用英文命令名 / 动作名筛选应用动作", () => {
+    expect(buildSlashItems([], "copy", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "copy",
+    ]);
+    expect(buildSlashItems([], "clone", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "clone",
+    ]);
+    // 动作 id 也参与匹配：/name 的动作 id 是 renameSession，敲 rename 也能找到。
+    expect(buildSlashItems([], "rename", translator("zh-CN")).map((item) => item.action)).toEqual([
+      "renameSession",
+    ]);
+    expect(
+      buildSlashItems([], "session", translator("zh-CN")).map((item) => item.action),
+    ).toEqual(["sessionInfo", "newSession", "renameSession"]);
+  });
+
   it("命令条目带 `/` 前缀并保留来源（决定图标）", () => {
     const items = buildSlashItems(commands, "", translator("zh-CN"));
     const commandItems = items.filter((item) => item.command);
@@ -117,10 +155,14 @@ describe("buildSlashItems", () => {
     }
   });
 
-  it("应用动作的提示统一标注「本机执行」", () => {
-    const items = buildSlashItems([], "", translator("en-US"));
-    const actionHints = new Set(items.filter((item) => item.action).map((item) => item.hint));
-    expect(actionHints).toEqual(new Set(["App action (runs locally)"]));
+  it("应用动作的说明是本地化描述 + 统一标注「本机执行」", () => {
+    const en = buildSlashItems([], "", translator("en-US"));
+    const compact = en.find((item) => item.action === "compact");
+    expect(compact?.hint).toBe("Compact context · App action (runs locally)");
+
+    const zh = buildSlashItems([], "", translator("zh-CN"));
+    const copy = zh.find((item) => item.action === "copy");
+    expect(copy?.hint).toBe("复制最后回复 · 应用动作（本机执行）");
   });
 });
 

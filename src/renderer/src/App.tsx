@@ -538,17 +538,9 @@ export function App(): JSX.Element {
    *
    * 解析放在纯函数里（`lib/bash-input.ts`）：`!` 前缀是 bash 模式，
    * 其余照常发给模型。`!` 后面为空时不发送、也不清空输入框（由 Composer 回填）。
+   * 生成中的 `!command` 由 Composer 分流到本函数（不经过 steer / follow-up），
+   * 因此也可以在回合运行期间直接执行。
    */
-  /**
-   * 生成中收到 `!command`：明确拒绝，而不是把命令当普通文本发给模型。
-   *
-   * 抛错是为了让 Composer 把文本回填到输入框（否则用户的命令会凭空消失）。
-   */
-  const rejectBashWhileStreaming = useCallback(() => {
-    setActionError(t("bash.blockedWhileStreaming"));
-    throw new Error(t("bash.blockedWhileStreaming"));
-  }, [t]);
-
   /**
    * 历史发送记录（旧 → 新）：↑ / ↓ 在输入框里翻，含 `!command` 直接执行的命令。
    *
@@ -610,28 +602,21 @@ export function App(): JSX.Element {
   /**
    * 生成中发送引导 / 跟进。
    *
-   * 与 `sendMessage` 一样先解析 `!`：否则命令会被当成普通文本发给模型。
+   * 只收普通文本：`!command` 在 Composer 分流时就走 `sendMessage` 直接执行
+   * RPC `bash`，不会进入这里（不会作为引导/跟进发给模型）。
    */
   const sendSteer = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
       await controller.steer(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller],
   );
 
   const sendFollowUp = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
       await controller.followUp(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller],
   );
 
   /**
