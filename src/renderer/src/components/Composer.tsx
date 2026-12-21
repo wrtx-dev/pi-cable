@@ -2,10 +2,11 @@
  * 输入区。
  *
  * 交互约定（AGENTS.md §7.1、§7.6）：
- * - 发送键由设置决定（Enter 或 Ctrl+Enter），Shift+Enter 始终换行；
+ * - 发送键由设置决定（Enter / Cmd/Ctrl+Enter），Shift+Enter 始终换行；
+ *   Cmd/Ctrl+Enter 两种配置下都发送，生成中按当前引导 / 跟进选择路由；
  * - **生成中**发送普通文本不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
  *   `引导（steer）` 在本轮工具调用后立刻插入，`跟进（follow-up）` 等本轮结束；
- *   默认语义来自设置，输入区可临时切换，切换只影响这一次发送；
+ *   默认语义来自设置，输入区切换会写回配置（后续沿用）；
  *   `!command` 例外：生成中仍直接走 RPC `bash`，不进入 steer / follow-up；
  * - 已排队的消息以 chip 形式挂在输入框上方，可一键清空（清掉的文本回填输入框）；
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
@@ -14,6 +15,7 @@
 import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
+import { isComposerSubmitEnter } from "@renderer/lib/composer-send-key";
 import { routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
@@ -379,7 +381,15 @@ export function Composer({
           setPaletteIndex((previous) => (previous - 1 + paletteItems.length) % paletteItems.length);
           return;
         }
-        if (event.key === "Tab" || event.key === "Enter") {
+        // 只拦无修饰键的 Enter / Tab：带 Cmd/Ctrl 的 Enter 必须落到发送
+        // （生成中按引导 / 跟进语义），Shift+Enter 必须落到换行，不能被面板抢走。
+        const plainEnter =
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey;
+        if (event.key === "Tab" || plainEnter) {
           event.preventDefault();
           const item = paletteItems[paletteIndex];
           if (item) pickPaletteItem(item);
@@ -423,14 +433,9 @@ export function Composer({
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
 
-        const wantsSend =
-          sendKey === "enter"
-            ? // Enter 模式下，带修饰键的 Enter 不发送（留给系统/编辑器语义）。
-              !event.ctrlKey && !event.metaKey && !event.altKey
-            : // Ctrl+Enter 模式下才发送，单独 Enter 用于换行。
-              event.ctrlKey || event.metaKey;
-
-        if (wantsSend) {
+        // Enter 模式：Enter 与 Cmd/Ctrl+Enter 都发送；Ctrl+Enter 模式：仅 Cmd/Ctrl+Enter。
+        // 两种模式下 Cmd/Ctrl+Enter 都按当前引导/跟进语义提交（空闲时普通发送）。
+        if (isComposerSubmitEnter(event, sendKey)) {
           event.preventDefault();
           void submit();
         }
@@ -683,8 +688,7 @@ export function Composer({
         <div className="mt-1.5 flex items-center justify-between px-1 text-2xs text-muted-foreground">
           <span>
             {t("composer.hintSend", {
-              key:
-                sendKey === "enter" ? t("composer.sendKeyEnter") : t("composer.sendKeyCtrlEnter"),
+              key: sendKey === "enter" ? t("composer.sendKeyBoth") : t("composer.sendKeyCtrlEnter"),
             })}
           </span>
           <span>
