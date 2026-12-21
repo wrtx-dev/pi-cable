@@ -1298,7 +1298,7 @@ export type SendKey = "enter" | "ctrlEnter";
  * - `steer`：等当前这轮的工具调用跑完就插入，能让 agent 立刻改方向；
  * - `followUp`：等 agent 自己停下来之后才投递，适合补充后续任务。
  *
- * 两种都能用，设置项只决定「点发送时默认发哪一种」，输入区仍可临时切换。
+ * 两种都能用，设置项只决定「点发送时默认发哪一种」，输入区切换会写回配置。
  */
 export type StreamingSendMode = "steer" | "followUp";
 

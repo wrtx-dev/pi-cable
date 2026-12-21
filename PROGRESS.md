@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M87：补全面板方向键滚动）
+最后更新：2026-12-22（M88：Cmd/Ctrl+Enter 按引导/跟进语义发送）
 
 ---
 
@@ -83,6 +83,7 @@
 | M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
 | M86 设置 › 关于页 | 设置页新增「关于」分类（Info 图标，排最后）：品牌块（图标 / 名称 / 版本 / MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本，全部由主进程 `app:info` 与 `health()` 提供）、项目主页地址与复制诊断信息；不打开外部链接、不写配置；`window.piApi.appInfo()` 新增（§7.6、§10） | 已完成 |
 | M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
+| M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2850,6 +2851,21 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 打包产物（隔离 user-data-dir + `PI_GUI_SESSION_DIR` + 真实 pi，CDP）：`/` 面板 29 项，外层可见区 200px、列表实际可见高 168px（`card=wrap`、列表完全位于外层内）；连续按 `↓` 31 步（含末项回绕首项、再下移两项）每一步选中项同时位于列表与**外层裁剪区**内，`scrollTop` 最大 602（`max=606`）；从首项按 `↑` 回绕末项同样滚入底部；`dense` 模拟把外层收至 130px后，末项 `scrollTop` 602→672（`max=676`）、列表高 98px，选中项仍完整可见；恢复 200px 后仍可见；无控制台异常。
   - 未验证项：无新增人工验收项。
 
+### M88 Cmd/Ctrl+Enter 按引导/跟进语义发送（2026-12-22）
+
+- 需求：输入框处于生成中并选择「引导」或「跟进」时，按 `Cmd/Ctrl+Enter` 自动按当前选择发送（引导 → `steer`，跟进 → `follow_up`）。
+- 实现：
+  - 新增纯函数 `lib/composer-send-key.ts` 的 `isComposerSubmitEnter`：`Cmd/Ctrl+Enter` 两种发送键配置下始终提交，空闲发送普通 `prompt`，生成中由 `routeComposerInput` 路由到 `steer` / `follow_up`；`Enter` 模式单独 Enter 也发送，`Cmd/Ctrl+Enter` 模式单独 Enter 换行；`Shift+Enter` 与任何含 `Alt` 的组合不发送；
+  - `Composer` 改用该判定，并在补全面板键盘拦截上只消费 `Tab` 与**无修饰键**的 `Enter`：面板打开时 `Cmd/Ctrl+Enter` 仍落到发送，`Shift+Enter` 仍落到换行；
+  - 提示文案：发送按钮 tooltip 改为不写死快捷键的「发送 / Send」；`composer.sendKeyCtrlEnter` 改为 `Cmd/Ctrl+Enter`，Enter 模式快捷键提示改为 `Enter / Cmd/Ctrl+Enter 发送`；交互设置说明改为「Cmd/Ctrl+Enter 始终发送；生成中切换语义会写回配置作为默认值」（修正原先「只影响这一次 / per message」的失实文案）；
+  - 新增 `composer-send-key.test.ts` 3 例；同步 `AGENTS.md` §7.1 / §7.6、`README.md`、`types.ts` 注释与 `TODO.md`。
+- 独立评审（§16.4，subagent 只读）：5 条 —— ① 面板打开时无修饰判断会抢走 `Cmd/Ctrl+Enter` / `Shift+Enter`（已限定只消费无修饰 Enter，组合键落到发送 / 换行并通过 CDP 实测）；② 含 `Alt` 的 Ctrl/Cmd 组合被误判发送（已先排除 `altKey` 并补单测）；③ 发送按钮 tooltip 写死 Enter 与 Ctrl+Enter 模式不符（已改通用「发送 / Send」）；④ 文案称语义切换「只影响一次 / per message」但实现写回配置（已全部改为写回默认值）；⑤ 验收与状态未更新（本段补齐）。均处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **76 文件 / 557 例全绿**（新增 3 例覆盖两种发送键模式、Shift / Alt / Ctrl+Alt / Cmd+Alt 边界）；`npm run package` 通过；`npm start` dev 通道构建启动、日志无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi 固定 `isStreaming=true` + `PI_GUI_SESSION_DIR`，CDP）：默认发送键 Enter、默认引导，按 `Cmd+Enter` 发出 `steer "first-steer"`，输入框清空；点胶囊切到跟进后按 `Ctrl+Enter` 发出 `follow_up "second-follow"`；`/` 面板打开（11 项）时按 `Cmd+Enter` 发出 `follow_up "/"` 且面板关闭（未被候选拦截），按 `Shift+Enter` 不发请求、不选中候选；`Alt+Enter` / `Ctrl+Alt+Enter` 不发请求；在设置 › 交互切到 `Cmd/Ctrl+Enter` 后提示变为 `Cmd/Ctrl+Enter 发送 · Shift+Enter 换行`，单独按 Enter 不发请求，按 `Cmd+Enter` 仍按当前跟进语义发出 `follow_up`；控制台零异常。
+  - 打包产物空闲态（假 pi `isStreaming=false`）：按 `Cmd+Enter` 发出普通 `prompt "idle-meta-enter"`（无引导/跟进），输入框清空，发送按钮 tooltip 为「发送」。
+  - 未验证项：无新增人工验收项。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2916,6 +2932,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |
 | 2026-12-22 | `fix/palette-arrow-scroll`（M87，独立 subagent 只读评审） | 3 条：内层 `max-h-56` 被外层 `max-h-[200px]/[130px]` 裁剪、`useLayoutEffect` 未响应 `dense`/尺寸变化、验收记录只断言内层 rect | 全部修复：列表改 `min-h-0 flex-1 overflow-y-auto` 并让外层/卡片纵向 flex 约束真实可见区；`ResizeObserver` 监听列表尺寸变化重新滚入；按外层 + 列表实际交集重验（29 项 / 31 步 / dense 130px 模拟）并更新记录；lint/test 554/package 通过 |
 | 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |
 | 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
