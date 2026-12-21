@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M84：修复折叠当前目录 hover 底色遮挡左侧指示条）
+最后更新：2026-12-22（M85：版本 0.2.2 与本地测试 dmg）
 
 ---
 
@@ -80,6 +80,7 @@
 | M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
 | M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
 | M84 折叠目录 hover 遮挡指示条 | 当前 workspace 目录收起后，鼠标悬停的 `hover:bg-accent` 背景块盖住左侧 3px 当前竖条：Tooltip 包裹层 `relative` 在 ::before 之后绘制；给竖条加 `before:z-10 before:pointer-events-none`（§7.7） | 已完成 |
+| M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2808,6 +2809,12 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 - 根因：当前竖条是容器 `::before`（绝对定位、默认层级），而组标题外层的 `Tooltip` 包裹层是 `relative` 且位于 DOM 后部，悬停底色绘制在其上。
 - 修复：当前竖条追加 `before:z-10 before:pointer-events-none`，压在 hover 底色之上且不拦截指针事件；同步 `AGENTS.md` §7.7 视觉规则。
 - 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run package` 通过；dev 通道（隔离 user-data-dir + 假 pi + CDP）收起当前目录后悬停目录行截图确认：hover 圆角底色保留，左侧竖条完整可见，tooltip 正常。
+
+### M85 版本 0.2.2 与本地测试 dmg（2026-12-22）
+
+- 版本号：`package.json` / `package-lock.json` 从 `0.2.1` 升到 `0.2.2`（patch）；新增 `docs/release-0.2.2.md`，汇总 0.2.1 之后的退出清理、流式 `!command`、英文斜杠命令、Git 分支显示、侧边栏折叠/品牌优化与 hover 指示条修复。
+- 分支：`chore/release-v0.2.2`（从 `develop` 切出）；未合并 `master`、未打 tag、未触发 GitHub Release 工作流。
+- 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run make:dmg` 成功；产物 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef13b35c939a6c3243faa6490dd3b15afcbcd5e47986c9cb63250c73acd`），`hdiutil verify` VALID；打包产物 Info.plist `CFBundleShortVersionString` = 0.2.2。
 
 ## 3. 已知问题
 
