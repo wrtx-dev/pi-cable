@@ -26,6 +26,7 @@ import {
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
 import type {
+  AppInfo,
   AppSettingsPatch,
   ConfigApi,
   ConfigSnapshot,
@@ -77,6 +78,7 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
  * 参数与返回值类型全部来自 `src/shared/types.ts`，保证三端一致。
  */
 const piApi: PiApi = {
+  appInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.APP_INFO),
   health: (): Promise<HealthReport> => ipcRenderer.invoke(IPC.HEALTH),
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),

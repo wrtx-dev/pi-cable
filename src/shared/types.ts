@@ -916,7 +916,31 @@ export interface RuntimeApi {
   onExtensionUi(listener: (request: ExtensionUiRequest, runtimeId: string) => void): () => void;
 }
 
+/**
+ * 应用与运行环境信息（设置 › 关于，§7.6）。
+ *
+ * 全部来自主进程，渲染层在 sandbox 中拿不到 `process` 与 `app`。
+ */
+export interface AppInfo {
+  /** 产品名。 */
+  name: string;
+  /** 应用版本（package.json version）。 */
+  version: string;
+  /** Electron 版本。 */
+  electron: string;
+  /** Chromium 版本。 */
+  chrome: string;
+  /** Node.js 版本。 */
+  node: string;
+  /** `process.platform`：darwin / win32 / linux … */
+  platform: string;
+  /** `process.arch`：arm64 / x64 … */
+  arch: string;
+}
+
 export interface PiApi {
+  /** 读取应用与运行环境版本（设置 › 关于）。 */
+  appInfo(): Promise<AppInfo>;
   /** 检查 `pi` 是否已安装且可运行（预检；不涉及具体会话）。 */
   health(): Promise<HealthReport>;
   /**

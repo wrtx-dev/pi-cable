@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M85：版本 0.2.2 与本地测试 dmg）
+最后更新：2026-12-22（M86：设置 › 关于页）
 
 ---
 
@@ -81,6 +81,7 @@
 | M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
 | M84 折叠目录 hover 遮挡指示条 | 当前 workspace 目录收起后，鼠标悬停的 `hover:bg-accent` 背景块盖住左侧 3px 当前竖条：Tooltip 包裹层 `relative` 在 ::before 之后绘制；给竖条加 `before:z-10 before:pointer-events-none`（§7.7） | 已完成 |
 | M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
+| M86 设置 › 关于页 | 设置页新增「关于」分类（Info 图标，排最后）：品牌块（图标 / 名称 / 版本 / MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本，全部由主进程 `app:info` 与 `health()` 提供）、项目主页地址与复制诊断信息；不打开外部链接、不写配置；`window.piApi.appInfo()` 新增（§7.6、§10） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2816,6 +2817,23 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 - 分支：`chore/release-v0.2.2`（从 `develop` 切出）；未合并 `master`、未打 tag、未触发 GitHub Release 工作流。
 - 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run make:dmg` 成功；产物 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef13b35c939a6c3243faa6490dd3b15afcbcd5e47986c9cb63250c73acd`），`hdiutil verify` VALID；打包产物 Info.plist `CFBundleShortVersionString` = 0.2.2。
 
+### M86 设置 › 关于页（2026-12-22）
+
+- 需求：设置页新增「关于」分类，只读展示应用与运行环境信息、项目主页与诊断信息。
+- 实现：
+  - `SettingsPane` / `SETTINGS_SECTIONS` 末尾新增 `about`（`Info` 图标、`settings.nav.about`），`SettingsView` 按需（`lazy`）加载 `AboutSettings`；
+  - 新增 `AboutSettings.tsx`：品牌块（`AppMark` 56 + `Pi Cable` + 版本 + MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本）、项目主页与一键复制（主页 URL / 诊断信息）；不打开外部链接、不写配置、不依赖 Pi 运行；
+  - 新增 IPC `app:info` + `window.piApi.appInfo()`（`AppInfo` 类型）：主进程返回 `app.getVersion()` / `process.versions.*` / `process.platform` / `process.arch`（渲染层 sandbox 拿不到 `process` / `app`，§10、§13）；
+  - 失败路径：`appInfo()` 与 `health()` 分别落状态（`Promise.allSettled`），应用信息失败显示可选中错误原文 + 重试；Pi 不可用时显示「未安装或无法运行」或「读取失败」+ `health.message` / IPC 错误原因 + 就地重试；剪贴板失败显示可选中错误；
+  - i18n 补齐中英文 `settings.nav.about` / `about.*`；同步 `AGENTS.md` §2.2 / §5 / §7.6 / §10、README 与截图 `docs/screenshots/settings.png`（改为当前九类导航 + 关于页）。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① `health()` IPC 失败被 `.catch(() => null)` 吞掉且 `health.message` 未展示/无重试（已改为 `allSettled` + 原因 + 重试）；② PROGRESS 缺 M86 验收与审查记录、TODO 未同步（本条补齐）；③ 错误原文缺 `.selectable`（已补）；④ README 设置截图仍是七类旧图且含已移除的 `settings.json` 旧文案（已用当前打包产物重拍）。均处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **75 文件 / 551 例全绿**（新增 `settings-sections.test.ts` 2 例：关于页排在最后、分类键不重复且中英文标签齐全）；`npm run package` 通过。
+  - 打包产物正常路径（隔离 user-data-dir，CDP）：设置导航依次为外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP / 关于；关于页显示 v0.2.2 · MIT、Electron 43.3.0、Chromium 150.0.7871.212、Node.js 24.18.1、`macOS · arm64`、`pi 1.10.0`；复制诊断信息按钮变「已复制」，剪贴板内容含全部版本与平台 6 行；切英文后显示 About / Version details / Project / Copy diagnostics；控制台零异常；1180×820 无滚动溢出。
+  - 打包产物错误路径（`PI_GUI_PI_PATH=/nonexistent/pi` + 隔离 user-data-dir，CDP）：Pi 行显示「未安装或无法运行」+ 可选中原因「找不到 "pi" 可执行文件（"/nonexistent/pi"）。请安装 Pi，或设置 PI_GUI_PI_PATH。」+ 就地「重试」按钮；点击重试后页面保持可用、原因不丢；窗口缩至 880×600 后 `document.scrollWidth=880`，关于页 `582/582` 无横向溢出。
+  - dev 通道（`npm start`）：Vite / preload / main 构建成功、Electron 启动、日志无渲染层异常（关于页 UI 已在打包产物上完成 CDP 实测）。
+  - 未验证项：无新增人工验收项。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2882,6 +2900,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |
 | 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
 | 2026-12-21 | `feat/ui-branch-composer-sidebar`（M83，独立 subagent 只读评审） | 5 条：当前分组收起与持久化展开集合互相冲突、收起当前组后新建会话占位被折叠隐藏、AGENTS 当前组 hover 旧文案、多主机同路径折叠键互相影响、注释/TODO 过期 | 全部修复：`workspace-prefs` 合并状态切换并同步清理两集合 + 4 例单测；新建/ `+` 时自动展开当前组；AGENTS hover 规则同步；折叠键带主机作用域（本机兼容旧键）；BrandBar/App/Sidebar 注释与 TODO 更新；lint/test 549/package 通过 |
 | 2026-12-20 | `feat/ui-git-branch`（M82，独立 subagent 只读评审） | 5 条：`!command` 执行 git 切分支不刷新、远程分支缓存吞掉 focus/回合结束刷新且失败/本地结果污染缓存、`readSmallFile` 存在 stat→readFile TOCTOU、损坏 `.git` 指针会回退到外层仓库、错误路径测试不足 | 全部修复：App 在 `!command` 完成递增刷新 nonce 并强制 `gitBranch(..., force)`；主进程仅缓存远程成功结果并支持 force 绕过；改为句柄 stat + 4KB 有界 read；`.git` 解析改三态（无效立即返回 null）；补 2 例边界测试（总 8 例）；lint/test 545/package 通过 |
