@@ -100,7 +100,10 @@ export function WorkspaceGroup({
           // 只靠 1px 粗细差在 1x 屏上分不出来，同列时展开后会连成
           // 「一条粗细不匀的线」（实测）。负偏移会被滚动容器裁掉，不能用。
           group.isCurrent &&
-            "before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:rounded-full before:bg-foreground/45",
+            // `z-10`：Tooltip 包裹层是 `relative`，其内的按钮 hover 底色会盖住
+            // 默认层级的 ::before 竖条（折叠当前目录后 hover 实测）；抬高一层让标记
+            // 始终可见，`pointer-events-none` 避免它抢走指针事件。
+            "before:pointer-events-none before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-[3px] before:rounded-full before:bg-foreground/45",
         )}
       >
         <Tooltip
