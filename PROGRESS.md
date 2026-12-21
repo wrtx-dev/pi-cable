@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-21（M83：Git 分支移到输入框右上方；侧边栏品牌与当前目录收起优化）
+最后更新：2026-12-22（M84：修复折叠当前目录 hover 底色遮挡左侧指示条）
 
 ---
 
@@ -79,6 +79,7 @@
 | M81 `!command` 完成卡片进入消息流 | 修复 `!command` 完成后临时 `BashCard` 一直钉在输入框上方、新消息只能插在其前面且界面闪烁：正常结束后追加为 `bashExecution` 消息条目（与历史重载同构），按时间顺序留在消息流；空态 / 非空不再因残留卡片切换渲染树（§7.1、§7.13） | 已完成 |
 | M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
 | M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
+| M84 折叠目录 hover 遮挡指示条 | 当前 workspace 目录收起后，鼠标悬停的 `hover:bg-accent` 背景块盖住左侧 3px 当前竖条：Tooltip 包裹层 `relative` 在 ::before 之后绘制；给竖条加 `before:z-10 before:pointer-events-none`（§7.7） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2800,6 +2801,13 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 - 验证：
   - `npm run lint` 通过；`npm test` **74 文件 / 549 例全绿**（新增 `workspace-prefs.test.ts` 4 例，覆盖冲突集合序列、跨主机作用域与强制展开）；`npm run package` 通过。
   - dev + 打包产物（隔离 user-data-dir + 假 pi + `/tmp` 会话，CDP）：分支胶囊位于输入框右上方且右缘 = Composer 右缘（1078=1078），与 Composer 间距正常；品牌行图标 32px、名称 20px，整组中心 = 侧栏中心（120=120）；点击当前目录组标题 `aria-expanded` true→false、`grid-template-rows: 0fr`，窗口 1180 无横向溢出。
+
+### M84 折叠目录 hover 遮挡左侧指示条（2026-12-22）
+
+- 现象：当前会话所在目录被收起后，鼠标移到目录行上时，`hover:bg-accent` 背景块盖住左侧 3px 当前 workspace 指示条。
+- 根因：当前竖条是容器 `::before`（绝对定位、默认层级），而组标题外层的 `Tooltip` 包裹层是 `relative` 且位于 DOM 后部，悬停底色绘制在其上。
+- 修复：当前竖条追加 `before:z-10 before:pointer-events-none`，压在 hover 底色之上且不拦截指针事件；同步 `AGENTS.md` §7.7 视觉规则。
+- 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run package` 通过；dev 通道（隔离 user-data-dir + 假 pi + CDP）收起当前目录后悬停目录行截图确认：hover 圆角底色保留，左侧竖条完整可见，tooltip 正常。
 
 ## 3. 已知问题
 
