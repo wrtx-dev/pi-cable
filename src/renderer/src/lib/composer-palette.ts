@@ -204,3 +204,33 @@ export function buildFileItems(files: WorkspaceFileEntry[]): PaletteItem[] {
     file: { path: file.path, isDirectory: file.isDirectory },
   }));
 }
+
+/**
+ * 计算让高亮项进入滚动容器可视区所需的 `scrollTop`（§7.1）。
+ *
+ * 只调整容器自身滚动，不调用 `scrollIntoView` —— 后者会连同外层页面 / 输入区
+ * 一起滚动，在窄窗口里把输入框挤出视口（§7.11 空间分配的教训）。
+ * 高亮项完全可见时保持原值不动；坐标均来自 `getBoundingClientRect()`。
+ *
+ * @param currentScrollTop 容器当前滚动位置。
+ * @param containerTop 容器可视区上边界（视口坐标）。
+ * @param containerBottom 容器可视区下边界（视口坐标）。
+ * @param itemTop 高亮项上边界（视口坐标）。
+ * @param itemBottom 高亮项下边界（视口坐标）。
+ * @returns 调整后的 `scrollTop`（不小于 0）。
+ */
+export function revealPaletteItemScrollTop(
+  currentScrollTop: number,
+  containerTop: number,
+  containerBottom: number,
+  itemTop: number,
+  itemBottom: number,
+): number {
+  if (itemTop < containerTop) {
+    return Math.max(0, currentScrollTop - (containerTop - itemTop));
+  }
+  if (itemBottom > containerBottom) {
+    return currentScrollTop + (itemBottom - containerBottom);
+  }
+  return currentScrollTop;
+}
