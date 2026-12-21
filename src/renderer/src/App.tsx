@@ -9,6 +9,7 @@
 import { AlertTriangle, Check, Terminal, X } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
+import { GitBranchBadge } from "@renderer/components/GitBranchBadge";
 import { Composer } from "@renderer/components/Composer";
 import type { BashExecution } from "@renderer/components/BashCard";
 import { parseComposerInput } from "@renderer/lib/bash-input";
@@ -210,7 +211,7 @@ export function App(): JSX.Element {
   // 而 boot 要等两次 IPC。不等它落定就渲染，会先闪一帧欢迎页再跳回会话。
   const showWelcome = booted && runtimes.activeId === null && view === "chat";
 
-  /** 当前 workspace 的 Git 分支（只读展示在顶行，§7.5）。 */
+  /** 当前 workspace 的 Git 分支（只读展示在输入框右上方，§7.1）。 */
   const [gitBranch, setGitBranch] = useState<{ key: string; info: GitBranchInfo | null } | null>(
     null,
   );
@@ -218,7 +219,7 @@ export function App(): JSX.Element {
   const [gitBranchNonce, setGitBranchNonce] = useState(0);
   const branchKey = `${runtimes.activeId ?? ""}|${workspace ?? ""}`;
   /**
-   * 顶行 Git 分支探测。
+   * 输入框右上方 Git 分支探测。
    *
    * 刷新时机：workspace / 活动运行时变化；窗口重新获得焦点（用户在终端切了分支）；
    * 生成态切换（Pi 的工具可能在回合里执行 git checkout，回合结束后刷新）。
@@ -1744,7 +1745,6 @@ export function App(): JSX.Element {
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
-            gitBranch={visibleGitBranch}
             onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
             onOpenSettings={() => setView("settings")}
             onBackToChat={() => setView("chat")}
@@ -1898,12 +1898,17 @@ export function App(): JSX.Element {
                 </div>
               )}
 
-              {/* 工作状态：输入框**外**的左上方（§7.1）。
+              {/* 输入框上方一行：左侧工作状态，右侧当前 Git 分支胶囊（§7.1）。
                   外层刻意套用与 Composer 完全相同的 `px-6` + `max-w-[46rem]`，
                   否则进度环的左边缘会比输入框偏几像素（用户实测发现）。 */}
               <div className="px-6">
-                <div className="mx-auto w-full max-w-[46rem]">
+                <div className="mx-auto flex w-full max-w-[46rem] items-end gap-3">
                   <WorkIndicator active={chat.streaming || chat.compacting} />
+                  {visibleGitBranch ? (
+                    <div className="flex min-w-0 flex-1 justify-end pb-1.5">
+                      <GitBranchBadge branch={visibleGitBranch} />
+                    </div>
+                  ) : null}
                 </div>
               </div>
 

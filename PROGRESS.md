@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-20（M82：顶行显示当前 Git 分支）
+最后更新：2026-12-21（M83：Git 分支移到输入框右上方；侧边栏品牌与当前目录收起优化）
 
 ---
 
@@ -78,6 +78,7 @@
 | M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
 | M81 `!command` 完成卡片进入消息流 | 修复 `!command` 完成后临时 `BashCard` 一直钉在输入框上方、新消息只能插在其前面且界面闪烁：正常结束后追加为 `bashExecution` 消息条目（与历史重载同构），按时间顺序留在消息流；空态 / 非空不再因残留卡片切换渲染树（§7.1、§7.13） | 已完成 |
 | M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
+| M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2787,6 +2788,19 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     `feat/ui-git-branch`，title 为「当前 Git 分支：feat/ui-git-branch」，无横向溢出（1180→1180）。
   - 未验证项：远程 workspace 的 Git 分支真实主机探测（仅单测解析远程输出），已记入 `TODO.md` P0。
 
+### M83 Git 分支位置与侧边栏 UI 优化（2026-12-21）
+
+- 需求：分支胶囊放在输入框右上方（顶行中间不明显）；优化侧边栏：当前会话所在目录也可收起；侧边栏上方 logo 与软件名放大，且 Pi Cable 在剩余宽度内横向居中。
+- 实现：
+  - 新增 `GitBranchBadge.tsx`：分支胶囊从 `MainHeader` 移到 App 输入区上方一行（与 `WorkIndicator` 同行；右缘对齐 Composer 卡片右缘；空态输入框居中时随之移动）；tooltip 文案键改为 `composer.gitBranch` / `composer.detachedHead`；`MainHeader` 中部恢复留空；
+  - `BrandBar`：`AppMark` 32px + `Pi Cable` 20px（`t-display`/`text-xl`/600），`justify-center` 在侧栏剩余宽度内横向居中，底部留白略增；
+  - `Sidebar`：新增 `lib/workspace-prefs.ts`（`isWorkspaceGroupOpen` / `toggleWorkspaceGroupState` / `expandWorkspaceGroupState` / `workspaceScopeKey`）与合并状态 `{expanded, collapsedCurrent}` —— 当前 workspace 默认展开但点击标题可收起（再次点击恢复；本次运行内记忆），非当前分组仍默认折叠、持久化 `expanded`；切换时同步清理冲突集合，状态键按「主机 + 路径」隔离（本机纯路径兼容旧存储）；当前分组被收起时点击 `+` 或出现未落盘新会话会自动展开；`WorkspaceGroup` 当前组恢复 hover 底色；
+  - 独立评审（§16.4）发现并修复：两个折叠集合互相冲突、当前组收起时新建会话占位被折叠隐藏、AGENTS 当前组 hover 规则旧文案、多主机同路径键冲突、BrandBar/App/Sidebar 注释与 TODO 更新记录；
+  - 同步 `AGENTS.md` §2.2 / §5 / §7.1 / §7.2 / §7.5 / §7.7、README、TODO。
+- 验证：
+  - `npm run lint` 通过；`npm test` **74 文件 / 549 例全绿**（新增 `workspace-prefs.test.ts` 4 例，覆盖冲突集合序列、跨主机作用域与强制展开）；`npm run package` 通过。
+  - dev + 打包产物（隔离 user-data-dir + 假 pi + `/tmp` 会话，CDP）：分支胶囊位于输入框右上方且右缘 = Composer 右缘（1078=1078），与 Composer 间距正常；品牌行图标 32px、名称 20px，整组中心 = 侧栏中心（120=120）；点击当前目录组标题 `aria-expanded` true→false、`grid-template-rows: 0fr`，窗口 1180 无横向溢出。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2854,6 +2868,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
 | 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
+| 2026-12-21 | `feat/ui-branch-composer-sidebar`（M83，独立 subagent 只读评审） | 5 条：当前分组收起与持久化展开集合互相冲突、收起当前组后新建会话占位被折叠隐藏、AGENTS 当前组 hover 旧文案、多主机同路径折叠键互相影响、注释/TODO 过期 | 全部修复：`workspace-prefs` 合并状态切换并同步清理两集合 + 4 例单测；新建/ `+` 时自动展开当前组；AGENTS hover 规则同步；折叠键带主机作用域（本机兼容旧键）；BrandBar/App/Sidebar 注释与 TODO 更新；lint/test 549/package 通过 |
 | 2026-12-20 | `feat/ui-git-branch`（M82，独立 subagent 只读评审） | 5 条：`!command` 执行 git 切分支不刷新、远程分支缓存吞掉 focus/回合结束刷新且失败/本地结果污染缓存、`readSmallFile` 存在 stat→readFile TOCTOU、损坏 `.git` 指针会回退到外层仓库、错误路径测试不足 | 全部修复：App 在 `!command` 完成递增刷新 nonce 并强制 `gitBranch(..., force)`；主进程仅缓存远程成功结果并支持 force 绕过；改为句柄 stat + 4KB 有界 read；`.git` 解析改三态（无效立即返回 null）；补 2 例边界测试（总 8 例）；lint/test 545/package 通过 |
 | 2026-12-20 | `feat/bash-during-turn-english-slash`（M80，独立 subagent 只读评审） | 5 条：跨运行时 `!command` 卡片串会话（高）、`!` 占位符分支不可见、前导空白规则在解析/Composer/测试间矛盾、`/compact <说明>` 与 `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分 | 全部修复：`!command` 按 runtimeId 保存卡片与结果/中止隔离；生成中占位符直接说明 `!command` 可执行，`!` 时改右下提示；Composer 保留原文再判第 0 列 `!`；`parseAppActionInput` 支持 `/compact`、`/name` 参数并预填对话框；同名冲突精确匹配时应用动作排前；补单测并双通道复测通过 |
 | 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
