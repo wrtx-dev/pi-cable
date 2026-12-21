@@ -20,6 +20,8 @@
  * 全部删除，不要再加回来。
  */
 export const IPC = {
+  /** 应用与运行环境版本（设置 › 关于）。 */
+  APP_INFO: "app:info",
   /** 列出磁盘上已持久化的会话（全局扫描，与运行时无关）。 */
   LIST_SESSIONS: "pi:list-sessions",
   /** 在展示界面之前探测 `pi` 可执行文件是否可用。 */

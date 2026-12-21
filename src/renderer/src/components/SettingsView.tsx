@@ -54,6 +54,11 @@ const McpSettings = lazy(() =>
     default: m.McpSettings,
   })),
 );
+const AboutSettings = lazy(() =>
+  import("@renderer/components/settings/AboutSettings").then((m) => ({
+    default: m.AboutSettings,
+  })),
+);
 
 /**
  * 设置页。
@@ -117,6 +122,7 @@ export function SettingsView({
             {active === "tools" ? <ToolsSettings /> : null}
             {active === "skills" ? <SkillsSettings /> : null}
             {active === "mcp" ? <McpSettings /> : null}
+            {active === "about" ? <AboutSettings /> : null}
           </Suspense>
         </div>
       </div>

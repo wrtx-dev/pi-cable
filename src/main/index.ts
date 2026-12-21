@@ -340,6 +340,17 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
   ipcMain.handle(IPC_CONFIG.SET, (_event, patch: AppSettingsPatch) => store.update(patch));
 
+  // ---- 应用信息（设置 › 关于，§7.6）----
+  ipcMain.handle(IPC.APP_INFO, () => ({
+    name: "Pi Cable",
+    version: app.getVersion(),
+    electron: process.versions.electron ?? "",
+    chrome: process.versions.chrome ?? "",
+    node: process.versions.node ?? "",
+    platform: process.platform,
+    arch: process.arch,
+  }));
+
   // ---- 窗口控制（§7.5）----
   /**
    * 窗口操作统一走「消息来源所属窗口」，不接受窗口标识参数。

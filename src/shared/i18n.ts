@@ -776,7 +776,25 @@ const zhCN = {
 
   "settings.runtime.persistedHint": "引导 / 跟进 / 自动压缩由 Pi 自己写进它的 settings.json；自动重试不持久，重启 Pi 后回到默认（开）。",
 
-
+  "settings.nav.about": "关于",
+  "about.description": "Pi Cable 是 Pi coding agent 的桌面客户端：用对话驱动本地 Pi，在同一窗口里查看工具调用、文件差异与会话状态。",
+  "about.versionGroup": "版本信息",
+  "about.versionGroupDesc": "当前应用与运行环境版本；反馈问题时请附上复制出的诊断信息。",
+  "about.version": "应用版本",
+  "about.electron": "Electron",
+  "about.chromium": "Chromium",
+  "about.node": "Node.js",
+  "about.platform": "平台",
+  "about.piVersion": "Pi 版本",
+  "about.piUnavailable": "未安装或无法运行",
+  "about.piCheckFailed": "读取失败",
+  "about.projectGroup": "项目",
+  "about.projectGroupDesc": "源代码、问题反馈与许可证信息。",
+  "about.homepage": "项目主页",
+  "about.homepageDesc": "GitHub 仓库地址（可复制到浏览器打开）。",
+  "about.copyDiagnostics": "复制诊断信息",
+  "about.copied": "已复制",
+  "about.loadFailed": "无法读取应用信息：{detail}",
 
   // ---- 相对时间 ----
   "time.justNow": "刚刚",
@@ -1536,7 +1554,25 @@ const enUS: Record<MessageKey, string> = {
 
   "settings.runtime.persistedHint": "Pi persists steering / follow-up / auto-compaction into its own settings.json; auto-retry is not persisted and returns to its default (on).",
 
-
+  "settings.nav.about": "About",
+  "about.description": "Pi Cable is the desktop client for the Pi coding agent: drive local Pi from a conversation and review tool calls, diffs and session status in one window.",
+  "about.versionGroup": "Version details",
+  "about.versionGroupDesc": "Current app and runtime versions; include the copied diagnostics when reporting an issue.",
+  "about.version": "App version",
+  "about.electron": "Electron",
+  "about.chromium": "Chromium",
+  "about.node": "Node.js",
+  "about.platform": "Platform",
+  "about.piVersion": "Pi version",
+  "about.piUnavailable": "Not installed or unable to run",
+  "about.piCheckFailed": "Check failed",
+  "about.projectGroup": "Project",
+  "about.projectGroupDesc": "Source code, issue tracker and license information.",
+  "about.homepage": "Homepage",
+  "about.homepageDesc": "GitHub repository URL (copy it into a browser).",
+  "about.copyDiagnostics": "Copy diagnostics",
+  "about.copied": "Copied",
+  "about.loadFailed": "Could not read app info: {detail}",
 
   "time.justNow": "just now",
   "time.minutesAgo": "{n} min ago",
