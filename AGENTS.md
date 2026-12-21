@@ -330,6 +330,7 @@ pi-agent-gui/
 │  │  ├─ session-dir.ts      # 会话目录绝对化（`--session-dir` 的守卫基准）
 │  │  ├─ export-path.ts / export-session.ts # 导出的默认名与写文件分流
 │  │  ├─ workspace.ts        # 启动 workspace 决议与校验（§7.10）
+│  │  ├─ git-branch.ts       # 当前 workspace 的 Git 分支只读探测（§7.5，本地 .git/HEAD / 远程只读 ssh）
 │  │  ├─ redline.test.ts     # 红线守卫：源码扫描（§0）
 │  │  ├─ probe.ts            # `pi --version` 预检
 │  │  ├─ testing/
@@ -514,7 +515,7 @@ pi --mode rpc
 
 ```
 ┌────────────────┬──────────────────────────────────────────┐
-│ ● ● ●          │  ▤                       🗀  ⌨  {}  ⚙    │ 主区顶行 44px
+│ ● ● ●          │  ▤         ⎇ main        🗀  ⌨  {}  ⚙    │ 主区顶行 44px
 │ ▣ Pi Cable     ├──────────────────────────────────────────┤   ← 唯一的分割线
 │ ＋ 新建工作区  ⛁ │                                          │
 │ ▾ 本机     13  │                                          │
@@ -535,11 +536,14 @@ pi --mode rpc
 - **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 28px + `Pi Cable` 18px）→
   `＋新建工作区`（右侧带服务器图标；对话框内可选本机 / 已导入远程主机）→ 机器分区 / 工作区 / 会话列表 →
   底部状态卡。
-- **主区顶行 44px**：**左侧只放侧栏收起按钮**，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
+- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间是一枚只读的**当前 Git 分支胶囊**
+  （`GitBranch` 图标 + 分支名；游离 HEAD 用 `GitCommitHorizontal` 图标 + 7 位短 commit；
+  无仓库 / 探测失败 / 欢迎页时整枚不渲染），右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
   该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
-  顶行**不显示会话名，也不显示 workspace 名**（workspace 只体现在侧栏分组标题）。
+  顶行**不显示会话名，也不显示 workspace 名**（workspace 只体现在侧栏分组标题；分支胶囊是唯一的
+  项目元信息，`max-w-full` 截断且带完整分支名 tooltip）。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：
   dev 下每次 HMR 都会重置组件状态，不存的话用户会觉得「按钮时好时坏」。
@@ -854,7 +858,7 @@ Tab）不再重复消费。
 ```
 macOS：左栏顶部（红绿灯下）        主区顶行 44px
 ┌────────────────┬──────────────────────────────────────────┐
-│ ● ● ●          │  ▤                    🗀  ⌨  {}  ⚙      │
+│ ● ● ●          │  ▤       ⎇ main       🗀  ⌨  {}  ⚙      │
 │                │                                          │
 │ ▣  Pi Cable    │                                          │   ← 品牌在红绿灯「下方」
 ├────────────────┼──────────────────────────────────────────┤
@@ -882,6 +886,15 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
 - 顶行**不显示会话名也不显示 workspace 名**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现。
+- **当前 Git 分支胶囊**只读展示在主区顶行中间（`data-git-branch`）：
+  - 本地由主进程直接读 `.git/HEAD`（向上查找仓库根，支持 `.git` 目录 / worktree 的 `gitdir:` 指针 /
+    bare 仓库；游离 HEAD 取 7 位短 commit），**不 spawn `git`、不写任何仓库文件**；
+  - 远程 workspace 经已有 `runSsh` 只读执行 `git symbolic-ref` / `rev-parse`（4s 超时、5s TTL），
+    失败静默；
+  - 刷新时机：活动运行时 / workspace 变化、窗口重新获得焦点（用户外部切分支）、
+    生成态切换（Pi 工具可能在回合里 `git checkout`）；异步结果按 `runtimeId + workspace` 绑定，
+    切会话那一帧不会显示上一个仓库的分支；
+  - 非 git 仓库、探测失败、欢迎页无运行时 → 不渲染胶囊；隐藏或截断时不占位、不撑破 880px 最小宽度。
 - 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
 
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
@@ -1915,7 +1928,7 @@ busy = streaming                                   // 正在生成
   | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
   | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
   | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8）；终端按活动运行时自动走本机目录或远程 `ssh -t` |
-  | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
+  | `window.workspaceApi` | 目录选择器与路径校验（§7.10）、当前 workspace 的 Git 分支只读查询（§7.5） |
   | `window.piSettingsApi` | Pi 运行时四开关读写（§19，不写 Pi 配置文件本体；由 Pi 经 RPC 自行落盘） |
   | `window.skillsApi` | 技能只读清单 + 安装/卸载（`pi install/remove`，§20.1） |
   | `window.mcpApi` | MCP 只读清单 + 探测 / 登录/登出（§20.2） |

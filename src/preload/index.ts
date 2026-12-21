@@ -279,6 +279,11 @@ const mcpApi: McpApi = {
  */
 const workspaceApi: WorkspaceApi = {
   pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
+  gitBranch: (
+    runtimeId?: string | null,
+    force?: boolean,
+  ): Promise<import("../shared/types").GitBranchInfo | null> =>
+    ipcRenderer.invoke(IPC_WORKSPACE.BRANCH, runtimeId ?? null, force === true),
 };
 
 /**

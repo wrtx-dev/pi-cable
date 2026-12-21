@@ -202,6 +202,8 @@ export const IPC_WORKSPACE = {
   PICK: "workspace:pick",
   /** 列出当前 workspace 内的文件与目录（`@` 补全）。 */
   LIST_FILES: "workspace:list-files",
+  /** 读取当前 workspace 的 Git 分支（只读，§7.5）。 */
+  BRANCH: "workspace:git-branch",
 } as const;
 
 /**

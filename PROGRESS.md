@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-20（M81：!command 完成卡片进入消息流，修复残留与闪烁）
+最后更新：2026-12-20（M82：顶行显示当前 Git 分支）
 
 ---
 
@@ -77,6 +77,7 @@
 | M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
 | M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
 | M81 `!command` 完成卡片进入消息流 | 修复 `!command` 完成后临时 `BashCard` 一直钉在输入框上方、新消息只能插在其前面且界面闪烁：正常结束后追加为 `bashExecution` 消息条目（与历史重载同构），按时间顺序留在消息流；空态 / 非空不再因残留卡片切换渲染树（§7.1、§7.13） | 已完成 |
+| M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2759,6 +2760,33 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi）：`!echo dev-bug` 完成后 live card = 0、history card = 1，内容与成功状态正确。
   - 已知限制：流式回合中完成的 `!command` 本地即时追加到当前消息末尾；Pi 在 `agent_end` 时才把同一条 `bashExecution` 补到本轮末尾，若本轮之后还有多段助手消息，切走/重载后该卡片位置可能后移（内容不丢）。
 
+### M82 顶行显示当前 Git 分支（2026-12-20）
+
+- 需求：切分支单独实现；优化 UI，在主区顶行增加当前 workspace 的 Git 分支显示。
+- 实现：
+  - 新增 `src/main/git-branch.ts`：本地只读解析 `.git/HEAD`（向上 64 层找仓库根；支持普通 `.git` 目录、
+    worktree / submodule 的 `.git` 文件 `gitdir:` 指针、bare 仓库、游离 HEAD 7 位短 commit；
+    `.git/HEAD` 读取上限 4KB，分支名去控制字符并限长）；远程 workspace 复用 `runSsh` 只读执行
+    `git symbolic-ref --short -q HEAD` / `git rev-parse --short HEAD`（4s 超时，失败静默）；
+  - 新 IPC `workspace:git-branch`（`window.workspaceApi.gitBranch(runtimeId?, force?)`，只查主进程已有运行时，
+    不接受任意路径；远程 5s TTL + in-flight 合并且只缓存成功结果，本地实时读不写缓存；`force` 跳过远程缓存）；
+  - `MainHeader` 中心区域改为只读分支胶囊（`data-git-branch`）：分支图标 + 等宽分支名，
+    `max-w-full` 截断，游离 HEAD 用 commit 图标与 `data-git-detached`，tooltip 给出完整说明
+    （`titlebar.gitBranch` / `titlebar.detachedHead` 中英）；非 git / 探测失败 / 欢迎页不渲染；
+  - `App` 在活动运行时 / workspace 变化、窗口 `focus`、生成态切换、本地 `!command` 完成（`!git switch` 不改
+    streaming 单独刷新）时强制刷新，结果按 `runtimeId + workspace` 绑定防止切会话时短暂显示旧仓库分支；
+  - 独立评审（§16.4）发现并修复：`!command` 切分支不刷新（加 nonce）、远程缓存吞掉显式刷新且缓存失败 / 本地结果挤占远程缓存（加 `force` 且只缓存远程成功）、`readSmallFile` 的 stat→readFile TOCTOU（改句柄 stat + 有界 read）、损坏 `.git` 指针会回退外层父仓库（三态解析并立即返回 null）；
+  - 同步 `AGENTS.md` §5、§7.1、§7.5、§10 与 README；新增 `src/main/git-branch.test.ts`（8 例，含 worktree 相对/绝对指针、bare、detached、损坏指针、HEAD 缺失/超限、远程输出解析）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **73 文件 / 545 例全绿**；`npm run package` 通过。
+  - dev 通道（隔离 user-data-dir + 假 pi + `/tmp` 假仓库，CDP）：顶行显示 `main` 胶囊，`title` 为
+    「当前 Git 分支：main」；修改 `.git/HEAD` 为 `feature/demo` 后触发窗口 `focus`，胶囊更新为
+    `feature/demo`；改成 commit hash 后更新为 `abcdef1` 且带 `data-git-detached`，title 为
+    「游离 HEAD（detached）：abcdef1」；窗口缩到 880×600 时胶囊居中不溢出（scrollWidth=880）。
+  - 打包产物（隔离 user-data-dir + 假 pi，CDP）：加载当前 `pi-cable` 仓库会话后顶行显示
+    `feat/ui-git-branch`，title 为「当前 Git 分支：feat/ui-git-branch」，无横向溢出（1180→1180）。
+  - 未验证项：远程 workspace 的 Git 分支真实主机探测（仅单测解析远程输出），已记入 `TODO.md` P0。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2826,6 +2854,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
 | 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
+| 2026-12-20 | `feat/ui-git-branch`（M82，独立 subagent 只读评审） | 5 条：`!command` 执行 git 切分支不刷新、远程分支缓存吞掉 focus/回合结束刷新且失败/本地结果污染缓存、`readSmallFile` 存在 stat→readFile TOCTOU、损坏 `.git` 指针会回退到外层仓库、错误路径测试不足 | 全部修复：App 在 `!command` 完成递增刷新 nonce 并强制 `gitBranch(..., force)`；主进程仅缓存远程成功结果并支持 force 绕过；改为句柄 stat + 4KB 有界 read；`.git` 解析改三态（无效立即返回 null）；补 2 例边界测试（总 8 例）；lint/test 545/package 通过 |
 | 2026-12-20 | `feat/bash-during-turn-english-slash`（M80，独立 subagent 只读评审） | 5 条：跨运行时 `!command` 卡片串会话（高）、`!` 占位符分支不可见、前导空白规则在解析/Composer/测试间矛盾、`/compact <说明>` 与 `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分 | 全部修复：`!command` 按 runtimeId 保存卡片与结果/中止隔离；生成中占位符直接说明 `!command` 可执行，`!` 时改右下提示；Composer 保留原文再判第 0 列 `!`；`parseAppActionInput` 支持 `/compact`、`/name` 参数并预填对话框；同名冲突精确匹配时应用动作排前；补单测并双通道复测通过 |
 | 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
 | 2026-12-19 | `fix/quit-review-findings`（M79 第二轮，独立 subagent 复审 `c65b07a`） | 4 条可修：远程终端临时目录创建与退出清理竞态、`path-env`/`probe` 未按进程组跟踪、`probe`/`path-env` 退出期间仍会 spawn 且 `pendingKills` 未等待、回归测试缺组长先退出/同步强杀；1 条平台限制：Windows 无 Job Object 时父进程先退出后无法定位孙进程 | 4 条全部修复并补测试（`system-actions` 退出标志 + 多轮快照、`path-env`/`probe` 改 detached+group+`isTerminating` 短路、`terminateTrackedChildren` 等 `pendingKills`、新增 `child-registry-retained` / `child-registry-sync` 测试）；Windows 限制记入 §3 与 `TODO.md` P4；lint/test/package 与双通道复验通过 |
