@@ -2,7 +2,8 @@
  * 侧边栏：左栏的全部内容（品牌行 / 新建入口 / 机器分区与工作区列表 / 底部状态卡插槽）。
  *
  * 列表按 workspace 分组：组间始终按最近活动排序（当前 workspace 不置顶），
- * 当前 workspace 自动展开，其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
+ * 当前 workspace 默认展开但可手动收起，其余默认折叠。折叠状态是纯 UI 偏好，
+ * 非当前分组的展开集合存在 localStorage（符合 §9.2 的允许范围）。
  * 整列底色是 canvas 灰（§7.2 三层明度），与主区的白只靠明度区分，不画分隔线。
  */
 
@@ -23,6 +24,13 @@ import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
 import { groupByWorkspace } from "@renderer/lib/session-groups";
+import {
+  expandWorkspaceGroupState,
+  isWorkspaceGroupOpen,
+  toggleWorkspaceGroupState,
+  workspaceScopeKey,
+  type WorkspaceGroupPrefs,
+} from "@renderer/lib/workspace-prefs";
 import type { RemoteHostSummary } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
@@ -152,16 +160,23 @@ function SidebarInner({
   const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded());
+  /**
+   * 分组折叠状态：`expanded`（非当前组，持久化）+ `collapsedCurrent`（当前组，本次运行内）。
+   * 合并为一个状态，切换时同步清理冲突集合（同一键不会既是展开又是收起）。
+   */
+  const [prefs, setPrefs] = useState<WorkspaceGroupPrefs>(() => ({
+    expanded: readExpanded(),
+    collapsedCurrent: new Set(),
+  }));
 
-  // 展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
+  // 非当前分组的展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
   useEffect(() => {
     try {
-      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...prefs.expanded]));
     } catch {
       // 配额 / 禁用存储时不要冒到 ErrorBoundary：折叠偏好丢掉不影响功能。
     }
-  }, [expanded]);
+  }, [prefs.expanded]);
 
   const currentSessionFile = session?.sessionFile;
   /** 是否有活动运行时：没有时输入框已禁用，相关占位/强调不该再出现。 */
@@ -189,29 +204,32 @@ function SidebarInner({
   /**
    * 判断某组是否展开。
    *
-   * 当前 workspace 强制展开（否则用户切到别的组时自己的项目会消失）；
-   * 其余分组**默认折叠**，只有用户手动展开过的才展开（§7.7）。
+   * 当前 workspace 默认展开但允许手动收起（`collapsedCurrent`）；其余分组
+   * **默认折叠**，只有用户手动展开过的才展开（§7.7）。
    *
-   * @param key 分组键。
+   * @param key 带主机作用域的状态键。
    * @param isCurrent 该组是否包含当前会话。
    * @returns 是否展开。
    */
   const isOpen = (key: string, isCurrent: boolean): boolean =>
-    isCurrent ? true : expanded.has(key);
+    isWorkspaceGroupOpen(key, isCurrent, prefs.expanded, prefs.collapsedCurrent);
 
   /**
    * 切换分组展开状态。
    *
-   * @param key 分组键。
+   * @param key 带主机作用域的状态键。
+   * @param isCurrent 是否当前分组。
    */
-  const toggleGroup = (key: string): void => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const toggleGroup = (key: string, isCurrent: boolean): void => {
+    setPrefs((previous) => toggleWorkspaceGroupState(key, isCurrent, previous));
   };
+
+  // 新会话尚未落盘时，若当前分组被收起，自动展开以免「新会话」占位被折叠隐藏。
+  useEffect(() => {
+    if (!hasActiveRuntime || currentSessionFile || !workspace) return;
+    const key = workspaceScopeKey(activeRuntime?.host, workspace);
+    setPrefs((previous) => expandWorkspaceGroupState(key, previous));
+  }, [activeRuntime?.host, currentSessionFile, hasActiveRuntime, workspace]);
 
   /**
    * 打开重命名对话框并预填当前名称。
@@ -292,27 +310,30 @@ function SidebarInner({
     currentFile: string | undefined = currentSessionFile,
   ): JSX.Element => (
     <div>
-      {items.map((group) => (
+      {items.map((group) => {
+        // 状态键带主机作用域：不同机器上的同路径分组互不影响（本机保持纯路径兼容旧偏好）。
+        const prefKey = workspaceScopeKey(host, group.key);
+        return (
         <WorkspaceGroup
           key={group.key}
           group={group}
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
-          open={isOpen(group.key, group.isCurrent)}
+          open={isOpen(prefKey, group.isCurrent)}
           currentSessionFile={currentFile}
-          // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
-          // 记录，切走后该组莫名折叠。
-          onToggle={() => {
-            if (group.isCurrent) return;
-            toggleGroup(group.key);
-          }}
+          // 当前组默认展开，也允许点击收起（切走后按普通分组的展开集合处理）。
+          onToggle={() => toggleGroup(prefKey, group.isCurrent)}
           // 本机组走本机的「新建会话」；远程组必须走远程路径，否则主进程会拿
           // 远端路径去本机校验（要么报「目录不存在」，要么在本机同路径静默起进程）。
-          onNewSession={() =>
-            host !== undefined && onNewRemoteWorkspace
-              ? void onNewRemoteWorkspace(host, group.fullPath)
-              : void onNewInWorkspace(group.fullPath)
-          }
+          onNewSession={() => {
+            // 新建会话占位要落在展开的组里：先展开当前（或目标）分组。
+            setPrefs((previous) => expandWorkspaceGroupState(prefKey, previous));
+            if (host !== undefined && onNewRemoteWorkspace) {
+              void onNewRemoteWorkspace(host, group.fullPath);
+            } else {
+              void onNewInWorkspace(group.fullPath);
+            }
+          }}
           busy={busy || (host !== undefined && onNewRemoteWorkspace === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
           newSessionPending={!currentFile && group.isCurrent && hasActiveRuntime}
@@ -324,7 +345,8 @@ function SidebarInner({
           running={running}
           onCloseRuntime={onCloseRuntime}
         />
-      ))}
+        );
+      })}
     </div>
   );
 

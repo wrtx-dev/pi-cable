@@ -7,8 +7,8 @@
  *   Windows/Linux 再追加自绘的 `─ □ ✕`（macOS 用左栏顶部的原生红绿灯）。
  *
  * 这一行**不显示会话名，也不显示 workspace 名**：workspace 只体现在侧栏分组标题上，
- * 会话名只在侧栏条目里；中间只放一个只读的**当前 Git 分支胶囊**（有仓库且能探测到
- * 分支时才出现，游离 HEAD 显示 7 位短 commit 并用 commit 图标区分）。
+ * 会话名只在侧栏条目里；中间保持留空，让品牌与内容更显眼（Git 分支显示在输入框右上方，
+ * §7.1）。
  *
  * `minimal` 是欢迎页专用形态：不画分割线，只保留右上角「设置」入口与
  * 窗口按钮（§7.10.1）——设置页要能从欢迎页进入（后端路径 / 主题 / 语言都靠它），
@@ -20,8 +20,6 @@ import {
   Braces,
   Check,
   FolderOpen,
-  GitBranch as GitBranchIcon,
-  GitCommitHorizontal,
   Languages,
   Monitor,
   Moon,
@@ -31,7 +29,6 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import type { GitBranchInfo } from "@shared/types";
 import { useCallback } from "react";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import {
@@ -196,7 +193,6 @@ function IconAction({
  * @param props.sidebarCollapsed 侧栏是否已折叠（决定折叠按钮图标与 tooltip 文案）。
  * @param props.hasLeftColumn 左侧是否存在栏内容；macOS 无左栏时要给红绿灯让位。
  * @param props.hasWorkspace 当前是否有生效的 workspace：决定两个快捷动作是否可用。
- * @param props.gitBranch 当前 workspace 的 Git 分支（只读展示；无仓库 / 欢迎页为 null）。
  * @param props.onToggleSidebar 切换侧栏折叠。
  * @param props.onBackToChat 从设置页返回对话。
  * @param props.onOpenSettings 打开设置页。
@@ -211,7 +207,6 @@ export function MainHeader({
   hasLeftColumn,
   hasWorkspace,
   remote = false,
-  gitBranch = null,
   onToggleSidebar,
   onBackToChat,
   onOpenSettings,
@@ -234,8 +229,6 @@ export function MainHeader({
    * System Prompt 也保留（`get_entries` 走当前远程运行时，本来就可用）。
    */
   remote?: boolean;
-  /** 当前 workspace 的 Git 分支信息（只读）；无仓库 / 未探测到时为 null。 */
-  gitBranch?: GitBranchInfo | null;
   onToggleSidebar: () => void;
   onBackToChat: () => void;
   onOpenSettings: () => void;
@@ -252,11 +245,6 @@ export function MainHeader({
   const platform = windowState?.platform;
   const isMac = platform === "darwin";
   const maximized = windowState?.maximized ?? false;
-  const branchTitle = gitBranch
-    ? gitBranch.detached
-      ? t("titlebar.detachedHead", { name: gitBranch.name })
-      : t("titlebar.gitBranch", { name: gitBranch.name })
-    : "";
 
   /**
    * 双击空白处切换最大化。
@@ -317,27 +305,8 @@ export function MainHeader({
         )}
       </div>
 
-      {/* 中间只放当前 Git 分支胶囊：会话名与 workspace 仍不进顶行（§7.5）。
-          非交互只读元素，保留在拖拽区内；超长分支名截断，完整名走 title。 */}
-      <div className="flex min-w-0 flex-1 items-center justify-center overflow-hidden px-2">
-        {!minimal && gitBranch ? (
-          <span
-            role="img"
-            aria-label={branchTitle}
-            title={branchTitle}
-            data-git-branch=""
-            data-git-detached={gitBranch.detached ? "" : undefined}
-            className="flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-full bg-muted/60 px-2.5 text-2xs text-muted-foreground"
-          >
-            {gitBranch.detached ? (
-              <GitCommitHorizontal className="size-3 shrink-0 opacity-70" aria-hidden />
-            ) : (
-              <GitBranchIcon className="size-3 shrink-0 opacity-70" aria-hidden />
-            )}
-            <span className="min-w-0 truncate font-mono">{gitBranch.name}</span>
-          </span>
-        ) : null}
-      </div>
+      {/* 中部留空：会话名、workspace 与 Git 分支都不进顶行（§7.5）。 */}
+      <div className="min-w-0 flex-1" />
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
       <div className="no-drag flex shrink-0 items-center">

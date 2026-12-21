@@ -114,15 +114,11 @@ export function WorkspaceGroup({
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            // 当前组恒展开（点击无效，§7.7）：不给 hover 底色，
-            // 否则按钮看起来可折叠、按下却什么都没发生。`aria-current` 补上语义。
+            // 当前组默认展开但也可点击收起；`aria-current` 保留语义。
             aria-current={group.isCurrent ? "true" : undefined}
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors",
+              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              // `/50` 在白底上只有 1.06:1，等于没有 hover 反馈；
-              // 与右侧 `+`、顶部按钮统一用整档 accent。
-              !group.isCurrent && "hover:bg-accent",
             )}
           >
             <ChevronRight

@@ -136,7 +136,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
     应用**不写** Pi 的 `settings.json` / `models.json` / `mcp.json`。
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
-- **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 自动展开。
+- **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 默认展开（也可点击收起）。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
 - **运行状态信息**：workspace 绝对路径、token 吞吐（tok/s）、上下文窗口占用、累计 token 与费用统计。
@@ -330,7 +330,7 @@ pi-agent-gui/
 │  │  ├─ session-dir.ts      # 会话目录绝对化（`--session-dir` 的守卫基准）
 │  │  ├─ export-path.ts / export-session.ts # 导出的默认名与写文件分流
 │  │  ├─ workspace.ts        # 启动 workspace 决议与校验（§7.10）
-│  │  ├─ git-branch.ts       # 当前 workspace 的 Git 分支只读探测（§7.5，本地 .git/HEAD / 远程只读 ssh）
+│  │  ├─ git-branch.ts       # 当前 workspace 的 Git 分支只读探测（本地 .git/HEAD / 远程只读 ssh）
 │  │  ├─ redline.test.ts     # 红线守卫：源码扫描（§0）
 │  │  ├─ probe.ts            # `pi --version` 预检
 │  │  ├─ testing/
@@ -353,6 +353,7 @@ pi-agent-gui/
 │     │  │  ├─ ui/           # shadcn/ui 生成的组件
 │     │  │  ├─ BrandBar.tsx      # 左栏顶部：图标 + 产品名 + 拖拽区（§7.5）
 │     │  │  ├─ MainHeader.tsx     # 主区 44px 顶行：收起侧栏 + 工具图标 + 窗口控制（§7.5）
+│     │  │  ├─ GitBranchBadge.tsx # 输入框右上方当前 Git 分支胶囊（§7.1、§7.5）
 │     │  │  ├─ StatusCard.tsx     # 左栏底部状态卡（§7.9）
 │     │  │  ├─ SettingsNav.tsx    # 设置页左栏分类导航（§7.6）
 │     │  │  ├─ MachineSection.tsx # 机器分区（本机 / 远程主机，可折叠，§7.7）
@@ -398,7 +399,7 @@ pi-agent-gui/
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
-│     │  ├─ lib/            # chat-state / session-groups / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / utils
+│     │  ├─ lib/            # chat-state / session-groups / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
 └─ README.md
 ```
@@ -515,14 +516,15 @@ pi --mode rpc
 
 ```
 ┌────────────────┬──────────────────────────────────────────┐
-│ ● ● ●          │  ▤         ⎇ main        🗀  ⌨  {}  ⚙    │ 主区顶行 44px
+│ ● ● ●          │  ▤                       🗀  ⌨  {}  ⚙    │ 主区顶行 44px
 │ ▣ Pi Cable     ├──────────────────────────────────────────┤   ← 唯一的分割线
 │ ＋ 新建工作区  ⛁ │                                          │
 │ ▾ 本机     13  │                                          │
 │   ▾ 📁 shop  1+│              消息流（白，46rem 居中）        │
 │      ● 满减规则 │                                          │
-│   ▸ 📁 percho  │        ┌ Composer ──────────────┐          │
-│ ▸ build-box SSH│        └────────────────────────┘          │
+│   ▸ 📁 percho  │                 ⎇ develop                 │
+│ ▸ build-box SSH│        ┌ Composer ──────────────┐          │
+│                │        └────────────────────────┘          │
 │ ▸ gpu-02   4   │        Enter 发送 · Shift+Enter 换行       │
 │ ┌─────────────┐ │                                          │
 │ │ ■ 未连接 —  — │ │  ← 状态卡（单行四格，§7.9）               │
@@ -533,17 +535,28 @@ pi --mode rpc
 
 - **两列到底**：左栏（240px，`--canvas` 灰）与主区（`--background` 白）都从窗口顶贯穿到底。
   两列的分界**只靠底色**，侧栏没有 `border-r`。
-- **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 28px + `Pi Cable` 18px）→
+- **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 32px + `Pi Cable` 20px，
+  整组在侧栏剩余宽度内横向居中）→
   `＋新建工作区`（右侧带服务器图标；对话框内可选本机 / 已导入远程主机）→ 机器分区 / 工作区 / 会话列表 →
   底部状态卡。
-- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间是一枚只读的**当前 Git 分支胶囊**
-  （`GitBranch` 图标 + 分支名；游离 HEAD 用 `GitCommitHorizontal` 图标 + 7 位短 commit；
-  无仓库 / 探测失败 / 欢迎页时整枚不渲染），右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
+- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
   该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
-  顶行**不显示会话名，也不显示 workspace 名**（workspace 只体现在侧栏分组标题；分支胶囊是唯一的
-  项目元信息，`max-w-full` 截断且带完整分支名 tooltip）。
+  顶行**不显示会话名、workspace 名与 Git 分支**（workspace 只体现在侧栏分组标题）。
+- **当前 Git 分支胶囊（输入框右上方，`GitBranchBadge.tsx`）**：与工作指示同一行、右边缘与 Composer 卡片
+  右边缘对齐（`data-git-branch`；`GitBranch` 图标 + 等宽分支名，游离 HEAD 用 `GitCommitHorizontal`
+  图标 + 7 位短 commit、带 `data-git-detached`；空会话里随输入框一起居中移动）。无仓库 / 探测失败 /
+  欢迎页不渲染；分支名超长截断，tooltip 为「当前 Git 分支：{name}」/「游离 HEAD（detached）：{name}」
+  （`composer.gitBranch` / `composer.detachedHead`）。
+  - 本地由主进程直接读 `.git/HEAD`（向上查找仓库根，支持 `.git` 目录 / worktree 的 `gitdir:` 指针 /
+    bare 仓库；游离 HEAD 取 7 位短 commit），**不 spawn `git`、不写任何仓库文件**；
+  - 远程 workspace 经已有 `runSsh` 只读执行 `git symbolic-ref` / `rev-parse`（4s 超时、5s TTL），
+    失败静默；渲染层刷新时传 `force` 绕过缓存；
+  - 刷新时机：活动运行时 / workspace 变化、窗口重新获得焦点（用户外部切分支）、
+    生成态切换（Pi 工具可能在回合里 `git checkout`）、本地 `!command` 完成（`!git switch` 不改 streaming）；
+    异步结果按 `runtimeId + workspace` 绑定，切会话那一帧不会显示上一个仓库的分支；
+  - 非 git 仓库 / 探测失败 → 不渲染；隐藏或截断时不占位、不撑破 880px 最小宽度。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：
   dev 下每次 HMR 都会重置组件状态，不存的话用户会觉得「按钮时好时坏」。
@@ -697,7 +710,7 @@ Tab）不再重复消费。
 - **排版要分层次**（这轮优化的核心）：不允许「到处 12px + 同一字重」。
   | 角色 | 类名 / 用法 | 字号 / 字重 |
   |---|---|---|
-  | 左栏品牌行（图标 28px + 名称） | `.t-display` | **18 / 600**，字距 `-0.015em` |
+  | 左栏品牌行（图标 32px + 名称） | `.t-display` | **20 / 600**，字距 `-0.015em` |
   | 空态大标题 | `.t-display` | 15.5 / 600，字距 `-0.015em` |
   | 欢迎页品牌名（32px 图标旁） | `.t-display` | 18 / 600，字距 `-0.015em` |
   | 机器分区标题（本机 / 主机名） | `.t-section` | 11 / 600，字距 `0.06em` |
@@ -858,7 +871,7 @@ Tab）不再重复消费。
 ```
 macOS：左栏顶部（红绿灯下）        主区顶行 44px
 ┌────────────────┬──────────────────────────────────────────┐
-│ ● ● ●          │  ▤       ⎇ main       🗀  ⌨  {}  ⚙      │
+│ ● ● ●          │  ▤                    🗀  ⌨  {}  ⚙      │
 │                │                                          │
 │ ▣  Pi Cable    │                                          │   ← 品牌在红绿灯「下方」
 ├────────────────┼──────────────────────────────────────────┤
@@ -872,7 +885,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - **品牌不再位于顶部横栏**：`▣ Pi Cable` 在左栏顶部，**与红绿灯同一列、位于其下方**
   （macOS 用 `pt-[44px]` 让位，不是横向错开），再往下才是 `＋新建工作区`。
   随侧栏一起移动；折叠侧栏时品牌隐藏。
-- 品牌尺寸比正文大两档：**图标 28px、名称 18px / 600**（`.t-display`）。
+- 品牌尺寸比正文大两档：**图标 32px、名称 20px / 600**（`.t-display`），整组在侧栏剩余宽度内横向居中。
 - **拖拽**：左栏顶部与主区顶行都声明 `-webkit-app-region: drag`；所有可交互元素 `no-drag`。
 - **双击**：双击顶区空白处切换最大化 / 还原（Electron 在 Linux 不自动提供，必须显式实现）。
 - **主区顶行左侧只有收起 / 展开侧栏按钮**（与 Sidebar 双向同步）。macOS 上**没有左栏时**
@@ -885,16 +898,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
-- 顶行**不显示会话名也不显示 workspace 名**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现。
-- **当前 Git 分支胶囊**只读展示在主区顶行中间（`data-git-branch`）：
-  - 本地由主进程直接读 `.git/HEAD`（向上查找仓库根，支持 `.git` 目录 / worktree 的 `gitdir:` 指针 /
-    bare 仓库；游离 HEAD 取 7 位短 commit），**不 spawn `git`、不写任何仓库文件**；
-  - 远程 workspace 经已有 `runSsh` 只读执行 `git symbolic-ref` / `rev-parse`（4s 超时、5s TTL），
-    失败静默；
-  - 刷新时机：活动运行时 / workspace 变化、窗口重新获得焦点（用户外部切分支）、
-    生成态切换（Pi 工具可能在回合里 `git checkout`）；异步结果按 `runtimeId + workspace` 绑定，
-    切会话那一帧不会显示上一个仓库的分支；
-  - 非 git 仓库、探测失败、欢迎页无运行时 → 不渲染胶囊；隐藏或截断时不占位、不撑破 880px 最小宽度。
+- 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
+  Git 分支显示在输入框右上方（§7.1）。
 - 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
 
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
@@ -991,7 +996,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 │ ▣ Pi Cable                │  ← 品牌行（§7.5）
 │ ＋ 新建工作区         ⛁    │  ← ⛁ = 新建工作区（可选本机 / 已导入远程主机）
 │ ▾ 本机             13     │  ← 机器分区（可折叠、带会话总数）
-│   ▾ 📁 shop         1  ＋  │  ← 当前 workspace，自动展开；＋ 仅 hover 时显示
+│   ▾ 📁 shop         1  ＋  │  ← 当前 workspace，默认展开可收起；＋ 仅 hover 时显示
 │      ● 满减规则调整        │  ← 当前会话（白色 pill）
 │   ▸ 📁 percho      12     │
 │ ▾ build-box  SSH     7    │  ← 远程机器：主机名等宽小字 + SSH 标签
@@ -1045,8 +1050,8 @@ interface WorkspaceGroup {
 | 组内排序 | 按**最近活动时间**倒序（`updatedAt` = 会话文件 mtime，缺失时回退到创建时间） |
 | 组间排序 | 按组内最近活动时间倒序（**当前 workspace 不置顶**） |
 | 切换会话 | **不改变顺序**：切换不会写文件，列表保持不动；用户在某个会话里发出第一条消息后，该会话的活动时间才更新、才移到最前 |
-| 展开态 | 当前 workspace 自动展开且点击标题不改折叠状态；其余**默认折叠**，手动展开过的才展开 |
-| 折叠状态 | 持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键；存**已展开**集合（`pi-gui-workspace-expanded`），否则默认值会变成「全展开」 |
+| 展开态 | 当前 workspace 默认展开，但**可点击标题收起**（本次运行内记住）；其余**默认折叠**，手动展开过的才展开 |
+| 折叠状态 | 非当前分组的展开集合持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键；存**已展开**集合（`pi-gui-workspace-expanded`），否则默认值会变成「全展开」。当前分组的收起状态只在内存里（重新启动仍默认展开） |
 | 计数 | 组标题右侧显示会话条数 |
 | 当前会话 | 在所属组内高亮；所属组处于折叠态时点击侧边栏折叠区不会自动展开其他组 |
 | 未命名新会话 | 新建后尚未落盘（无 `sessionFile`）时，在**当前 workspace 组**顶部插入一条「新会话」占位项（组内，不是整个列表顶部） |
@@ -1061,7 +1066,8 @@ interface WorkspaceGroup {
   不再需要「在其他项目新建」的下拉子菜单，也避免顶部按钮一次承载三个语义。
   - `+` 与折叠按钮是**兄弟节点**（不能把按钮套进折叠按钮，嵌套 `<button>` 是非法 DOM）。
   - 正在切换 / 启动运行时（`busy`）时禁用；未知工作区（`fullPath` 为空）不显示该入口。
-- 点击组标题：折叠 / 展开（不切换会话）。**当前 workspace 的组恒展开**：点击它不改折叠状态（否则会在 localStorage 留下一次「无效点击」，切走后该组莫名折叠）。
+- 点击组标题：折叠 / 展开（不切换会话）。**当前 workspace 的组也可收起**：点击后在本次运行内保持收起，
+  再次点击恢复展开；切到别的 workspace 后按普通分组规则（默认折叠，手动展开过的才展开）。
 - 点击会话：`switch_session`；若目标会话属于其他 workspace，切换后**侧栏分组高亮与空态展示的 workspace 随之更新**（Pi 会加载该会话的 cwd）。
 - 组标题悬停显示完整路径。
 - 组内条目提供 `⋯` 菜单：重命名（仅当前会话可重命名）、复制路径、结束运行（仅运行中的会话，§7.12）。
@@ -1077,7 +1083,7 @@ interface WorkspaceGroup {
 | 计数 | **纯数字**（等宽、偏弱）；不画带边框的小方块（看起来像输入框，且和 `+` 抢注意力）；`0` 不显示。用 `text-muted-foreground` 本体的对比度，不再叠 `/70`（11px 小字会掉到 AA 以下） |
 | 机器分区之间 | 细线 + `mt-3` 留白（**只有这一层**画线）：机器名是分组标题，纯字号区分在 240px 下不够（用户实图反馈「分不清机器 / 文件夹 / 会话」）；分区内的子层再缩进 4px |
 | 组间分隔 | **不画分隔线**：圆角容器上的 `border-t` 会在两端留出缺口，像表格断了；只用组容器的 `mt-2` 留白。列表容器**不能再套 `space-y-*`** —— 它特异性更高，会把留白压回 2px，组又粘成一片（实测踩过） |
-| 当前 workspace | 左侧 **3px** 竖条、贯穿整行、更淡（`foreground/45`），与会话级的 2px 竖条**不同列**（会话级内缩 6px）—— 同列只差 1px 时展开后会连成「一条粗细不匀的线」（实测）；负偏移会被滚动容器裁掉，不能用 + 更实的前景色；**不铺整块底色**（收起时那块底色比任何会话都显眼）。竖条只打在标题行上，展开后不划过会话；当前组标题**不加 hover 底色**（点了不折叠，不能暗示可折叠），并带 `aria-current` |
+| 当前 workspace | 左侧 **3px** 竖条、贯穿整行、更淡（`foreground/45`），与会话级的 2px 竖条**不同列**（会话级内缩 6px）—— 同列只差 1px 时展开后会连成「一条粗细不匀的线」（实测）；负偏移会被滚动容器裁掉，不能用 + 更实的前景色；**不铺整块底色**（收起时那块底色比任何会话都显眼）。竖条只打在标题行上，展开后不划过会话；当前组标题同样可点击折叠并有 `hover:bg-accent` 反馈，并带 `aria-current` |
 | hover 与命中区 | 折叠行、`+`、顶部按钮统一用整档 `hover:bg-accent`（`/50` 在白底上只有 1.06:1，等于没有反馈）；`+` 的命中区至少 24×24（`size-4 p-1`），禁用态用 `opacity-60` 而不是「整颗消失」 |
 | 顶部「新建工作区」 | **无边框幽灵按钮** + 右侧服务器图标：canvas 灰底上靠文字与 tooltip 承担可点击线索，hover 时给整档 `hover:bg-accent`。不再画细边 —— 与主区顶行那条唯一的结构线冲突（同名按钮出现过两种画法） |
 
