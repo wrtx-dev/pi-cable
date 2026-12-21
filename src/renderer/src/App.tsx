@@ -38,7 +38,7 @@ import { cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
 import { computePollStaggerMs } from "@renderer/lib/poll-schedule";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
-import type { RemoteHostSessions, SessionSummary } from "@shared/types";
+import type { GitBranchInfo, RemoteHostSessions, SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -209,6 +209,47 @@ export function App(): JSX.Element {
   // `booted`：主进程里可能已有活着的运行时（渲染层重载 / dev HMR），
   // 而 boot 要等两次 IPC。不等它落定就渲染，会先闪一帧欢迎页再跳回会话。
   const showWelcome = booted && runtimes.activeId === null && view === "chat";
+
+  /** 当前 workspace 的 Git 分支（只读展示在顶行，§7.5）。 */
+  const [gitBranch, setGitBranch] = useState<{ key: string; info: GitBranchInfo | null } | null>(
+    null,
+  );
+  /** 本地 `!command` 完成时递增：`!git switch` 不改 streaming 也要刷新分支胶囊。 */
+  const [gitBranchNonce, setGitBranchNonce] = useState(0);
+  const branchKey = `${runtimes.activeId ?? ""}|${workspace ?? ""}`;
+  /**
+   * 顶行 Git 分支探测。
+   *
+   * 刷新时机：workspace / 活动运行时变化；窗口重新获得焦点（用户在终端切了分支）；
+   * 生成态切换（Pi 的工具可能在回合里执行 git checkout，回合结束后刷新）。
+   * 结果按 `branchKey` 绑定，切 workspace 的那一帧不会显示上一个仓库的分支。
+   */
+  useEffect(() => {
+    if (showWelcome || runtimes.activeId === null || !workspace) return;
+    let cancelled = false;
+    const key = branchKey;
+    const runtimeId = runtimes.activeId;
+    /** 拉一次分支；失败静默（分支只是增强信息，不弹错误横幅）。 */
+    const load = async (): Promise<void> => {
+      try {
+        // 强制绕过主进程的远程短 TTL 缓存：焦点 / 回合结束 / `!command` 完成都要拿新分支。
+        const info = await window.workspaceApi.gitBranch(runtimeId, true);
+        if (!cancelled) setGitBranch({ key, info });
+      } catch {
+        if (!cancelled) setGitBranch({ key, info: null });
+      }
+    };
+    void load();
+    const onFocus = (): void => {
+      void load();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [branchKey, chat.streaming, gitBranchNonce, runtimes.activeId, showWelcome, workspace]);
+  const visibleGitBranch = gitBranch?.key === branchKey ? gitBranch.info : null;
   // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「跳到设置页」或「重新进入欢迎页」时清：
   // 从欢迎页切到设置页再回来，若把错误清掉、而横幅在欢迎页又被抑制，
   // 那次失败就彻底无声了（评审记录 + 独立评审第 2 条）。
@@ -683,6 +724,8 @@ export function App(): JSX.Element {
           // 后台完成或 IPC 失败：保留卡片（失败可手动关闭；后台成功在切回时可见）。
           setBashFor(runtimeId, { command, running: false, result });
         }
+        // `!git switch` / `!git checkout` 不会改变 streaming / workspace，单独刷新顶行分支。
+        setGitBranchNonce((value) => value + 1);
         // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
         void controller.refreshSessions();
       });
@@ -1701,6 +1744,7 @@ export function App(): JSX.Element {
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
+            gitBranch={visibleGitBranch}
             onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
             onOpenSettings={() => setView("settings")}
             onBackToChat={() => setView("chat")}

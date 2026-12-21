@@ -1074,14 +1074,37 @@ export interface WorkspaceResolution {
 }
 
 /**
+ * 当前 workspace 的 Git 分支信息（只读，§7.5）。
+ *
+ * 只包含展示所需的最小字段：分支名（游离 HEAD 时为 7 位短 commit）
+ * 与是否处于 detached HEAD；读取失败 / 非 git 仓库时接口返回 null。
+ */
+export interface GitBranchInfo {
+  /** 分支名（如 `feat/ui-git-branch`）；游离 HEAD 时为 7 位短 commit。 */
+  name: string;
+  /** 是否游离 HEAD（没有指向任何本地分支）。 */
+  detached: boolean;
+}
+
+/**
  * 工作区桥（`window.workspaceApi`）。
  *
  * 路径选择与校验全部在主进程完成：渲染层既不能凭空构造工作目录，
  * 也不能绕过「必须是绝对路径且可写」的约束（§7.10、§10）。
+ * `gitBranch` 只读当前运行时 workspace 的 `.git/HEAD`（远程经只读 ssh），
+ * 不接受渲染层传入任意路径。
  */
 export interface WorkspaceApi {
   /** 打开系统目录选择器（含「新建文件夹」），用户取消时返回 null。 */
   pick(): Promise<string | null>;
+  /**
+   * 读取当前运行时 workspace 的 Git 分支（只读）。
+   *
+   * @param runtimeId 要查询的运行时 id；省略时用主进程记录的活动运行时。
+   * @param force 跳过远程短 TTL 缓存（窗口聚焦 / 回合结束 / `!command` 完成后强制刷新）。
+   * @returns 分支信息；无记录 / 非 git 仓库 / 探测失败时 null。
+   */
+  gitBranch(runtimeId?: string | null, force?: boolean): Promise<GitBranchInfo | null>;
 }
 
 // ---------------------------------------------------------------------------

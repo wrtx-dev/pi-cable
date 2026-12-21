@@ -40,6 +40,7 @@ import {
 import type {
   AppSettingsPatch,
   ExtensionUiResponse,
+  GitBranchInfo,
   RemoteHostSessions,
   RuntimeTarget,
   SessionState,
@@ -80,6 +81,7 @@ import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerm
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
+import { readGitBranch, readRemoteGitBranch } from "./git-branch";
 import { prepareWorkspace } from "./workspace";
 import { validateCustomSshHost } from "./ssh-connections";
 import { SshCredentialStore, ensureSshAskpassHelper } from "./ssh-credentials";
@@ -386,6 +388,52 @@ function registerIpcHandlers(): void {
     };
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+  });
+
+  /**
+   * 当前 workspace 的 Git 分支（只读，§7.5）。
+   *
+   * 分支读取是增强信息：非 git 目录 / 读取失败 / 远程探测失败都返回 null，
+   * 不把错误横幅打扰到界面。本地直接读 `.git/HEAD`（不 spawn git）；
+   * 远程经只读 ssh（短 TTL 缓存，避免切会话 / 聚焦时重复建连）。
+   */
+  const gitBranchCache = new Map<string, { at: number; value: GitBranchInfo | null }>();
+  const gitBranchInflight = new Map<string, Promise<GitBranchInfo | null>>();
+  ipcMain.handle(IPC_WORKSPACE.BRANCH, async (_event, runtimeId?: unknown, force?: unknown) => {
+    // 渲染层传的 id 只用于查已有运行时；不存在时返回 null（不创建任何运行时）。
+    const requested =
+      typeof runtimeId === "string" && runtimeId !== "" ? runtimeId : activeRuntimeId;
+    const entry = requested ? runtimeManager?.get(requested) : undefined;
+    if (!entry) return null;
+    const key = `${entry.host ?? ""}\u0000${entry.workspace}`;
+    // 只有远程 root 走短 TTL；且只缓存成功结果（失败 / 无仓库下次立即重试）。
+    // 本地读取很便宜，不写缓存（否则会挤掉远程条目）。
+    const ttl = entry.host ? 5_000 : 0;
+    const bypassCache = force === true;
+    const cached = gitBranchCache.get(key);
+    if (!bypassCache && ttl > 0 && cached && Date.now() - cached.at < ttl) {
+      return cached.value;
+    }
+    const inflight = gitBranchInflight.get(key);
+    if (inflight) return inflight;
+
+    const task = (async (): Promise<GitBranchInfo | null> => {
+      const value = entry.host
+        ? await readRemoteGitBranch(entry.host, entry.workspace)
+        : await readGitBranch(entry.workspace);
+      if (ttl > 0 && value !== null) {
+        gitBranchCache.set(key, { at: Date.now(), value });
+        if (gitBranchCache.size > 32) {
+          const oldest = gitBranchCache.keys().next().value;
+          if (oldest !== undefined) gitBranchCache.delete(oldest);
+        }
+      }
+      return value;
+    })().finally(() => {
+      if (gitBranchInflight.get(key) === task) gitBranchInflight.delete(key);
+    });
+    gitBranchInflight.set(key, task);
+    return task;
   });
 
   // ---- 会话列表（全局扫描，与运行时无关）----
