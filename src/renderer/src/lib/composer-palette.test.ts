@@ -12,6 +12,7 @@ import {
   buildFileItems,
   buildSlashItems,
   parseAppActionInput,
+  revealPaletteItemScrollTop,
   type AppActionLabelKey,
 } from "./composer-palette";
 import { translate } from "@shared/i18n";
@@ -212,5 +213,20 @@ describe("parseAppActionInput（键盘直输英文斜杠命令）", () => {
     expect(parseAppActionInput("/copy extra")).toBeNull();
     expect(parseAppActionInput("普通消息")).toBeNull();
     expect(parseAppActionInput("/name")).toEqual({ action: "renameSession", argument: "" });
+  });
+});
+
+describe("revealPaletteItemScrollTop", () => {
+  it("高亮项在可视区内时保持滚动位置不变", () => {
+    expect(revealPaletteItemScrollTop(40, 100, 200, 120, 144)).toBe(40);
+  });
+
+  it("高亮项越过下边界时向下滚动刚好的距离", () => {
+    expect(revealPaletteItemScrollTop(40, 100, 200, 180, 212)).toBe(52);
+  });
+
+  it("高亮项越过上边界时向上滚动，且不小于 0", () => {
+    expect(revealPaletteItemScrollTop(40, 100, 200, 80, 104)).toBe(20);
+    expect(revealPaletteItemScrollTop(12, 100, 200, 60, 84)).toBe(0);
   });
 });

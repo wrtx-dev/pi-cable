@@ -12,9 +12,14 @@
  */
 
 import { ChevronRight, File, Folder, Sparkles, Terminal } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { useSettings } from "@renderer/hooks/useSettings";
 // 纯逻辑（候选构造、动作清单、过滤）在 `lib/composer-palette.ts`，这里只负责渲染。
-import type { PaletteItem, PaletteMode } from "@renderer/lib/composer-palette";
+import {
+  revealPaletteItemScrollTop,
+  type PaletteItem,
+  type PaletteMode,
+} from "@renderer/lib/composer-palette";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -62,19 +67,53 @@ export function ComposerPalette({
   onHover: (index: number) => void;
 }): JSX.Element | null {
   const { t } = useSettings();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 方向键 / 过滤导致高亮项变化时，把选项滚进面板可视区（只滚列表自身，不带动外层）。
+  // 在绘制前调整，避免高亮已经换到不可见位置时闪一帧。
+  // 同时监听列表尺寸变化：扩展抽屉 dense 切换 / 窗口缩放 / 字号变化会改变可见高度，
+  // 原高亮项可能瞬间落入被裁区域，需要重新滚入。
+  useLayoutEffect(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const reveal = (): void => {
+      const selected = container.querySelector<HTMLElement>(
+        '[role="option"][aria-selected="true"]',
+      );
+      if (!selected) return;
+      const containerRect = container.getBoundingClientRect();
+      const selectedRect = selected.getBoundingClientRect();
+      const next = revealPaletteItemScrollTop(
+        container.scrollTop,
+        containerRect.top,
+        containerRect.bottom,
+        selectedRect.top,
+        selectedRect.bottom,
+      );
+      if (next !== container.scrollTop) container.scrollTop = next;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [index, items]);
+
   if (items.length === 0) return null;
 
   return (
-    <div className="w-full">
+    // 根与卡片都是纵向 flex：列表必须是受外层高度约束的 `min-h-0 flex-1` 子项，
+    // 若列表仍用固定 `max-h-56`（224px），会超出 Composer 外层的 200/130px 裁剪区，
+    // 造成「滚到列表底了但选项仍被外层裁掉」（M87 评审发现）。
+    <div className="flex min-h-0 w-full flex-1 flex-col">
       <div
         // 与输入框区分开：略浅一层的浮层底色 + 更强阴影，避免两块卡片「一样重」。
-        className="overflow-hidden rounded-xl border border-border bg-popover shadow-md"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-md"
         // 语言无关锚点：自动化与快捷键都靠它定位（与扩展抽屉同一约定）。
         data-composer-palette={mode}
         role="listbox"
         aria-label={mode === "slash" ? t("palette.commandLabel") : t("palette.fileLabel")}
       >
-        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5">
           <span className="text-2xs font-medium text-muted-foreground">
             {mode === "slash" ? t("palette.commands") : t("palette.files")}
           </span>
@@ -83,7 +122,7 @@ export function ComposerPalette({
           </span>
         </div>
 
-        <div className="max-h-56 overflow-y-auto py-1">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto py-1">
           {items.map((item, itemIndex) => {
             const Icon = iconFor(item.kind);
             return (

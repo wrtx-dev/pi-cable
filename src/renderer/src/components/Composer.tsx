@@ -505,7 +505,7 @@ export function Composer({
         {paletteOpen ? (
           <div
             className={cn(
-              "mb-2 min-h-0 shrink overflow-hidden",
+              "mb-2 flex min-h-0 shrink flex-col overflow-hidden",
               // 上限按「最坏情况」定死：输入框自己最高 200px，补全面板再高就会把它们
               // 一起挤出窗口（880×600 实测）。列表自带滚动，压矮不影响使用。
               // 抽屉开着时再压低一档：抽屉自己有 150px 的下限，补全面板必须让位于它。
