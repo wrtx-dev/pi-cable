@@ -26,6 +26,8 @@ import { revealCollapsedHeaderScrollTop } from "@renderer/lib/chat-scroll";
 import {
   activeUserOrdinalAtScroll,
   buildUserMessageTargets,
+  userNavCapsuleReservePx,
+  userNavVariant,
 } from "@renderer/lib/user-message-nav";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
@@ -155,6 +157,8 @@ export function ChatView({
   const [activeUserOrdinal, setActiveUserOrdinal] = useState(-1);
   /** 滚动条占用的布局宽度（经典滚动条平台用于把右侧导航胶囊让出滚动条）。 */
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
+  /** 对话区可用高度：右侧导航按它决定能放多少纵向指示块、何时切胶囊；null = 尚未测量。 */
+  const [chatViewportHeight, setChatViewportHeight] = useState<number | null>(null);
   /** 虚拟列表实例的 ref：滚动回调读取 measurementsCache，避免依赖闭包与 DOM 查询。 */
   const virtualizerRef = useRef<{
     measurementsCache: Array<{ index: number; start: number; end: number }>;
@@ -357,6 +361,9 @@ export function ChatView({
   userTargetsCacheRef.current = userTargets;
   userTargetsRef.current = userTargets;
 
+  /** 右侧导航形态：按当前对话区高度决定指示块还是胶囊（窄窗 / 终端 / 抽屉会实时切换）。 */
+  const navVariant = userNavVariant(userTargets.length, chatViewportHeight);
+
   /** 会话切换 / 新用户消息到达时校正激活项。 */
   const previousNavSessionRef = useRef(sessionKey);
   const previousUserCountRef = useRef(0);
@@ -407,13 +414,20 @@ export function ChatView({
 
   virtualizerRef.current = virtualizer;
 
-  // 监测经典滚动条宽度：让悬浮导航胶囊位于滚动条左侧而不是盖住它。
-  useEffect(() => {
+  // 监测对话区高度与经典滚动条宽度：导航按高度决定指标块 / 胶囊，并让出滚动条。
+  // 用 useLayoutEffect 在首帧绘制前完成测量，避免先按默认形态画一帧再跳变。
+  useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
     const measure = (): void => {
-      const next = Math.max(0, element.offsetWidth - element.clientWidth);
-      setScrollbarWidth((previous) => (previous === next ? previous : next));
+      const nextScrollbar = Math.max(0, element.offsetWidth - element.clientWidth);
+      setScrollbarWidth((previous) =>
+        previous === nextScrollbar ? previous : nextScrollbar,
+      );
+      const nextHeight = element.clientHeight;
+      setChatViewportHeight((previous) =>
+        previous === nextHeight ? previous : nextHeight,
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -570,7 +584,20 @@ export function ChatView({
           </div>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
-          <div className="mx-auto w-full max-w-[46rem] py-4 pl-6 pr-20">
+          <div
+            className={cn(
+              "mx-auto w-full max-w-[46rem] py-4 pl-6",
+              // 指示块只占 24px 轨道 + 8px 偏移；0–1 条消息也沿用 pr-12，第 2 条出现不横向跳动。
+              // 胶囊为纵向窄形态：右侧预留按总条数的位数动态加宽（最小 64px），
+              // 100 条以上的三位及以上计数也不会压到消息气泡。
+              navVariant === "capsule" ? undefined : "pr-12",
+            )}
+            style={
+              navVariant === "capsule"
+                ? { paddingRight: userNavCapsuleReservePx(userTargets.length) }
+                : undefined
+            }
+          >
             {/* 虚拟列表：绝对定位 + measureElement 处理高度不定的消息。 */}
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {virtualizer.getVirtualItems().map((row) => {
@@ -636,13 +663,14 @@ export function ChatView({
         )}
       </div>
 
-      {/* 用户消息快速导航（右侧悬浮；至少 2 条用户消息才显示）。 */}
-      {!isEmpty && userTargets.length >= 2 ? (
+      {/* 用户消息快速导航（右侧悬浮；至少 2 条用户消息才显示，形态按对话区高度切换）。 */}
+      {!isEmpty && navVariant !== "hidden" ? (
         <UserMessageNav
           key={sessionKey}
           targets={userTargets}
           activeOrdinal={activeUserOrdinal}
           rightOffset={scrollbarWidth + 8}
+          viewportHeight={chatViewportHeight}
           onJump={jumpToUserMessage}
         />
       ) : null}

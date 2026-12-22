@@ -576,25 +576,32 @@ pi --mode rpc
     `bash` 结束后不会立即探测（避免每条 bash 启一次 ssh），回合结束 / 聚焦时更新；
   - 非 git 仓库 / 探测失败 → 不渲染；隐藏或截断时不占位、不撑破 880px 最小宽度。
 - **用户消息快速导航（`UserMessageNav.tsx`，参考 ChatGPT / DeepSeek harness）**：对话区右侧悬浮，
-  用于快速跳转到历史用户输入位置。形态按用户消息条数分两档（`lib/user-message-nav.ts`
-  `userNavVariant` / `USER_NAV_TICK_MAX = 6`），至少 2 条才渲染（`data-user-message-nav` +
-  `data-user-message-nav-variant="ticks" | "capsule"`）：
-  - **少量提问（2–6 条）→ 纵向指示块**：不带卡片 / 边框 / 阴影 / 胶囊底色；一列 24×24 命中区的
-    透明按钮（可点击、可聚焦），每个按钮内是 4px 宽的圆角竖块（当前项高 16px、`foreground/70`，
-    其余高 6px、`muted-foreground/35`，hover 加深）；当前项 `aria-current="true"`；每项 Tooltip /
-    `aria-label` 含「第 N 条 + 预览」（空文本用「（无文本消息）」兜底）；点击该项立即跳转；
-    整列居中右侧（含上下 4px 内边距，2–6 项约 58–162px 高），不占容器、不遮气泡。
-    外层撑满对话区高度并居中，内轨 `max-h-full + overflow-y-auto`（滚动条隐藏）：对话区被
-    扩展抽屉 / 输入区压矮时首尾项仍可滚动到并点击，不会被 `overflow-hidden` 裁掉（胶囊同样加约束）。
-  - **大量提问（≥7 条）→ 悬浮胶囊**：固定宽 `w-14`、`text-2xs` 等宽计数（`当前/总数`）；
-    `上一条`（`ChevronUp` + Tooltip） / `当前/总数`（打开 DropdownMenu 目录） /
-    `下一条`（`ChevronDown` + Tooltip）。计数按钮带包含当前/总数的 `aria-label` 与 Tooltip；
-    目录项显示序号 + 折叠空白后的 120 字符预览（最多 2 行，标题给完整预览；空文本显示「（无文本消息）」），
-    当前项 `aria-current="true"` + `Check`；边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转；
-    目录仅在打开时渲染条目。点击任一项立即跳转（停止自动贴底跟随）。
-  - **共同布局**：固定在对话区右侧居中（不随内容滚动），右侧偏移 = 经典滚动条宽度 + 8px，
-    不遮挡滚动条；聊天内容区在有消息时固定预留 `pr-20`（不随第 2 条或第 7 条消息横向跳动），
-    880×600 侧栏展开时气泡右缘与两种形态均无重叠（实测）。
+  用于快速跳转到历史用户输入位置。形态按**当前对话区高度**动态决定（`lib/user-message-nav.ts`
+  `userNavVariant(count, viewportHeight)` / `userNavTickCapacity`；容量公式：指示块 24px、
+  间距 2px、轨道上下内边距 8px、上下边缘留白共 16px，`floor((height − 24 + 2) / 26)`；
+  600px 高对话区约 22 条，880×600 默认约 14 条；高度尚未测量时先按指示块，测量后立即切换），
+  至少 2 条才渲染（`data-user-message-nav` + `data-user-message-nav-variant="ticks" | "capsule"`）：
+  - **放得下（数量 ≤ 当前高度容量）→ 纵向指示块**：不带卡片 / 边框 / 阴影 / 胶囊底色；一列
+    24×24 命中区的透明按钮（可点击、可聚焦），每个按钮内是 4px 宽的圆角竖块（当前项高 16px、
+    `foreground/70`，其余高 6px、`muted-foreground/35`，hover 加深）；当前项 `aria-current="true"`；
+    每项 Tooltip / `aria-label` 含「第 N 条 + 预览」（空文本用「（无文本消息）」兜底）；点击该项
+    立即跳转；整列居中右侧（高度 `26n + 6`，每条最多占满可用高度减去上下留白），不占容器、不遮气泡。
+  - **放不下 → 纵向窄胶囊**：保持纵向三段（上一条 / 计数 / 下一条），但宽度收窄：
+    高度约 86px（`p-1` + 24×3 内容 + 两处 gap + 边框）；宽度 `min-w-11`（约 44px，比早先
+    `w-14` 的 56px 窄一档），3 字符计数（如 `1/8`）收在 44px 内，4 位以上计数（如 `105/105`）
+    按内容自然增宽（约 57px）；`ChevronUp` 上一条 / `当前/总数` 计数按钮（`h-6`、`w-full`、
+    无图标，点击打开 DropdownMenu 目录）/ `ChevronDown` 下一条；按钮 24×24 命中区；
+    边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转；计数按钮带包含当前/总数的
+    `aria-label` 与 Tooltip；目录项显示序号 + 折叠空白后的 120 字符预览（最多 2 行，标题给完整预览；
+    空文本显示「（无文本消息）」），当前项 `aria-current="true"` + `Check`；目录仅在打开时渲染条目。
+    点击任一项立即跳转（停止自动贴底跟随）。胶囊与指示块各为独立分支（`CapsuleNav` 子组件持有
+    `menuOpen`），形态切换时菜单状态随卸载重置，切回胶囊不会自动弹出。
+  - **共同布局与边界**：固定在对话区右侧居中（不随内容滚动），外层撑满对话区高度；右侧偏移 =
+    经典滚动条宽度 + 8px，不遮挡滚动条；内容区右侧预留随形态切换：`pr-12`（指示块 / 0–1 条，
+    第 2 条出现不横向跳动）与胶囊的动态预留 `userNavCapsuleReservePx(total)`（纵向窄胶囊宽度
+    至少 44px + 右侧偏移 8 + 间距 12 = 最小 64px；3 位数计数（100–999 条）约 79px、
+    4–5 位数（1000–9999 条）约 93px，继续按位数加宽；880×600 实测气泡与导航无重叠）；
+    指示块 / 胶囊内轨都有 `max-h-full + overflow-y-auto`（滚动条隐藏），极端矮对话区也能滚动访问按钮。
   - **激活跟踪**（`lib/user-message-nav.ts` `activeUserOrdinalAtScroll`）：滚动时用虚拟列表
     `measurementsCache` 按「最后一条 `start <= scrollTop` 的 user 行」确定当前提问（不逐帧查询 DOM /
     不强制同步布局），这样在两条提问之间的超长助手回答中段、视口内没有 user 行时仍停在本轮提问；
@@ -605,7 +612,7 @@ pi --mode rpc
     跳转保护期不被中间 scroll 事件改写，`wheel` / `touchstart` / `pointerdown` / `keydown` 用户交互
     立即取消保护；`回到底部` 点击同步激活最新一条。
   - **性能**：用户消息预览按 entry 对象 WeakMap 缓存，生成时逐 code point 扫描到 120 即停；
-    目标列表引用在流式助手更新时保持稳定；`UserMessageNav` 为 `React.memo`，菜单内容按需挂载。
+    目标列表引用在流式助手更新时保持稳定；`UserMessageNav` / `CapsuleNav` 轻量，目录条目仅在打开时挂载。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：
   dev 下每次 HMR 都会重置组件状态，不存的话用户会觉得「按钮时好时坏」。

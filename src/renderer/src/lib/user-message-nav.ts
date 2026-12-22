@@ -12,25 +12,82 @@ import type { ChatSection } from "./chat-sections";
 import type { ChatEntry } from "./chat-state";
 import type { UserMessage } from "@shared/types";
 
-/** 少量用户消息使用纵向指示块的上限（2–6 条）；超过后切换为悬浮胶囊。 */
-export const USER_NAV_TICK_MAX = 6;
+/** 指示块单个命中区高度（与 `UserMessageNav.tsx` 的 `size-6` 对应）。 */
+export const USER_NAV_TICK_SIZE = 24;
+/** 指示块之间的竖向间距（与 `gap-0.5` 对应）。 */
+export const USER_NAV_TICK_GAP = 2;
+/** 指示块轨道上下内边距之和（与 `py-1` 对应）。 */
+export const USER_NAV_TICK_PADDING_Y = 8;
+/** 轨道与对话区上下边缘的呼吸留白之和（避免贴边）。 */
+export const USER_NAV_TICK_EDGE_MARGIN = 16;
+
+/**
+ * 纵向窄胶囊在聊天内容区右侧需要预留的最小宽度（CSS 像素）。
+ *
+ * 胶囊实测构成：边框 2 + 左右内边距 8 + 内容列宽度；内容列取
+ * `max(24, 计数文本宽度)`（等宽 11px，保守按 7px/字符）。再取 `min-w-11`
+ * （44px 胶囊宽度）为下限，加右侧偏移 8 与最小间距 12。
+ * 100 条以上消息时计数位数增加，胶囊与预留随之加宽，避免压到气泡。
+ *
+ * @param total 用户消息总数。
+ * @returns 内容区右侧预留像素。
+ */
+export function userNavCapsuleReservePx(total: number): number {
+  const digits = String(Math.max(0, Math.floor(total))).length;
+  const maxChars = digits * 2 + 1;
+  // 胶囊宽度至少 44（min-w-11）；7px/字符 + 10px（边框与内边距）覆盖更长计数。
+  const pillWidth = Math.max(44, 10 + 7 * maxChars);
+  return pillWidth + 20;
+}
 
 /** 用户消息导航器的呈现形态。 */
 export type UserNavVariant = "hidden" | "ticks" | "capsule";
 
 /**
- * 根据用户消息数量选择导航器形态。
+ * 按对话区高度计算能完整容纳多少条纵向指示块。
+ *
+ * 轨道高度 = n × 24 + (n − 1) × 2 + 8（上下 4px 内边距），
+ * 再给上下边缘留出共 16px 呼吸空间；放不下的条数改用胶囊。
+ *
+ * @param viewportHeight 对话区可用高度（CSS 像素）；0 表示尚未测量。
+ * @returns 可容纳的指示块数量（0 表示一个也放不下）。
+ */
+export function userNavTickCapacity(viewportHeight: number): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 0;
+  const available =
+    viewportHeight - USER_NAV_TICK_PADDING_Y - USER_NAV_TICK_EDGE_MARGIN;
+  if (available < USER_NAV_TICK_SIZE) return 0;
+  return Math.max(
+    0,
+    Math.floor(
+      (available + USER_NAV_TICK_GAP) / (USER_NAV_TICK_SIZE + USER_NAV_TICK_GAP),
+    ),
+  );
+}
+
+/**
+ * 根据用户消息数量与对话区高度选择导航器形态。
  *
  * - <2 条：不渲染（没有可跳转的多个提问）；
- * - 2–6 条：纵向指示块（每条一个可点小块，无需计数与目录）；
- * - ≥7 条：悬浮胶囊（上一条 / 当前-总数目录 / 下一条，避免一列小块过长）。
+ * - 能以纵向指示块完整放下（数量 ≤ 当前高度容量）：指示块；
+ * - 放不下：胶囊（上一条 / 当前-总数目录 / 下一条）；
+ * - 视口高度尚未测量（null / undefined）时先按指示块渲染，首帧测量后立即按实际高度切换；
+ *   测量结果就是 0（对话区被压到 0 / 处于隐藏页）时按容量 0 判定，≥2 条直接走胶囊，
+ *   避免为不可见区域挂载大量指示块。
  *
  * @param count 用户消息条数。
+ * @param viewportHeight 对话区可用高度（CSS 像素）；null 表示尚未测量。
  * @returns 呈现形态。
  */
-export function userNavVariant(count: number): UserNavVariant {
+export function userNavVariant(
+  count: number,
+  viewportHeight: number | null = null,
+): UserNavVariant {
   if (count < 2) return "hidden";
-  return count <= USER_NAV_TICK_MAX ? "ticks" : "capsule";
+  if (viewportHeight !== null && count > userNavTickCapacity(viewportHeight)) {
+    return "capsule";
+  }
+  return "ticks";
 }
 
 /** 导航目录中的一个用户消息目标。 */

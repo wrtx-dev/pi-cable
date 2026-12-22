@@ -2,12 +2,12 @@
  * 用户消息快速导航器（AGENTS.md §7.1）。
  *
  * 参考 ChatGPT / DeepSeek 的历史定位体验：悬浮在对话区右侧。
- * 少量提问（2–6 条）用纵向指示块，每条一个可点小块（当前项拉长），
- * 点击立即定位；大量提问（≥7 条）再用胶囊（上一条 / 当前-总数目录 / 下一条），
- * 避免一列小块过长并保留预览目录。
+ * 当前对话区高度放得下时用纵向指示块（每条一个可点小块，当前项拉长），
+ * 放不下时切换为纵向窄胶囊（上一条 / 当前-总数目录 / 下一条），
+ * 点击立即定位。
  */
 
-import { Check, ChevronDown, ChevronUp, MessageSquare } from "lucide-react";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { memo, useState } from "react";
 import {
   DropdownMenu,
@@ -25,88 +25,34 @@ import {
 import { cn } from "@renderer/lib/utils";
 
 /**
- * 用户消息导航器。
+ * 纵向窄胶囊形态（当前对话区高度放不下全部指示块时使用）。
  *
- * @param props.targets 用户消息目标列表（至少 2 条才会渲染；2–6 条为纵向指示块）。
- * @param props.activeOrdinal 当前视口 / 跳转命中的用户消息序号。
- * @param props.rightOffset 距对话区右缘的像素偏移（已包含经典滚动条宽度）。
+ * 抽成独立子组件是为了让 `menuOpen` 状态随形态切换自然卸载重置：
+ * 胶囊 → 指示块时目录组件卸载，再回到胶囊不会自动弹出上次打开的菜单。
+ *
+ * @param props.targets 用户消息目标列表。
+ * @param props.current 当前激活的用户消息序号。
+ * @param props.rightOffset 距对话区右缘的像素偏移（含经典滚动条宽度）。
  * @param props.onJump 跳转到指定序号（0-based）。
  */
-function UserMessageNavImpl({
+function CapsuleNav({
   targets,
-  activeOrdinal,
-  rightOffset = 8,
+  current,
+  rightOffset,
   onJump,
 }: {
   targets: UserMessageTarget[];
-  activeOrdinal: number;
-  rightOffset?: number;
+  current: number;
+  rightOffset: number;
   onJump: (ordinal: number) => void;
-}): JSX.Element | null {
+}): JSX.Element {
   const { t } = useSettings();
   const [menuOpen, setMenuOpen] = useState(false);
-  const variant = userNavVariant(targets.length);
-  if (variant === "hidden") return null;
-
-  const current =
-    activeOrdinal >= 0 && activeOrdinal < targets.length ? activeOrdinal : targets.length - 1;
-
-  if (variant === "ticks") {
-    return (
-      <div
-        data-user-message-nav=""
-        data-user-message-nav-variant="ticks"
-        style={{ right: rightOffset }}
-        className="pointer-events-none absolute inset-y-0 z-20 flex items-center"
-      >
-        {/*
-         * 纵向指示块：不带卡片 / 边框 / 阴影，逐条可点击；当前项通过高度与颜色双重强调。
-         * 外层撑满对话区高度并居中；内层 `max-h-full + overflow-y-auto`（滚动条隐藏）
-         * 保证扩展抽屉把对话区压矮时首尾项仍可滚动到、可点击，不会被 `overflow-hidden` 裁掉。
-         */}
-        <div
-          data-user-message-nav-rail=""
-          className="pointer-events-auto flex max-h-full flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {targets.map((target) => {
-            const isCurrent = target.ordinal === current;
-            const preview = target.preview || t("chat.userNavEmpty");
-            const label = t("chat.userNavTick", {
-              index: target.ordinal + 1,
-              preview,
-            });
-            return (
-              <Tooltip key={target.key} label={label} side="top" align="end" wrap>
-                <button
-                  type="button"
-                  data-user-message-nav-tick={target.ordinal}
-                  onClick={() => onJump(target.ordinal)}
-                  aria-label={label}
-                  aria-current={isCurrent ? "true" : undefined}
-                  className="group flex size-6 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span
-                    className={cn(
-                      "block w-1 rounded-full transition-all duration-150",
-                      isCurrent
-                        ? "h-4 bg-foreground/70 group-hover:bg-foreground/85"
-                        : "h-1.5 bg-muted-foreground/35 group-hover:bg-muted-foreground/65",
-                    )}
-                  />
-                </button>
-              </Tooltip>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
   const prevOrdinal = steppingUserOrdinal(current, targets.length, -1);
   const nextOrdinal = steppingUserOrdinal(current, targets.length, 1);
   const navLabel = t("chat.userNavMenu", { current: current + 1, total: targets.length });
   const edgeButton =
-    "flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors " +
+    "flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors " +
     "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
@@ -117,14 +63,15 @@ function UserMessageNavImpl({
       className="pointer-events-none absolute inset-y-0 z-20 flex items-center"
     >
       {/*
-       * 固定宽度：`1/2` 到 `99/99` 不改变占用宽度；内容区固定预留右侧空间，不随位数跳动。
-       * `max-h-full + overflow-y-auto` 让极端矮对话区（扩展抽屉 + 内嵌终端）下按钮仍可访问。
+       * 纵向窄胶囊：宽度 `min-w-11`（约 44px），比早先 w-14（56px）窄一档；
+       * 三字符计数（如 1/8）正好收在 44px 内，4 位以上计数按内容自然变宽，
+       * 100 条以上由正文动态预留随位数加宽。对话区极矮时自身纵向滚动访问按钮。
        */}
       <div
         data-user-message-nav-rail=""
-        className="pointer-events-auto flex max-h-full w-14 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto rounded-full border border-border bg-card/95 p-1 shadow-md backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="pointer-events-auto flex max-h-full min-w-11 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto rounded-full border border-border bg-card/95 p-1 shadow-md backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <Tooltip label={t("chat.prevUser")} align="end">
+        <Tooltip label={t("chat.prevUser")} align="end" className="shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -138,20 +85,19 @@ function UserMessageNavImpl({
           </button>
         </Tooltip>
 
-        <Tooltip label={navLabel} align="end">
+        <Tooltip label={navLabel} align="end" className="w-full">
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 aria-label={navLabel}
                 className={cn(
-                  "flex w-full flex-col items-center justify-center rounded-full px-0 py-1",
+                  "flex h-6 w-full items-center justify-center rounded-full px-0",
                   "font-mono text-2xs leading-none tabular-nums text-muted-foreground",
                   "transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 )}
               >
-                <MessageSquare className="mb-0.5 size-3 opacity-60" aria-hidden />
                 <span>
                   {current + 1}/{targets.length}
                 </span>
@@ -199,7 +145,7 @@ function UserMessageNavImpl({
           </DropdownMenu>
         </Tooltip>
 
-        <Tooltip label={t("chat.nextUser")} align="end">
+        <Tooltip label={t("chat.nextUser")} align="end" className="shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -214,6 +160,96 @@ function UserMessageNavImpl({
         </Tooltip>
       </div>
     </div>
+  );
+}
+
+/**
+ * 用户消息导航器。
+ *
+ * @param props.targets 用户消息目标列表（至少 2 条才会渲染；放得下时为纵向指示块）。
+ * @param props.activeOrdinal 当前视口 / 跳转命中的用户消息序号。
+ * @param props.rightOffset 距对话区右缘的像素偏移（已包含经典滚动条宽度）。
+ * @param props.viewportHeight 对话区可用高度（null 表示尚未测量；0 按容量 0 走胶囊）。
+ * @param props.onJump 跳转到指定序号（0-based）。
+ */
+function UserMessageNavImpl({
+  targets,
+  activeOrdinal,
+  rightOffset = 8,
+  viewportHeight = null,
+  onJump,
+}: {
+  targets: UserMessageTarget[];
+  activeOrdinal: number;
+  rightOffset?: number;
+  viewportHeight?: number | null;
+  onJump: (ordinal: number) => void;
+}): JSX.Element | null {
+  const { t } = useSettings();
+  const variant = userNavVariant(targets.length, viewportHeight);
+  if (variant === "hidden") return null;
+
+  const current =
+    activeOrdinal >= 0 && activeOrdinal < targets.length ? activeOrdinal : targets.length - 1;
+
+  if (variant === "ticks") {
+    return (
+      <div
+        data-user-message-nav=""
+        data-user-message-nav-variant="ticks"
+        style={{ right: rightOffset }}
+        className="pointer-events-none absolute inset-y-0 z-20 flex items-center"
+      >
+        {/*
+         * 纵向指示块：不带卡片 / 边框 / 阴影，逐条可点击；当前项通过高度与颜色双重强调。
+         * 外层撑满对话区高度并居中；内层 `max-h-full + overflow-y-auto`（滚动条隐藏）
+         * 保证极端高度变化时首尾项仍可滚动到、可点击（正常情况下容量计算已确保放得下）。
+         */}
+        <div
+          data-user-message-nav-rail=""
+          className="pointer-events-auto flex max-h-full flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {targets.map((target) => {
+            const isCurrent = target.ordinal === current;
+            const preview = target.preview || t("chat.userNavEmpty");
+            const label = t("chat.userNavTick", {
+              index: target.ordinal + 1,
+              preview,
+            });
+            return (
+              <Tooltip key={target.key} label={label} side="top" align="end" wrap>
+                <button
+                  type="button"
+                  data-user-message-nav-tick={target.ordinal}
+                  onClick={() => onJump(target.ordinal)}
+                  aria-label={label}
+                  aria-current={isCurrent ? "true" : undefined}
+                  className="group flex size-6 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span
+                    className={cn(
+                      "block w-1 rounded-full transition-all duration-150",
+                      isCurrent
+                        ? "h-4 bg-foreground/70 group-hover:bg-foreground/85"
+                        : "h-1.5 bg-muted-foreground/35 group-hover:bg-muted-foreground/65",
+                    )}
+                  />
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <CapsuleNav
+      targets={targets}
+      current={current}
+      rightOffset={rightOffset}
+      onJump={onJump}
+    />
   );
 }
 

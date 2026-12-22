@@ -9,8 +9,9 @@ import {
   buildUserMessageTargets,
   steppingUserOrdinal,
   userMessageText,
+  userNavCapsuleReservePx,
+  userNavTickCapacity,
   userNavVariant,
-  USER_NAV_TICK_MAX,
 } from "./user-message-nav";
 
 const user = (key: string, text: string): ChatEntry => ({
@@ -40,15 +41,46 @@ const assistant = (key: string, text: string): ChatEntry => ({
 });
 
 describe("user-message-nav", () => {
-  it("按用户消息数量选择形态：少量用纵向指示块，大量用胶囊", () => {
-    expect(USER_NAV_TICK_MAX).toBe(6);
+  it("纵向窄胶囊预留随计数位数加宽（最小 64，100 条以上继续增长）", () => {
+    expect(userNavCapsuleReservePx(2)).toBe(64);
+    expect(userNavCapsuleReservePx(8)).toBe(64);
+    expect(userNavCapsuleReservePx(24)).toBe(65);
+    expect(userNavCapsuleReservePx(99)).toBe(65);
+    expect(userNavCapsuleReservePx(100)).toBe(79);
+    expect(userNavCapsuleReservePx(999)).toBe(79);
+    expect(userNavCapsuleReservePx(1000)).toBe(93);
+    expect(userNavCapsuleReservePx(9999)).toBe(93);
+    expect(userNavCapsuleReservePx(100000)).toBe(121);
+  });
+
+  it("按对话区高度计算指示块容量，并按容量选择形态", () => {
+    // 尚未测量（null / 未传）：容量为 0，形态先按指示块（测量后再切换），不闪胶囊。
+    expect(userNavTickCapacity(0)).toBe(0);
+    expect(userNavTickCapacity(Number.NaN)).toBe(0);
     expect(userNavVariant(-1)).toBe("hidden");
-    expect(userNavVariant(0)).toBe("hidden");
-    expect(userNavVariant(1)).toBe("hidden");
+    expect(userNavVariant(0, 600)).toBe("hidden");
+    expect(userNavVariant(1, 600)).toBe("hidden");
     expect(userNavVariant(2)).toBe("ticks");
-    expect(userNavVariant(6)).toBe("ticks");
-    expect(userNavVariant(7)).toBe("capsule");
-    expect(userNavVariant(100)).toBe("capsule");
+    expect(userNavVariant(100, null)).toBe("ticks");
+    // 已测量但高度就是 0（隐藏 / 被压扁）：按容量 0 立即走胶囊，不挂载大量指示块。
+    expect(userNavVariant(2, 0)).toBe("capsule");
+    expect(userNavVariant(100, 0)).toBe("capsule");
+
+    // 高度 58：可用 58 - 8 - 16 = 34；floor((34 + 2) / 26) = 1。
+    expect(userNavTickCapacity(58)).toBe(1);
+    expect(userNavVariant(2, 58)).toBe("capsule");
+    // 高度 60：可用 36；floor((36 + 2) / 26) = 1；高度 82：可用 58；floor(60/26)=2。
+    expect(userNavTickCapacity(82)).toBe(2);
+    expect(userNavVariant(2, 82)).toBe("ticks");
+    expect(userNavVariant(3, 82)).toBe("capsule");
+    // 默认窗口对话区 600：可用 576；floor(578 / 26) = 22；7 条也放得下。
+    expect(userNavTickCapacity(600)).toBe(22);
+    expect(userNavVariant(7, 600)).toBe("ticks");
+    expect(userNavVariant(22, 600)).toBe("ticks");
+    expect(userNavVariant(23, 600)).toBe("capsule");
+    // 极矮对话区：容量 0，任何 ≥2 条都走胶囊。
+    expect(userNavTickCapacity(20)).toBe(0);
+    expect(userNavVariant(2, 20)).toBe("capsule");
   });
 
   it("提取用户消息文本（字符串与文本块数组）", () => {
