@@ -9,6 +9,8 @@ import {
   buildUserMessageTargets,
   steppingUserOrdinal,
   userMessageText,
+  userNavVariant,
+  USER_NAV_TICK_MAX,
 } from "./user-message-nav";
 
 const user = (key: string, text: string): ChatEntry => ({
@@ -38,6 +40,17 @@ const assistant = (key: string, text: string): ChatEntry => ({
 });
 
 describe("user-message-nav", () => {
+  it("按用户消息数量选择形态：少量用纵向指示块，大量用胶囊", () => {
+    expect(USER_NAV_TICK_MAX).toBe(6);
+    expect(userNavVariant(-1)).toBe("hidden");
+    expect(userNavVariant(0)).toBe("hidden");
+    expect(userNavVariant(1)).toBe("hidden");
+    expect(userNavVariant(2)).toBe("ticks");
+    expect(userNavVariant(6)).toBe("ticks");
+    expect(userNavVariant(7)).toBe("capsule");
+    expect(userNavVariant(100)).toBe("capsule");
+  });
+
   it("提取用户消息文本（字符串与文本块数组）", () => {
     expect(
       userMessageText({ role: "user", content: "hello", timestamp: 1 }),

@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -89,6 +89,7 @@
 | M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成（实验分支） |
 | M92 Alt+Up 召回排队消息 | 对齐 TUI `app.message.dequeue`：Alt+Up 调用 `clear_queue`，将 steering + followUp 按空行分隔恢复到当前草稿之前并置光标末尾；无排队/恢复轻提示；补全面板与历史 ↑ 前优先；清空队列按钮、Esc / 停止共用 TUI 规则；失败不误报空队列 | 已完成 |
 | M93 用户消息快速导航 | 参考 ChatGPT / DeepSeek harness：对话区右侧悬浮导航胶囊（≥2 条 user 消息显示固定宽 `当前/总数`，上一条/下一条 + 目录 DropdownMenu）；点击立即跳转到对应 user 消息，滚动/长回答中段/贴底/切会话激活项正确；880×600 不遮气泡与滚动条 | 已完成 |
+| M94 用户消息导航形态 | 少量提问（2–6 条）用纵向指示块（当前项拉长、逐条可点 + Tooltip 预览，无胶囊容器）；≥7 条才用胶囊（上一条/`当前/总数` 目录/下一条）；矮对话区内部滚动防裁切 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2951,6 +2952,25 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M94 用户消息导航：少量纵向指示块 / 大量胶囊（2026-12-22）
+
+- 需求：用户消息量不大时不要胶囊，改为纵向指示块；只有消息量多时才使用胶囊。
+- 实现：
+  - `lib/user-message-nav.ts` 新增 `USER_NAV_TICK_MAX = 6`、`UserNavVariant`、`userNavVariant(count)`：`<2` hidden、`2–6` ticks、`≥7` capsule；`user-message-nav.test.ts` 新增边界单测（7 例）。
+  - `UserMessageNav.tsx`：
+    - ticks：无卡片 / 边框 / 阴影 / 胶囊底色，纵向排列 24×24 命中区透明按钮，内部 4px 宽圆角竖块（当前项高 16px、`foreground/70`，其余高 6px、`muted-foreground/35`，hover 加深）；当前项 `aria-current="true"`；每项 Tooltip（`side="top" align="end" wrap`）与 `aria-label` 含「第 N 条 + 预览」（空文本兜底）；点击该项直接跳转；2–6 项含上下 4px 内边距总高 58–162px。
+    - capsule：保留原上一条 / `当前/总数` 菜单 / 下一条与目录；容器改为与 ticks 共用的 `inset-y-0 + flex items-center` 外层，且均加 `max-h-full overflow-y-auto` + 隐藏滚动条，扩展抽屉 / 内嵌终端压矮对话区时仍可滚动访问首尾按钮。
+    - 两种形态共用 `data-user-message-nav` 与 `data-user-message-nav-variant="ticks" | "capsule"`；i18n 新增 `chat.userNavTick`（中英）。
+  - 同步 `AGENTS.md` §7.1（两档形态、高度与矮对话区约束）与 `README.md` 功能条目。
+- 独立评审（§16.4，subagent 只读）：2 条 —— ①中：纵向指示块总高 154px，对话区被扩展抽屉 / 内嵌终端压到 96px 以下时会被 `overflow-hidden` 裁掉首尾按钮（已改为 `inset-y-0` 撑满 + 内轨 `max-h-full overflow-y-auto` 隐藏滚动条，80px 高实测可滚动并点击末项）；②低：AGENTS 高度记录与实现不符（已按实际内边距修正为 58–162px）。全部修复，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 585 例全绿**；`npm run package` 成功。
+  - 打包产物 + 假 pi + CDP：
+    - 5 条提问（ticks）：`variant=ticks`、无胶囊按钮、5 个 24×24 按钮、块尺寸 4×6（当前 4×16）、初始 `aria-current=4`；悬停第 1 项 Tooltip 显示「跳转到第 1 条用户消息：…」；点击第 1 项 `scrollTop=0` 激活 0；点击第 3 项 `scrollTop=612` 激活 2；手动滚到 250 激活回到 0；控制台零异常。
+    - 8 条提问（capsule）：`variant=capsule`、`8/8`、菜单 8 项且当前项 `aria-current=true`，点第 1 项后 `1/8`、`scrollTop=0`；控制台零异常。
+    - 80px 矮对话区（ticks，5 项）：导航外框与对话区同为 80px，轨道 `clientHeight=80 / scrollHeight=136`，滚到底后末项完整可见并可点击（激活 4）；50px 矮对话区（capsule）：导航在容器内、轨道可滚动（`48/93`），控制台零异常。
+  - 未验证项：无新增人工验收项。
+
 ### M93 用户消息快速导航（2026-12-22）
 
 - 需求：参考 ChatGPT / DeepSeek harness，提供快速跳转到用户输入的历史信息位置的能力。
@@ -3032,6 +3052,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M94，独立 subagent 只读评审） | 2 条：矮对话区（扩展抽屉 / 内嵌终端）裁掉纵向指示块首尾项；AGENTS 高度记录与实现不符 | 全部修复：外框 `inset-y-0` 撑满 + 轨道 `max-h-full overflow-y-auto` 隐藏滚动条（80px/50px 矮对话区实测可滚动点击），高度记录修正为 58–162px；lint/test 585/package 与打包 CDP（ticks/capsule/矮对话区）通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M93，独立 subagent 只读评审） | 10 条：跳转 clamp / 短会话跟随与激活错位、无可见 user 行时激活项停滞、文档/进度缺失、跳转保护与 settle 竞态、滚动每帧 DOM 查询、880px 遮挡/滚动条/宽度跳变、流式重复重建目标与菜单、无障碍缺陷、任意字号、死 helper/测试不足 | 全部修复：统一跳转保护 + 320ms 实际位置结算、measurementsCache 跟踪激活、补文档/验收、取消保护交互、固定宽胶囊 + 固定内容预留 + 动态滚动条偏移、WeakMap 预览缓存 + 截断早停 + 引用稳定 + memo + 菜单懒挂载、aria-current/aria-disabled/Tooltip/含计数 aria-label、text-2xs、接入 stepping 并补测试；lint/test 584/package 与打包 CDP（跳转/菜单/手动滚动/回底/880 布局）通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M92，独立 subagent 只读评审） | 4 条：Esc / 停止仍丢弃排队消息未按 TUI 恢复、Windows/WSL `Alt+Q` 未支持、`clear_queue` 失败被误报为无排队、M92 验收记录不完整且换行损坏 | 修复 3 条：stop 返回 clear_queue 文本且不阻塞 abort，Composer 复用恢复逻辑；clearQueue 失败返回 null 不弹空队列提示；重写 M92 并补 dev/打包向量与失败路径记录；`Alt+Up` 与 Windows `Alt+Q` 差异在 §7.1 明确记录（Electron 无终端键位保留）；lint/test 578/package 与打包 CDP 全路径实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |

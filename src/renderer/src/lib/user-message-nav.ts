@@ -2,7 +2,7 @@
  * 用户消息快速导航的纯逻辑（AGENTS.md §7.1）。
  *
  * 把消息渲染块映射成「用户输入的提问」列表，供右侧悬浮导航器
- * 显示 `当前/总数`、上一条/下一条与可点击的提问目录。
+ * 少量时显示纵向指示块、大量时显示 `当前/总数` 胶囊与提问目录。
  *
  * 只处理可见的 user 消息（`splitIntoSections` 后 user 消息永远是 `visible`）；
  * 不依赖 React / DOM，便于单测。
@@ -11,6 +11,27 @@
 import type { ChatSection } from "./chat-sections";
 import type { ChatEntry } from "./chat-state";
 import type { UserMessage } from "@shared/types";
+
+/** 少量用户消息使用纵向指示块的上限（2–6 条）；超过后切换为悬浮胶囊。 */
+export const USER_NAV_TICK_MAX = 6;
+
+/** 用户消息导航器的呈现形态。 */
+export type UserNavVariant = "hidden" | "ticks" | "capsule";
+
+/**
+ * 根据用户消息数量选择导航器形态。
+ *
+ * - <2 条：不渲染（没有可跳转的多个提问）；
+ * - 2–6 条：纵向指示块（每条一个可点小块，无需计数与目录）；
+ * - ≥7 条：悬浮胶囊（上一条 / 当前-总数目录 / 下一条，避免一列小块过长）。
+ *
+ * @param count 用户消息条数。
+ * @returns 呈现形态。
+ */
+export function userNavVariant(count: number): UserNavVariant {
+  if (count < 2) return "hidden";
+  return count <= USER_NAV_TICK_MAX ? "ticks" : "capsule";
+}
 
 /** 导航目录中的一个用户消息目标。 */
 export interface UserMessageTarget {
