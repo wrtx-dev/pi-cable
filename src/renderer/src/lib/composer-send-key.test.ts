@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   isComposerSubmitEnter,
   streamingEnterMode,
+  isQueueDequeueKey,
   type ComposerSubmitKeyEvent,
 } from "./composer-send-key";
 
@@ -70,5 +71,16 @@ describe("streamingEnterMode", () => {
     expect(streamingEnterMode(key("Enter", { altKey: true }), "steer")).toBeNull();
     expect(streamingEnterMode(key("Enter", { altKey: true, metaKey: true }), "followUp")).toBeNull();
     expect(streamingEnterMode(key("a", { metaKey: true }), "steer")).toBeNull();
+  });
+});
+
+describe("isQueueDequeueKey", () => {
+  it("只识别单独的 Alt+Up", () => {
+    expect(isQueueDequeueKey(key("ArrowUp", { altKey: true }))).toBe(true);
+    expect(isQueueDequeueKey(key("ArrowUp"))).toBe(false);
+    expect(isQueueDequeueKey(key("ArrowUp", { altKey: true, shiftKey: true }))).toBe(false);
+    expect(isQueueDequeueKey(key("ArrowUp", { altKey: true, ctrlKey: true }))).toBe(false);
+    expect(isQueueDequeueKey(key("ArrowUp", { altKey: true, metaKey: true }))).toBe(false);
+    expect(isQueueDequeueKey(key("ArrowDown", { altKey: true }))).toBe(false);
   });
 });

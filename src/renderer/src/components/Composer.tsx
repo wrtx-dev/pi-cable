@@ -22,7 +22,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
-import { isComposerSubmitEnter, streamingEnterMode } from "@renderer/lib/composer-send-key";
+import {
+  isComposerSubmitEnter,
+  isQueueDequeueKey,
+  streamingEnterMode,
+} from "@renderer/lib/composer-send-key";
 import { composerSendHint } from "@renderer/lib/composer-hints";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { routeComposerInput } from "@renderer/lib/bash-input";
@@ -40,7 +44,7 @@ import {
   type QueuedMessages,
   flattenQueue,
   hasQueued,
-  mergeClearedIntoDraft,
+  restoreQueuedToDraft,
 } from "@renderer/lib/queue";
 import {
   applyCompletion,
@@ -84,6 +88,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.terminalOpen 内嵌终端面板是否打开（输入框下方的终端按钮）。
  * @param props.terminalAvailable 当前是否有可启动内嵌终端的活动运行时 / workspace。
  * @param props.onToggleTerminal 切换内嵌终端面板。
+ * @param props.onNotice 一次性轻提示（恢复排队消息 / 无排队可恢复）。
  */
 export function Composer({
   onSend,
@@ -108,12 +113,13 @@ export function Composer({
   terminalOpen = false,
   terminalAvailable = true,
   onToggleTerminal,
+  onNotice,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
   onFollowUp: (text: string) => Promise<void>;
-  onClearQueue: () => Promise<QueuedMessages>;
-  onStop: () => Promise<void>;
+  onClearQueue: () => Promise<QueuedMessages | null>;
+  onStop: () => Promise<QueuedMessages>;
   streaming: boolean;
   queue: QueuedMessages;
   streamingMode: StreamingSendMode;
@@ -147,6 +153,8 @@ export function Composer({
   terminalAvailable?: boolean;
   /** 切换内嵌终端面板；省略时不显示按钮。 */
   onToggleTerminal?: () => void;
+  /** 轻提示回调（与 App 顶部成功提示同一入口）。 */
+  onNotice?: (text: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
   const windowState = useWindowState();
@@ -159,6 +167,11 @@ export function Composer({
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   /** 进入历史浏览前的草稿：按 ↓ 越到底部时还原它，避免把用户写了一半的内容弄丢。 */
   const historyDraftRef = useRef("");
+  /** 最新输入文本的同步镜像：异步 `clear_queue` 返回时用它拼接当前草稿。 */
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  /** Alt+Up 恢复在途标记：连按只处理一次，避免重复 clear_queue。 */
+  const restoringQueueRef = useRef(false);
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -379,15 +392,56 @@ export function Composer({
   }, [busy, onAppAction, onFollowUp, onSend, onSteer, streaming, streamingMode, value]);
 
   /**
-   * 清空排队消息，并把被清掉的文本回填到输入框。
+   * 把 `clear_queue` 取回的排队消息写入输入框（TUI 同逻辑）。
    *
-   * 协议没有「删其中一条」，只能整体清空；回填保证用户的内容不会凭空消失。
+   * @param cleared 被清掉的队列。
+   * @returns 恢复的条数（0 表示没有排队消息，不改草稿）。
    */
-  const clearQueue = useCallback(async () => {
-    const cleared = await onClearQueue();
-    setValue((previous) => mergeClearedIntoDraft(previous, cleared));
-    textareaRef.current?.focus();
-  }, [onClearQueue]);
+  const applyRestoredQueue = useCallback((cleared: QueuedMessages): number => {
+    const count = cleared.steering.length + cleared.followUp.length;
+    if (count === 0) return 0;
+    const restored = restoreQueuedToDraft(valueRef.current, cleared);
+    // 光标落到恢复后的末尾（pendingCaretRef 由 value/caret effect 在提交后落位）。
+    pendingCaretRef.current = restored.length;
+    setHistoryIndex(null);
+    setCaret(restored.length);
+    setValue(restored);
+    return count;
+  }, []);
+
+  /**
+   * 清空排队消息，并把被清掉的文本恢复到输入框（Alt+Up / 清空队列按钮共用）。
+   *
+   * 对齐 TUI `restoreQueuedMessagesToEditor`：引导在前、跟进在后，逐条与当前草稿
+   * 之间用空行分隔；排队文本在草稿之前。无排队时给出轻提示；请求失败返回 null，
+   * 错误已由横幅展示，不能再弹「没有可恢复」轻提示。
+   */
+  const restoreQueuedMessages = useCallback(async () => {
+    if (restoringQueueRef.current) return;
+    restoringQueueRef.current = true;
+    try {
+      const cleared = await onClearQueue();
+      if (cleared === null) return;
+      const count = applyRestoredQueue(cleared);
+      onNotice?.(count === 0 ? t("composer.queueEmpty") : t("composer.queueRestored", { count }));
+    } finally {
+      restoringQueueRef.current = false;
+    }
+  }, [applyRestoredQueue, onClearQueue, onNotice, t]);
+
+  /**
+   * 停止当前运行并把被清掉的排队消息恢复到输入框（Esc / 停止按钮）。
+   *
+   * 与 TUI `restoreQueuedMessagesToEditor({ abort: true })` 一致：不弹恢复数量提示。
+   */
+  const stopAndRestoreQueued = useCallback(async () => {
+    try {
+      const cleared = await onStop();
+      applyRestoredQueue(cleared);
+    } catch {
+      // onStop 自身已兜底；这里不把异常抛给事件处理器。
+    }
+  }, [applyRestoredQueue, onStop]);
 
   /**
    * 处理键盘事件。
@@ -400,6 +454,14 @@ export function Composer({
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       // 输入法组合期间的 Enter 属于候选词确认，不能当作发送。
       if (event.nativeEvent.isComposing) return;
+
+      // ---- Alt+Up：召回全部排队消息到输入框（对齐 TUI `app.message.dequeue`） ----
+      // 必须在补全面板 / 历史浏览之前消费：队列恢复优先于面板移动与普通 ↑。
+      if (isQueueDequeueKey(event)) {
+        event.preventDefault();
+        if (!event.repeat) void restoreQueuedMessages();
+        return;
+      }
 
       // ---- 补全面板打开时，先由面板消费方向键 / Tab / Enter / Esc ----
       if (trigger && paletteItems.length > 0) {
@@ -485,7 +547,7 @@ export function Composer({
 
       if (event.key === "Escape" && streaming && escStops) {
         event.preventDefault();
-        void onStop().catch(() => undefined);
+        void stopAndRestoreQueued();
       }
     },
     [
@@ -493,11 +555,12 @@ export function Composer({
       escStops,
       history,
       historyIndex,
-      onStop,
       paletteIndex,
       paletteItems,
       pickPaletteItem,
+      restoreQueuedMessages,
       sendKey,
+      stopAndRestoreQueued,
       streaming,
       streamingMode,
       submit,
@@ -600,12 +663,15 @@ export function Composer({
             })}
             <button
               type="button"
-              onClick={() => void clearQueue()}
+              onClick={() => void restoreQueuedMessages()}
               className="rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
               {t("composer.clearQueue")}
             </button>
+            <span className="text-2xs text-muted-foreground/70">
+              {t("composer.queueDequeueHint")}
+            </span>
           </div>
         ) : null}
 
@@ -704,7 +770,7 @@ export function Composer({
 
                   <button
                     type="button"
-                    onClick={() => void onStop()}
+                    onClick={() => void stopAndRestoreQueued()}
                     className={cn(
                       "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border transition-colors",
                       "text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
