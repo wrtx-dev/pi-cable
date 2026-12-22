@@ -2,7 +2,7 @@
  * 用户消息快速导航的纯逻辑（AGENTS.md §7.1）。
  *
  * 把消息渲染块映射成「用户输入的提问」列表，供右侧悬浮导航器
- * 少量时显示纵向指示块、大量时显示 `当前/总数` 胶囊与提问目录。
+ * 少量时显示纵向指示块、大量时显示数字上下排列（当前 / 分隔线 / 总数）的窄胶囊与提问目录。
  *
  * 只处理可见的 user 消息（`splitIntoSections` 后 user 消息永远是 `visible`）；
  * 不依赖 React / DOM，便于单测。
@@ -24,19 +24,19 @@ export const USER_NAV_TICK_EDGE_MARGIN = 16;
 /**
  * 纵向窄胶囊在聊天内容区右侧需要预留的最小宽度（CSS 像素）。
  *
- * 胶囊实测构成：边框 2 + 左右内边距 8 + 内容列宽度；内容列取
- * `max(24, 计数文本宽度)`（等宽 11px，保守按 7px/字符）。再取 `min-w-11`
- * （44px 胶囊宽度）为下限，加右侧偏移 8 与最小间距 12。
- * 100 条以上消息时计数位数增加，胶囊与预留随之加宽，避免压到气泡。
+ * 计数改为上下排列（上：当前第几个；分隔线；下：总数），宽度只取决于较大的那个数
+ * （即总数的位数，不再按「当前/总数」两颗数 + 斜杠估算）。
+ * 胶囊宽度构成：边框 2 + 左右内边距 4 + 内容列宽度 `max(24, 总位数 × 7px)`，
+ * 再取 `min-w-8`（32px 胶囊宽度）为下限；加右侧偏移 8 与最小间距 12。
+ * 4 位以上总数时胶囊与预留随位数增长，避免压到气泡。
  *
  * @param total 用户消息总数。
  * @returns 内容区右侧预留像素。
  */
 export function userNavCapsuleReservePx(total: number): number {
   const digits = String(Math.max(0, Math.floor(total))).length;
-  const maxChars = digits * 2 + 1;
-  // 胶囊宽度至少 44（min-w-11）；7px/字符 + 10px（边框与内边距）覆盖更长计数。
-  const pillWidth = Math.max(44, 10 + 7 * maxChars);
+  // 胶囊宽度至少 32（min-w-8）；7px/字符 + 6px（边框与左右内边距）覆盖更长计数。
+  const pillWidth = Math.max(32, 6 + 7 * digits);
   return pillWidth + 20;
 }
 
@@ -70,7 +70,7 @@ export function userNavTickCapacity(viewportHeight: number): number {
  *
  * - <2 条：不渲染（没有可跳转的多个提问）；
  * - 能以纵向指示块完整放下（数量 ≤ 当前高度容量）：指示块；
- * - 放不下：胶囊（上一条 / 当前-总数目录 / 下一条）；
+ * - 放不下：纵向窄胶囊（上一条 / 当前第几个与总数上下排列的目录按钮 / 下一条）；
  * - 视口高度尚未测量（null / undefined）时先按指示块渲染，首帧测量后立即按实际高度切换；
  *   测量结果就是 0（对话区被压到 0 / 处于隐藏页）时按容量 0 判定，≥2 条直接走胶囊，
  *   避免为不可见区域挂载大量指示块。

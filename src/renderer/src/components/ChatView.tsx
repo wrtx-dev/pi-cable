@@ -153,7 +153,7 @@ export function ChatView({
 
   /** 会话标识：虚拟列表的 key、「切会话回底」与折叠态隔离都以它为界。 */
   const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
-  /** 当前激活的用户消息序号（右侧导航器 `当前/总数` 与上下跳转用）。 */
+  /** 当前激活的用户消息序号（右侧导航器计数块与上下跳转用）。 */
   const [activeUserOrdinal, setActiveUserOrdinal] = useState(-1);
   /** 滚动条占用的布局宽度（经典滚动条平台用于把右侧导航胶囊让出滚动条）。 */
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
@@ -588,8 +588,8 @@ export function ChatView({
             className={cn(
               "mx-auto w-full max-w-[46rem] py-4 pl-6",
               // 指示块只占 24px 轨道 + 8px 偏移；0–1 条消息也沿用 pr-12，第 2 条出现不横向跳动。
-              // 胶囊为纵向窄形态：右侧预留按总条数的位数动态加宽（最小 64px），
-              // 100 条以上的三位及以上计数也不会压到消息气泡。
+              // 胶囊为纵向窄形态、数字上下排列：右侧预留按总位数的位数动态加宽（最小 52px），
+              // 4 位以上计数也不会压到消息气泡。
               navVariant === "capsule" ? undefined : "pr-12",
             )}
             style={

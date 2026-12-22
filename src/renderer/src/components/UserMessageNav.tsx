@@ -3,7 +3,7 @@
  *
  * 参考 ChatGPT / DeepSeek 的历史定位体验：悬浮在对话区右侧。
  * 当前对话区高度放得下时用纵向指示块（每条一个可点小块，当前项拉长），
- * 放不下时切换为纵向窄胶囊（上一条 / 当前-总数目录 / 下一条），
+ * 放不下时切换为纵向窄胶囊（上一条 / 当前第几个与总数上下排列的目录按钮 / 下一条），
  * 点击立即定位。
  */
 
@@ -63,13 +63,14 @@ function CapsuleNav({
       className="pointer-events-none absolute inset-y-0 z-20 flex items-center"
     >
       {/*
-       * 纵向窄胶囊：宽度 `min-w-11`（约 44px），比早先 w-14（56px）窄一档；
-       * 三字符计数（如 1/8）正好收在 44px 内，4 位以上计数按内容自然变宽，
-       * 100 条以上由正文动态预留随位数加宽。对话区极矮时自身纵向滚动访问按钮。
+       * 纵向窄胶囊：宽度 `min-w-8`（约 32px）+ 左右 2px 内边距，数字上下排列
+       * （当前第几个 / 细分隔线 / 总数），比单行「当前/总数」再窄一档；
+       * 4 位以上总数时按内容自然变宽，正文预留由 `userNavCapsuleReservePx` 跟随。
+       * 对话区极矮时自身纵向滚动访问按钮。
        */}
       <div
         data-user-message-nav-rail=""
-        className="pointer-events-auto flex max-h-full min-w-11 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto rounded-full border border-border bg-card/95 p-1 shadow-md backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="pointer-events-auto flex max-h-full min-w-8 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto rounded-full border border-border bg-card/95 px-0.5 py-1 shadow-md backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <Tooltip label={t("chat.prevUser")} align="end" className="shrink-0">
           <button
@@ -91,16 +92,20 @@ function CapsuleNav({
               <button
                 type="button"
                 aria-label={navLabel}
+                data-user-message-nav-count=""
                 className={cn(
-                  "flex h-6 w-full items-center justify-center rounded-full px-0",
+                  "flex w-full flex-col items-center justify-center rounded-full px-0 py-0",
                   "font-mono text-2xs leading-none tabular-nums text-muted-foreground",
                   "transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 )}
               >
-                <span>
-                  {current + 1}/{targets.length}
-                </span>
+                <span className="leading-none">{current + 1}</span>
+                <span
+                  aria-hidden="true"
+                  className="my-px h-px w-3 rounded-full bg-border"
+                />
+                <span className="leading-none">{targets.length}</span>
               </button>
             </DropdownMenuTrigger>
             {menuOpen ? (

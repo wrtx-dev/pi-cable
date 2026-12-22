@@ -41,16 +41,16 @@ const assistant = (key: string, text: string): ChatEntry => ({
 });
 
 describe("user-message-nav", () => {
-  it("纵向窄胶囊预留随计数位数加宽（最小 64，100 条以上继续增长）", () => {
-    expect(userNavCapsuleReservePx(2)).toBe(64);
-    expect(userNavCapsuleReservePx(8)).toBe(64);
-    expect(userNavCapsuleReservePx(24)).toBe(65);
-    expect(userNavCapsuleReservePx(99)).toBe(65);
-    expect(userNavCapsuleReservePx(100)).toBe(79);
-    expect(userNavCapsuleReservePx(999)).toBe(79);
-    expect(userNavCapsuleReservePx(1000)).toBe(93);
-    expect(userNavCapsuleReservePx(9999)).toBe(93);
-    expect(userNavCapsuleReservePx(100000)).toBe(121);
+  it("纵向窄胶囊上下排列数字，预留随总位数加宽（最小 52，4 位以上增长）", () => {
+    expect(userNavCapsuleReservePx(2)).toBe(52);
+    expect(userNavCapsuleReservePx(8)).toBe(52);
+    expect(userNavCapsuleReservePx(24)).toBe(52);
+    expect(userNavCapsuleReservePx(99)).toBe(52);
+    expect(userNavCapsuleReservePx(100)).toBe(52);
+    expect(userNavCapsuleReservePx(999)).toBe(52);
+    expect(userNavCapsuleReservePx(1000)).toBe(54);
+    expect(userNavCapsuleReservePx(9999)).toBe(54);
+    expect(userNavCapsuleReservePx(100000)).toBe(68);
   });
 
   it("按对话区高度计算指示块容量，并按容量选择形态", () => {
