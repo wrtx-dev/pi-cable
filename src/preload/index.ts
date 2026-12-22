@@ -22,6 +22,7 @@ import {
   IPC_SSH,
   IPC_PUSH,
   IPC_SYSTEM,
+  IPC_TERMINAL,
   IPC_WINDOW,
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
@@ -47,6 +48,7 @@ import type {
   PiSkillsView,
   SkillsApi,
   SshApi,
+  TerminalApi,
   WindowApi,
   WindowState,
   WorkspaceApi,
@@ -302,6 +304,28 @@ const systemApi = {
 };
 
 /**
+ * 内嵌终端桥：`window.terminalApi`（§7.15）。
+ *
+ * 只转发 PTY 输入 / 尺寸 / 输出；创建目标（workspace / host）由主进程解析，
+ * 渲染层不传任何路径或可执行文件。
+ */
+const terminalApi: TerminalApi = {
+  create: (options) => ipcRenderer.invoke(IPC_TERMINAL.CREATE, options),
+  write: (id, data): void => {
+    ipcRenderer.send(IPC_TERMINAL.WRITE, id, data);
+  },
+  resize: (id, cols, rows): void => {
+    ipcRenderer.send(IPC_TERMINAL.RESIZE, id, cols, rows);
+  },
+  ack: (id): void => {
+    ipcRenderer.send(IPC_TERMINAL.ACK, id);
+  },
+  dispose: (id) => ipcRenderer.invoke(IPC_TERMINAL.DISPOSE, id),
+  onData: (listener) => subscribe<import("../shared/types").EmbeddedTerminalData>(IPC_TERMINAL.DATA, listener),
+  onExit: (listener) => subscribe<import("../shared/types").EmbeddedTerminalExit>(IPC_TERMINAL.EXIT, listener),
+};
+
+/**
  * SSH 管理桥：`window.sshApi`（§4.2）。
  * 密码只经此桥单向写入主进程加密存储，绝不回读。
  */
@@ -319,6 +343,7 @@ contextBridge.exposeInMainWorld("runtimeApi", runtimeApi);
 contextBridge.exposeInMainWorld("configApi", configApi);
 contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);
+contextBridge.exposeInMainWorld("terminalApi", terminalApi);
 contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
 contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);
 contextBridge.exposeInMainWorld("skillsApi", skillsApi);

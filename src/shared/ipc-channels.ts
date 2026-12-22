@@ -152,6 +152,29 @@ export const IPC_WINDOW = {
 } as const;
 
 /**
+ * 内嵌终端通道（实验分支，xterm.js + node-pty）。
+ *
+ * `CREATE` / `DISPOSE` 走 invoke（需要回执）；`WRITE` / `RESIZE` 走 send
+ * （每次按键都等回执会让输入明显发涩）；`DATA` / `EXIT` 是主进程推送。
+ */
+export const IPC_TERMINAL = {
+  /** 在当前 workspace 创建 PTY。 */
+  CREATE: "terminal:create",
+  /** 写入键盘输入。 */
+  WRITE: "terminal:write",
+  /** 调整 PTY 列 / 行。 */
+  RESIZE: "terminal:resize",
+  /** 渲染层消费完一批输出后的流控确认。 */
+  ACK: "terminal:ack",
+  /** 结束并回收 PTY。 */
+  DISPOSE: "terminal:dispose",
+  /** 推送 PTY 输出 `{ id, data }`。 */
+  DATA: "terminal:data",
+  /** 推送 PTY 退出 `{ id, exitCode, signal }`。 */
+  EXIT: "terminal:exit",
+} as const;
+
+/**
  * 快捷操作通道（AGENTS.md §7.8）。
  *
  * 路径由主进程自己解析，渲染层**不传路径**，避免变成任意程序执行入口。

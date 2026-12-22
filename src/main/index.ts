@@ -32,6 +32,7 @@ import {
   IPC_SKILLS,
   IPC_SSH,
   IPC_SYSTEM,
+  IPC_TERMINAL,
   IPC_RUNTIME,
   IPC_RUNTIME_EVENT,
   IPC_WINDOW,
@@ -77,6 +78,7 @@ import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
 import { prepareRemoteWorkspace } from "./remote-workspace";
 import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
+import { EmbeddedTerminalManager } from "./embedded-terminal";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
@@ -115,6 +117,9 @@ let sshCredentials: SshCredentialStore | null = null;
 
 /** 多运行时管理器：每个并行会话一个 Pi 子进程（§7.12）。 */
 let runtimeManager: RuntimeManager | null = null;
+
+/** 内嵌终端管理器：每个终端面板一个 node-pty 进程（§7.15）。 */
+let embeddedTerminals: EmbeddedTerminalManager | null = null;
 
 /** 当前活动运行时 id；主进程据此决定「当前 workspace」（终端 / 技能 / MCP 用）。 */
 let activeRuntimeId: string | null = null;
@@ -174,8 +179,29 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
+  /**
+   * 释放该窗口拥有的内嵌终端。
+   *
+   * 整页 reload / 渲染进程崩溃时 React 卸载清理不会执行（preload 重建会触发
+   * `reload-renderers` 整页刷新），必须由主进程在导航 / 崩溃 / 窗口销毁时回收，
+   * 否则旧 shell 会一直留到应用退出。
+   */
+  const releaseTerminals = (): void => {
+    void embeddedTerminals?.disposeAll();
+  };
+  mainWindow.webContents.on(
+    "did-start-navigation",
+    (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) releaseTerminals();
+    },
+  );
+  mainWindow.webContents.on("render-process-gone", releaseTerminals);
+  mainWindow.webContents.on("destroyed", releaseTerminals);
+
   mainWindow.on("closed", () => {
     mainWindow = null;
+    // 窗口关闭后终端没有承载界面了：结束后台 PTY，避免 macOS 留在 Dock 时还挂着 shell。
+    releaseTerminals();
   });
 
   // 挂上窗口状态推送，供标题栏切换最大化图标。
@@ -444,6 +470,36 @@ function registerIpcHandlers(): void {
     }
     return openTerminal(currentWorkspace(), store.current().backend.terminal);
   });
+  // ---- 内嵌终端（§7.15）----
+  ipcMain.handle(IPC_TERMINAL.CREATE, async (_event, options: unknown) => {
+    if (isQuitting) throw new Error(tm("terminal.appQuitting"));
+    if (!embeddedTerminals) throw new Error(tm("terminal.notReady"));
+    // 只接受对象形状；尺寸由管理器夹紧，路径 / 主机一律不来自渲染层。
+    const input =
+      options && typeof options === "object" ? (options as Record<string, unknown>) : {};
+    return embeddedTerminals.create({
+      cols: typeof input.cols === "number" ? input.cols : undefined,
+      rows: typeof input.rows === "number" ? input.rows : undefined,
+    });
+  });
+  ipcMain.on(IPC_TERMINAL.WRITE, (_event, id: unknown, data: unknown) => {
+    if (typeof id === "string" && typeof data === "string") embeddedTerminals?.write(id, data);
+  });
+  ipcMain.on(
+    IPC_TERMINAL.RESIZE,
+    (_event, id: unknown, cols: unknown, rows: unknown) => {
+      if (typeof id !== "string") return;
+      if (typeof cols !== "number" || typeof rows !== "number") return;
+      embeddedTerminals?.resize(id, cols, rows);
+    },
+  );
+  ipcMain.on(IPC_TERMINAL.ACK, (_event, id: unknown) => {
+    if (typeof id === "string") embeddedTerminals?.ack(id);
+  });
+  ipcMain.handle(IPC_TERMINAL.DISPOSE, async (_event, id: unknown) => {
+    if (typeof id === "string") await embeddedTerminals?.dispose(id);
+  });
+
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
 
   // ---- 图片：按引用取回被裁剪的 base64（§7.9 性能）----
@@ -1932,6 +1988,19 @@ async function bootstrap(): Promise<void> {
     releaseCoalescer,
   );
 
+  // 内嵌终端（§7.15）：目标始终从活动运行时解析，渲染层不传路径 / host。
+  embeddedTerminals = new EmbeddedTerminalManager(
+    // 只使用活动运行时：无运行时绝不回退 process.cwd()（§7.8 / §7.15 安全边界）。
+    () => {
+      const active = activeRuntimeId ? runtimeManager?.get(activeRuntimeId) : undefined;
+      return active ? { host: active.host, workspace: active.workspace } : null;
+    },
+    {
+      onData: (payload) => broadcast(IPC_TERMINAL.DATA, payload),
+      onExit: (payload) => broadcast(IPC_TERMINAL.EXIT, payload),
+    },
+  );
+
   registerIpcHandlers();
 
   // 配置变化广播给渲染层（主题/语言等即时生效）。
@@ -2027,12 +2096,14 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
     }
 
     const hardExitTimer = setTimeout(() => {
+      embeddedTerminals?.killAllSync();
       killTrackedChildrenSync();
       app.exit(0);
     }, 5_000);
 
     void Promise.allSettled([
       runtimeManager?.disposeAll() ?? Promise.resolve(),
+      embeddedTerminals?.disposeAll() ?? Promise.resolve(),
       terminateTrackedChildren(),
       cleanupRemoteTerminalTempDirs(),
     ]).then(() => {

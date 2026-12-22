@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M90：agent 切换 Git 分支后即时刷新）
+最后更新：2026-12-22（M90：agent 切换 Git 分支后即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -85,6 +85,7 @@
 | M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
 | M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
 | M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
+| M89 内嵌终端（实验） | 实验分支 `feat/embedded-terminal`：用 xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；**未合入 develop** | 已完成（待人工验收；仅分支） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2882,6 +2883,25 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - `npm run lint` 通过；`npm test` **78 文件 / 564 例全绿**（新增 7 例）；`npm run package` 成功；`npm start` dev 启动无异常。
   - 打包产物（隔离 user-data-dir + 临时 git 仓库 `main` / `feature/agent-switch` + 假 pi，CDP）：初始胶囊 `main`，假 pi 在 `isStreaming:true` 状态下发出 `tool_execution_start(bash, git switch …)` → 真实 `git switch` → `tool_execution_end` 后胶囊立即变为 `feature/agent-switch`（`title` 同步），此时 streaming 指示仍为 true（确认不是靠回合结束刷新），实际仓库分支一致，控制台零异常。
   - 未验证项：真实远程主机 / 脚本间接切分支的即时刷新（已记 TODO P1；回合结束 / 聚焦仍兜底）。
+### M89 内嵌终端实验分支 `feat/embedded-terminal`（2026-12-22，未合入 develop）
+
+- 需求：从当前 `develop` 切一个实验分支，尝试在应用内嵌终端（xterm.js），用于在当前 workspace 直接交互，不影响 `develop`。
+- 分支：`feat/embedded-terminal`（从 `develop` `44a4105` 切出；仅提交并推送该分支，**不合并 develop / master**）。
+- 实现：
+  - 依赖：`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0、`node-pty` 1.1.0；renderer 懒加载 `EmbeddedTerminal.tsx`（xterm CSS 随主样式加载）。
+  - 主进程 `src/main/embedded-terminal.ts`：`EmbeddedTerminalManager`（create / write / resize / ack / dispose / disposeAll / killAllSync）；本机 `$SHELL -l`（macOS 缺省 zsh / Linux bash / Windows ComSpec），cwd 为活动 workspace；远程走 `buildSshInvocation(host, remoteTerminalCommand(workspace), {tty:true, keepalive:true})` 启动 `ssh`；尺寸 clamp 20–400 × 5–200，写入上限 1MB。
+  - IPC/安全：新增 `IPC_TERMINAL`（create/write/resize/ack/dispose + data/exit 推送）与 `window.terminalApi` 白名单桥；目标只从主进程活动运行时解析，无活动运行时返回 null（不回退 `process.cwd()`）；渲染层不传路径 / shell / 主机。
+  - 生命周期：关闭 / 切换 workspace（React key 为 host|workspace）/ 重启时卸载并 dispose；窗口关闭、主帧整页 reload（`did-start-navigation`）、`render-process-gone`、应用退出（`before-quit` + 5s 硬兜底 `killAllSync`）由主进程回收；`disposeAll` 递增 generation 使在途 `create`（await stat）取消；POSIX 安全组信号（先 `kill(-pid, 0)` 探活），Windows `pty.kill()` 无参 + `taskkill /T /F` 强杀。
+  - UI：主区底部 `h-60`（240px）终端面板；顶行 `⌨` 切换（无活动运行时/无 workspace 禁用），面板头显示 shell、路径（本地 `~` 缩写 / 远程完整路径）、退出状态与重启 / 在系统终端打开 / 关闭按钮；主题跟随 CSS 变量（浅/深两套 ANSI 16 色，MutationObserver 同步 html class/style 与代码字号）；ResizeObserver + FitAddon 同步尺寸；`prefers-reduced-motion` 关闭光标闪烁并监听变化；创建前到达的输出/退出按 id 缓冲，创建后按序交付，焦点仅在用户未移去其他输入控件时落入终端；终端聚焦时 App 不抢 Ctrl/Cmd+P、Shift+Tab。
+  - 流控：输出按 16ms 合帧；单批 ≥64KB 暂停 PTY，xterm `write` 回调发 `ack` 后恢复（防 `yes` 洪泛）。
+  - 打包：`vite.main.config.ts` 将 `node-pty` 列为 external（原生 NAPI 不能被 Rollup 打包）；`forge.config.ts` 的 `ignore` 放行 `.vite`、`/node_modules`、`/node_modules/node-pty`，`rebuildConfig.ignoreModules=["node-pty"]` 跳过 node-gyp 重编；`scripts/ensure-pty-helper.mjs` 在 postinstall/prestart/predev/prepackage/premake 修正 POSIX `spawn-helper` 可执行位。
+  - 同步文档：`AGENTS.md` 新增 §7.15，更新 §2.2/§3/§5/§7.1/§7.5/§7.8/§10/§11；README 加实验特性与截图 `docs/screenshots/embedded-terminal.png`；TODO 加 P0 人工验收项。
+- 独立评审（§16.4，subagent 只读）：11 条全部修复 —— ① Windows 不可传信号 kill / 硬兜底无效（改平台分支 + taskkill 强杀）；② 渲染层 reload 孤儿 PTY（主进程监听导航/崩溃/销毁回收）；③ create 与 disposeAll 竞态（generation 取消 + 单测）；④ create 响应前输出/快速退出丢失（按 id 缓冲）；⑤ 异步 create 抢焦点（条件 focus）；⑥ 输出无合帧/流控（16ms 合帧 + 64KB 高水位 pause/ack）；⑦ 文档缺失（本轮补齐 §7.15 等）；⑧ 错误前缀重复（错误只展示一次）；⑨ 无运行时回退 process.cwd()（改为返回 null + 禁用按钮）；⑩ reduced-motion 光标仍闪（关闭并监听）；⑪ 测试假 pid 可能误发组信号（改用大 pid + 安全组信号探活）。无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **77 文件 / 564 例全绿**（新增 `embedded-terminal.test.ts` 7 例：尺寸夹紧、shell 解析、本机/远程 spawn 参数、输出/尺寸转发、退出事件、高水位 pause/ack 合帧、dispose 竞态取消）；`npm run package` 成功（app 内含 `node_modules/node-pty`，`spawn-helper` 为 0755，`main.cjs` 运行时 `require("node-pty")`）；`npm start` dev 构建启动无渲染层异常。
+  - 打包产物（隔离 `--user-data-dir` + 假 pi + `PI_GUI_SESSION_DIR`，CDP）：顶行 `⌨` 打开面板显示 zsh 提示符与 workspace；输入命令后 `pwd` 文件为 `/private/tmp/pi-term-ws`、marker 生成；`exit` 后头部显示「终端已退出（0）」；点重启后新 shell 可执行命令；关闭面板后记录 shell pid 已死；1180×820 → 880×600 时 FitAddon 将 `stty size` 从 `12 116` 更新为 `12 77`，`document.scrollWidth=880` 无横向溢出；浅→深色主题切换后终端背景同步变暗且输出保留；切设置页再返回面板隐藏但 PTY/内容保留；`yes | head -c 120000` 的 120KB 输出真实写入 xterm（约 267ms 完成，未卡死），随后命令仍可执行；整页 `location.reload()` 后旧 shell pid 已死；窗口关闭后 shell pid 已死；控制台零异常。
+  - 错误路径：`SHELL=/nonexistent/shell` 时面板不卡死，头部显示 `shell` 与「终端已退出（1）」；单测覆盖无 workspace / 目录不存在 / create 期间 disposeAll 取消。
+  - 未验证项（已记 TODO P0）：真实远程主机 SSH 内嵌终端（含 askpass 密码/口令与跳板机）、Windows/Linux 打包与 Linux node-pty 编译、dmg 安装后的真实交互、固定高度之外的交互手感与可访问性人工验收。
 
 ## 3. 已知问题
 
@@ -2950,6 +2970,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
 | 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过；未合入 develop |
 | 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |
 | 2026-12-22 | `fix/palette-arrow-scroll`（M87，独立 subagent 只读评审） | 3 条：内层 `max-h-56` 被外层 `max-h-[200px]/[130px]` 裁剪、`useLayoutEffect` 未响应 `dense`/尺寸变化、验收记录只断言内层 rect | 全部修复：列表改 `min-h-0 flex-1 overflow-y-auto` 并让外层/卡片纵向 flex 约束真实可见区；`ResizeObserver` 监听列表尺寸变化重新滚入；按外层 + 列表实际交集重验（29 项 / 31 步 / dense 130px 模拟）并更新记录；lint/test 554/package 通过 |
 | 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |

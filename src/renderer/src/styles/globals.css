@@ -558,3 +558,12 @@
     outline-offset: 2px;
   }
 }
+
+/* 内嵌终端（§7.15）：xterm 填满宿主容器，滚动条背景透明以露出主题底色。 */
+[data-embedded-terminal] .xterm {
+  height: 100%;
+}
+
+[data-embedded-terminal] .xterm-viewport {
+  background-color: transparent !important;
+}

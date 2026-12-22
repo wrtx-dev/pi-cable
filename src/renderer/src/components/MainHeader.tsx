@@ -206,7 +206,9 @@ export function MainHeader({
   sidebarCollapsed,
   hasLeftColumn,
   hasWorkspace,
+  canOpenTerminal = true,
   remote = false,
+  terminalOpen = false,
   onToggleSidebar,
   onBackToChat,
   onOpenSettings,
@@ -216,6 +218,10 @@ export function MainHeader({
 }: {
   /** 欢迎页形态：无分割线，只留设置入口与窗口按钮。 */
   minimal?: boolean;
+  /** 是否存在可启动内嵌终端的活动运行时（§7.15；无运行时禁用终端按钮）。 */
+  canOpenTerminal?: boolean;
+  /** 内嵌终端面板是否打开（终端按钮显示激活态，§7.15）。 */
+  terminalOpen?: boolean;
   view: "chat" | "settings";
   sidebarCollapsed: boolean;
   /** 左侧是否有栏内容（侧栏或设置导航）。macOS 折叠后需要给红绿灯留位。 */
@@ -331,8 +337,9 @@ export function MainHeader({
             )}
 
             <IconAction
-              label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
-              disabled={!hasWorkspace}
+              label={remote ? t("titlebar.remoteTerminal") : t("titlebar.terminal")}
+              active={terminalOpen}
+              disabled={!hasWorkspace || !canOpenTerminal}
               onClick={onOpenTerminal}
             >
               <Terminal className="size-4" />
