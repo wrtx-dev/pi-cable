@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
+import { shouldRefreshGitBranchAfterTool } from "@renderer/lib/git-branch-refresh";
 import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
 import type {
   BashResult,
@@ -106,6 +107,13 @@ export interface PiAgentController {
   bashLive: string;
   /** stderr 诊断文本尾部。 */
   stderrTail: string;
+  /**
+   * agent 的 `bash` 工具完成时递增（`tool_execution_end`）。
+   *
+   * App 依赖它即时刷新 Git 分支胶囊：agent 在回合中途 `git switch/checkout`
+   * 后不用等整轮结束；远程按 command 文本过滤，避免每条 bash 都 ssh。
+   */
+  gitBranchRevision: number;
 
   /** 发送消息；运行中自动转为跟进消息。 */
   /** 可执行的斜杠命令（扩展 / prompt 模板 / 技能）。 */
@@ -239,9 +247,10 @@ export interface PiAgentController {
  * 主进程里跑**；切回来时本 hook 会重新拉一次状态与消息，因此「切回即见」。
  *
  * @param runtimeId 运行时 id（由 `runtimeApi.ensure` 创建）。
+ * @param remote 当前运行时是否远程（用于控制 Git 分支刷新的远程过滤）。
  * @returns 控制器对象；组件通过它读取状态与触发操作。
  */
-export function usePiAgent(runtimeId: string): PiAgentController {
+export function usePiAgent(runtimeId: string, remote = false): PiAgentController {
   const [chat, dispatch] = useReducer(chatReducer, initialChatState);
   const [status, setStatus] = useState<TransportStatus>({ phase: "idle" });
   const [health, setHealth] = useState<HealthReport | null>(null);
@@ -272,6 +281,10 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    */
   const [bashLive, setBashLive] = useState("");
   const [stderrTail, setStderrTail] = useState("");
+  /** agent 的 bash 工具完成计数：供 App 即时刷新 Git 分支（回合中途切分支也能更新）。 */
+  const [gitBranchRevision, setGitBranchRevision] = useState(0);
+  /** 进行中的 bash 工具命令文本（`tool_execution_start` 记、`end` 取并删，供远程过滤）。 */
+  const bashCommandRef = useRef(new Map<string, unknown>());
   /**
    * 会话快照加载中：此时到达的 `!command` 结果先排队，等 `reset` 落地后再追加，
    * 否则会被随后返回的旧快照整体覆盖掉（切走再切回时容易撞上）。
@@ -517,6 +530,24 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
+        case "tool_execution_start": {
+          // 记录 bash 命令原文：`tool_execution_end` 事件本身不带 args，
+          // 远程需要靠这条文本判断是否值得为它起一次 ssh。
+          if (event.toolName === "bash") {
+            bashCommandRef.current.set(event.toolCallId, event.args?.command);
+          }
+          break;
+        }
+
+        case "tool_execution_end": {
+          const command = bashCommandRef.current.get(event.toolCallId);
+          bashCommandRef.current.delete(event.toolCallId);
+          if (shouldRefreshGitBranchAfterTool({ toolName: event.toolName, command, remote })) {
+            setGitBranchRevision((value) => value + 1);
+          }
+          break;
+        }
+
         case "bash_execution_update": {
           if (event.delta === "") break;
           setBashLive((previous) => {
@@ -630,8 +661,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       unsubscribeEvent();
       unsubscribeStatus();
       unsubscribeStderr();
+      bashCommandRef.current.clear();
     };
-  }, [refreshSessions, refreshStats, runtimeId, syncSessionState]);
+  }, [refreshSessions, refreshStats, remote, runtimeId, syncSessionState]);
 
   // ---- 操作 ----
   /**
@@ -1196,6 +1228,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       loadingSession,
       bashLive,
       stderrTail,
+      gitBranchRevision,
       send,
       steer,
       followUp,
@@ -1242,6 +1275,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       loadingSession,
       bashLive,
       stderrTail,
+      gitBranchRevision,
       send,
       steer,
       followUp,

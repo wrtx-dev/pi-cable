@@ -554,10 +554,18 @@ pi --mode rpc
   - 本地由主进程直接读 `.git/HEAD`（向上查找仓库根，支持 `.git` 目录 / worktree 的 `gitdir:` 指针 /
     bare 仓库；游离 HEAD 取 7 位短 commit），**不 spawn `git`、不写任何仓库文件**；
   - 远程 workspace 经已有 `runSsh` 只读执行 `git symbolic-ref` / `rev-parse`（4s 超时、5s TTL），
-    失败静默；渲染层刷新时传 `force` 绕过缓存；
+    失败静默；渲染层刷新时传 `force` **同时绕过 TTL 与旧 in-flight**，主进程按 key 维护探测序号
+    （`main/git-branch-request.ts`），旧探测晚到不得覆盖新缓存；
   - 刷新时机：活动运行时 / workspace 变化、窗口重新获得焦点（用户外部切分支）、
-    生成态切换（Pi 工具可能在回合里 `git checkout`）、本地 `!command` 完成（`!git switch` 不改 streaming）；
-    异步结果按 `runtimeId + workspace` 绑定，切会话那一帧不会显示上一个仓库的分支；
+    **agent 的 `bash` 工具完成**（`tool_execution_end` → `usePiAgent.gitBranchRevision`，回合中途
+    `git switch/checkout` 立即刷新，不等 streaming 结束；本地每次 bash 都刷新，远程只对命令文本
+    含 `git` / `gh` 的 bash 立即刷新，脚本 / 别名间接切分支留到回合结束或聚焦兜底）、
+    生成结束（streaming `true→false`，作为兜底；开始生成不再额外探测）、
+    `!command` 完成（本地总是；远程仅 `git` / `gh` 命令）；
+    渲染层 effect 内按请求序号只接受最新响应，异步结果再按 `runtimeId + workspace` 绑定，
+    切会话那一帧不会显示上一个仓库的分支；
+  - 已知限制：远程 workspace 中 agent 通过不含 `git` / `gh` 字样的脚本或别名切分支时，
+    `bash` 结束后不会立即探测（避免每条 bash 启一次 ssh），回合结束 / 聚焦时更新；
   - 非 git 仓库 / 探测失败 → 不渲染；隐藏或截断时不占位、不撑破 880px 最小宽度。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：

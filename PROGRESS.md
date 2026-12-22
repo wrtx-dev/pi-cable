@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M88：Cmd/Ctrl+Enter 按引导/跟进语义发送）
+最后更新：2026-12-22（M90：agent 切换 Git 分支后即时刷新）
 
 ---
 
@@ -84,6 +84,7 @@
 | M86 设置 › 关于页 | 设置页新增「关于」分类（Info 图标，排最后）：品牌块（图标 / 名称 / 版本 / MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本，全部由主进程 `app:info` 与 `health()` 提供）、项目主页地址与复制诊断信息；不打开外部链接、不写配置；`window.piApi.appInfo()` 新增（§7.6、§10） | 已完成 |
 | M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
 | M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
+| M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2866,6 +2867,22 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 打包产物空闲态（假 pi `isStreaming=false`）：按 `Cmd+Enter` 发出普通 `prompt "idle-meta-enter"`（无引导/跟进），输入框清空，发送按钮 tooltip 为「发送」。
   - 未验证项：无新增人工验收项。
 
+### M90 agent 切换 Git 分支后即时刷新（2026-12-22）
+
+- 现象：agent 通过 `bash` 工具执行 `git switch` / `git checkout` 后，输入框右上方的 Git 分支胶囊仍显示旧分支，要等整轮生成结束（`chat.streaming` 变化）或窗口重新聚焦才更新。
+- 根因：App 的分支探测 effect 只依赖 `branchKey / chat.streaming / gitBranchNonce / focus`；agent 的 bash 工具在回合中途完成时没有触发刷新信号。
+- 修复：
+  - `usePiAgent` 监听 `tool_execution_start` / `tool_execution_end`：记录 bash 命令原文，判定可以影响分支时递增 `gitBranchRevision`；App 分支 effect 依赖它，在工具完成时立即重读（streaming 仍为 true 也更新）；
+  - 新增 `lib/git-branch-refresh.ts`：本地 bash / `!command` 总是刷新（读 `.git/HEAD` 极廉价，覆盖脚本 / 别名）；远程仅当命令文本含 `git` / `gh` 时刷新，避免 `npm test` / `!ls` 每条都起 ssh（间接脚本切换留到回合结束 / 聚焦兜底，已写入 §7.1 已知限制）；
+  - 生成态刷新改为只在 `chat.streaming` 由 true→false 时兜底一次（开始生成不再无意义探测）；本地 `!command` 仍即时刷新；
+  - 主进程新增 `git-branch-request.ts` 协调器：`force` 同时绕过 TTL 与旧 in-flight，按 key 维护探测序号，旧请求晚到不覆盖新缓存；App effect 内也按请求序号丢弃旧响应；
+  - 新增单测 `git-branch-refresh.test.ts`（4 例）与 `git-branch-request.test.ts`（3 例）；更新 `AGENTS.md` §7.1 刷新时机与已知限制。
+- 独立评审（§16.4，subagent 只读）：6 条 —— ① 高：`force` 复用旧 in-flight 会拿到切分支前结果且旧任务覆盖缓存（已加协调器序号 + 测试；App 加请求序号）；② 中：远程脚本/别名不含 git/gh 会漏立即刷新（明确写入 §7.1 已知限制并留兜底）；③ 中：`!command` 无条件 force / streaming 开始也探测导致远程 ssh 抖动（已按命令过滤，仅 streaming 结束兜底）；④ 中：AGENTS §7.1 未同步（已补）；⑤ 低：PROGRESS 仍进行中（本段补齐）；⑥ 低：缺主进程缓存竞态测试（已补 3 例）。全部处理，无未修项；远程脚本限制保留并记入 `TODO.md` P1。
+- 验证：
+  - `npm run lint` 通过；`npm test` **78 文件 / 564 例全绿**（新增 7 例）；`npm run package` 成功；`npm start` dev 启动无异常。
+  - 打包产物（隔离 user-data-dir + 临时 git 仓库 `main` / `feature/agent-switch` + 假 pi，CDP）：初始胶囊 `main`，假 pi 在 `isStreaming:true` 状态下发出 `tool_execution_start(bash, git switch …)` → 真实 `git switch` → `tool_execution_end` 后胶囊立即变为 `feature/agent-switch`（`title` 同步），此时 streaming 指示仍为 true（确认不是靠回合结束刷新），实际仓库分支一致，控制台零异常。
+  - 未验证项：真实远程主机 / 脚本间接切分支的即时刷新（已记 TODO P1；回合结束 / 聚焦仍兜底）。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2932,6 +2949,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
 | 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |
 | 2026-12-22 | `fix/palette-arrow-scroll`（M87，独立 subagent 只读评审） | 3 条：内层 `max-h-56` 被外层 `max-h-[200px]/[130px]` 裁剪、`useLayoutEffect` 未响应 `dense`/尺寸变化、验收记录只断言内层 rect | 全部修复：列表改 `min-h-0 flex-1 overflow-y-auto` 并让外层/卡片纵向 flex 约束真实可见区；`ResizeObserver` 监听列表尺寸变化重新滚入；按外层 + 列表实际交集重验（29 项 / 31 步 / dense 130px 模拟）并更新记录；lint/test 554/package 通过 |
 | 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |
