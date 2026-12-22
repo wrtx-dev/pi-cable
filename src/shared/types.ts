@@ -221,7 +221,7 @@ export interface BashExecutionMessage {
 /**
  * 压缩摘要消息（Pi 的 `createCompactionSummaryMessage`）。
  *
- * 历史会话里它由 `get_messages` 直接给出（role 为 `compactionSummary`）；
+ * 历史会话里由主进程按 `get_entries` 活动分支的 `compaction` entry 还原（§7.9）；
  * 实时压缩结束后界面自己拼一条同样的结构，二者渲染一致。
  */
 export interface CompactionSummaryMessage {

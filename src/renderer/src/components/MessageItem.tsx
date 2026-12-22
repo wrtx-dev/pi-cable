@@ -226,7 +226,7 @@ function MessageItemInner({
       return <BashBubble message={message} />;
 
     case "compactionSummary":
-      // 压缩摘要：历史会话里由 `get_messages` 提供，实时压缩时由归并器插入。
+      // 压缩摘要：历史会话里由主进程按 `compaction` entry 还原，实时压缩时由归并器插入。
       return <CompactionSummaryCard message={message} />;
 
     case "toolResult":

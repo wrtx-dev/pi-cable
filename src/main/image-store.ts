@@ -18,8 +18,10 @@ const MAX_ENTRIES = 8;
 const MAX_TOTAL_CHARS = 24 * 1024 * 1024;
 
 interface StoredImage {
-  /** data URL，可直接给 `<img src>`。 */
-  dataUrl: string;
+  /** 原始 base64 数据（不含 data URL 前缀）；只在 get 时拼前缀，避免每张图复制一份。 */
+  base64: string;
+  /** 媒体类型，例如 `image/png`。 */
+  mimeType: string;
   /** 原始 base64 长度，用于统计与淘汰。 */
   chars: number;
   /** 最近一次被读取的时间，用于 LRU。 */
@@ -45,8 +47,12 @@ class ImageStore {
    */
   put(base64: string, mimeType: string): string {
     const ref = `img-${this.nextId++}`;
+    // 单张超过总预算的图片不缓存：存进去也会立刻被 evict，省掉一次无谓持有。
+    // 返回的 ref 保持合法格式，get 找不到时界面按既有逻辑显示「图片已省略」。
+    if (base64.length > MAX_TOTAL_CHARS) return ref;
     this.entries.set(ref, {
-      dataUrl: `data:${mimeType};base64,${base64}`,
+      base64,
+      mimeType,
       chars: base64.length,
       usedAt: Date.now(),
     });
@@ -65,16 +71,15 @@ class ImageStore {
     if (!entry) return null;
     entry.usedAt = Date.now();
 
-    const mimeType = /^data:([^;]+);/u.exec(entry.dataUrl)?.[1] ?? "image/*";
     return {
-      dataUrl: entry.dataUrl,
-      mimeType,
+      dataUrl: `data:${entry.mimeType};base64,${entry.base64}`,
+      mimeType: entry.mimeType,
       // base64 长度 × 3/4 ≈ 原始字节数。
       bytes: Math.round((entry.chars * 3) / 4),
     };
   }
 
-  /** 清空（停止子进程 / 切换会话时调用，避免留着上一个会话的图片）。 */
+  /** 清空（活动运行时被关闭时调用，避免留着旧会话的图片；见 `releaseCoalescer`）。 */
   clear(): void {
     this.entries.clear();
   }
