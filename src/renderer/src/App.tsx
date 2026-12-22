@@ -34,6 +34,7 @@ import { useRuntimes } from "@renderer/hooks/useRuntimes";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
+import { shouldRefreshGitBranchAfterCommand } from "@renderer/lib/git-branch-refresh";
 import { readableIpcError } from "@renderer/lib/pi-errors";
 import { cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
@@ -161,8 +162,9 @@ function HealthError({
 export function App(): JSX.Element {
   // 多运行时（§7.12）：这里只关心「有哪些会话在跑、当前是哪个」。
   const runtimes = useRuntimes();
+  const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 界面只显示当前运行时；其他运行时的进程继续在主进程里跑。
-  const controller = usePiAgent(runtimes.activeId ?? "");
+  const controller = usePiAgent(runtimes.activeId ?? "", Boolean(activeRuntime?.host));
   const extUi = useExtensionUi(runtimes.activeId ?? "");
   const { settings, update, error: settingsError, clearError: clearSettingsError, t } = useSettings();
   const { chat, session, status, booting } = controller;
@@ -175,7 +177,6 @@ export function App(): JSX.Element {
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时按「当前运行时的实际 workspace」兜底，
   // 再用配置的工作目录兜底 —— 保证侧栏分组高亮与空态说明不会在「刚开一个新会话」时
   // 显示成上一条会话/配置里的旧目录（§7.10：切换 workspace 后必须立刻反映）。
-  const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 运行时的 workspace 由主进程在 ensure / switch_session 时维护，是最新鲜的真值；
   // `controller.workspace` 靠会话文件反查，切换运行时的那一帧可能还是旧会话的值。
   const workspace =
@@ -217,27 +218,42 @@ export function App(): JSX.Element {
   );
   /** 本地 `!command` 完成时递增：`!git switch` 不改 streaming 也要刷新分支胶囊。 */
   const [gitBranchNonce, setGitBranchNonce] = useState(0);
+  /** 生成结束（true→false）时递增：脚本 / 别名的切分支在回合结束兜底刷新一次。 */
+  const [streamingEndNonce, setStreamingEndNonce] = useState(0);
+  const previousStreamingRef = useRef(chat.streaming);
+  useEffect(() => {
+    const wasStreaming = previousStreamingRef.current;
+    previousStreamingRef.current = chat.streaming;
+    // 只在 true→false 时刷新：开始生成时刷新没有意义（分支还没被改），
+    // 远程下还会白白多一次 ssh 探测。
+    if (wasStreaming && !chat.streaming) setStreamingEndNonce((value) => value + 1);
+  }, [chat.streaming]);
   const branchKey = `${runtimes.activeId ?? ""}|${workspace ?? ""}`;
   /**
    * 输入框右上方 Git 分支探测。
    *
    * 刷新时机：workspace / 活动运行时变化；窗口重新获得焦点（用户在终端切了分支）；
-   * 生成态切换（Pi 的工具可能在回合里执行 git checkout，回合结束后刷新）。
+   * 生成态切换（回合结束兜底）；agent 的 bash 工具完成（`gitBranchRevision`，
+   * 回合中途切换分支也会立刻重读）；本地 `!command` 完成（`gitBranchNonce`）。
    * 结果按 `branchKey` 绑定，切 workspace 的那一帧不会显示上一个仓库的分支。
    */
   useEffect(() => {
     if (showWelcome || runtimes.activeId === null || !workspace) return;
     let cancelled = false;
+    /** 同一 effect 内（初始 / focus）多次加载按序号取最新响应，旧响应晚到不覆盖新分支。 */
+    let requestSeq = 0;
     const key = branchKey;
     const runtimeId = runtimes.activeId;
     /** 拉一次分支；失败静默（分支只是增强信息，不弹错误横幅）。 */
     const load = async (): Promise<void> => {
+      const seq = ++requestSeq;
       try {
-        // 强制绕过主进程的远程短 TTL 缓存：焦点 / 回合结束 / `!command` 完成都要拿新分支。
+        // 强制绕过主进程的远程短 TTL 缓存与旧 in-flight：焦点 / 工具完成 /
+        // `!command` 完成都要拿最新分支（主进程内部保证旧请求不会覆盖新结果）。
         const info = await window.workspaceApi.gitBranch(runtimeId, true);
-        if (!cancelled) setGitBranch({ key, info });
+        if (!cancelled && seq === requestSeq) setGitBranch({ key, info });
       } catch {
-        if (!cancelled) setGitBranch({ key, info: null });
+        if (!cancelled && seq === requestSeq) setGitBranch({ key, info: null });
       }
     };
     void load();
@@ -249,7 +265,15 @@ export function App(): JSX.Element {
       cancelled = true;
       window.removeEventListener("focus", onFocus);
     };
-  }, [branchKey, chat.streaming, gitBranchNonce, runtimes.activeId, showWelcome, workspace]);
+  }, [
+    branchKey,
+    controller.gitBranchRevision,
+    gitBranchNonce,
+    runtimes.activeId,
+    showWelcome,
+    streamingEndNonce,
+    workspace,
+  ]);
   const visibleGitBranch = gitBranch?.key === branchKey ? gitBranch.info : null;
   // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「跳到设置页」或「重新进入欢迎页」时清：
   // 从欢迎页切到设置页再回来，若把错误清掉、而横幅在欢迎页又被抑制，
@@ -725,13 +749,16 @@ export function App(): JSX.Element {
           // 后台完成或 IPC 失败：保留卡片（失败可手动关闭；后台成功在切回时可见）。
           setBashFor(runtimeId, { command, running: false, result });
         }
-        // `!git switch` / `!git checkout` 不会改变 streaming / workspace，单独刷新顶行分支。
-        setGitBranchNonce((value) => value + 1);
+        // `!git switch` / `!git checkout` 不会改变 streaming / workspace，单独刷新顶行分支；
+        // 远程只在命令文本涉及 git / gh 时刷新（避免 `!ls` 也起一次 ssh）。
+        if (shouldRefreshGitBranchAfterCommand(command, Boolean(activeRuntime?.host))) {
+          setGitBranchNonce((value) => value + 1);
+        }
         // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
         void controller.refreshSessions();
       });
     },
-    [bashByRuntime, controller, recordHistory, runtimes.activeId, setBashFor, t],
+    [activeRuntime?.host, bashByRuntime, controller, recordHistory, runtimes.activeId, setBashFor, t],
   );
 
   /**
