@@ -700,7 +700,7 @@ export function ChatView({
             scrollToBottom("smooth", { guard: true });
           }}
           className={cn(
-            "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5",
+            "absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5",
             "rounded-full bg-card px-3 py-1.5 text-xs shadow-lg",
             "transition-colors hover:bg-accent",
           )}
