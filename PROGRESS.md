@@ -2887,6 +2887,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 - 需求：从当前 `develop` 切一个实验分支，尝试在应用内嵌终端（xterm.js），用于在当前 workspace 直接交互，不影响 `develop`。
 - 分支：`feat/embedded-terminal`（从 `develop` `44a4105` 切出；仅提交并推送该分支，**不合并 develop / master**）。
+  - 同步：已 `rebase` 到包含 M90（agent 切 Git 分支即时刷新）的 `develop` `7b1ce7b`，集成后 `npm run lint` 通过、`npm test` **79 文件 / 571 例全绿**。
 - 实现：
   - 依赖：`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0、`node-pty` 1.1.0；renderer 懒加载 `EmbeddedTerminal.tsx`（xterm CSS 随主样式加载）。
   - 主进程 `src/main/embedded-terminal.ts`：`EmbeddedTerminalManager`（create / write / resize / ack / dispose / disposeAll / killAllSync）；本机 `$SHELL -l`（macOS 缺省 zsh / Linux bash / Windows ComSpec），cwd 为活动 workspace；远程走 `buildSshInvocation(host, remoteTerminalCommand(workspace), {tty:true, keepalive:true})` 启动 `ssh`；尺寸 clamp 20–400 × 5–200，写入上限 1MB。
