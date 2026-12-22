@@ -13,6 +13,7 @@ import { BashCard, type BashExecution } from "@renderer/components/BashCard";
 import { RetryCard } from "@renderer/components/RetryCard";
 import { canCancelRetry } from "@renderer/lib/retry";
 import { MessageItem } from "@renderer/components/MessageItem";
+import { UserMessageNav } from "@renderer/components/UserMessageNav";
 import type { ChatEntry, RetryState, ToolRun } from "@renderer/lib/chat-state";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -22,6 +23,10 @@ import {
 } from "@renderer/components/ui/collapsible";
 import { splitIntoSections, type ChatSection } from "@renderer/lib/chat-sections";
 import { revealCollapsedHeaderScrollTop } from "@renderer/lib/chat-scroll";
+import {
+  activeUserOrdinalAtScroll,
+  buildUserMessageTargets,
+} from "@renderer/lib/user-message-nav";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { SessionState } from "@shared/types";
@@ -146,6 +151,14 @@ export function ChatView({
 
   /** 会话标识：虚拟列表的 key、「切会话回底」与折叠态隔离都以它为界。 */
   const sessionKey = session?.sessionFile ?? session?.sessionId ?? "";
+  /** 当前激活的用户消息序号（右侧导航器 `当前/总数` 与上下跳转用）。 */
+  const [activeUserOrdinal, setActiveUserOrdinal] = useState(-1);
+  /** 滚动条占用的布局宽度（经典滚动条平台用于把右侧导航胶囊让出滚动条）。 */
+  const [scrollbarWidth, setScrollbarWidth] = useState(0);
+  /** 虚拟列表实例的 ref：滚动回调读取 measurementsCache，避免依赖闭包与 DOM 查询。 */
+  const virtualizerRef = useRef<{
+    measurementsCache: Array<{ index: number; start: number; end: number }>;
+  } | null>(null);
 
   const isEmpty = entries.length === 0;
 
@@ -194,18 +207,58 @@ export function ChatView({
   }, []);
 
   /**
-   * 监听滚动，判断是否仍在底部。
+   * 监听滚动，判断是否仍在底部，并更新当前可见的用户消息。
    */
   /** 程序化滚动的时间戳：期间忽略「用户滚上去了」的判定。 */
   const programmaticUntilRef = useRef(0);
+  /** 用户消息目标列表的 ref：滚动回调里读取最新列表，避免重建监听。 */
+  const userTargetsRef = useRef<ReturnType<typeof buildUserMessageTargets>>([]);
+  /**
+   * 跳转保护：跳转写入与随后的虚拟列表校正期间保持保护，由 settle 定时器结束。
+   *
+   * 不再用时间戳在 scroll 回调里自行清除（会与 settle 竞态）；用户主动滚动 / 点击 /
+   * 触摸通过 `cancelNavJumpProtection` 立即取消保护。
+   */
+  const navJumpTargetRef = useRef<{ ordinal: number } | null>(null);
+  /** 跳转后的落点校正定时器（判断是否真正贴底 / 按实际视口恢复激活项）。 */
+  const navJumpSettleTimerRef = useRef<number | null>(null);
+
+  /** 取消正在进行的跳转保护 / 落点校正（用户主动交互时调用）。 */
+  const cancelNavJumpProtection = useCallback(() => {
+    if (navJumpSettleTimerRef.current !== null) {
+      window.clearTimeout(navJumpSettleTimerRef.current);
+      navJumpSettleTimerRef.current = null;
+    }
+    navJumpTargetRef.current = null;
+  }, []);
 
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    // 跳转保护期内不让中间滚动事件改写激活项 / 跟随态，等 settle 一次算清。
+    if (navJumpTargetRef.current !== null) return;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    // 先更新右侧导航器的激活用户消息（即使处于贴底保护窗口也要跟随视口）。
+    if (userTargetsRef.current.length >= 2) {
+      if (distance <= BOTTOM_THRESHOLD_PX) {
+        // 贴底时导航停靠最新一条用户消息（即使上一条气泡还露出一角）。
+        const last = userTargetsRef.current.length - 1;
+        setActiveUserOrdinal((previous) => (previous === last ? previous : last));
+      } else {
+        const rows = virtualizerRef.current?.measurementsCache ?? [];
+        const active = activeUserOrdinalAtScroll(
+          userTargetsRef.current,
+          rows,
+          element.scrollTop,
+        );
+        if (active !== null) {
+          setActiveUserOrdinal((previous) => (previous === active ? previous : active));
+        }
+      }
+    }
     // 首屏 / 切会话后的测量回填会让 scrollHeight 短暂缩水，
     // 那时距离底部会瞬间变大，若照收就会把 following 关掉、再也贴不回去（评审发现）。
     if (performance.now() < programmaticUntilRef.current) return;
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     setFollowing(distance <= BOTTOM_THRESHOLD_PX);
   }, []);
 
@@ -267,6 +320,10 @@ export function ChatView({
         cancelAnimationFrame(followSettleRafRef.current);
         followSettleRafRef.current = null;
       }
+      if (navJumpSettleTimerRef.current !== null) {
+        window.clearTimeout(navJumpSettleTimerRef.current);
+        navJumpSettleTimerRef.current = null;
+      }
       freezeFollowRef.current = false;
     },
     [],
@@ -279,6 +336,53 @@ export function ChatView({
    * 两侧的过程消息各自收进一个折叠区（§7.3、`lib/chat-sections.ts`）。
    */
   const sections = useMemo(() => splitIntoSections(entries), [entries]);
+  /** 用户输入目标列表（右侧导航目录；至少 2 条用户消息才显示）。 */
+  const computedUserTargets = useMemo(() => buildUserMessageTargets(sections), [sections]);
+  /** 目标列表引用稳定器：流式更新助手消息时不改变 targets 引用，避免导航组件与菜单无谓重渲染。 */
+  const userTargetsCacheRef = useRef<ReturnType<typeof buildUserMessageTargets>>([]);
+  const previousTargets = userTargetsCacheRef.current;
+  const userTargets =
+    previousTargets.length === computedUserTargets.length &&
+    computedUserTargets.every((target, index) => {
+      const prev = previousTargets[index];
+      return (
+        prev !== undefined &&
+        prev.key === target.key &&
+        prev.sectionIndex === target.sectionIndex &&
+        prev.preview === target.preview
+      );
+    })
+      ? previousTargets
+      : computedUserTargets;
+  userTargetsCacheRef.current = userTargets;
+  userTargetsRef.current = userTargets;
+
+  /** 会话切换 / 新用户消息到达时校正激活项。 */
+  const previousNavSessionRef = useRef(sessionKey);
+  const previousUserCountRef = useRef(0);
+  useEffect(() => {
+    // 切会话时取消尚未完成的跳转落点校正，避免把旧会话的目标套到新会话。
+    if (navJumpSettleTimerRef.current !== null) {
+      window.clearTimeout(navJumpSettleTimerRef.current);
+      navJumpSettleTimerRef.current = null;
+    }
+    navJumpTargetRef.current = null;
+    const count = userTargets.length;
+    const sessionChanged = previousNavSessionRef.current !== sessionKey;
+    const grew = count > previousUserCountRef.current;
+    previousNavSessionRef.current = sessionKey;
+    previousUserCountRef.current = count;
+    if (count === 0) {
+      setActiveUserOrdinal(-1);
+      return;
+    }
+    setActiveUserOrdinal((current) => {
+      if (sessionChanged || current < 0 || current >= count) return count - 1;
+      // 正在贴底跟随时，新提问到达后导航激活最新一条；回看历史时不打扰。
+      if (grew && followingRef.current) return count - 1;
+      return current;
+    });
+  }, [sessionKey, userTargets.length]);
 
   /**
    * 虚拟列表：只渲染视口内的分块。
@@ -301,6 +405,76 @@ export function ChatView({
     getItemKey: (index) => `${sessionKey}:${sections[index]?.key ?? index}`,
   });
 
+  virtualizerRef.current = virtualizer;
+
+  // 监测经典滚动条宽度：让悬浮导航胶囊位于滚动条左侧而不是盖住它。
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const measure = (): void => {
+      const next = Math.max(0, element.offsetWidth - element.clientWidth);
+      setScrollbarWidth((previous) => (previous === next ? previous : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isEmpty, sessionKey]);
+
+  /**
+   * 跳转到第 `ordinal` 条用户消息（0-based）。
+   *
+   * 跳转视为查看历史：先关闭贴底跟随（否则流式输出 / ResizeObserver 会把视图拉回底部），
+   * 再让虚拟列表滚到对应 section 顶部；目标行未挂载时由 virtualizer 按测量结果校正。
+   *
+   * @param ordinal 用户消息序号。
+   */
+  const jumpToUserMessage = useCallback(
+    (ordinal: number) => {
+      const target = userTargets[ordinal];
+      if (!target) return;
+      if (followSettleRafRef.current !== null) {
+        cancelAnimationFrame(followSettleRafRef.current);
+        followSettleRafRef.current = null;
+      }
+      if (navJumpSettleTimerRef.current !== null) {
+        window.clearTimeout(navJumpSettleTimerRef.current);
+        navJumpSettleTimerRef.current = null;
+      }
+      freezeFollowRef.current = false;
+      followingRef.current = false;
+      setFollowing(false);
+      setActiveUserOrdinal(ordinal);
+      navJumpTargetRef.current = { ordinal };
+      // 立即跳转（`auto`）：窗口未聚焦 / 后台时浏览器平滑滚动可能被节流而不前进，
+      // 快速定位不需要动画，也避免中途滚动事件干扰激活项。
+      virtualizer.scrollToIndex(target.sectionIndex, { align: "start", behavior: "auto" });
+      // 落点校正：跳转命令写入后虚拟列表可能因测量再校正几帧，320ms 后统一结算：
+      // - 真正落到底部（或内容不足一屏）→ 恢复贴底跟随并激活最新一条；
+      // - 否则保持不跟随，按实际滚动位置推导激活的用户消息（中间行被 clamp 也不会错位）。
+      navJumpSettleTimerRef.current = window.setTimeout(() => {
+        navJumpSettleTimerRef.current = null;
+        if (navJumpTargetRef.current?.ordinal !== ordinal) return;
+        navJumpTargetRef.current = null;
+        const element = scrollRef.current;
+        if (!element) return;
+        const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (distance <= 4) {
+          const last = userTargetsRef.current.length - 1;
+          followingRef.current = true;
+          setFollowing(true);
+          setActiveUserOrdinal(last);
+          return;
+        }
+        followingRef.current = false;
+        setFollowing(false);
+        const rows = virtualizerRef.current?.measurementsCache ?? [];
+        const active = activeUserOrdinalAtScroll(userTargetsRef.current, rows, element.scrollTop);
+        if (active !== null) setActiveUserOrdinal(active);
+      }, 320);
+    },
+    [userTargets, virtualizer],
+  );
   /**
    * 折叠区的展开状态放在这里：虚拟列表会卸载视口外的行，组件内部状态会丢。
    *
@@ -352,10 +526,14 @@ export function ChatView({
         // 下一次内容增长又把人拽回底部（§7.1 语义）。
         onWheel={() => {
           programmaticUntilRef.current = 0;
+          cancelNavJumpProtection();
         }}
         onTouchStart={() => {
           programmaticUntilRef.current = 0;
+          cancelNavJumpProtection();
         }}
+        onPointerDown={cancelNavJumpProtection}
+        onKeyDown={cancelNavJumpProtection}
         className="h-full overflow-y-auto overflow-x-hidden"
       >
         {isEmpty ? (
@@ -392,7 +570,7 @@ export function ChatView({
           </div>
         ) : (
           // 阅读宽度居中，避免长行在宽屏上难以扫读。
-          <div className="mx-auto w-full max-w-[46rem] px-6 py-4">
+          <div className="mx-auto w-full max-w-[46rem] py-4 pl-6 pr-20">
             {/* 虚拟列表：绝对定位 + measureElement 处理高度不定的消息。 */}
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {virtualizer.getVirtualItems().map((row) => {
@@ -404,6 +582,7 @@ export function ChatView({
                     // ResizeObserver 才会重新测量（`virtualizer.measure()` 只清缓存）。
                     key={`${sessionKey}:${section.key}`}
                     data-index={row.index}
+                    data-chat-row={row.index}
                     ref={virtualizer.measureElement}
                     // 用 `top` 而不是 `transform: translateY(...)`：展开后的过程标题需要
                     // `position: sticky` 吸附在滚动区顶部；被 transform 的祖先会成为新的
@@ -457,6 +636,17 @@ export function ChatView({
         )}
       </div>
 
+      {/* 用户消息快速导航（右侧悬浮；至少 2 条用户消息才显示）。 */}
+      {!isEmpty && userTargets.length >= 2 ? (
+        <UserMessageNav
+          key={sessionKey}
+          targets={userTargets}
+          activeOrdinal={activeUserOrdinal}
+          rightOffset={scrollbarWidth + 8}
+          onJump={jumpToUserMessage}
+        />
+      ) : null}
+
       {/* 载入历史会话：顶部一条轻提示，内容保持可见（不卸载对话区）。 */}
       {loading ? (
         <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
@@ -472,6 +662,10 @@ export function ChatView({
         <button
           type="button"
           onClick={() => {
+            cancelNavJumpProtection();
+            if (userTargetsRef.current.length > 0) {
+              setActiveUserOrdinal(userTargetsRef.current.length - 1);
+            }
             setFollowing(true);
             // 必须带 guard：平滑动画期间的 scroll 事件会把 following 判回 false，
             // 按钮在动画中途闪回、并且期间到达的新内容不再跟随（评审第 1 轮 #1）。

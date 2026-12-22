@@ -382,6 +382,7 @@ pi-agent-gui/
 │     │  │  ├─ SystemPromptDialog.tsx # System Prompt 查看器（§7.8）
 │     │  │  ├─ UsagePopover.tsx   # token / 费用明细浮层（§7.9）
 │     │  │  ├─ ChatView.tsx
+│     │  │  ├─ UserMessageNav.tsx  # 用户消息快速导航（右侧上一条/目录/下一条；§7.1）
 │     │  │  ├─ MessageItem.tsx
 │     │  │  ├─ BashCard.tsx      # `!command` 直接执行的结果卡片（§7.13）
 │     │  │  ├─ RetryCard.tsx     # 自动重试状态卡片（§7.9.1）
@@ -574,6 +575,28 @@ pi --mode rpc
   - 已知限制：远程 workspace 中 agent 通过不含 `git` / `gh` 字样的脚本或别名切分支时，
     `bash` 结束后不会立即探测（避免每条 bash 启一次 ssh），回合结束 / 聚焦时更新；
   - 非 git 仓库 / 探测失败 → 不渲染；隐藏或截断时不占位、不撑破 880px 最小宽度。
+- **用户消息快速导航（`UserMessageNav.tsx`，参考 ChatGPT / DeepSeek harness）**：对话区右侧悬浮，
+  用于快速跳转到历史用户输入位置：
+  - **显示与布局**：至少 2 条 user 消息时显示（`data-user-message-nav`）；固定在对话区右侧居中
+    （不随内容滚动），胶囊固定宽 `w-14`、`text-2xs` 等宽计数（`当前/总数`），右侧偏移 =
+    经典滚动条宽度 + 8px，不遮挡滚动条；聊天内容区在有消息时固定预留 `pr-20`（不随第 2 条消息出现
+    而横向跳动），880×600 侧栏展开时气泡右缘与胶囊无重叠（实测）。
+  - **结构与交互**：`上一条`（`ChevronUp` + Tooltip） / `当前/总数`（打开 DropdownMenu 目录） /
+    `下一条`（`ChevronDown` + Tooltip）。计数按钮带包含当前/总数的 `aria-label` 与 Tooltip；
+    目录项显示序号 + 折叠空白后的 120 字符预览（最多 2 行，标题给完整预览；空文本显示「（无文本消息）」），
+    当前项 `aria-current="true"` + `Check`；边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转；
+    目录仅在打开时渲染条目。点击任一项立即跳转（停止自动贴底跟随）。
+  - **激活跟踪**（`lib/user-message-nav.ts` `activeUserOrdinalAtScroll`）：滚动时用虚拟列表
+    `measurementsCache` 按「最后一条 `start <= scrollTop` 的 user 行」确定当前提问（不逐帧查询 DOM /
+    不强制同步布局），这样在两条提问之间的超长助手回答中段、视口内没有 user 行时仍停在本轮提问；
+    贴底时固定最新一条；切会话、新用户消息（仅在贴底跟随时）自动校正。
+  - **跳转与落点**：`virtualizer.scrollToIndex(sectionIndex, { align: "start", behavior: "auto" })`
+    （立即跳转；避免窗口未聚焦时平滑滚动被节流）；320ms 落点结算：真正到底（distance ≤ 4）才恢复
+    贴底跟随并激活最新一条，否则保持不跟随并按实际滚动位置推导激活项（中间行被 clamp 到底部也正确）；
+    跳转保护期不被中间 scroll 事件改写，`wheel` / `touchstart` / `pointerdown` / `keydown` 用户交互
+    立即取消保护；`回到底部` 点击同步激活最新一条。
+  - **性能**：用户消息预览按 entry 对象 WeakMap 缓存，生成时逐 code point 扫描到 120 即停；
+    目标列表引用在流式助手更新时保持稳定；`UserMessageNav` 为 `React.memo`，菜单内容按需挂载。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：
   dev 下每次 HMR 都会重置组件状态，不存的话用户会觉得「按钮时好时坏」。

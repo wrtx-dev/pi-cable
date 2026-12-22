@@ -123,6 +123,11 @@ const zhCN = {
   "chat.backToBottom": "回到底部",
   "chat.generating": "正在生成…",
   "chat.imageMarker": "[图片 {mime}，约 {kb}KB]",
+  "chat.userNavMenu": "跳转到用户消息（当前 {current}/{total}）",
+  "chat.userNavTitle": "用户消息 · 共 {count} 条",
+  "chat.prevUser": "上一条用户消息",
+  "chat.nextUser": "下一条用户消息",
+  "chat.userNavEmpty": "（无文本消息）",
 
   // ---- 输入区 ----
   "composer.placeholder": "向 Pi 描述你的任务…",
@@ -929,6 +934,11 @@ const enUS: Record<MessageKey, string> = {
   "chat.backToBottom": "Back to bottom",
   "chat.generating": "Generating…",
   "chat.imageMarker": "[Image {mime}, about {kb}KB]",
+  "chat.userNavMenu": "Jump to user message (current {current}/{total})",
+  "chat.userNavTitle": "User messages · {count} total",
+  "chat.prevUser": "Previous user message",
+  "chat.nextUser": "Next user message",
+  "chat.userNavEmpty": "(no text)",
 
   "composer.placeholder": "Tell Pi what to do…",
   "composer.placeholderStreaming": "Generating: type an instruction to queue…",

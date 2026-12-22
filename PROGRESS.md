@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -88,6 +88,7 @@
 | M89 内嵌终端（实验） | 实验分支 `feat/embedded-terminal`：用 xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；**未合入 develop** | 已完成（待人工验收；仅分支） |
 | M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成（实验分支） |
 | M92 Alt+Up 召回排队消息 | 对齐 TUI `app.message.dequeue`：Alt+Up 调用 `clear_queue`，将 steering + followUp 按空行分隔恢复到当前草稿之前并置光标末尾；无排队/恢复轻提示；补全面板与历史 ↑ 前优先；清空队列按钮、Esc / 停止共用 TUI 规则；失败不误报空队列 | 已完成 |
+| M93 用户消息快速导航 | 参考 ChatGPT / DeepSeek harness：对话区右侧悬浮导航胶囊（≥2 条 user 消息显示固定宽 `当前/总数`，上一条/下一条 + 目录 DropdownMenu）；点击立即跳转到对应 user 消息，滚动/长回答中段/贴底/切会话激活项正确；880×600 不遮气泡与滚动条 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2950,6 +2951,21 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M93 用户消息快速导航（2026-12-22）
+
+- 需求：参考 ChatGPT / DeepSeek harness，提供快速跳转到用户输入的历史信息位置的能力。
+- 实现：
+  - 新增 `lib/user-message-nav.ts`（纯函数）：`buildUserMessageTargets`（从 `splitIntoSections` 收集 visible user 行；预览折叠空白、逐 code point 截断到 120；entry 对象 WeakMap 缓存）、`activeUserOrdinalAtScroll`（按虚拟列表 `measurementsCache` 中最后一条 `start <= scrollTop` 的 user 行确定激活项）、`steppingUserOrdinal`（上一/下一条边界）；`user-message-nav.test.ts` 6 例；
+  - 新增 `components/UserMessageNav.tsx`（`React.memo`）：对话区右侧居中悬浮胶囊（`data-user-message-nav`，固定宽 `w-14`，`text-2xs` 等宽计数），上一条 / `当前/总数` / 下一条；上下按钮带 Tooltip + `aria-disabled` 保留焦点边界；计数按钮 aria-label / Tooltip 含当前与总数，打开 DropdownMenu 目录（`aria-current` + Check 当前项，序号 + 2 行预览，空文本显示「（无文本消息）」，仅打开时渲染条目），点击立即跳转；
+  - `ChatView`：≥2 条 user 消息时显示；右侧偏移取「经典滚动条宽度 + 8px」，非空对话内容固定 `pr-20` 预留空间（880×600 气泡右缘 790 < 胶囊左缘 806，无重叠）；跳转用 `virtualizer.scrollToIndex(..., behavior:"auto")`，320ms 落点结算（distance ≤ 4 才恢复贴底跟随并激活最新，否则按实际滚动位置推导激活项），保护期跳过中间 scroll 改写，wheel / touch / pointer / key 交互取消保护；`回到底部` 同步激活最新；切会话清理保护并按会话/新消息校正激活项；`handleScroll` 只用 `measurementsCache` + scrollTop 计算，无 DOM 查询；
+  - i18n 新增 `chat.userNavMenu`（含 current/total）、`userNavTitle`、`prevUser`、`nextUser`、`userNavEmpty`；同步 AGENTS.md §5/§7.1 与 README。
+- 独立评审（§16.4，subagent 只读）：10 条 —— ①高：跳转被 clamp / 短会话时跟随与激活项不一致（改为统一跳转保护 + 320ms 按实际滚动位置结算，`回到底部` 同步激活最新）；②高：视口无 user 行时激活项停在旧值（改为 `activeUserOrdinalAtScroll` 取最后一条位于滚动位置上方的提问）；③高：文档/进度缺失（本条 + AGENTS/README）；④中：保护窗口与 settle 竞态（统一 ref 由 settle / 用户交互清除，不再时间戳自清）；⑤中：滚动时逐帧查询 DOM / 强制布局（改用 `measurementsCache`，无 DOM 查询）；⑥中：880px 遮挡 / 滚动条 / 位数变化（固定宽胶囊 + 固定 `pr-20` + 动态滚动条偏移，实测无重叠）；⑦中：流式更新重复重建目标/菜单（WeakMap 预览缓存 + 逐 code point 截断 + 目标列表引用稳定 + memo + 菜单懒挂载）；⑧中：无障碍（aria-label 含计数、`aria-current`、`aria-disabled` 保留焦点、Tooltip）；⑨低：`text-[10px]` 改 `text-2xs`；⑩低：`steppingUserOrdinal` 未接线 / 测试不足（已接入上下按钮并补边界及长文本/缓存/非 user 行/上方空视口测试）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 584 例全绿**；`npm run package` 成功；`npm start` dev 启动无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi 返回 5 轮 user/assistant 历史，CDP）：初始 `5/5`（贴底）、胶囊 aria-label「跳转到用户消息（当前 5/5）」；点上一条 → `4/5`、`scrollTop 953→918`、出现「回到底部」；点下一条 → `5/5`、回底并隐藏「回到底部」；打开目录（5 项，当前项 `aria-current=true`）点第 1 项 → `1/5`、`scrollTop=0`、`prev aria-disabled=true` 且点击无效；手动滚到 350 → `2/5`、滚到 750 → `3/5`（长回答中段仍对应当前轮提问）；点「回到底部」→ `5/5`、隐藏回底按钮；控制台零异常。
+  - 880×600 深色实测：`document.scrollWidth=880`，内容右缘 870、导航胶囊 `x 806–862`、用户气泡最右 790（无重叠，无滚动条遮挡）。
+  - 未验证项：无新增人工验收项。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -3016,6 +3032,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M93，独立 subagent 只读评审） | 10 条：跳转 clamp / 短会话跟随与激活错位、无可见 user 行时激活项停滞、文档/进度缺失、跳转保护与 settle 竞态、滚动每帧 DOM 查询、880px 遮挡/滚动条/宽度跳变、流式重复重建目标与菜单、无障碍缺陷、任意字号、死 helper/测试不足 | 全部修复：统一跳转保护 + 320ms 实际位置结算、measurementsCache 跟踪激活、补文档/验收、取消保护交互、固定宽胶囊 + 固定内容预留 + 动态滚动条偏移、WeakMap 预览缓存 + 截断早停 + 引用稳定 + memo + 菜单懒挂载、aria-current/aria-disabled/Tooltip/含计数 aria-label、text-2xs、接入 stepping 并补测试；lint/test 584/package 与打包 CDP（跳转/菜单/手动滚动/回底/880 布局）通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M92，独立 subagent 只读评审） | 4 条：Esc / 停止仍丢弃排队消息未按 TUI 恢复、Windows/WSL `Alt+Q` 未支持、`clear_queue` 失败被误报为无排队、M92 验收记录不完整且换行损坏 | 修复 3 条：stop 返回 clear_queue 文本且不阻塞 abort，Composer 复用恢复逻辑；clearQueue 失败返回 null 不弹空队列提示；重写 M92 并补 dev/打包向量与失败路径记录；`Alt+Up` 与 Windows `Alt+Q` 差异在 §7.1 明确记录（Electron 无终端键位保留）；lint/test 578/package 与打包 CDP 全路径实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |
 | 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
