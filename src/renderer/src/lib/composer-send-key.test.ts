@@ -1,7 +1,11 @@
 /** 输入框发送快捷键判定（AGENTS.md §7.1、§7.6）。 */
 
 import { describe, expect, it } from "vitest";
-import { isComposerSubmitEnter, type ComposerSubmitKeyEvent } from "./composer-send-key";
+import {
+  isComposerSubmitEnter,
+  streamingEnterMode,
+  type ComposerSubmitKeyEvent,
+} from "./composer-send-key";
 
 /**
  * 构造按键事件。
@@ -50,5 +54,21 @@ describe("isComposerSubmitEnter", () => {
       false,
     );
     expect(isComposerSubmitEnter(key("a", { metaKey: true }), "enter")).toBe(false);
+  });
+});
+
+describe("streamingEnterMode", () => {
+  it("生成中 Enter 发当前语义，Cmd/Ctrl+Enter 发相反语义", () => {
+    expect(streamingEnterMode(key("Enter"), "steer")).toBe("steer");
+    expect(streamingEnterMode(key("Enter"), "followUp")).toBe("followUp");
+    expect(streamingEnterMode(key("Enter", { metaKey: true }), "steer")).toBe("followUp");
+    expect(streamingEnterMode(key("Enter", { ctrlKey: true }), "followUp")).toBe("steer");
+  });
+
+  it("Shift / Alt / 其它按键不提交", () => {
+    expect(streamingEnterMode(key("Enter", { shiftKey: true }), "steer")).toBeNull();
+    expect(streamingEnterMode(key("Enter", { altKey: true }), "steer")).toBeNull();
+    expect(streamingEnterMode(key("Enter", { altKey: true, metaKey: true }), "followUp")).toBeNull();
+    expect(streamingEnterMode(key("a", { metaKey: true }), "steer")).toBeNull();
   });
 });

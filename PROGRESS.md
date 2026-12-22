@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M90：agent 切换 Git 分支后即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -86,6 +86,7 @@
 | M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
 | M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
 | M89 内嵌终端（实验） | 实验分支 `feat/embedded-terminal`：用 xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；**未合入 develop** | 已完成（待人工验收；仅分支） |
+| M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成（实验分支） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2893,16 +2894,36 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 主进程 `src/main/embedded-terminal.ts`：`EmbeddedTerminalManager`（create / write / resize / ack / dispose / disposeAll / killAllSync）；本机 `$SHELL -l`（macOS 缺省 zsh / Linux bash / Windows ComSpec），cwd 为活动 workspace；远程走 `buildSshInvocation(host, remoteTerminalCommand(workspace), {tty:true, keepalive:true})` 启动 `ssh`；尺寸 clamp 20–400 × 5–200，写入上限 1MB。
   - IPC/安全：新增 `IPC_TERMINAL`（create/write/resize/ack/dispose + data/exit 推送）与 `window.terminalApi` 白名单桥；目标只从主进程活动运行时解析，无活动运行时返回 null（不回退 `process.cwd()`）；渲染层不传路径 / shell / 主机。
   - 生命周期：关闭 / 切换 workspace（React key 为 host|workspace）/ 重启时卸载并 dispose；窗口关闭、主帧整页 reload（`did-start-navigation`）、`render-process-gone`、应用退出（`before-quit` + 5s 硬兜底 `killAllSync`）由主进程回收；`disposeAll` 递增 generation 使在途 `create`（await stat）取消；POSIX 安全组信号（先 `kill(-pid, 0)` 探活），Windows `pty.kill()` 无参 + `taskkill /T /F` 强杀。
-  - UI：主区底部 `h-60`（240px）终端面板；顶行 `⌨` 切换（无活动运行时/无 workspace 禁用），面板头显示 shell、路径（本地 `~` 缩写 / 远程完整路径）、退出状态与重启 / 在系统终端打开 / 关闭按钮；主题跟随 CSS 变量（浅/深两套 ANSI 16 色，MutationObserver 同步 html class/style 与代码字号）；ResizeObserver + FitAddon 同步尺寸；`prefers-reduced-motion` 关闭光标闪烁并监听变化；创建前到达的输出/退出按 id 缓冲，创建后按序交付，焦点仅在用户未移去其他输入控件时落入终端；终端聚焦时 App 不抢 Ctrl/Cmd+P、Shift+Tab。
+  - UI：主区底部 `h-60`（240px）终端面板；**M91 起入口为输入框下方页脚独立「终端」按钮，顶行 `⌨` 恢复系统终端**（M89 初版曾用顶行 `⌨` 切换），面板头显示 shell、路径（本地 `~` 缩写 / 远程完整路径）、退出状态与重启 / 在系统终端打开 / 关闭按钮；主题跟随 CSS 变量（浅/深两套 ANSI 16 色，MutationObserver 同步 html class/style 与代码字号）；ResizeObserver + FitAddon 同步尺寸；`prefers-reduced-motion` 关闭光标闪烁并监听变化；创建前到达的输出/退出按 id 缓冲，创建后按序交付，焦点仅在用户未移去其他输入控件时落入终端；终端聚焦时 App 不抢 Ctrl/Cmd+P、Shift+Tab。
   - 流控：输出按 16ms 合帧；单批 ≥64KB 暂停 PTY，xterm `write` 回调发 `ack` 后恢复（防 `yes` 洪泛）。
   - 打包：`vite.main.config.ts` 将 `node-pty` 列为 external（原生 NAPI 不能被 Rollup 打包）；`forge.config.ts` 的 `ignore` 放行 `.vite`、`/node_modules`、`/node_modules/node-pty`，`rebuildConfig.ignoreModules=["node-pty"]` 跳过 node-gyp 重编；`scripts/ensure-pty-helper.mjs` 在 postinstall/prestart/predev/prepackage/premake 修正 POSIX `spawn-helper` 可执行位。
   - 同步文档：`AGENTS.md` 新增 §7.15，更新 §2.2/§3/§5/§7.1/§7.5/§7.8/§10/§11；README 加实验特性与截图 `docs/screenshots/embedded-terminal.png`；TODO 加 P0 人工验收项。
 - 独立评审（§16.4，subagent 只读）：11 条全部修复 —— ① Windows 不可传信号 kill / 硬兜底无效（改平台分支 + taskkill 强杀）；② 渲染层 reload 孤儿 PTY（主进程监听导航/崩溃/销毁回收）；③ create 与 disposeAll 竞态（generation 取消 + 单测）；④ create 响应前输出/快速退出丢失（按 id 缓冲）；⑤ 异步 create 抢焦点（条件 focus）；⑥ 输出无合帧/流控（16ms 合帧 + 64KB 高水位 pause/ack）；⑦ 文档缺失（本轮补齐 §7.15 等）；⑧ 错误前缀重复（错误只展示一次）；⑨ 无运行时回退 process.cwd()（改为返回 null + 禁用按钮）；⑩ reduced-motion 光标仍闪（关闭并监听）；⑪ 测试假 pid 可能误发组信号（改用大 pid + 安全组信号探活）。无未修项。
 - 验证：
   - `npm run lint` 通过；`npm test` **77 文件 / 564 例全绿**（新增 `embedded-terminal.test.ts` 7 例：尺寸夹紧、shell 解析、本机/远程 spawn 参数、输出/尺寸转发、退出事件、高水位 pause/ack 合帧、dispose 竞态取消）；`npm run package` 成功（app 内含 `node_modules/node-pty`，`spawn-helper` 为 0755，`main.cjs` 运行时 `require("node-pty")`）；`npm start` dev 构建启动无渲染层异常。
-  - 打包产物（隔离 `--user-data-dir` + 假 pi + `PI_GUI_SESSION_DIR`，CDP）：顶行 `⌨` 打开面板显示 zsh 提示符与 workspace；输入命令后 `pwd` 文件为 `/private/tmp/pi-term-ws`、marker 生成；`exit` 后头部显示「终端已退出（0）」；点重启后新 shell 可执行命令；关闭面板后记录 shell pid 已死；1180×820 → 880×600 时 FitAddon 将 `stty size` 从 `12 116` 更新为 `12 77`，`document.scrollWidth=880` 无横向溢出；浅→深色主题切换后终端背景同步变暗且输出保留；切设置页再返回面板隐藏但 PTY/内容保留；`yes | head -c 120000` 的 120KB 输出真实写入 xterm（约 267ms 完成，未卡死），随后命令仍可执行；整页 `location.reload()` 后旧 shell pid 已死；窗口关闭后 shell pid 已死；控制台零异常。
+  - 打包产物（隔离 `--user-data-dir` + 假 pi + `PI_GUI_SESSION_DIR`，CDP）：M89 当时由顶行 `⌨` 打开面板（M91 起改为页脚「终端」按钮）显示 zsh 提示符与 workspace；输入命令后 `pwd` 文件为 `/private/tmp/pi-term-ws`、marker 生成；`exit` 后头部显示「终端已退出（0）」；点重启后新 shell 可执行命令；关闭面板后记录 shell pid 已死；1180×820 → 880×600 时 FitAddon 将 `stty size` 从 `12 116` 更新为 `12 77`，`document.scrollWidth=880` 无横向溢出；浅→深色主题切换后终端背景同步变暗且输出保留；切设置页再返回面板隐藏但 PTY/内容保留；`yes | head -c 120000` 的 120KB 输出真实写入 xterm（约 267ms 完成，未卡死），随后命令仍可执行；整页 `location.reload()` 后旧 shell pid 已死；窗口关闭后 shell pid 已死；控制台零异常。
   - 错误路径：`SHELL=/nonexistent/shell` 时面板不卡死，头部显示 `shell` 与「终端已退出（1）」；单测覆盖无 workspace / 目录不存在 / create 期间 disposeAll 取消。
   - 未验证项（已记 TODO P0）：真实远程主机 SSH 内嵌终端（含 askpass 密码/口令与跳板机）、Windows/Linux 打包与 Linux node-pty 编译、dmg 安装后的真实交互、固定高度之外的交互手感与可访问性人工验收。
+
+### M91 内嵌终端入口与发送提示调整（2026-12-22，实验分支）
+
+- 需求：顶行 `⌨` 仍直接打开系统终端（此前要先开内嵌终端面板再点面板头部，需两次）；内嵌终端改由输入框下方独立按钮开关。输入框下方发送提示按场景固定：
+  - 空闲：`Enter 发送 · Shift+Enter 换行`；
+  - 生成中、模式=跟进：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 引导`，非 macOS `… Ctrl+Enter 引导`；
+  - 生成中、模式=引导：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`，非 macOS `… Ctrl+Enter 跟进`。
+- 实现：
+  - `MainHeader` 顶行 `⌨` 恢复 `onOpenTerminal` 系统终端（`workspace.openTerminal` / `openRemoteTerminal`）；内嵌终端入口移到 `Composer` 页脚右侧独立「终端」按钮（`data-embedded-terminal-toggle`、`aria-pressed`、tooltip/aria-label 打开/关闭内嵌终端），`App` 仅在该按钮调用 `toggleEmbeddedTerminal`；
+  - 生成中快捷键：`streamingEnterMode`（`composer-send-key.ts`）—— Enter 发当前模式，Cmd/Ctrl+Enter 发相反模式（模式跟进 → 引导、模式引导 → 跟进）；`submit(modeOverride)` 路由 `routeComposerInput`；空闲仍由发送键设置决定 Enter/Cmd/Ctrl+Enter（`Cmd/Ctrl+Enter` 可发送）；`Shift+Enter` 换行、`Alt` 组合不发送、补全面板只消费无修饰 Enter；
+  - 提示：新增 `lib/composer-hints.ts` 纯函数按 `streaming / mode / sendKey / isMac` 选文案键；`Composer` 用 `useWindowState().platform`（首帧回退 `navigator.platform`）决定 Cmd/Ctrl；删除页脚常驻的 `Esc 停止` 与语义说明，仅保留 `!command` / 排队上下文提示及终端按钮；清理已无引用的 `composer.sendKeyBoth` / `hintStop` / `hintSteer` / `hintFollowUp` / `titlebar.terminal` / `titlebar.remoteTerminal` 文案键；
+  - 设置 › 交互说明同步：发送键只影响空闲 Enter；生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；生成中发送语义仍是 Enter 的默认模式；
+  - 空间分配：终端打开时 `Composer` 上限改为 `max-h-[calc(100dvh-416px)]`、草稿高度按剩余视口动态限制并监听窗口 resize；扩展抽屉打开（`dense`）时终端面板用 `hidden` 让出高度但不卸载 PTY，抽屉关闭恢复；
+  - 顶行 `hasWorkspace=false` 时文件夹 / 终端图标组合不渲染（修正 §7.8 此前显示禁用图标）；同步 `AGENTS.md` §2.2/§7.1/§7.5/§7.8/§7.15、README、TODO 与截图 `docs/screenshots/embedded-terminal.png`（重拍为最终页脚按钮 + 新提示）。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① 中：终端固定 240px 加上更长的页脚提示在 880×600 长草稿时可能遮挡输入区（已扣 240px、限制草稿高度 + resize、dense 隐藏终端）；② 中：TODO/PROGRESS 仍写顶行 `⌨` 且无本次记录（本段 + TODO + M89 校正）；③ 低：无 workspace 时顶行仍渲染禁用文件夹 / 终端图标（已条件不渲染）；④ 低：移除入口后 `titlebar.terminal` / `titlebar.remoteTerminal` 成死文案键（已连同其它废弃键清理）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **80 文件 / 577 例全绿**（`composer-send-key.test.ts` 增 2 例、新增 `composer-hints.test.ts` 4 例）；`npm run package` 成功；`npm start` dev 启动无异常。
+  - 打包产物（隔离 user-data-dir + 假 pi `isStreaming=true` + `TERMINAL=/tmp/fake-external-term.sh`，CDP）：顶行按钮 aria-label 为「在终端中打开」，点击后外部脚本记录 cwd `/private/tmp/pi-term-ws` 且未打开内嵌面板；输入框下方按钮 aria-label「打开内嵌终端」/文本「终端」，点击后面板打开、`aria-pressed=true`、按钮标签变为「关闭内嵌终端」，再点关闭；页脚提示在引导模式为 `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`，切到跟进后为 `… Cmd+Enter 引导`；生成中引导模式 Enter 发 `steer`、Cmd+Enter 发 `follow_up`，跟进模式 Enter 发 `follow_up`、Cmd+Enter 发 `steer`；空闲提示为 `Enter 发送 · Shift+Enter 换行`；控制台零异常。
+  - 880×600 + 12 行草稿 + 终端打开：Composer 根 `y 193–354`、终端顶 `360`（无重叠）、页脚 `321–342`、文档宽度 880、textarea 46px 且 `overflow-y:auto`、终端高 240px；非 macOS 的 `Ctrl+Enter` 文案由纯函数单测覆盖。
+  - 未验证项：无新增人工验收项；原有真实远程主机 / Windows / Linux / dmg 人工验收仍记 TODO P0。
 
 ## 3. 已知问题
 
@@ -2970,6 +2991,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |
 | 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过；未合入 develop |
 | 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |

@@ -370,7 +370,7 @@ export function App(): JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null);
 
   /**
-   * 在系统终端打开当前 workspace（内嵌终端面板头部的「在系统终端中打开」），
+   * 在系统终端打开当前 workspace（顶行终端按钮 / 内嵌终端面板头部共用），
    * 失败时用错误横幅提示。
    */
   const openTerminal = useCallback(async () => {
@@ -379,14 +379,11 @@ export function App(): JSX.Element {
   }, []);
 
   /**
-   * 顶行终端按钮：切换内嵌终端面板（§7.15）。
-   *
-   * 设置页里点它先回到对话并确保面板打开；对话态则开关切换。
+   * 输入框下方的内嵌终端按钮：切换主区底部终端面板（§7.15）。
    */
   const toggleEmbeddedTerminal = useCallback(() => {
-    setView("chat");
-    setTerminalOpen((open) => (view === "settings" ? true : !open));
-  }, [view]);
+    setTerminalOpen((open) => !open);
+  }, []);
 
   /**
    * 在文件管理器打开 workspace。
@@ -1800,13 +1797,11 @@ export function App(): JSX.Element {
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
-            canOpenTerminal={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
-            terminalOpen={terminalOpen}
             onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
             onOpenSettings={() => setView("settings")}
             onBackToChat={() => setView("chat")}
             onInspectPrompt={() => setPromptOpen(true)}
-            onOpenTerminal={toggleEmbeddedTerminal}
+            onOpenTerminal={() => void openTerminal()}
             onOpenFolder={() => void openFolder()}
           />
           )}
@@ -2013,6 +2008,9 @@ export function App(): JSX.Element {
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
                 disabled={runtimes.activeId === null || switching}
+                terminalOpen={terminalOpen}
+                terminalAvailable={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
+                onToggleTerminal={toggleEmbeddedTerminal}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -2049,16 +2047,20 @@ export function App(): JSX.Element {
           {/* 内嵌终端面板（§7.15）：位于主区底部；切到设置页时随 main 一起隐藏
               （display:none，不卸载 PTY / xterm 状态），回到对话仍在。 */}
           {terminalOpen && !showWelcome && workspace ? (
-            <Suspense fallback={<div className="h-60 shrink-0 border-t border-border" />}>
-              <EmbeddedTerminal
-                key={`${activeRuntime?.host ?? ""}|${workspace}`}
-                workspace={workspace}
-                host={activeRuntime?.host}
-                homeDir={health?.homeDir}
-                onClose={() => setTerminalOpen(false)}
-                onOpenExternal={() => void openTerminal()}
-              />
-            </Suspense>
+            // 扩展提问抽屉打开时（dense）先让出终端高度：抽屉必须能完整显示，
+            // 但组件保持挂载（仅 display:none），PTY 与输出不丢，抽屉关闭后恢复。
+            <div className={cn("shrink-0", extUi.drawer && "hidden")}>
+              <Suspense fallback={<div className="h-60 shrink-0 border-t border-border" />}>
+                <EmbeddedTerminal
+                  key={`${activeRuntime?.host ?? ""}|${workspace}`}
+                  workspace={workspace}
+                  host={activeRuntime?.host}
+                  homeDir={health?.homeDir}
+                  onClose={() => setTerminalOpen(false)}
+                  onOpenExternal={() => void openTerminal()}
+                />
+              </Suspense>
+            </div>
           ) : null}
         </main>
 
