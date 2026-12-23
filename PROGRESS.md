@@ -3001,7 +3001,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10 / §7.10。
 - 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兜底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
 - 验证：
-  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 636 例全绿**（88 文件通过，630 passed + 6 skipped；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
+  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 638 例全绿**（88 文件通过，632 passed + 6 skipped；rebase 前为 636 / 630+6，新增 2 例来自 develop 的 session-groups 测试；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
+  - CI（临时分支 `ci/windows-runtime` 触发 Run 51349564699）：Validate（ubuntu `npm ci` + lint + test）通过、Package Windows 通过、Package Linux 通过；Package macOS 因 runner 容量持续 queued（未失败）；Publish GitHub Release 条件不满足按预期跳过。
   - dev（`npm start` + CDP）：欢迎页显示 `pi 1.11.0` 与历史会话；点「继续上次会话」成功加载（Pi RPC 子进程存活）；设置 › 后端「检测」显示 `pi 1.11.0 · pi`；打开内嵌终端显示 `cmd.exe` 提示符并可交互；打开会话后关闭窗口无残留子进程。
   - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP）：欢迎页/继续会话/设置/内嵌终端（node-pty prebuild 加载）全部正常；`systemApi.detectTerminals()` 返回 Windows Terminal；`systemApi.openTerminal()` 在目标目录打开 cmd 窗口；`windowApi.close()` 后确认应用派生的 cmd / node（pi-launcher）进程已全部退出。
   - 隔离会话目录端到端（`PI_GUI_SESSION_DIR=<temp>\\sessions`，不污染真实 Pi 会话）：`runtimeApi.ensure` 创建临时 workspace 与 `.jsonl`；`prompt` 发「只回复中文『好的』…」得到助手文本「好的」与 usage（input 1402 / output 21 / cacheRead 256）；`runBash("echo hello-from-windows")` 返回 exit 0 + 输出；`listSessions` 正确解析 Windows cwd / 预览；`listWorkspaceFiles` 列出中文文件名；测试会话与临时文件已清理。
