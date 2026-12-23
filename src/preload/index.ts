@@ -171,8 +171,8 @@ const runtimeApi: RuntimeApi = {
   getSessionStats: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SESSION_STATS, runtimeId),
   getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
-  listWorkspaceFiles: (runtimeId: string) =>
-    ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
+  listWorkspaceFiles: (runtimeId: string, force?: boolean) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId, force === true),
   compact: (runtimeId: string, customInstructions?: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>

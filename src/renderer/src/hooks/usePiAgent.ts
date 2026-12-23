@@ -124,6 +124,12 @@ export interface PiAgentController {
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
   /**
+   * 重新拉取 workspace 文件列表（`@` 面板打开时强制刷新，看到新加入的文件）。
+   *
+   * @param force true 跳过主进程 5s 缓存强制重扫。
+   */
+  refreshFiles: (force?: boolean) => Promise<void>;
+  /**
    * 导出当前会话（斜杠动作「导出会话」）。
    *
    * 保存对话框在主进程弹出，因此渲染层无法取消；结果区分成功 / 取消 / 失败。
@@ -273,6 +279,8 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [commands, setCommands] = useState<PiCommandInfo[]>([]);
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
+  /** 文件列表请求序号：旧请求晚到时不能覆盖新列表（例如启动加载 vs 打开 @ 强制刷新）。 */
+  const filesRequestSeqRef = useRef(0);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
   /**
@@ -400,15 +408,36 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
    * 两者都随会话 / workspace 变化：技能与模板可能只在某个项目里存在，
    * 因此切换会话、切换 workspace 后都要重取。
    */
+  const refreshFiles = useCallback(
+    async (force = false): Promise<void> => {
+      const seq = ++filesRequestSeqRef.current;
+      const requestRuntimeId = runtimeId;
+      if (runtimeId === "") {
+        setFiles([]);
+        return;
+      }
+      const nextFiles = await window.runtimeApi
+        .listWorkspaceFiles(runtimeId, force)
+        .catch(() => []);
+      // 只接受最新一次请求且仍是同一运行时；旧运行时 / 旧扫描晚到不能污染新列表。
+      if (
+        seq === filesRequestSeqRef.current &&
+        runtimeIdRef.current === requestRuntimeId
+      ) {
+        setFiles(nextFiles);
+      }
+    },
+    [runtimeId],
+  );
+
   const refreshPaletteSources = useCallback(async () => {
     if (runtimeId === "") return;
-    const [nextCommands, nextFiles] = await Promise.all([
+    const [nextCommands] = await Promise.all([
       window.runtimeApi.getCommands(runtimeId).catch(() => []),
-      window.runtimeApi.listWorkspaceFiles(runtimeId).catch(() => []),
+      refreshFiles(false),
     ]);
     setCommands(nextCommands);
-    setFiles(nextFiles);
-  }, [runtimeId]);
+  }, [refreshFiles, runtimeId]);
 
   /**
    * 拉取一次会话状态并同步到界面。
@@ -1263,6 +1292,7 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
       stats,
       commands,
       files,
+      refreshFiles,
       exportSession,
       readLastReply,
       compact,
@@ -1310,6 +1340,7 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
       stats,
       commands,
       files,
+      refreshFiles,
       exportSession,
       readLastReply,
       compact,

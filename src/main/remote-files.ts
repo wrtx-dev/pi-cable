@@ -113,6 +113,8 @@ const listInflight = new Map<string, Promise<string[]>>();
  * 主机配置版本：编辑 / 删除自定义主机时递增，阻止旧的在飞请求把旧结果写回缓存。
  */
 const hostGenerations = new Map<string, number>();
+/** 单个 host+workspace 的作废版本：force 一个 workspace 不误伤同主机其它 workspace。 */
+const workspaceGenerations = new Map<string, number>();
 /** 全局配置版本（清空全部缓存时递增，覆盖未登记主机的旧请求）。 */
 let globalGeneration = 0;
 
@@ -157,6 +159,7 @@ export function invalidateRemoteFileList(host?: string): void {
     listCache.clear();
     listInflight.clear();
     hostGenerations.clear();
+    workspaceGenerations.clear();
     globalGeneration += 1;
     return;
   }
@@ -171,6 +174,17 @@ export function invalidateRemoteFileList(host?: string): void {
 }
 
 /**
+ * 作废同一主机下单个 workspace 的远程文件缓存（force 刷新用，不影响其它 workspace）。
+ *
+ * @param key `host\0workspace` 缓存键。
+ */
+function invalidateRemoteWorkspaceKey(key: string): void {
+  workspaceGenerations.set(key, (workspaceGenerations.get(key) ?? 0) + 1);
+  listCache.delete(key);
+  listInflight.delete(key);
+}
+
+/**
  * 列出远程 workspace 里的文件（带 5s 缓存与并发合并）。
  *
  * 失败时返回空数组：`@` 补全只是辅助，弹一个错误横幅打断输入更糟
@@ -178,10 +192,16 @@ export function invalidateRemoteFileList(host?: string): void {
  *
  * @param host ssh 别名。
  * @param workspace 远端 workspace 路径。
+ * @param options.force 为 true 时作废该主机缓存并强制重扫（`@` 面板打开时用）。
  * @returns 相对路径列表。
  */
-export function listRemoteWorkspaceFiles(host: string, workspace: string): Promise<string[]> {
+export function listRemoteWorkspaceFiles(
+  host: string,
+  workspace: string,
+  options: { force?: boolean } = {},
+): Promise<string[]> {
   const key = `${host}\u0000${workspace}`;
+  if (options.force === true) invalidateRemoteWorkspaceKey(key);
   const cached = listCache.get(key);
   const ttl = cached?.failed ? FAILURE_TTL_MS : CACHE_TTL_MS;
   if (cached && Date.now() - cached.at < ttl) {
@@ -193,11 +213,14 @@ export function listRemoteWorkspaceFiles(host: string, workspace: string): Promi
   if (inflight) return inflight;
 
   const generation = hostGenerations.get(host) ?? 0;
+  const keyGeneration = workspaceGenerations.get(key) ?? 0;
   const currentGlobal = globalGeneration;
   const task = runSsh(host, buildRemoteFileListScript(workspace), { timeoutMs: 20_000 })
     .then((result) => {
       const generationCurrent =
-        (hostGenerations.get(host) ?? 0) === generation && globalGeneration === currentGlobal;
+        (hostGenerations.get(host) ?? 0) === generation &&
+        (workspaceGenerations.get(key) ?? 0) === keyGeneration &&
+        globalGeneration === currentGlobal;
       if (result.spawnError !== undefined || result.timedOut || result.code !== 0) {
         const detail =
           result.spawnError ??
