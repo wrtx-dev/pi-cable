@@ -52,19 +52,21 @@ export function flattenQueue(
 }
 
 /**
- * 把「清空队列」拿回来的文本并回草稿。
+ * 把 `clear_queue` 取回的排队消息恢复到输入框（对齐 TUI `app.message.dequeue`）。
  *
- * 为什么回填：`clear_queue` 会一次性清掉两条队列（协议没有单条删除），
- * 若只是丢弃，用户辛苦打的内容就没了。回填到输入框让他改一改再发。
- * 已有草稿保留在最前面，避免覆盖用户正在写的东西。
+ * 顺序与分隔完全照 TUI `restoreQueuedMessagesToEditor`：
+ * - 引导（steering）在前、跟进（followUp）在后，逐条用空行（`\n\n`）连接；
+ * - 整段排队文本放在**当前草稿之前**，与草稿之间也用 `\n\n`；
+ * - 纯空白草稿不参与拼接，避免留下多余空行；
+ * - 没有任何排队消息时原样返回草稿。
  *
  * @param draft 当前草稿。
  * @param cleared 被清掉的队列。
- * @returns 合并后的草稿。
+ * @returns 恢复后的输入框文本。
  */
-export function mergeClearedIntoDraft(draft: string, cleared: QueuedMessages | undefined): string {
-  const restored = flattenQueue(cleared).map((item) => item.text);
-  if (restored.length === 0) return draft;
-  const existing = draft.trim() === "" ? "" : draft.replace(/\s+$/u, "");
-  return existing === "" ? restored.join("\n") : [existing, ...restored].join("\n");
+export function restoreQueuedToDraft(draft: string, cleared: QueuedMessages | undefined): string {
+  const queuedText = flattenQueue(cleared)
+    .map((item) => item.text)
+    .join("\n\n");
+  return [queuedText, draft].filter((text) => text.trim() !== "").join("\n\n");
 }

@@ -2011,6 +2011,7 @@ export function App(): JSX.Element {
                 terminalOpen={terminalOpen}
                 terminalAvailable={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
                 onToggleTerminal={toggleEmbeddedTerminal}
+                onNotice={showNotice}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}

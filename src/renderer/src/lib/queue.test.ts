@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flattenQueue, hasQueued, mergeClearedIntoDraft } from "./queue";
+import { flattenQueue, hasQueued, restoreQueuedToDraft } from "./queue";
 import { chatReducer, initialChatState } from "./chat-state";
 
 describe("队列纯函数", () => {
@@ -18,10 +18,14 @@ describe("队列纯函数", () => {
     expect(hasQueued(undefined)).toBe(false);
   });
 
-  it("清空后回填到草稿末尾，保留用户正在写的内容", () => {
-    expect(mergeClearedIntoDraft("", { steering: ["a"], followUp: ["b"] })).toBe("a\nb");
-    expect(mergeClearedIntoDraft("草稿", { steering: ["a"], followUp: [] })).toBe("草稿\na");
-    expect(mergeClearedIntoDraft("草稿", { steering: [], followUp: [] })).toBe("草稿");
+  it("按 TUI dequeue 逻辑恢复：引导+跟进在前、空行分隔，草稿保留在后", () => {
+    expect(restoreQueuedToDraft("", { steering: ["a"], followUp: ["b"] })).toBe("a\n\nb");
+    expect(restoreQueuedToDraft("草稿", { steering: ["a"], followUp: ["b"] })).toBe(
+      "a\n\nb\n\n草稿",
+    );
+    expect(restoreQueuedToDraft("草稿", { steering: ["a"], followUp: [] })).toBe("a\n\n草稿");
+    expect(restoreQueuedToDraft("草稿", { steering: [], followUp: [] })).toBe("草稿");
+    expect(restoreQueuedToDraft("  \n", { steering: ["a"], followUp: [] })).toBe("a");
   });
 });
 

@@ -59,3 +59,21 @@ export function streamingEnterMode(
   }
   return currentMode;
 }
+
+/**
+ * 是否为召回排队消息的快捷键（对齐 TUI `app.message.dequeue`：Alt+Up）。
+ *
+ * 只接受 Alt+Up（不带 Shift/Ctrl/Cmd）；在补全面板与历史浏览之前优先处理。
+ *
+ * @param event 键盘事件或同形对象。
+ * @returns 是 Alt+Up 时 true。
+ */
+export function isQueueDequeueKey(event: ComposerSubmitKeyEvent): boolean {
+  return (
+    event.key === "ArrowUp" &&
+    event.altKey &&
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey
+  );
+}

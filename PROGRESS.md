@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -87,6 +87,7 @@
 | M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
 | M89 内嵌终端（实验） | 实验分支 `feat/embedded-terminal`：用 xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；**未合入 develop** | 已完成（待人工验收；仅分支） |
 | M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成（实验分支） |
+| M92 Alt+Up 召回排队消息 | 对齐 TUI `app.message.dequeue`：Alt+Up 调用 `clear_queue`，将 steering + followUp 按空行分隔恢复到当前草稿之前并置光标末尾；无排队/恢复轻提示；补全面板与历史 ↑ 前优先；清空队列按钮、Esc / 停止共用 TUI 规则；失败不误报空队列 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2925,6 +2926,30 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 880×600 + 12 行草稿 + 终端打开：Composer 根 `y 193–354`、终端顶 `360`（无重叠）、页脚 `321–342`、文档宽度 880、textarea 46px 且 `overflow-y:auto`、终端高 240px；非 macOS 的 `Ctrl+Enter` 文案由纯函数单测覆盖。
   - 未验证项：无新增人工验收项；原有真实远程主机 / Windows / Linux / dmg 人工验收仍记 TODO P0。
 
+### M92 Alt+Up 召回排队消息（2026-12-22，对齐 TUI `app.message.dequeue`）
+
+- 需求：Alt+Up 与 Pi TUI 一致，把排队中的消息召回输入框编辑（此前 GUI 没有该功能，Alt+Up 还会误走普通 ↑ 历史浏览）。
+- TUI 行为依据（只读核对 Pi 1.10.0 `docs/keybindings.md` `app.message.dequeue` = `alt+up`、`docs/usage.md` 与 `dist/modes/interactive/interactive-mode.js`：
+  `restoreQueuedMessagesToEditor` / `handleDequeue`）：
+  - 清空全部队列（steering + followUp），无消息时提示 `No queued messages to restore`；
+  - 合并顺序 `[...steering, ...followUp]`，逐条以空行（`\n\n`）连接，放在当前编辑器文本**之前**（同样 `\n\n` 分隔，纯空白草稿不参与）；
+  - 恢复后提示恢复条数；不中止当前运行；Esc / 停止同样先清队列并恢复文本再 abort（不弹恢复条数提示）。
+- 实现：
+  - `lib/queue.ts`：`mergeClearedIntoDraft` 改为 `restoreQueuedToDraft`（TUI 顺序、空行分隔、草稿在后）；`queue.test.ts` 更新断言；
+  - `lib/composer-send-key.ts`：新增 `isQueueDequeueKey`（只认单独 Alt+Up，不带 Shift/Ctrl/Cmd）+ 单测；Windows 上照用 `Alt+Up`，不额外绑定 TUI 的 `Alt+Q`（Electron 窗口没有 Windows Terminal 的快捷键保留问题，已写入 AGENTS §7.1）；
+  - `Composer`：在 IME 检查后、补全面板与历史浏览之前拦截 Alt+Up；调用 `onClearQueue`（RPC `clear_queue`），恢复 `restoreQueuedToDraft`，写入 `pendingCaretRef` / 光标末尾并退出历史浏览；`restoringQueueRef` 防连点；`clear_queue` 失败返回 `null` 时不弹「没有可恢复」成功提示（错误由横幅展示）；空队列 / 恢复通过 `onNotice` 轻提示；重复按键忽略；排队 chips 旁新增「Alt+Up 召回编辑」提示；「清空队列」按钮复用同一恢复逻辑；
+  - Esc / 停止按钮：`usePiAgent.stop` 返回 `clear_queue` 文本且不等待 `abort` 响应（对齐 TUI `void abort()`），`Composer.stopAndRestoreQueued` 用同一 `applyRestoredQueue` 恢复草稿、不弹恢复数量轻提示；
+  - `App` 传 `onNotice={showNotice}`；i18n 新增 `composer.queueDequeueHint` / `queueRestored` / `queueEmpty`；同步 `AGENTS.md` §7.1 与 README。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① 中：Esc / 停止仍丢弃排队消息（已按 TUI 先清队列并恢复到输入框，且不等待 abort 响应）；② 中低：Windows / WSL 未支持 TUI 的 `Alt+Q`（明确保留 `Alt+Up` 并在 §7.1 记录理由：Electron 窗口无终端快捷键保留问题）；③ 低：`clear_queue` 失败被误报成空队列（`clearQueue` 失败返回 `null`，不弹空队列提示）；④ 低：M92 验收不完整 / 记录格式损坏（已重写本段并补 Esc / 按钮 / 失败路径记录）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **80 文件 / 578 例全绿**（`composer-send-key.test.ts` 新增 `isQueueDequeueKey` 1 例，`queue.test.ts` 更新 TUI 恢复断言）；`npm run package` 成功；`npm start` dev 启动无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi `isStreaming:true`，假 pi 在 `get_state` 后发 `queue_update{steering:["steer queued"],followUp:["follow up queued"]}`，`clear_queue` 返回队列并补发空 `queue_update`，CDP）：
+    - Alt+Up：草稿 `current draft`、光标置中 → 输入框变为 `steer queued\n\nfollow up queued\n\ncurrent draft`、光标在末尾、轻提示「已恢复 2 条排队消息到输入框」、`clear_queue` 调用一次、queue chips 清空；再按 Alt+Up → 草稿不变、提示「没有可恢复的排队消息」；
+    - 清空队列按钮：同样恢复为排队文本在前 + 草稿在后并提示恢复 2 条；
+    - Esc：调用 `clear_queue` 后调用 `abort`，草稿恢复为 `steer queued\n\nfollow up queued\n\n草稿文本`，不弹恢复轻提示，chips 清空；
+    - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
+  - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2991,6 +3016,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M92，独立 subagent 只读评审） | 4 条：Esc / 停止仍丢弃排队消息未按 TUI 恢复、Windows/WSL `Alt+Q` 未支持、`clear_queue` 失败被误报为无排队、M92 验收记录不完整且换行损坏 | 修复 3 条：stop 返回 clear_queue 文本且不阻塞 abort，Composer 复用恢复逻辑；clearQueue 失败返回 null 不弹空队列提示；重写 M92 并补 dev/打包向量与失败路径记录；`Alt+Up` 与 Windows `Alt+Q` 差异在 §7.1 明确记录（Electron 无终端键位保留）；lint/test 578/package 与打包 CDP 全路径实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |
 | 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过；未合入 develop |

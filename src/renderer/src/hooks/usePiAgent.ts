@@ -148,10 +148,18 @@ export interface PiAgentController {
   steer: (text: string) => Promise<void>;
   /** 生成中排队一条跟进（本轮结束后投递）。 */
   followUp: (text: string) => Promise<void>;
-  /** 清空两条队列，并把被清掉的文本返回给调用方（用于回填输入框）。 */
-  clearQueue: () => Promise<QueuedMessages>;
-  /** 中止当前运行，并丢弃排队消息。 */
-  stop: () => Promise<void>;
+  /**
+   * 清空两条队列，并把被清掉的文本返回给调用方（用于回填输入框）。
+   *
+   * 失败时返回 null（错误已写入横幅），调用方不能把失败当成「没有排队消息」。
+   */
+  clearQueue: () => Promise<QueuedMessages | null>;
+  /**
+   * 中止当前运行；先清空排队消息并返回给调用方恢复到输入框（TUI 同逻辑）。
+   *
+   * 清除失败时返回空队列；abort 不阻塞返回值（与 TUI `void abort()` 一致）。
+   */
+  stop: () => Promise<QueuedMessages>;
   /**
    * 取消正在等待的自动重试（`abort_retry`）。
    *
@@ -742,14 +750,15 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     [reportError, runtimeId],
   );
 
-  const clearQueue = useCallback(async () => {
-    if (runtimeId === "") return emptyQueue;
+  const clearQueue = useCallback(async (): Promise<QueuedMessages | null> => {
+    if (runtimeId === "") return null;
     try {
       // 主进程返回被清掉的文本（协议本身只回数组，顺序即投递顺序）。
       return await window.runtimeApi.clearQueue(runtimeId);
     } catch (error) {
+      // 失败必须与「空队列」区分：返回 null，界面不弹「没有可恢复」成功提示。
       reportError(error);
-      return emptyQueue;
+      return null;
     }
   }, [reportError, runtimeId]);
 
@@ -814,21 +823,27 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     }
   }, [refreshStats, runtimeId]);
 
-  const stop = useCallback(async () => {
-    if (runtimeId === "") return;
+  const stop = useCallback(async (): Promise<QueuedMessages> => {
+    if (runtimeId === "") return emptyQueue;
+    let cleared: QueuedMessages = emptyQueue;
     try {
-      // 先清队列再中止：文档建议的顺序，
-      // 使中止后不会立刻被排队消息继续驱动（docs/rpc-commands.md#clear_queue）。
-      await window.runtimeApi.clearQueue(runtimeId);
-      await window.runtimeApi.abort(runtimeId);
+      // 先清队列再中止（docs/rpc-commands.md#clear_queue）：返回文本供编辑框恢复，
+      // 与 TUI `restoreQueuedMessagesToEditor({ abort: true })` 一致。
+      cleared = await window.runtimeApi.clearQueue(runtimeId);
     } catch {
-      // 中止失败通常意味着进程已退出，继续走本地状态收尾。
-    } finally {
-      dispatch({ type: "markStopped" });
-      turnStartedAtRef.current = null;
-      // 中止后用量已定稿，刷新一次统计。
-      void refreshStats();
+      // 清队列失败（进程可能已退出）：仍继续 abort 与本地收尾，避免卡在生成态。
     }
+    dispatch({ type: "markStopped" });
+    turnStartedAtRef.current = null;
+    // 不等待 abort 响应再恢复文本（TUI 也是 void abort()）：清空后立刻返回，
+    // 让编辑器立刻拿回排队内容；abort 收尾后刷新统计。
+    void window.runtimeApi
+      .abort(runtimeId)
+      .catch(() => undefined)
+      .finally(() => {
+        void refreshStats();
+      });
+    return cleared;
   }, [refreshStats, runtimeId]);
 
   /**
