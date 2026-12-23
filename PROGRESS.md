@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-23（M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -99,6 +99,7 @@
 | M101 取消实验限制并拆分合入 develop | 显式取消实验分支不得合入限制并更新文档；将原 12 个提交按功能拆成 7 个特性分支（终端/队列/导航/回底层级/顶栏/历史/审计修复）依次从 `develop` 切出、逐分支过 lint/test/package 门禁并 `--no-ff` 合入 develop；修正 M99/M100 记录 | 已完成 |
 | M102 @ 补全强制刷新 | 打开 `@` 面板时 force 绕过 5s 缓存/旧在途扫描（本地+远程），新增文件立即可见；请求序号防旧结果覆盖；补单测 | 已完成 |
 | M103 Windows OpenSSH 服务器 | 连接测试/probe 回退 PowerShell；会话列表/workspace/文件/@/导出/Git/终端/Pi RPC 的 Windows 分支；GBK 错误解码；Windows 路径分组兼容 | 已完成 |
+| M104 远程工作区串入本机列表 | 活动运行时在远程主机时，不再把远端 workspace / sessionFile 传给本机分组，避免本机分区补出远端 workspace 空组或错高亮 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2961,6 +2962,23 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M104 远程工作区串入本机列表（2026-12-23）
+
+- 现象：活动会话在远程 SSH 主机的 Windows 工作区时，本机分区列表里出现该远端 workspace 的空分组（截图为 `C:\Users\chenk\project\pi-projects\pi-cable`，因同名消歧显示为 `pi-projects/pi-cable`），与远程主机分区内的同名 workspace 重复。
+- 原因：`Sidebar` 把全局 `workspace` / `currentSessionFile`（活动运行时的值）无条件传给本机分组的 `groupByWorkspace`；`groupByWorkspace` 在会话列表找不到该路径时会补一个空组并标为当前，于是远端 workspace 被画进本机分区。多机渲染时 `renderGroups` 的 `currentFile` 默认参数也会把远端会话文件回退给本机条目。
+- 修复：
+  - `lib/session-groups.ts` 新增纯函数 `localMachineScope(activeHost, currentSessionFile, activeWorkspace)`：活动运行时在远程主机（`activeHost` 有值）时返回空作用域，本机活动时原样返回，统一收口本机分区作用域判定。
+  - `Sidebar` 本机 `groupByWorkspace` 改用 `localScope` 的 `currentSessionFile` / `activeWorkspace`；多机 `machines` 的本机条目写入 `currentFile: localScope.currentSessionFile`；`renderGroups` 去掉 `currentFile = currentSessionFile` 默认参数（改为显式传参），单机分支传 `localScope.currentSessionFile`，避免远端活动时远端会话文件漏给本机条目。
+  - 远程分区的 `isActiveHost` 判定保持原样：远端活动时只在对应主机分区补当前远端 workspace。
+  - `session-groups.test.ts` 新增 2 例：远程活动作用域不补远端空组且本机不高亮；本机活动作用域仍保留补组与当前高亮。
+- 验证：
+  - `npm run lint` 通过；`npm test` **87 文件 / 629 例全绿**（新增 2 例）；`npm run package` 成功。
+  - 生产构建（隔离 user-data-dir + 假 ssh/假 pi + 假自定义主机 `PC` 返回 Windows workspace `C:\Users\chenk\project\pi-projects\pi-cable` 与带 header 的会话；CDP）：欢迎页 2 张卡片（remote PC 与 local local-ws）；点击 PC 卡片进入远端运行时后，`本机` 分区仅显示 `local-ws`（1 条本机会话），`PC` 分区显示 `pi-cable`（1 条远端会话）且为当前；无远端路径串入本机分区，`[role=alert]` 为空，控制台无异常。
+  - dev 通道（`npm start` + 同一隔离数据/假 ssh/假 pi，CDP）：同样从欢迎页点击 PC 卡片，`本机` 仅 `local-ws`，`PC` 仅 `pi-cable` 当前，`runtimeApi.list()` 远端 workspace/sessionFile 正确，无异常。
+  - 测试产物与进程已清理（临时 userData / 假 ssh / 假 pi 全部删除）。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：`No issues found`，逐项核对 `localMachineScope` 远程/本机分支、本机 `groupByWorkspace` 作用域、多机 `machines` 本机条目 `currentFile`、`renderGroups` 显式传参、远程分区 `isActiveHost`、`WorkspaceGroup` 高亮/新会话占位、未落盘会话自动展开作用域键、新增单测覆盖；无真实缺陷。
+  - 未验证项：无新增人工验收项；真实远程主机路径组合沿用既有 TODO P0 Windows 远端项。
+
 ### M103 Windows OpenSSH 服务器支持（2026-12-22）
 
 - 现象：添加 Windows SSH 服务器（cmd 默认 shell）时「测试连接」失败，报 `SSH 测试连接失败` 且错误是 GBK 乱码（cmd 不识别 `uname` / `printf`）；后续连接也无法探测 Windows 上的 `pi.cmd`。
@@ -3223,6 +3241,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
 | 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
 | 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |

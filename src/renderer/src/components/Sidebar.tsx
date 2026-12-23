@@ -23,7 +23,7 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
-import { groupByWorkspace } from "@renderer/lib/session-groups";
+import { groupByWorkspace, localMachineScope } from "@renderer/lib/session-groups";
 import {
   expandWorkspaceGroupState,
   isWorkspaceGroupOpen,
@@ -179,6 +179,13 @@ function SidebarInner({
   }, [prefs.expanded]);
 
   const currentSessionFile = session?.sessionFile;
+  /**
+   * 本机分区可用的当前会话 / workspace（M104）。
+   *
+   * 远程活动运行时不能把远端 workspace / 会话文件传给本机分组：
+   * 否则本机分区会补出远端 workspace 的空组并标成当前。
+   */
+  const localScope = localMachineScope(activeRuntime?.host, currentSessionFile, workspace);
   /** 是否有活动运行时：没有时输入框已禁用，相关占位/强调不该再出现。 */
   const hasActiveRuntime = session !== null;
 
@@ -191,8 +198,14 @@ function SidebarInner({
   const listRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(
-    () => groupByWorkspace(sessions, currentSessionFile, homeDir, workspace),
-    [sessions, currentSessionFile, homeDir, workspace],
+    () =>
+      groupByWorkspace(
+        sessions,
+        localScope.currentSessionFile,
+        homeDir,
+        localScope.activeWorkspace,
+      ),
+    [sessions, localScope.currentSessionFile, localScope.activeWorkspace, homeDir],
   );
 
   // 当前 workspace 变化（新建工作区 / 切会话）后，把它的分组滚进可视区。
@@ -265,7 +278,17 @@ function SidebarInner({
       loading?: boolean;
       /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
       currentFile?: string;
-    }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
+    }> = [
+      {
+        key: "local",
+        label: t("sidebar.localHost"),
+        remote: false,
+        groups,
+        // 本机分区的当前会话文件同样只取本机作用域：远程活动时传 undefined，
+        // 否则多机渲染会拿远端 sessionFile 去比对本机会话条目。
+        currentFile: localScope.currentSessionFile,
+      },
+    ];
 
     for (const remote of remoteHosts) {
       const isActiveHost = activeRuntime?.host === remote.host;
@@ -289,7 +312,16 @@ function SidebarInner({
     }
 
     return list;
-  }, [activeRuntime?.host, activeRuntime?.sessionFile, activeRuntime?.workspace, groups, homeDir, remoteHosts, t]);
+  }, [
+    activeRuntime?.host,
+    activeRuntime?.sessionFile,
+    activeRuntime?.workspace,
+    groups,
+    homeDir,
+    localScope.currentSessionFile,
+    remoteHosts,
+    t,
+  ]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
 
@@ -307,7 +339,7 @@ function SidebarInner({
   const renderGroups = (
     items: ReturnType<typeof groupByWorkspace>,
     host?: string,
-    currentFile: string | undefined = currentSessionFile,
+    currentFile?: string,
   ): JSX.Element => (
     <div>
       {items.map((group) => {
@@ -460,7 +492,7 @@ function SidebarInner({
         ) : (
           // 组间距由 WorkspaceGroup 的 `mt-2` 负责：这里再套 `space-y-*`
           // 会以更高特异性覆盖它，把分组留白压回 2px（组又粘成一片）。
-          renderGroups(groups)
+          renderGroups(groups, undefined, localScope.currentSessionFile)
         )}
       </div>
 

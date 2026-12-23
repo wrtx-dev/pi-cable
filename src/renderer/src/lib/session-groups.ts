@@ -93,6 +93,28 @@ export function pickLatestSession(sessions: SessionSummary[]): SessionSummary | 
 }
 
 /**
+ * 解析本机分区可用的「当前会话」与「当前 workspace」。
+ *
+ * 活动运行时在远程主机时，全局的 sessionFile / workspace 都属于远端：
+ * 若仍传给本机分组，`groupByWorkspace` 会在本机会话列表找不到该路径时
+ * 补出一个远端 workspace 的空组并标成当前（M104 缺陷），或把本机同名会话
+ * 错当成当前会话。因此远程活动时本机分区只按本机会话列表分组。
+ *
+ * @param activeHost 活动运行时的远程主机别名；本机运行时为 undefined。
+ * @param currentSessionFile 活动运行时的当前会话文件。
+ * @param activeWorkspace 活动运行时的当前 workspace。
+ * @returns 仅属于本机分区的当前会话 / workspace 作用域。
+ */
+export function localMachineScope(
+  activeHost: string | undefined,
+  currentSessionFile: string | undefined,
+  activeWorkspace: string | undefined,
+): { currentSessionFile?: string; activeWorkspace?: string } {
+  if (activeHost) return {};
+  return { currentSessionFile, activeWorkspace };
+}
+
+/**
  * 把会话按 workspace 分组并排序。
  *
  * 排序规则（§7.7）：
