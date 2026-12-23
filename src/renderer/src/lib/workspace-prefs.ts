@@ -104,3 +104,29 @@ export function expandWorkspaceGroupState(
   collapsedCurrent.delete(key);
   return { ...prefs, collapsedCurrent };
 }
+
+/**
+ * 显式定位（tab 激活 / 侧栏 reveal，§7.16）时强制展开目标分组。
+ *
+ * 与 `expandWorkspaceGroupState` 只处理「当前分组被收起」不同：
+ * - 从 `collapsedCurrent` 移除该键（当前分组）
+ * - 同时加入 `expanded`（目标组尚非 current 时的兜底，例如远程列表还没回来）
+ * - 未变化时返回原对象，避免 effect 循环重渲染
+ *
+ * @param key 带主机作用域的状态键。
+ * @param prefs 旧状态。
+ * @returns 新状态（不修改入参）。
+ */
+export function revealWorkspaceGroupState(
+  key: string,
+  prefs: WorkspaceGroupPrefs,
+): WorkspaceGroupPrefs {
+  const wasExpanded = prefs.expanded.has(key);
+  const wasCollapsedCurrent = prefs.collapsedCurrent.has(key);
+  if (wasExpanded && !wasCollapsedCurrent) return prefs;
+  const expanded = new Set(prefs.expanded);
+  expanded.add(key);
+  const collapsedCurrent = new Set(prefs.collapsedCurrent);
+  collapsedCurrent.delete(key);
+  return { expanded, collapsedCurrent };
+}

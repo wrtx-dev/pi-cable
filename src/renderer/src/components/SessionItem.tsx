@@ -71,6 +71,8 @@ export function SessionItem({
     // 外层是 div：⋯ 菜单本身会渲染成 <button>，嵌在行按钮里属于非法 HTML
     // （React 会报 validateDOMNesting，键盘焦点也会乱）。行与菜单是兄弟节点。
     <div
+      data-current-session={active ? "" : undefined}
+      data-session-path={session.path}
       className={cn(
         "group/session relative flex items-start rounded-md transition-colors",
         // 当前会话用左侧竖条 + 底色双重标记：只靠底色在深色主题下几乎看不出来。

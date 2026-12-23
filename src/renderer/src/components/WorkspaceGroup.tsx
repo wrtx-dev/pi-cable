@@ -221,7 +221,10 @@ export function WorkspaceGroup({
           {newSessionPending ? (
             // 占位项用 `bg-muted` + 内描边：与选中行的 `bg-accent` 只差 2pp 亮度时
             // 根本看不出区别，而它恰恰是需要被注意的那一条。
-            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs">
+            <div
+              data-current-session=""
+              className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs"
+            >
               <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
               <span className="truncate">{t("sidebar.newSessionBadge")}</span>
             </div>

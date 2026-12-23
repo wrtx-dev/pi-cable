@@ -1682,6 +1682,35 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getForkMessages(),
   );
+  // 分叉 / 复制为新会话：Pi 切到新的 sessionFile，运行时描述必须同步并广播，
+  // 否则侧边栏会话键、运行中圆点与会话 tab 都会继续指着旧会话（§7.12、§7.16）。
+  ipcMain.handle(IPC_RUNTIME.FORK, async (_event, runtimeId: string, entryId: unknown) => {
+    // 渲染层不可信（§10）：entryId 必须是字符串，否则当作非法请求。
+    if (typeof entryId !== "string" || entryId === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.fork(entryId);
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      // fork 出来的是无名新会话：标题必须一起清掉，否则会挂着父会话名。
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null, title: null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
+  ipcMain.handle(IPC_RUNTIME.CLONE, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.clone();
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
   ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getTree(),
   );

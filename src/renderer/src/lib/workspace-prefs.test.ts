@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   expandWorkspaceGroupState,
   isWorkspaceGroupOpen,
+  revealWorkspaceGroupState,
   toggleWorkspaceGroupState,
   toggleSetKey,
   workspaceScopeKey,
@@ -64,5 +65,16 @@ describe("workspace-prefs", () => {
     const b = workspaceScopeKey("host-b", "/w");
     expect(a).not.toBe(b);
     expect(toggleSetKey(new Set(["/a"]), "/b").size).toBe(2);
+  });
+
+  it("revealWorkspaceGroupState 清理收起并加入展开，未变化时返回原对象", () => {
+    const key = "/w";
+    let prefs = toggleWorkspaceGroupState(key, true, emptyPrefs());
+    expect(isWorkspaceGroupOpen(key, true, prefs.expanded, prefs.collapsedCurrent)).toBe(false);
+    prefs = revealWorkspaceGroupState(key, prefs);
+    expect(prefs.expanded.has(key)).toBe(true);
+    expect(prefs.collapsedCurrent.has(key)).toBe(false);
+    expect(isWorkspaceGroupOpen(key, true, prefs.expanded, prefs.collapsedCurrent)).toBe(true);
+    expect(revealWorkspaceGroupState(key, prefs)).toBe(prefs);
   });
 });

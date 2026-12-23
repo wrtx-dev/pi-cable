@@ -2,9 +2,10 @@
  * 侧边栏「活动会话」的纯逻辑（AGENTS.md §7.7）。
  *
  * 多运行时并行时（本机 + 多台远程主机），侧边栏本身是「机器 → 工作区 → 会话」
- * 折叠结构：活动会话可能藏在折叠的机器分区或工作区分组里。这里提供两组纯函数：
- * - `selectActiveRuntimes`：算出顶部「活动会话」快捷面板要列哪些运行时、按什么顺序；
- * - `countRunningRuntimes`：按机器 / 工作区统计运行中的会话数，供分区标题徽标显示。
+ * 折叠结构：活动会话可能藏在折叠的机器分区或工作区分组里。这里提供：
+ * - `countRunningRuntimes`：按机器 / 工作区统计运行中的会话数，供分区标题徽标显示；
+ * - `nextAutoExpandMachine`：活动机器切换时的自动展开状态转移；
+ * - `SidebarRevealRequest`：tab 激活时让侧栏定位到对应会话的请求类型（§7.16）。
  *
  * 不碰 DOM / React，便于单测。
  */
@@ -12,37 +13,16 @@
 import type { RuntimeInfo } from "@shared/types";
 import { workspaceScopeKey } from "./workspace-prefs";
 
-/**
- * 选出「活动会话」快捷面板要展示的运行时并排序。
- *
- * 规则：
- * - 只保留**正在运行（busy）**或**当前活动**的运行时；空闲的后台运行时会很快被
- *   主进程回收，列出来只会制造噪音。
- * - 排序：运行中优先；同为运行中时当前活动优先；其次保持运行时的创建顺序，避免跳动。
- * - 只有一个当前会话（未运行）时调用方通常不会显示面板（见 Sidebar 的显示条件）。
- *
- * @param runtimes 全部运行时。
- * @param activeRuntimeId 当前活动运行时 id。
- * @returns 排序后的活动会话列表。
- */
-export function selectActiveRuntimes(
-  runtimes: readonly RuntimeInfo[],
-  activeRuntimeId: string | undefined,
-): RuntimeInfo[] {
-  return runtimes
-    .map((runtime, index) => ({
-      runtime,
-      index,
-      busy: runtime.busy === true,
-      active: runtime.id === activeRuntimeId,
-    }))
-    .filter((item) => item.busy || item.active)
-    .sort((left, right) => {
-      if (left.busy !== right.busy) return left.busy ? -1 : 1;
-      if (left.active !== right.active) return left.active ? -1 : 1;
-      return left.index - right.index;
-    })
-    .map((item) => item.runtime);
+/** 侧栏定位请求（tab 激活 / 联动，§7.16）。 */
+export interface SidebarRevealRequest {
+  /** 每次显式定位递增；重复点击同一 tab 也能重新触发。 */
+  seq: number;
+  /** 远程主机别名；本机为 undefined。 */
+  host?: string;
+  /** 目标 workspace 绝对路径。 */
+  workspace: string;
+  /** 目标会话文件；未落盘新会话可为空。 */
+  sessionFile?: string;
 }
 
 /** 运行中数量统计：按机器键（`local` 或远程主机名）与工作区作用域键分别计数。 */

@@ -108,6 +108,9 @@ const zhCN = {
   "sidebar.copyPath": "复制所在路径",
   "sidebar.unknownWorkspace": "未知 workspace",
   "sidebar.newSessionBadge": "新会话",
+  "tabs.region": "已打开的会话",
+  "tabs.close": "关闭 {title}",
+  "tabs.loading": "正在载入会话",
 
   // ---- 对话区 ----
   "chat.emptyTitle": "开始与 Pi 协作",
@@ -925,6 +928,9 @@ const enUS: Record<MessageKey, string> = {
   "sidebar.copyPath": "Copy file path",
   "sidebar.unknownWorkspace": "Unknown workspace",
   "sidebar.newSessionBadge": "New session",
+  "tabs.region": "Open sessions",
+  "tabs.close": "Close {title}",
+  "tabs.loading": "Loading session",
 
   "chat.emptyTitle": "Start working with Pi",
   "chat.newSessionTitle": "New session",

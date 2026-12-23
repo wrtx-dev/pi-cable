@@ -9,7 +9,6 @@
 
 import { FolderPlus, Server } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ActiveSessionsPanel } from "@renderer/components/ActiveSessionsPanel";
 import { BrandBar } from "@renderer/components/BrandBar";
 import { MachineSection } from "@renderer/components/MachineSection";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
@@ -24,15 +23,17 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
+import { sameSessionFile } from "@renderer/lib/session-tabs";
 import { groupByWorkspace, localMachineScope } from "@renderer/lib/session-groups";
 import {
   countRunningRuntimes,
   nextAutoExpandMachine,
-  selectActiveRuntimes,
+  type SidebarRevealRequest,
 } from "@renderer/lib/sidebar-activity";
 import {
   expandWorkspaceGroupState,
   isWorkspaceGroupOpen,
+  revealWorkspaceGroupState,
   toggleWorkspaceGroupState,
   workspaceScopeKey,
   type WorkspaceGroupPrefs,
@@ -98,8 +99,8 @@ function SidebarInner({
   running,
   onCloseRuntime,
   runtimes,
-  activeRuntimeId,
-  onActivateRuntime,
+  sidebarCollapsed,
+  revealRequest,
   busy,
   platform,
 }: {
@@ -163,12 +164,12 @@ function SidebarInner({
   running: Set<string>;
   /** 结束某个会话的运行（先确认再中止）。 */
   onCloseRuntime: (path: string) => void;
-  /** 全部运行时（含本机与远程），用于活动会话面板与分区运行中徽标（§7.7）。 */
+  /** 全部运行时（含本机与远程），用于分区运行中徽标（§7.7）。 */
   runtimes: RuntimeInfo[];
-  /** 当前活动运行时 id（活动会话面板的高亮依据）。 */
-  activeRuntimeId: string | undefined;
-  /** 直接切换到某个已存在的运行时（活动会话面板点击）。 */
-  onActivateRuntime: (runtimeId: string) => void;
+  /** 侧边栏是否折叠（折叠时 tab 激活不滚动，展开后补定位，§7.16）。 */
+  sidebarCollapsed: boolean;
+  /** tab 激活发出的侧栏定位请求（§7.16）。 */
+  revealRequest?: SidebarRevealRequest | null;
   busy: boolean;
   platform: string | undefined;
 }): JSX.Element {
@@ -183,12 +184,6 @@ function SidebarInner({
     expanded: readExpanded(),
     collapsedCurrent: new Set(),
   }));
-
-  /** 「活动会话」面板条目：当前活动 + 所有运行中（§7.7）。 */
-  const activeRuntimeItems = useMemo(
-    () => selectActiveRuntimes(runtimes, activeRuntimeId),
-    [activeRuntimeId, runtimes],
-  );
 
   /** 运行中会话按机器 / 工作区的计数，用于分区标题徽标。 */
   const runtimeCounts = useMemo(() => countRunningRuntimes(runtimes), [runtimes]);
@@ -355,6 +350,10 @@ function SidebarInner({
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
   /** 上一次活动运行时所在的机器键：仅在真正换机器时自动展开，不干扰手动收起。 */
   const lastActiveMachineRef = useRef<string | null>(null);
+  /** 待滚入视口的 reveal 目标（远程列表未到达时保留，后续更新补滚，§7.16）。 */
+  const revealTargetRef = useRef<SidebarRevealRequest | null>(null);
+  /** reveal 滚动的 rAF 句柄（连续请求只保留最后一次）。 */
+  const revealRafRef = useRef<number | null>(null);
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
@@ -373,6 +372,91 @@ function SidebarInner({
       previous.has(activeMachineKey) ? previous : new Set(previous).add(activeMachineKey),
     );
   }, [activeMachineKey]);
+
+  /**
+   * 把侧栏滚动容器内的活动会话行滚入视口。
+   *
+   * 只查询 `listRef` 内部的 `[data-current-session]`（当前会话行或未落盘新会话占位），
+   * 不会触发主区滚动；返回是否找到并滚动。
+   *
+   * @returns 找到目标行并执行滚动时 true。
+   */
+  const scrollToCurrentSession = (): boolean => {
+    if (sidebarCollapsed) return false;
+    const pending = revealTargetRef.current;
+    if (pending === null) return false;
+    // 远程主机列表失败时目标行永远不会出现：清掉 pending，避免后续会话刷新时滚到别的行。
+    if (pending.host) {
+      const remote = remoteHosts?.find((item) => item.host === pending.host);
+      if (remote?.ok === false) {
+        revealTargetRef.current = null;
+        return false;
+      }
+    }
+    const container = listRef.current;
+    if (!container) return false;
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-current-session]")];
+    // 按 host/workspace/sessionFile 精确匹配目标行（不能用泛化的第一个 active 行：
+    // 远程列表晚到时可能已经切到别的会话）。
+    const row = rows.find((item) => {
+      if (pending.sessionFile === undefined) {
+        return (
+          (activeRuntime?.host ?? undefined) === (pending.host ?? undefined) &&
+          activeRuntime?.workspace === pending.workspace &&
+          item.dataset.sessionPath === undefined
+        );
+      }
+      return sameSessionFile(item.dataset.sessionPath, pending.sessionFile);
+    });
+    if (!row) return false;
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
+  };
+
+  /**
+   * 计划一次 reveal 滚动（双 rAF 等展开状态提交到 DOM）。
+   */
+  const scheduleRevealScroll = (): void => {
+    if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    revealRafRef.current = requestAnimationFrame(() => {
+      revealRafRef.current = requestAnimationFrame(() => {
+        revealRafRef.current = null;
+        if (revealTargetRef.current === null) return;
+        if (scrollToCurrentSession()) revealTargetRef.current = null;
+      });
+    });
+  };
+
+  // 显式定位请求（tab 激活 / 关闭后切相邻 tab，§7.16）：
+  // 展开目标机器分区与 workspace 分组，并滚动到活动会话行。
+  useEffect(() => {
+    if (!revealRequest) return;
+    revealTargetRef.current = revealRequest;
+    const machineKey = revealRequest.host ?? "local";
+    setExpandedMachines((previous) =>
+      previous.has(machineKey) ? previous : new Set(previous).add(machineKey),
+    );
+    const scopeKey = workspaceScopeKey(revealRequest.host, revealRequest.workspace);
+    setPrefs((previous) => revealWorkspaceGroupState(scopeKey, previous));
+    scheduleRevealScroll();
+    // scheduleRevealScroll 使用当次渲染的 sidebarCollapsed；仅在 seq 变化时触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest]);
+
+  // 目标行晚到（远程列表加载完成 / 会话刷新）或侧栏从折叠恢复时补滚。
+  useEffect(() => {
+    if (sidebarCollapsed || revealTargetRef.current === null) return;
+    scheduleRevealScroll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, remoteHosts, sidebarCollapsed]);
+
+  // 卸载时取一次 rAF。
+  useEffect(
+    () => () => {
+      if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    },
+    [],
+  );
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
@@ -464,20 +548,6 @@ function SidebarInner({
           </Button>
         </Tooltip>
       </div>
-
-      {/* 活动会话快捷面板（§7.7）：多条运行时并行时固定在列表上方，
-          不受机器/工作区折叠影响；只有 ≥2 条活动会话时才占位。 */}
-      {activeRuntimeItems.length >= 2 ? (
-        <ActiveSessionsPanel
-          items={activeRuntimeItems}
-          activeRuntimeId={activeRuntimeId}
-          sessions={sessions}
-          remoteHosts={remoteHosts}
-          homeDir={homeDir}
-          multiMachine={multiMachine}
-          onSelect={onActivateRuntime}
-        />
-      ) : null}
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {groups.length === 0 && remoteHosts.length === 0 ? (

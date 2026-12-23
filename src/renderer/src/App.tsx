@@ -22,6 +22,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { SessionTabs } from "@renderer/components/SessionTabs";
 import { ConnectionToast, type ConnectionToastState } from "@renderer/components/ConnectionToast";
 import { SettingsNav } from "@renderer/components/SettingsNav";
 import { Sidebar } from "@renderer/components/Sidebar";
@@ -31,6 +32,7 @@ import { WorkIndicator } from "@renderer/components/WorkIndicator";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
+import { useSessionTabs } from "@renderer/hooks/useSessionTabs";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
@@ -40,6 +42,7 @@ import { baseName, cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
 import { computePollStaggerMs } from "@renderer/lib/poll-schedule";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
+import type { SidebarRevealRequest } from "@renderer/lib/sidebar-activity";
 import type { GitBranchInfo, RemoteHostSessions, SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
@@ -383,6 +386,81 @@ export function App(): JSX.Element {
    * 错误统一走顶部横幅（与 Pi 的错误同一个入口），否则会静默失败。
    */
   const [actionError, setActionError] = useState<string | null>(null);
+
+  /**
+   * 会话 tab 栏与侧边栏定位联动（§7.16）。
+   *
+   * `sidebarReveal` 每次显式 tab 激活递增 seq；侧边栏据此展开目标机器/分组并滚动到活动行。
+   */
+  const [sidebarReveal, setSidebarReveal] = useState<SidebarRevealRequest | null>(null);
+  const revealSeqRef = useRef(0);
+  const requestSidebarReveal = useCallback(
+    (target: { host?: string; workspace: string; sessionFile?: string }) => {
+      revealSeqRef.current += 1;
+      setSidebarReveal({
+        seq: revealSeqRef.current,
+        ...(target.host !== undefined ? { host: target.host } : {}),
+        workspace: target.workspace,
+        ...(target.sessionFile !== undefined ? { sessionFile: target.sessionFile } : {}),
+      });
+    },
+    [],
+  );
+
+  /** 打开会话 tab 的状态与运行时同步（§7.16，不持久化、不保活进程）。 */
+  const sessionTabs = useSessionTabs({
+    runtimes: runtimes.runtimes,
+    activeRuntimeId: runtimes.activeId,
+    ensure: runtimes.ensure,
+    dispose: runtimes.dispose,
+    activate: runtimes.activate,
+    onReveal: requestSidebarReveal,
+    onError: setActionError,
+    // 回到欢迎页（且非重启 Pi 的切换中）清空 tabs。
+    clearWhen: showWelcome && !switching,
+  });
+  /** tab 栏显示条件：chat 态且打开 tab ≥ 2（§7.16）。 */
+  const tabsVisible = !showWelcome && sessionTabs.tabs.length >= 2;
+  /** 正在等待用户确认关闭的 busy tab id（复用结束运行确认框）。 */
+  const [closingTabId, setClosingTabId] = useState<string | null>(null);
+
+  /**
+   * 关闭 tab 后归还焦点：优先新的活动 tab，其次输入框（tab 栏因只剩 1 个 tab 而收起时）。
+   */
+  const restoreFocusAfterTabClose = useCallback((): void => {
+    requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"]')) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      const tab = document.querySelector<HTMLElement>('[data-session-tab][tabindex="0"]');
+      (tab ?? document.querySelector<HTMLElement>("textarea"))?.focus();
+    });
+  }, []);
+
+  /**
+   * 关闭 tab：busy 时弹确认框，其余直接交给 useSessionTabs 处理。
+   */
+  const handleCloseTab = useCallback(
+    (tabId: string): void => {
+      void sessionTabs
+        .closeTab(tabId)
+        .then((result) => {
+          if ("needsConfirm" in result) setClosingTabId(tabId);
+          else restoreFocusAfterTabClose();
+        })
+        .catch(() => undefined);
+    },
+    [restoreFocusAfterTabClose, sessionTabs],
+  );
+
+  /** 确认关闭 busy tab（跳过 busy 检查，直接 abort + dispose + 移除）。 */
+  const confirmCloseTab = useCallback(async (): Promise<void> => {
+    const tabId = closingTabId;
+    setClosingTabId(null);
+    if (!tabId) return;
+    await sessionTabs.closeTab(tabId, { skipBusyCheck: true }).catch(() => undefined);
+    restoreFocusAfterTabClose();
+  }, [closingTabId, restoreFocusAfterTabClose, sessionTabs]);
 
   /**
    * 在系统终端打开当前 workspace（顶行终端按钮 / 内嵌终端面板头部共用），
@@ -1745,8 +1823,8 @@ export function App(): JSX.Element {
             remoteHosts={remoteSummaries}
             activeRuntime={activeRuntime}
             runtimes={runtimes.runtimes}
-            activeRuntimeId={runtimes.activeId ?? undefined}
-            onActivateRuntime={runtimes.activate}
+            sidebarCollapsed={sidebarCollapsed}
+            revealRequest={sidebarReveal}
             onExpandMachine={(host, force) => void loadHostSessions(host, force)}
             onChooseHosts={() => setHostsDialogOpen(true)}
             onRefreshMachine={(host) => void loadHostSessions(host, true)}
@@ -1836,6 +1914,22 @@ export function App(): JSX.Element {
         <main
           className={cn("relative flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
         >
+          {/* 会话 tab 栏（§7.16）：仅 chat 态且打开 tab ≥ 2 时显示；
+              不随消息滚动，设置页隐藏 main 时一同隐藏但状态保留。 */}
+          {tabsVisible ? (
+            <SessionTabs
+              tabs={sessionTabs.tabs}
+              activeTabId={sessionTabs.activeTabId}
+              openingTabId={sessionTabs.openingTabId}
+              runtimes={runtimes.runtimes}
+              localSessions={controller.sessions}
+              remoteHosts={remoteSummaries}
+              homeDir={health?.homeDir}
+              multiMachine={remoteSummaries.length > 0}
+              onActivate={(tabId) => void sessionTabs.activateTab(tabId)}
+              onClose={handleCloseTab}
+            />
+          ) : null}
           <ConnectionToast toast={connToast} />
           {errorBanner ? (
             <div
@@ -1913,7 +2007,14 @@ export function App(): JSX.Element {
                切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
                改为在顶部挂一条轻提示，现有内容保持可见。
                空会话时把整块垂直居中：输入框在上手位置而不是贴在窗口底（§7.1.1）。 */
-            <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              id="session-tabpanel"
+              role="tabpanel"
+              aria-labelledby={
+                sessionTabs.activeTabId ? `session-tab-${sessionTabs.activeTabId}` : undefined
+              }
+              className="relative flex min-h-0 flex-1 flex-col"
+            >
               {switching ? (
                 <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
                   <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
@@ -2038,6 +2139,7 @@ export function App(): JSX.Element {
                 disabled={runtimes.activeId === null || switching}
                 terminalOpen={terminalOpen}
                 terminalAvailable={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
+                tabsVisible={tabsVisible}
                 onToggleTerminal={toggleEmbeddedTerminal}
                 onNotice={showNotice}
                 toolbar={
@@ -2118,12 +2220,20 @@ export function App(): JSX.Element {
       />
 
       <ConfirmDialog
-        open={closingSession !== null}
+        open={closingSession !== null || closingTabId !== null}
         title={t("sidebar.closeRuntimeTitle")}
         description={t("sidebar.closeRuntimeDesc")}
         confirmLabel={t("sidebar.closeRuntimeConfirm")}
-        onOpenChange={(open) => (!open ? setClosingSession(null) : undefined)}
-        onConfirm={() => closingSession && void closeRuntime(closingSession)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setClosingSession(null);
+            setClosingTabId(null);
+          }
+        }}
+        onConfirm={() => {
+          if (closingTabId !== null) void confirmCloseTab();
+          else if (closingSession !== null) void closeRuntime(closingSession);
+        }}
       />
 
       <CompactDialog
