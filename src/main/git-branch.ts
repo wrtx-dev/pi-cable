@@ -16,6 +16,7 @@
 import { open, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { GitBranchInfo } from "../shared/types";
+import { buildPowerShellCommand, isWindowsRemotePath, psUtf8Expression } from "./remote-platform";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh } from "./ssh-exec";
 
@@ -213,12 +214,22 @@ export async function readRemoteGitBranch(
   host: string,
   workspace: string,
 ): Promise<GitBranchInfo | null> {
-  const quoted = quoteRemotePath(workspace);
-  const script = [
-    `cd ${quoted} 2>/dev/null || exit 0`,
-    `if b=$(git symbolic-ref --short -q HEAD 2>/dev/null); then printf 'branch:%s\\n' "$b"; exit 0; fi`,
-    `if c=$(git rev-parse --short HEAD 2>/dev/null); then printf 'detached:%s\\n' "$c"; fi`,
-  ].join("; ");
+  const script = isWindowsRemotePath(workspace)
+    ? buildPowerShellCommand(
+        [
+          "$ErrorActionPreference = 'SilentlyContinue'",
+          `try { Set-Location -LiteralPath ${psUtf8Expression(workspace)} -ErrorAction Stop } catch { exit 0 }`,
+          '$b = (& git symbolic-ref --short -q HEAD 2>$null | Select-Object -First 1)',
+          'if ($LASTEXITCODE -eq 0 -and $b) { Write-Output ("branch:{0}" -f $b); exit 0 }',
+          '$c = (& git rev-parse --short HEAD 2>$null | Select-Object -First 1)',
+          'if ($LASTEXITCODE -eq 0 -and $c) { Write-Output ("detached:{0}" -f $c) }',
+        ].join("\n"),
+      )
+    : [
+        `cd ${quoteRemotePath(workspace)} 2>/dev/null || exit 0`,
+        `if b=$(git symbolic-ref --short -q HEAD 2>/dev/null); then printf 'branch:%s\\n' "$b"; exit 0; fi`,
+        `if c=$(git rev-parse --short HEAD 2>/dev/null); then printf 'detached:%s\\n' "$c"; fi`,
+      ].join("; ");
   const result = await runSsh(host, script, { timeoutMs: 4000 });
   if (result.spawnError !== undefined || result.timedOut || result.code !== 0) return null;
   return parseRemoteGitBranchOutput(result.stdout);

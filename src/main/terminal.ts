@@ -12,6 +12,11 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  buildInteractivePowerShellCommand,
+  isWindowsRemotePath,
+  psUtf8Expression,
+} from "./remote-platform";
 
 /** 一次启动所需的命令与参数。 */
 export interface TerminalLaunch {
@@ -109,6 +114,11 @@ export function knownTerminalCommandArgs(
  * @returns 可直接作为 ssh 最后一个参数的远端命令。
  */
 export function remoteTerminalCommand(workspace: string): string {
+  if (isWindowsRemotePath(workspace)) {
+    return buildInteractivePowerShellCommand(
+      `Set-Location -LiteralPath ${psUtf8Expression(workspace)}`,
+    );
+  }
   // 绝对 POSIX 路径以 `/` 开头，不需要 `--`（部分远端 sh 的 cd 不支持该选项）。
   return `cd ${shellQuote(workspace)} && exec "\${SHELL:-/bin/sh}" -l`;
 }

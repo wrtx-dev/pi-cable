@@ -38,6 +38,25 @@ export interface SshExecResult {
 /** 单条远程命令收集的 stdout 上限（64MB）：超出即截断，避免吃满内存。 */
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
+/**
+ * 解码远程输出字节：默认 UTF-8，遇非法序列时回退 GBK。
+ *
+ * Windows `cmd.exe` 的中文错误消息通常是活动代码页 936（GBK）；直接按 UTF-8
+ * 解会变成满屏 `�`（「连接失败」截图），因此仅在 UTF-8 出现替换符时回退。
+ *
+ * @param buffer 原始字节。
+ * @returns 解码文本。
+ */
+function decodeRemoteText(buffer: Buffer): string {
+  const utf8 = buffer.toString("utf-8");
+  if (!utf8.includes("\uFFFD")) return utf8;
+  try {
+    return new TextDecoder("gbk").decode(buffer);
+  } catch {
+    return utf8;
+  }
+}
+
 /** 默认超时：一条远程命令不该拖太久。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -147,8 +166,8 @@ function executeSshInvocation(
     child.stdin.end();
 
     const collect = (): { stdout: string; stderr: string } => ({
-      stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
-      stderr: Buffer.concat(stderrChunks).toString("utf-8"),
+      stdout: decodeRemoteText(Buffer.concat(stdoutChunks)),
+      stderr: decodeRemoteText(Buffer.concat(stderrChunks)),
     });
 
     const timer = setTimeout(() => {

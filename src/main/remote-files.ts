@@ -20,6 +20,7 @@ import {
   MENTION_PATTERN,
   type ExpandResult,
 } from "./file-mentions";
+import { buildPowerShellCommand, isWindowsRemotePath, psUtf8Expression } from "./remote-platform";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 import { buildSshInvocation } from "./ssh-targets";
@@ -67,6 +68,62 @@ export function buildRemoteFileListScript(workspace: string, limit = LIST_LIMIT)
       `-o -name target -o -name vendor -o -name __pycache__ -o -name .pnpm-store -o -name .turbo ` +
       `-o -name .cache \\) -prune -o -type f -print 2>/dev/null ` +
       `| head -n ${limit}`,
+  ].join("\n");
+}
+
+/**
+ * 构造 Windows workspace 的远程列文件脚本（PowerShell）。
+ *
+ * 语义与 POSIX `find -xdev -maxdepth 6 -prune` 对齐：广度/深度受限、跳过常见依赖目录、
+ * 跳过符号链接 / 联接点（ReparsePoint），输出 `/` 分隔的相对路径（复用 `parseRemoteFileList`）。
+ * 用 .NET 枚举而不是 `Get-ChildItem -Recurse`，避免先遍历 node_modules 再过滤。
+ *
+ * @param workspace 远端 Windows workspace 路径。
+ * @param limit 条数上限。
+ * @returns PowerShell 脚本正文。
+ */
+export function buildWindowsRemoteFileListScript(
+  workspace: string,
+  limit = LIST_LIMIT,
+): string {
+  const skipped = [
+    "node_modules",
+    ".git", ".hg", ".svn", "dist", "out", "build", ".next", ".venv", "venv",
+    "target", "vendor", "__pycache__", ".pnpm-store", ".turbo", ".cache",
+  ]
+    .map((name) => JSON.stringify(name))
+    .join(",");
+  const skippedExt = [...IGNORED_EXTENSIONS].map((ext) => JSON.stringify(ext)).join(",");
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$root = ${psUtf8Expression(workspace)}`,
+    `if (-not (Test-Path -LiteralPath $root -PathType Container)) { exit ${EXIT_NO_DIR} }`,
+    '$rootFull = [IO.Path]::GetFullPath($root).TrimEnd("\\")',
+    `$skipDirs = @(${skipped})`,
+    `$skipExt = @(${skippedExt})`,
+    '$results = New-Object System.Collections.Generic.List[string]',
+    '$queue = New-Object System.Collections.Generic.Queue[object]',
+    '$queue.Enqueue(@($rootFull, 0))',
+    `while ($queue.Count -gt 0 -and $results.Count -lt ${limit}) {`,
+    '  $item = $queue.Dequeue(); $dir = $item[0]; $depth = [int]$item[1]',
+    '  try { $entries = [IO.Directory]::EnumerateFileSystemEntries($dir) } catch { continue }',
+    '  foreach ($path in $entries) {',
+    `    if ($results.Count -ge ${limit}) { break }`,
+    '    try { $attr = [IO.File]::GetAttributes($path) } catch { continue }',
+    '    if (($attr -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }',
+    '    $name = [IO.Path]::GetFileName($path)',
+    '    if (($attr -band [IO.FileAttributes]::Directory) -ne 0) {',
+    '      if ($skipDirs -contains $name) { continue }',
+    `      if ($depth -lt ${MAX_DEPTH}) { $queue.Enqueue(@($path, $depth + 1)) }`,
+    '      continue',
+    '    }',
+    '    $rel = $path.Substring($rootFull.Length + 1).Replace("\\", "/")',
+    '    $ext = [IO.Path]::GetExtension($rel).ToLowerInvariant()',
+    '    if ($skipExt -contains $ext) { continue }',
+    '    $results.Add($rel)',
+    '  }',
+    '}',
+    '$results | ForEach-Object { Write-Output $_ }',
   ].join("\n");
 }
 
@@ -215,7 +272,10 @@ export function listRemoteWorkspaceFiles(
   const generation = hostGenerations.get(host) ?? 0;
   const keyGeneration = workspaceGenerations.get(key) ?? 0;
   const currentGlobal = globalGeneration;
-  const task = runSsh(host, buildRemoteFileListScript(workspace), { timeoutMs: 20_000 })
+  const listScript = isWindowsRemotePath(workspace)
+    ? buildPowerShellCommand(buildWindowsRemoteFileListScript(workspace))
+    : buildRemoteFileListScript(workspace);
+  const task = runSsh(host, listScript, { timeoutMs: 20_000 })
     .then((result) => {
       const generationCurrent =
         (hostGenerations.get(host) ?? 0) === generation &&
@@ -274,7 +334,13 @@ export function copyRemoteFile(
       return;
     }
     // 与 runSsh 共用 ssh-targets：自定义主机的端口 / 用户 / 证书 / 密码 askpass 都生效。
-    const invocation = buildSshInvocation(host, `cat -- ${quoteRemotePath(remotePath)}`, {
+    const copyCommand = isWindowsRemotePath(remotePath)
+      ? buildPowerShellCommand(
+          `$bytes=[IO.File]::ReadAllBytes(${psUtf8Expression(remotePath)}); ` +
+            "$out=[Console]::OpenStandardOutput(); $out.Write($bytes,0,$bytes.Length); $out.Flush()",
+        )
+      : `cat -- ${quoteRemotePath(remotePath)}`;
+    const invocation = buildSshInvocation(host, copyCommand, {
       connectTimeoutSec: 8,
       keepalive: true,
     });
@@ -388,6 +454,77 @@ export function buildRemoteMentionBatchScript(workspace: string, remotePaths: st
 }
 
 /**
+ * 构造 Windows 远程批量读取 `@` 引用的 PowerShell 脚本。
+ *
+ * 输出与 POSIX 版本相同的 `R\t<index>\t<status>\t<base64>` 行；
+ * 边界与限额：目标必须位于 workspace 根内（忽略大小写比较）、拒绝 ReparsePoint（符号链接 / 联接点）、
+ * 单文件不超过 `MAX_FILE_BYTES`，空文件按 missing。
+ *
+ * @param workspace Windows workspace 绝对路径。
+ * @param remotePaths 要读取的 Windows 绝对路径列表。
+ * @returns PowerShell 脚本正文。
+ */
+export function buildWindowsRemoteMentionBatchScript(
+  workspace: string,
+  remotePaths: string[],
+): string {
+  const targets = remotePaths
+    .map((remotePath, index) => `  @{ i = ${index}; p = ${psUtf8Expression(remotePath)} }`)
+    .join(",\n");
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$root = [IO.Path]::GetFullPath(${psUtf8Expression(workspace)}).TrimEnd("\\")`,
+    `$targets = @(\n${targets}\n)`,
+    'function Test-NoReparse($p) {',
+    '  $rootPath = [IO.Path]::GetPathRoot($p)',
+    '  $cur = $rootPath',
+    '  $rest = $p.Substring($rootPath.Length).TrimStart("\\", "/")',
+    '  foreach ($seg in ($rest -split "[\\\\/]")) {',
+    '    if ($seg -eq "") { continue }',
+    '    $cur = Join-Path $cur $seg',
+    '    if (-not (Test-Path -LiteralPath $cur)) { break }',
+    '    try { $it = Get-Item -LiteralPath $cur -Force } catch { return $false }',
+    '    if (($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }',
+    '  }',
+    '  return $true',
+    '}',
+    '$rootSafe = Test-NoReparse $root',
+    'foreach ($t in $targets) {',
+    '  $p = $t.p; $i = $t.i',
+    '  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {',
+    '    Write-Output ("R`t{0}`tmissing`t" -f $i); continue',
+    '  }',
+    '  $full = [IO.Path]::GetFullPath($p)',
+    '  if (-not $rootSafe -or -not (Test-NoReparse $full)) {',
+    '    Write-Output ("R`t{0}`toutside`t" -f $i); continue',
+    '  }',
+    '  $item = Get-Item -LiteralPath $full -Force',
+    '  if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {',
+    '    Write-Output ("R`t{0}`toutside`t" -f $i); continue',
+    '  }',
+    '  $prefix = $root + "\\"',
+    '  if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {',
+    '    Write-Output ("R`t{0}`toutside`t" -f $i); continue',
+    '  }',
+    '  if ($item.Length -le 0) {',
+    '    Write-Output ("R`t{0}`tmissing`t" -f $i); continue',
+    '  }',
+    `  if ($item.Length -gt ${MAX_FILE_BYTES}) {`,
+    '    Write-Output ("R`t{0}`ttooLarge`t" -f $i); continue',
+    '  }',
+    '  try { $bytes = [IO.File]::ReadAllBytes($full) } catch {',
+    '    Write-Output ("R`t{0}`tmissing`t" -f $i); continue',
+    '  }',
+    `  if ($bytes.Length -gt ${MAX_FILE_BYTES}) {`,
+    '    Write-Output ("R`t{0}`ttooLarge`t" -f $i); continue',
+    '  }',
+    '  $data = [Convert]::ToBase64String($bytes)',
+    '  Write-Output ("R`t{0}`tok`t{1}" -f $i, $data)',
+    '}',
+  ].join("\n");
+}
+
+/**
  * 解析批量 `@` 脚本输出。
  *
  * @param stdout 脚本标准输出。
@@ -472,7 +609,13 @@ export async function expandRemoteFileMentions(
     lastIndex = start + whole.length - lead.length;
 
     // 越界判定只看字符串：远端路径不做本机 realpath。
-    if (reference === "" || reference.startsWith("/") || reference.split("/").includes("..")) {
+    const normalizedRef = reference.replace(/\\/gu, "/");
+    if (
+      reference === "" ||
+      reference.startsWith("/") ||
+      isWindowsRemotePath(reference) ||
+      normalizedRef.split("/").includes("..")
+    ) {
       skipped.push({ token: `@${reference}`, reason: "outside" });
       segments.push({ kind: "raw", text: `@${reference}` });
       continue;
@@ -489,7 +632,9 @@ export async function expandRemoteFileMentions(
       kind: "job",
       token: `@${reference}`,
       reference,
-      remotePath: `${workspace.replace(/\/+$/u, "")}/${reference}`,
+      remotePath: isWindowsRemotePath(workspace)
+        ? `${workspace.replace(/[\\/]+$/u, "")}\\${normalizedRef.replace(/\//gu, "\\")}`
+        : `${workspace.replace(/\/+$/u, "")}/${normalizedRef}`,
       index: jobs.length,
     };
     jobs.push(job);
@@ -503,10 +648,10 @@ export async function expandRemoteFileMentions(
     jobs.length === 0
       ? []
       : await (async () => {
-          const script = buildRemoteMentionBatchScript(
-            workspace,
-            jobs.map((job) => job.remotePath),
-          );
+          const paths = jobs.map((job) => job.remotePath);
+          const script = isWindowsRemotePath(workspace)
+            ? buildPowerShellCommand(buildWindowsRemoteMentionBatchScript(workspace, paths))
+            : buildRemoteMentionBatchScript(workspace, paths);
           const result = await runSsh(host, script, { timeoutMs: 30_000 });
           if (result.spawnError !== undefined || result.timedOut || result.code !== 0) {
             return jobs.map(() => ({ status: "missing" as const }));

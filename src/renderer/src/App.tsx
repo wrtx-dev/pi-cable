@@ -36,7 +36,7 @@ import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
 import { shouldRefreshGitBranchAfterCommand } from "@renderer/lib/git-branch-refresh";
 import { readableIpcError } from "@renderer/lib/pi-errors";
-import { cn, tilde } from "@renderer/lib/utils";
+import { baseName, cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
 import { computePollStaggerMs } from "@renderer/lib/poll-schedule";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
@@ -625,7 +625,7 @@ export function App(): JSX.Element {
       new Set(
         runtimes.runtimes.flatMap((item) =>
           item.busy && item.sessionFile
-            ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)]
+            ? [baseName(item.sessionFile)]
             : [],
         ),
       ),
@@ -1539,9 +1539,9 @@ export function App(): JSX.Element {
    */
   const closeRuntime = useCallback(
     async (path: string) => {
-      const name = path.slice(path.lastIndexOf("/") + 1);
+      const name = baseName(path);
       const target = runtimes.runtimes.find(
-        (item) => item.sessionFile && item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1) === name,
+        (item) => item.sessionFile && baseName(item.sessionFile) === name,
       );
       setClosingSession(null);
       if (target) await runtimes.dispose(target.id);

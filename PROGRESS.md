@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-22（M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -98,6 +98,7 @@
 | M100 分支审计修复 | 审计整个 `feat/embedded-terminal` 未合并代码（终端后端/UI、Composer/发送、历史/导航），逐项修复并逐项独立复审通过：进程树 PID 复用、PTY ack 超时/定时器、1MiB 字节与分片、stat 诊断、stop 等待 abort + 轮次守卫、焦点安全恢复、终端目标保持、历史异常诊断、导航边界等 | 已完成 |
 | M101 取消实验限制并拆分合入 develop | 显式取消实验分支不得合入限制并更新文档；将原 12 个提交按功能拆成 7 个特性分支（终端/队列/导航/回底层级/顶栏/历史/审计修复）依次从 `develop` 切出、逐分支过 lint/test/package 门禁并 `--no-ff` 合入 develop；修正 M99/M100 记录 | 已完成 |
 | M102 @ 补全强制刷新 | 打开 `@` 面板时 force 绕过 5s 缓存/旧在途扫描（本地+远程），新增文件立即可见；请求序号防旧结果覆盖；补单测 | 已完成 |
+| M103 Windows OpenSSH 服务器 | 连接测试/probe 回退 PowerShell；会话列表/workspace/文件/@/导出/Git/终端/Pi RPC 的 Windows 分支；GBK 错误解码；Windows 路径分组兼容 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2959,6 +2960,25 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - Esc：调用 `clear_queue` 后调用 `abort`，草稿恢复为 `steer queued\n\nfollow up queued\n\n草稿文本`，不弹恢复轻提示，chips 清空；
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
+
+### M103 Windows OpenSSH 服务器支持（2026-12-22）
+
+- 现象：添加 Windows SSH 服务器（cmd 默认 shell）时「测试连接」失败，报 `SSH 测试连接失败` 且错误是 GBK 乱码（cmd 不识别 `uname` / `printf`）；后续连接也无法探测 Windows 上的 `pi.cmd`。
+- 修复：
+  - 新增 `src/main/remote-platform.ts`：`isWindowsRemoteOs` / `isWindowsRemotePath`、Base64 UTF-8 路径表达式、`buildPowerShellCommand`（`-EncodedCommand` UTF-16LE、关闭 Progress、UTF-8 输出）、交互式 `-NoLogo -NoExit` 包装与 cmd 双引号引用。
+  - `ssh-probe.ts`：POSIX 探测非 255 失败或 code 0 但 `os` 缺失（Windows cmd 对 `uname` 输出 unknown）时回退 PowerShell 探测，解析出 `Windows` / 架构 / `pi.cmd`；`ssh-exec` 输出解码默认 UTF-8，出现替换符时回退 GBK，修复 cmd 错误乱码。
+  - `index.ts` 连接测试：POSIX 测试非 255 失败时用 PowerShell 复测并返回 `info: "Windows"`；真实 Windows 主机无需手填密钥即可通过测试。
+  - 远程功能 Windows 分支：`remote-sessions.ts` PowerShell 列会话（同形 TSV，session_info / 首条 user 预览）；`remote-workspace.ts` 校验 `C:\`/UNC/`~\`/`$HOME\`、`.pi` 段与链接拦截、PowerShell 解析/创建目录；`remote-files.ts` PowerShell BFS 列文件（跳过依赖目录 / ReparsePoint）、批量 `@` 读取（边界 / 大小 / 符号链接守卫）与导出复制（原始字节）；`git-branch.ts` PowerShell 读取分支/游离 HEAD；`terminal.ts` 远程终端用交互 PowerShell；`pi-transport.ts` Windows 用 `cd /d` + `pi.cmd` 双引号参数启动 RPC。
+  - 渲染层 `session-groups.ts` / `utils.ts` 的 workspace 末段、`~` 缩写与同名消歧兼容 `/` 与 `\`。
+  - 单测：新增 `remote-platform.test.ts`、`ssh-probe-fallback.test.ts`，扩展 `remote-workspace` / `remote-sessions` / `remote-files` / `terminal` / `session-groups` 用例。
+- 验证：
+  - `npm run lint` 通过；`npm test` **87 文件 / 627 例全绿**；`npm run package` 成功。
+  - 真实 Windows 10 OpenSSH 主机（`192.168.0.224`，用户名 `chenk`，私钥 `~/.ssh/id_ed25519`，`pi.cmd` 位于 `C:\Users\chenk\.pi\agent\bin\pi.cmd`；仅临时验证，不写入交付代码）：
+    - 连接测试返回 `{ok:true, info:"Windows"}`；
+    - `runtimeApi.ensure({host, workspace:"C:\Users\chenk", createDirectory:false})` 成功启动远端 `pi --mode rpc`，`get_state` 返回模型 / Windows 会话文件 / `messageCount:0`；
+    - `listWorkspaceFiles(id, true)` 返回 4000 条相对路径；
+    - PowerShell 列会话脚本用临时 JSONL fixture 验证输出 6 段 TSV、解析出 cwd / session_info / 中文预览后清理；默认会话目录 fixture 经 `window.piApi.sshSessions("pc-win", true)` 返回 `ok:true / count:1 / name:"Win 会话" / cwd:"C:\\Users\\chenk" / preview:"Windows 远程预览"`；workspace 创建/已有目录/.pi 拦截（exit 6）、逐级 ReparsePoint 守卫、批量 `@` 读取（ok / missing / outside）与导出原始字节复制（115 字节 JSON 一致）均已实测；交互 PowerShell `Set-Location` 输出目录正确；临时文件已清理。
+  - 未验证项：Windows 远端真实模型对话（需调用模型 / token）未实跑；沿用既有 TODO P0 人工验收项。
 
 ### M102 @ 补全刷新新文件（2026-12-22）
 

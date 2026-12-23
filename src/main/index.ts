@@ -76,6 +76,7 @@ import {
 } from "./remote-files";
 import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
+import { buildPowerShellCommand } from "./remote-platform";
 import { prepareRemoteWorkspace } from "./remote-workspace";
 import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
 import { EmbeddedTerminalManager, MAX_TERMINAL_WRITE_BYTES } from "./embedded-terminal";
@@ -1216,6 +1217,35 @@ function registerRuntimeHandlers(): void {
         };
       }
       if (result.code !== 0) {
+        // Windows OpenSSH 的默认 shell 不支持 POSIX 测试命令（uname / printf），
+        // 但 SSH 连接本身可能已经成功：非 255（ssh 连接失败）时用 PowerShell 复测。
+        if (result.code !== 255) {
+          const windows = await runSshTarget(
+            target,
+            buildPowerShellCommand('Write-Output "Windows"'),
+            { timeoutMs: 8000, connectTimeoutSec: 8 },
+          );
+          if (windows.timedOut) {
+            return {
+              ok: false as const,
+              error: tm("main.sshTestTimeout", { seconds: 8 }),
+            };
+          }
+          if (windows.spawnError) {
+            return {
+              ok: false as const,
+              error: tm("main.sshTestFailed", { detail: windows.spawnError }),
+            };
+          }
+          const windowsInfo = windows.stdout
+            .split(/\r?\n/u)
+            .map((line) => line.trim())
+            .filter((line) => line !== "")
+            .pop();
+          if (windows.code === 0 && windowsInfo === "Windows") {
+            return { ok: true as const, info: windowsInfo };
+          }
+        }
         const detail =
           summarizeSshError(result.stderr) ||
           summarizeSshError(result.stdout) ||
@@ -1332,7 +1362,7 @@ function registerRuntimeHandlers(): void {
         // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
         const sessions = listed.rows.map((row) => ({
           path: row.path,
-          id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
+          id: row.path.replace(/^.*[\\/]/u, "").replace(/\.jsonl$/u, ""),
           cwd: row.cwd ?? "",
           timestamp: new Date(row.updatedAt).toISOString(),
           updatedAt: new Date(row.updatedAt).toISOString(),

@@ -105,7 +105,8 @@ export function baseName(path: string): string {
  * @returns 缩写后的路径。
  */
 export function tilde(path: string, home: string | undefined): string {
-  if (!home || home === "/") return path;
+  if (!home || home === "/" || home === "\\") return path;
   if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  const sep = home.includes("\\") ? "\\" : "/";
+  return path.startsWith(`${home}${sep}`) ? `~${path.slice(home.length)}` : path;
 }
