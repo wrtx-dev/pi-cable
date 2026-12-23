@@ -50,6 +50,7 @@ import type {
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { trimEventPayload, truncateForDisplay } from "./display-payload";
+import { buildDisplayMessagesFromEntries } from "./session-history";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
@@ -126,6 +127,30 @@ class TransportGoneError extends Error {
     super(message);
     this.name = "TransportGoneError";
   }
+}
+
+/** 单条 RPC 请求在限定时间内没有响应所抛出的错误。 */
+class RequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RequestTimeoutError";
+  }
+}
+
+/**
+ * 判断错误是否只是「Pi 版本不支持 get_entries」。
+ *
+ * 只认命令响应明确拒绝（`rejectedCommand === "get_entries"`）且错误原文是
+ * unknown / unsupported / not supported；超时、传输层断开或其它协议错误返回 false。
+ *
+ * @param error 捕获到的错误。
+ * @returns 可以安全退回 `get_messages` 时 true。
+ */
+function isUnsupportedEntriesError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const rejectedCommand = (error as Error & { rejectedCommand?: string }).rejectedCommand;
+  if (rejectedCommand !== "get_entries") return false;
+  return /unknown command|unsupported|not supported/i.test(error.message);
 }
 
 /**
@@ -247,7 +272,7 @@ export class PiService {
    * 启动子进程，并返回渲染进程所需的初始快照。
    *
    * 运行参数全部来自配置（§9.2）：可执行路径、工作目录、附加系统指令。
-   * 把 `get_state`、`get_messages`、`get_available_models`、
+   * 把 `get_state`、`getMessages()`（`get_entries` 重建完整历史）、`get_available_models`、
    * `get_available_thinking_levels` 四个请求合并，使首屏只需一轮往返。
    *
    * @param options.cwd 临时覆盖工作目录（§7.10）。不写配置，仅本次启动生效。
@@ -638,7 +663,12 @@ export class PiService {
     clearTimeout(pending.timer);
 
     if (record.success === false) {
-      pending.reject(new Error(String(record.error ?? tm("main.commandFailed", { command }))));
+      const error = new Error(String(record.error ?? tm("main.commandFailed", { command }))) as Error & {
+        rejectedCommand?: string;
+      };
+      // 标记拒绝来源命令，供调用方区分「旧版不支持该命令」与真实失败。
+      error.rejectedCommand = command;
+      pending.reject(error);
       return;
     }
 
@@ -671,7 +701,7 @@ export class PiService {
       // 先登记再发送：响应极快时不能与登记产生竞态。
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(tm("main.commandTimeout", { command, ms: timeoutMs })));
+        reject(new RequestTimeoutError(tm("main.commandTimeout", { command, ms: timeoutMs })));
       }, timeoutMs);
 
       this.pending.set(id, {
@@ -1028,13 +1058,34 @@ export class PiService {
   }
 
   /**
-   * 读取当前分支上的全部消息。
-   * @returns 按对话顺序排列的消息。
+   * 读取当前分支上的完整界面历史（含压缩前原始消息）。
+   *
+   * 不用 `get_messages` 作为主路径：它返回模型当前上下文，压缩后压缩前的消息
+   * 已被摘要替换，重开会话会只剩压缩点之后的内容（§7.9）。这里以 `get_entries`
+   * 的原始 entry 按当前 leaf 重建活动分支，`compaction` entry 还原成摘要卡片；
+   * 仅当响应缺少 `entries`（旧版 / 假传输层）或 Pi 明确不支持 `get_entries` 时退回
+   * `get_messages`（超时 / 传输层消失 / 普通协议错误原样上抛，不二次等待）。
+   *
+   * @returns 按对话顺序排列的消息；已做展示载荷裁剪（只影响 IPC，不改会话内容）。
    */
   async getMessages(): Promise<AgentMessage[]> {
+    try {
+      const data = await this.request<{ entries?: unknown; leafId?: unknown }>("get_entries");
+      if (Array.isArray(data?.entries)) {
+        const messages = buildDisplayMessagesFromEntries(data.entries, data.leafId);
+        // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
+        // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
+        return truncateForDisplay(messages);
+      }
+      this.emitStderr("[history] get_entries 响应缺少 entries，回退 get_messages\n");
+    } catch (error) {
+      // 只对「旧版 Pi 不支持 get_entries」降级；超时、传输层消失、普通拒绝必须原样上抛，
+      // 否则会再等一轮 120s 超时并掩盖真实错误。
+      if (!isUnsupportedEntriesError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      this.emitStderr(`[history] get_entries 不可用，回退 get_messages：${detail}\n`);
+    }
     const data = await this.request<{ messages?: AgentMessage[] }>("get_messages");
-    // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
-    // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
     return truncateForDisplay(data?.messages ?? []);
   }
 

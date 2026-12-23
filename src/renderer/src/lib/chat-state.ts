@@ -206,7 +206,7 @@ export function contentToText(content: (TextContent | ImageContent)[] | undefine
 /**
  * 从历史消息推导工具执行状态。
  *
- * `get_messages` 返回的是「调用 + 结果」两条消息，而界面希望以工具卡片呈现，
+ * 历史快照里是「调用 + 结果」两条消息，而界面希望以工具卡片呈现，
  * 因此这里把 `toolResult` 归并到对应 `toolCallId` 上，
  * 使历史会话与实时流式会话的渲染路径完全一致。
  *
@@ -278,7 +278,7 @@ function toEntries(
 /**
  * 判断一条历史 `bashExecution` 消息是否就是本次已完成的 `!command` 结果。
  *
- * 后台完成时 UI 仍保留着本地完成的卡片、而切回该运行时后 `get_messages`
+ * 后台完成时 UI 仍保留着本地完成的卡片、而切回该运行时后历史快照
  * 又带回同一条历史；两侧比对命令、退出码与输出即可避免重复显示。
  * `truncated` 在主进程展示裁剪后可能是 `{ fullChars }` 对象，按真值比较。
  *
@@ -529,7 +529,7 @@ function applyEvent(state: ChatState, event: PiSessionEvent, at: number): ChatSt
 
     case "compaction_end": {
       // 成功压缩：把摘要作为一条消息插到末尾，渲染成与历史会话
-      // （`get_messages` 给出的 `compactionSummary`）完全一致的卡片。
+      // （历史快照按原始 `compaction` entry 还原的 `compactionSummary`）完全一致的卡片。
       const summary = event.result?.summary?.trim();
       const last = state.entries[state.entries.length - 1];
       const alreadyShown =

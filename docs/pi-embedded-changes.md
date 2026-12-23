@@ -207,7 +207,7 @@ IPC 入口：`index.ts:395-398`（GET/UPDATE）、`:422-430`（skills）；prelo
 | 越界与二进制 | `file-mentions.ts:216-254` | `resolve`+`relative` 拒绝逃逸，`realpath` 二次校验；前 8KB 含 NUL 视为二进制 |
 | 生效入口 | `index.ts:775-783` | `prompt` / `steer` / `follow_up`；`bash` **不展开**（`:790-802`） |
 | `!command` | `lib/bash-input.ts:28-34` → `index.ts:790-802` → `pi-service.ts:857-874` | 用户直执行；命令超 8000 字符**拒绝**；超时 30 分钟 |
-| bash 输出进上下文 | Pi 侧写 `bashExecution` 消息 | 应用运行中渲染本地 `BashCard`，正常结束后追加本地 `bashExecution` 条目（与历史同构，`get_messages` 能读回）（`shared/types.ts:201-206`） |
+| bash 输出进上下文 | Pi 侧写 `bashExecution` 消息 | 应用运行中渲染本地 `BashCard`，正常结束后追加本地 `bashExecution` 条目（与历史同构，`getMessages()` 历史重建能读回）（`shared/types.ts:201-206`） |
 | `addendum` 段来源 | `system-prompt.ts:9-11` | 来自 `--append-system-prompt`，`SystemPromptDialog` 标注「来自设置页的附加指令」 |
 
 > 风险：`@` 展开是**串行阻塞式** `readFile`；`MAX_TOTAL_BYTES` 用 `stat().size` 计数而非实际读取字节；

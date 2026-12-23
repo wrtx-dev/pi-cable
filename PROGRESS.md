@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -94,6 +94,7 @@
 | M96 胶囊数字上下排列 | 胶囊宽度由约 44px 收窄到约 32px（`min-w-8`），当前第几个与总数上下排列、中间 1px 细分隔线；右侧预留最小 52px，4 位以上按位数加宽 | 已完成 |
 | M97 回到底部层级修复 | 「回到底部」按钮 `z-30` 高于吸顶过程折叠标题 `z-20`；矮对话区重叠时按钮不被遮挡且可点击 | 已完成 |
 | M98 顶栏 hover 背景统一 | 图标动作（侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 语言）统一 40×44 命中区 + 28×28 `rounded-md` hover/焦点视觉面（与语言按钮一致）；返回按钮高 28px；窗口按钮保持 44×44 | 已完成 |
+| M99 压缩后完整历史 | 会话重开 / 切回不再用 `get_messages`（模型当前上下文），改由 `get_entries` 按 `leafId→parentId` 重建活动分支：保留压缩前原文、`compaction` 原位转摘要卡、多次压缩保留多张卡；图片缓存延迟拼 data URL / 超大不缓存 / 活动运行时关闭清空；`get_entries` 仅缺 `entries` / 明确不支持时降级 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2956,6 +2957,22 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M99 会话重开保留压缩前完整历史（2026-12-22）
+
+- 现象 / 需求：会话有过压缩后重新打开（或切走再切回），历史消息只能看到压缩点之后（摘要 + 保留段）；压缩前原文丢失。根因：主进程 `getMessages()` 走 `get_messages`，Pi 文档明确它返回模型当前上下文（压缩前条目已被摘要替换）；完整原始历史在 `get_entries`。
+- 实现：
+  - 新增 `src/main/session-history.ts`（纯函数）：`activeBranchEntries(entries, leafId)` 按 `leafId → parentId` 回溯活动分支（`leafId: null` 为空；缺失 / 找不到回退最后一条，符合 Pi `buildSessionPath`；无 id 旧数据线性回退；visited 防循环）；`buildDisplayMessagesFromEntries` 顺序映射活动分支：`message` 保留非 `system` 的 `user/assistant/toolResult/bashExecution`（缺 content 补 `[]`），`compaction` 在原位转 `compactionSummary`（summary / tokensBefore / timestamp 毫秒），未知 / `custom` / `branch_summary` / `system` 跳过（界面本来不渲染）；多次压缩各留摘要卡，压缩前原文全保留。
+  - `PiService.getMessages()` 改以 `get_entries` 为主路径 → `buildDisplayMessagesFromEntries` → `truncateForDisplay`（仍只裁展示载荷）；仅在响应缺少 `entries` 或 Pi 明确拒绝不支持 `get_entries` 时退回 `get_messages` 并写 stderr 诊断。request 超时改用 `RequestTimeoutError`，`success:false` 响应标记 `rejectedCommand`；超时 / `TransportGoneError` / 普通协议拒绝原样上抛，不再二次等待 120s 或吞错误。
+  - 所有快照入口（启动、切换会话、分叉 / 克隆后重载、切回后台运行时）自动复用新的 `getMessages()`，无需改 IPC；实时压缩仍由 `compaction_end` 归并器插入摘要卡，与重建结果同构。
+  - 评审顺带修复：`image-store.ts` 只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存；`releaseCoalescer` 在活动运行时关闭时 `imageStore.clear()`（切走旧运行时不会误清新会话图片）。同步 `AGENTS.md` §5/§6.3/§7.1/§7.9（含性能表）/§7.12/§8、`README.md`、`docs/pi-embedded-changes.md` 与相关注释。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ①中：`get_entries` 全量原历史带来传输 / 解析 / 内存线性增长（尤其压缩过的远程大会话）；已在 §7.9 性能表记录代价与无体积上限，并做合成 30MB raw 基准；②低-中：`imageStore.put` 立即拼 data URL 且 `clear()` 无调用方；已改懒拼 / 超大不缓存 / 活动运行时关闭清空并补单测；③低：`catch {}` 过宽把超时 / 传输失败降级并二次等待；已按错误类型收窄并补普通拒绝 / 传输消失单测 + stderr 诊断；④低：AGENTS §7.1 与 `docs/pi-embedded-changes.md` 仍写 `get_messages`；已改。无未修项；残余代价（raw `get_entries` 全量、无体积上限）明确记入 §7.9 性能表。
+- 验证：
+  - `npm run lint` 通过；`npm test` **84 文件 / 598 例全绿**（新增 `session-history.test.ts` 5 例、`pi-service.history.test.ts` 5 例、`image-store.test.ts` 1 例、真实 Pi 冒烟 1 例）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 真实 Pi 子进程冒烟（新增）：手写 v3 会话（u1 → a1 → compaction c1 `firstKeptEntryId=c1` / tokensBefore 4321 → u2 → a2）并 `switch_session`；`getMessages()` 角色序 `[user, assistant, compactionSummary, user, assistant]`，摘要正文 / tokensBefore 4321 正确；`get_entries` 原始帧成功且含 compaction 原文与 `leafId`。
+  - 打包产物 + 假 pi（`get_messages` 故意只回 `[summary, u2, a2]`，`get_entries` 回完整原始路径）+ CDP：重开种子会话后 DOM 行依次显示「压缩前提问 / 压缩前回答 / 上下文已压缩（压缩前 4.3k tokens + 【早前对话摘要】）/ 压缩后提问 / 压缩后回答」，用户气泡 2 个，控制台零异常；命令日志含 `get_entries`、无 `get_messages`（证明未走兜底）。
+  - 合成 30MB raw 历史基准（vite-node，本机）：JSON parse 45ms、活动分支重建 <1ms、展示裁剪 <1ms、IPC 载荷 1.9MB、messages 32、rss 273MB / heapUsed 111MB；远程 / 80MB 级会话成本已在 §7.9 性能表注明。
+  - 未验证项：无新增人工验收项；远程超大会话重开耗时 / 内存未实测（已作为已知代价写入 §7.9 性能表）。
+
 ### M98 顶栏按钮 hover 背景统一（2026-12-22）
 
 - 需求：顶栏按钮的 hover 背景大小不一致，统一成和切换语言按钮一样。
@@ -3118,6 +3135,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 / 活动运行时关闭清空 + 单测；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M97，独立 subagent 只读评审） | 1 条：缺 M97 进度与审查记录 | 已补 M97 里程碑、验收与审查记录；评审确认 `z-30` 层级正确、无其他上下文冲突、不触碰 §0；lint/test 586/package/打包 CDP（56px 矮对话区重叠 20px 时按钮命中与点击）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M96，独立 subagent 只读评审） | 3 条：PROGRESS 缺 M96；AGENTS 旧类名 `w-11` 错误与 34px 预留/实际宽度混淆；多处注释仍描述单行「当前/总数」 | 全部修复：补 M96 验收与审查记录；文档改 `min-w-11` 并注明 34px 为预留、实际约 32–33px；注释改为上下排列描述；lint/test 586/package/打包 CDP（105 条 32×87、分隔线、预留 52、880 无重叠；8 条菜单重置）与 dev 启动通过 |

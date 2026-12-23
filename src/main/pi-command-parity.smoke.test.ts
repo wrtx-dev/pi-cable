@@ -490,4 +490,120 @@ describe.skipIf(!available)("RPC 复刻的 TUI 命令（真实 pi 子进程）",
     120_000,
   );
 
+  it(
+    "压缩历史：getMessages 通过 get_entries 保留压缩前原文 + 摘要 + 压缩后消息",
+    async () => {
+      const { service, recorder } = await startService();
+      try {
+        const now = Date.now();
+        const usage = {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        };
+        const path = join(sessionDir, "2026-01-01T00-00-00-000Z_compacted.jsonl");
+        const entries = [
+          {
+            type: "session",
+            version: 3,
+            id: "seed-compacted",
+            timestamp: new Date(now).toISOString(),
+            cwd: workspace,
+          },
+          {
+            type: "message",
+            id: "u1",
+            parentId: null,
+            timestamp: new Date(now).toISOString(),
+            message: { role: "user", content: "压缩前提问", timestamp: now },
+          },
+          {
+            type: "message",
+            id: "a1",
+            parentId: "u1",
+            timestamp: new Date(now + 1).toISOString(),
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "压缩前回答" }],
+              provider: "fake",
+              model: "fake-model",
+              stopReason: "stop",
+              usage,
+              timestamp: now + 1,
+            },
+          },
+          {
+            type: "compaction",
+            id: "c1",
+            parentId: "a1",
+            timestamp: new Date(now + 2).toISOString(),
+            summary: "早前对话摘要",
+            firstKeptEntryId: "c1",
+            tokensBefore: 4321,
+          },
+          {
+            type: "message",
+            id: "u2",
+            parentId: "c1",
+            timestamp: new Date(now + 3).toISOString(),
+            message: { role: "user", content: "压缩后提问", timestamp: now + 3 },
+          },
+          {
+            type: "message",
+            id: "a2",
+            parentId: "u2",
+            timestamp: new Date(now + 4).toISOString(),
+            message: {
+              role: "assistant",
+              content: [{ type: "text", text: "压缩后回答" }],
+              provider: "fake",
+              model: "fake-model",
+              stopReason: "stop",
+              usage,
+              timestamp: now + 4,
+            },
+          },
+        ];
+        await writeFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", "utf8");
+
+        const switched = await service.switchSession(path);
+        expect(switched.cancelled).toBe(false);
+
+        // 真实 Pi 的 get_messages 只返回模型当前上下文（摘要 + 压缩后消息）；
+        // 界面必须走 get_entries 才能拿回完整原始历史。
+        const messages = await service.getMessages();
+        expect(messages.map((message) => message.role)).toEqual([
+          "user",
+          "assistant",
+          "compactionSummary",
+          "user",
+          "assistant",
+        ]);
+        const summary = messages[2];
+        expect(summary?.role).toBe("compactionSummary");
+        if (summary?.role === "compactionSummary") {
+          expect(summary.summary).toContain("早前对话摘要");
+          expect(summary.tokensBefore).toBe(4321);
+        }
+        const serialized = JSON.stringify(messages);
+        expect(serialized).toContain("压缩前提问");
+        expect(serialized).toContain("压缩前回答");
+        expect(serialized).toContain("压缩后提问");
+        expect(serialized).toContain("压缩后回答");
+
+        const frame = recorder.responseFor("get_entries");
+        expect(frame?.success).toBe(true);
+        const data = frame?.data as { entries?: unknown[]; leafId?: unknown };
+        expect(Array.isArray(data?.entries)).toBe(true);
+        expect(JSON.stringify(data?.entries)).toContain("早前对话摘要");
+        expect(typeof data?.leafId).toBe("string");
+      } finally {
+        await service.stop();
+      }
+    },
+    120_000,
+  );
 });

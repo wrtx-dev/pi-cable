@@ -473,7 +473,7 @@ export function App(): JSX.Element {
   /**
    * 真正显示的 `!command` 卡片。
    *
-   * 后台完成的卡片与切回后 `get_messages` 带回的 `bashExecution` 历史可能重合：
+   * 后台完成的卡片与切回后历史快照带回的 `bashExecution` 历史可能重合：
    * 若历史里已经有同一条结果，就不再显示临时卡片，避免同一命令出现两张。
    */
   const visibleBash = useMemo(() => {

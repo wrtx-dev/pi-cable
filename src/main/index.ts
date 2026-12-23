@@ -272,6 +272,9 @@ function releaseCoalescer(runtimeId: string): void {
   eventCoalescers.delete(runtimeId);
   coalescer.flush();
   coalescer.dispose();
+  // 只在该运行时仍是活动会话时清图片缓存：切换时先摘除旧运行时不能误清
+  // 新活动会话刚拿到的图片 refs；活动运行时关闭 / 退出清理时旧图不再使用。
+  if (runtimeId === activeRuntimeId) imageStore.clear();
 }
 
 /**
@@ -650,7 +653,7 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     // 渲染层只为活动运行时的会话状态服务（其余事件在渲染层被 `id !== runtimeId` 丢掉），
     // 所以后台运行时的增量广播过去只是一次白白的结构化克隆 —— 一次工具输出
     // 最多 64KB，几个后台会话同时跑就是数倍的 IPC 流量。
-    // 切回后台会话时读取的是快照（`get_messages` / `get_state`），不依赖这些增量。
+    // 切回后台会话时读取的是快照（`getMessages()` 的历史重建 / `get_state`），不依赖这些增量。
     if (runtimeId !== activeRuntimeId) return;
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
   });

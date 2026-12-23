@@ -320,6 +320,7 @@ pi-agent-gui/
 │  │  ├─ event-coalescer.ts   # 流式合帧（33ms，§6.2）
 │  │  ├─ stream-throttle.ts   # 工具快照在解析前节流（§6.2）
 │  │  ├─ display-payload.ts   # 展示载荷裁剪 + 图片 LRU（§7.9）
+│  │  ├─ session-history.ts   # 按 leafId 重建活动分支完整历史（含压缩前原文，§6.3、§7.9）
 │  │  ├─ image-store.ts       # 被裁剪图片的按需取回
 │  │  ├─ file-mentions.ts     # `@file` 展开与 workspace 文件列表（§7.1）
 │  │  ├─ session-name.ts      # 会话名清洗与限长
@@ -477,14 +478,14 @@ pi --mode rpc
 | `steer` / `follow_up` | 流式中追加指令 | Composer「发送中追加」 |
 | `abort` | 停止当前运行 | Composer「停止」 |
 | `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态卡 + 会话信息弹窗（§7.13） |
-| `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
+| `get_messages` | 模型当前上下文消息（压缩后为摘要 + 保留段；仅兜底） | `get_entries` 缺 `entries` / Pi 不支持时回填 |
 | `new_session` | 新建会话 | Sidebar 新建 |
 | `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
 | `get_available_models` / `set_model` | 模型列表与切换 | 输入框选择器（§7.1）+ 循环快捷键（§7.13） |
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | 输入框选择器 + 循环快捷键（§7.13） |
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusCard（§7.9）+ 会话信息弹窗（§7.13） |
-| `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
+| `get_entries` | 读取会话原始 entry（含压缩前历史与分支）：重建界面完整历史 + 还原 system prompt | 会话重开 / 切换回填（§7.9）+ System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `export_html` | 导出会话为单文件 HTML | `/` 面板「导出会话」（§7.13） |
@@ -644,7 +645,7 @@ pi --mode rpc
   运行中卡片 / 完成结果不会串到新会话；切回去仍能看到，中止按钮只作用于所属运行时。
   运行时把「`!command` 正在执行」算作有任务，切走不会被回收杀掉。前台完成的结果
   直接追加为当前会话的 `bashExecution` 消息；后台完成保留卡片兜底，切回加载历史时
-  若 `get_messages` 已带回同一条结果（`bashExecutionMatchesResult`）则去重清除卡片。
+  若历史快照（`get_entries` 重建）已带回同一条结果（`bashExecutionMatchesResult`）则去重清除卡片。
   同一个运行时同时只允许一条 `!command` 在跑，已有命令运行时再次提交仍拒绝并提示先中止或等待。
 - **输入框历史命令**：`↑` / `↓` 浏览本次运行内发送过的内容（含 `!command` 直接执行，
   共用同一份历史）。语义与 shell 一致：`↑` 到最早一条停住、`↓` 越过最新一条回到
@@ -1371,8 +1372,14 @@ interface SystemPromptView {
     - `compaction_end` 成功 → 该卡片换成**摘要卡片**（默认展开，Markdown 渲染，可折叠，
       标题旁显示「压缩前 N tokens」）。摘要同时由归并器作为一条 `compactionSummary` 消息插入，
       因此会随消息流滚动、与历史会话里的同类卡片长得一样。
-    - 历史会话的摘要来自 `get_messages` 里 `role: "compactionSummary"` 的消息（Pi 自己会给），
-      所以切走再切回、重启应用后仍然看得到。
+    - **重开 / 切回后的完整历史**：`get_messages` 只返回模型当前上下文（压缩前消息已被摘要替换），
+      不能用于历史回填。主进程 `getMessages()` 改为 `get_entries` → `session-history.ts`
+      按当前 `leafId → parentId` 取活动分支（忽略废弃分支 / 非消息 entry / system），
+      把 `message` 原样还原并把 `compaction` entry 在原位转成 `compactionSummary` 卡片；
+      多次压缩各自保留摘要卡，压缩前原文全部保留，与实时压缩结束时看到的顺序一致。
+      仅当响应缺少 `entries` 或 Pi 明确不支持 `get_entries`（unknown / unsupported）时退回
+      `get_messages`，并在 stderr 写一条降级诊断；超时、传输层消失与其它拒绝原样上抛（不二次等待）。
+      所有快照路径（启动 / 切换 / 分叉克隆后重载 / 切回后台运行时）共用该结果（§8、§7.12）。
   - **压缩何时可用由 Pi 决定**：`prepareCompaction` 找不到切点（例如最近一条消息本身就撑满
     `keepRecentTokens`，或总量太小）就返回 `Nothing to compact (session too small)`。
     自测时若想稳定触发，需要在隔离的 agent 目录里把 `compaction.keepRecentTokens` 调小
@@ -1404,7 +1411,8 @@ interface SystemPromptView {
 |---|---|---|
 | 分帧 O(n) | 见 §6.2：分片数组 + 只在换行处 join | 50MB 一行 4.5s → 0.13s |
 | 展示载荷裁剪 | 主进程 `display-payload.ts`：图片 base64 清空 + 单个文本块上限 64KB（附 `truncated.fullChars`）；实时事件（`message_*` / `tool_execution_*`）走同一套规则 | IPC 载荷 50MB → 355KB |
-| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图 |
+| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB；只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存；活动运行时关闭时清空），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图；不复制每张图片的 data URL |
+| 压缩后历史重建 | `getMessages()` 走 `get_entries` → 按当前 `leafId→parentId` 取活动分支，`message` 原样保留、`compaction` 原位转 `compactionSummary`；`display-payload` 仅裁剪生成给 IPC 的那份（图片/文本上限同上） | 重开会话仍显示压缩前全部原文 + 摘要卡；合成 30MB raw：JSON parse 45ms、重建/裁剪 <1ms、IPC 载荷 1.9MB（vite-node 本机实测）；代价：首次加载需传输并解析整份原始会话（含废弃分支与压缩前内容，远程经 ssh stdout），耗时 / 内存随 raw 体积线性增长且无额外体积上限（超大 / 远程会话仍显示「载入中」提示） |
 | 消息列表虚拟化 | `ChatView` 用 `@tanstack/react-virtual` 按滚动位置渲染分块（折叠区算一块），`measureElement` 校正高度 | 1849 条不再整体挂载；不再需要「载入更早」按钮，生成中也不会把正在回看的内容顶走 |
 | Markdown 记忆化 | `MarkdownContent` 用 `React.memo`，流式增量时只重解析变化的那条 | 流式期间不再整列重解析 |
 | 后台刷新 | 切换会话只阻塞到「消息渲染完」，会话列表/统计/补全数据源 `void` 并发刷新 | 首屏不等三次往返 |
@@ -1764,7 +1772,7 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 - **只有活动运行时的事件过 IPC**：`runtime:event` / `runtime:status` / `runtime:stderr`
   只发当前显示的那个运行时的数据，其余在主进程直接丢弃 —— 渲染层只为活动会话维护状态，
   后台事件到了那边也会按 `runtimeId` 丢掉，白付一次结构化克隆（一条工具输出最多 64KB）。
-  切回后台会话时读的是快照（`get_messages` / `get_state`），不依赖期间的增量。
+  切回后台会话时读的是快照（`getMessages()` 的 `get_entries` 历史重建 / `get_state`），不依赖期间的增量。
   运行时**列表**变化（新建 / 命名 / `busy` 变化 / 关闭）仍然广播，走 `runtime:info`；
   扩展 UI 请求（`runtime:ext-ui`）也照常广播，因为它是「需要回答」的子协议。
 - 每个运行时的事件仍然带 `runtimeId`，所以将来若要显示后台活动的细节，不必改协议。
@@ -2017,7 +2025,7 @@ busy = streaming                                   // 正在生成
 
 - 状态：`messages`（含流式重建）、`toolCalls`（`Map<toolCallId, …>`）、`session`（当前会话信息）、`models` / `currentModel` / `thinkingLevel`、`isStreaming`、`pendingQueue`。
 - 统计状态（§7.9）：`stats`（`get_session_stats` 结果）、`throughput`（tok/s）、`workspace`（由 `sessions` 推导的当前 cwd）。
-- 初始化：`start()` → `get_state` + `get_messages` + `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
+- 初始化：`start()` → `get_state` + `getMessages()`（主进程以 `get_entries` 重建完整历史，含压缩前原文，§7.9）+ `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
