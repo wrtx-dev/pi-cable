@@ -152,7 +152,7 @@ export const IPC_WINDOW = {
 } as const;
 
 /**
- * 内嵌终端通道（实验分支，xterm.js + node-pty）。
+ * 内嵌终端通道（xterm.js + node-pty）。
  *
  * `CREATE` / `DISPOSE` 走 invoke（需要回执）；`WRITE` / `RESIZE` 走 send
  * （每次按键都等回执会让输入明显发涩）；`DATA` / `EXIT` 是主进程推送。

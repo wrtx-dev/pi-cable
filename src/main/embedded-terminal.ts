@@ -1,5 +1,5 @@
 /**
- * 内嵌终端后端（实验分支，AGENTS.md §7.15）。
+ * 内嵌终端后端（AGENTS.md §7.15）。
  *
  * 一个终端 = 一个 `node-pty` 伪终端进程：
  * - 本机：在当前 workspace 里启动登录 shell（`$SHELL -l`），拥有完整 TTY
