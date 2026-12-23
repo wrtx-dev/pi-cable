@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
 
 ---
 
@@ -93,6 +93,7 @@
 | M95 用户导航动态形态 | 阈值不再固定 6 条：按当前对话区高度计算指示块容量（600px 约 22 条；880×600 约 14 条），放不下才切胶囊；胶囊保持纵向但宽度收窄（`min-w-11` 约 44px，计数变长自然增宽），右侧预留随胶囊宽度动态加宽 | 已完成 |
 | M96 胶囊数字上下排列 | 胶囊宽度由约 44px 收窄到约 32px（`min-w-8`），当前第几个与总数上下排列、中间 1px 细分隔线；右侧预留最小 52px，4 位以上按位数加宽 | 已完成 |
 | M97 回到底部层级修复 | 「回到底部」按钮 `z-30` 高于吸顶过程折叠标题 `z-20`；矮对话区重叠时按钮不被遮挡且可点击 | 已完成 |
+| M98 顶栏 hover 背景统一 | 图标动作（侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 语言）统一 40×44 命中区 + 28×28 `rounded-md` hover/焦点视觉面（与语言按钮一致）；返回按钮高 28px；窗口按钮保持 44×44 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2955,6 +2956,20 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M98 顶栏按钮 hover 背景统一（2026-12-22）
+
+- 需求：顶栏按钮的 hover 背景大小不一致，统一成和切换语言按钮一样。
+- 实现：
+  - `MainHeader.tsx` 抽出 `headerIconButtonClass`（`no-drag group flex h-11 w-10`，40×44 命中区）与 `headerIconSurfaceClass`（`flex size-7 rounded-md`，28×28 视觉面，`group-hover:bg-accent group-hover:text-foreground`、`group-focus-visible:ring-2 group-focus-visible:ring-ring`）。
+  - `IconAction`（侧栏收起 / 文件夹 / 终端 / System Prompt / 设置）、主题按钮、语言按钮全部改用同一套：外层 40×44 可点，hover 背景 / 键盘焦点环都落在居中 28×28 视觉面上；禁用态 `opacity-40` 仍在外层。
+  - 设置页「返回」文字按钮改 `h-7`（28px 高）；Windows / Linux 窗口控制按钮保持 44×44 整格 hover。
+  - `AGENTS.md` §7.5 补「顶栏按钮 hover 背景统一」约定。
+- 独立评审（§16.4，subagent 只读）：无问题（核对命中区/视觉面、焦点环、禁用态、Radix 菜单触发、no-drag/双击、880px 布局、窗口控制、文档一致性与 §0 红线）；无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 586 例全绿**；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi + CDP：逐个 hover 顶栏 7 个按钮（折叠侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 界面语言），外层均为 40×44，唯一着色元素均为居中 `SPAN`，实测均 **28×28**、圆角约 7.6px、背景均为 `rgb(234,233,230)`（`--accent`）；Tab 聚焦时焦点环 2px 出现在该 28×28 视觉面（按钮本身无阴影）；设置页返回按钮 61×28；控制台零异常。
+  - 未验证项：无。
+
 ### M97 修复吸顶过程标题遮挡「回到底部」按钮（2026-12-22）
 
 - 现象：展开过程折叠组后标题条 `sticky top-0 z-20` 吸顶；对话区被压矮（扩展抽屉 / 内嵌终端等）时，「回到底部」按钮（`absolute bottom-4`，原本无 `z-index`）与标题条重叠的部分被标题条盖住/抢走点击。
@@ -3103,6 +3118,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M97，独立 subagent 只读评审） | 1 条：缺 M97 进度与审查记录 | 已补 M97 里程碑、验收与审查记录；评审确认 `z-30` 层级正确、无其他上下文冲突、不触碰 §0；lint/test 586/package/打包 CDP（56px 矮对话区重叠 20px 时按钮命中与点击）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M96，独立 subagent 只读评审） | 3 条：PROGRESS 缺 M96；AGENTS 旧类名 `w-11` 错误与 34px 预留/实际宽度混淆；多处注释仍描述单行「当前/总数」 | 全部修复：补 M96 验收与审查记录；文档改 `min-w-11` 并注明 34px 为预留、实际约 32–33px；注释改为上下排列描述；lint/test 586/package/打包 CDP（105 条 32×87、分隔线、预留 52、880 无重叠；8 条菜单重置）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M95 第 1 轮，独立 subagent 只读评审） | 5 条：形态切换菜单状态残留自动弹出；§7.1 重写误删激活/跳转/性能条款；1000+ 条时预留压气泡；文档计数宽度不实；缺 M95 进度 | 全部修复：`CapsuleNav` 子组件卸载重置；恢复三条规范；动态 `userNavCapsuleReservePx` + 单测；修正文档；补验收与记录 |

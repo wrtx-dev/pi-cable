@@ -43,6 +43,24 @@ import { nextWindowControlIndex } from "@renderer/lib/window-controls-nav";
 import { cn } from "@renderer/lib/utils";
 
 /**
+ * 顶栏图标动作按钮的统一命中区（44×40，与窗口按钮同高）。
+ *
+ * hover 背景不铺满命中区，而是由内部 28×28 的视觉面承担（见下一常量），
+ * 这样所有顶栏图标（含主题 / 语言菜单）的 hover 背景大小一致。
+ */
+const headerIconButtonClass =
+  "no-drag group flex h-11 w-10 items-center justify-center focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
+
+/**
+ * 顶栏图标动作按钮的统一视觉面：28×28 `rounded-md`。
+ *
+ * 与语言按钮的 hover 背景完全同尺寸（`size-7 rounded-md`），
+ * hover / 键盘聚焦的反馈都落在这块视觉面上，而不是外层 40×44 命中区。
+ */
+const headerIconSurfaceClass =
+  "flex size-7 items-center justify-center rounded-md transition-colors group-hover:bg-accent group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring";
+
+/**
  * 单个窗口按钮。
  *
  * @param props.label 可访问性标签。
@@ -174,12 +192,11 @@ function IconAction({
         disabled={disabled}
         aria-label={label}
         className={cn(
-          "no-drag flex h-11 w-10 items-center justify-center transition-colors",
-          "hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
+          headerIconButtonClass,
           active ? "text-foreground" : "text-muted-foreground",
         )}
       >
-        {children}
+        <span className={headerIconSurfaceClass}>{children}</span>
       </button>
     </Tooltip>
   );
@@ -284,7 +301,7 @@ export function MainHeader({
           <button
             type="button"
             onClick={onBackToChat}
-            className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="no-drag flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             aria-label={t("titlebar.back")}
             title={t("titlebar.backTooltip")}
           >
@@ -357,18 +374,17 @@ export function MainHeader({
                 <button
                   type="button"
                   aria-label={t("titlebar.theme")}
-                  className={cn(
-                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-                    "hover:bg-accent hover:text-foreground",
-                  )}
+                  className={cn(headerIconButtonClass, "text-muted-foreground")}
                 >
-                  {theme === "dark" ? (
-                    <Moon className="size-4" />
-                  ) : theme === "light" ? (
-                    <Sun className="size-4" />
-                  ) : (
-                    <Monitor className="size-4" />
-                  )}
+                  <span className={headerIconSurfaceClass}>
+                    {theme === "dark" ? (
+                      <Moon className="size-4" />
+                    ) : theme === "light" ? (
+                      <Sun className="size-4" />
+                    ) : (
+                      <Monitor className="size-4" />
+                    )}
+                  </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-40">
@@ -397,12 +413,11 @@ export function MainHeader({
                 <button
                   type="button"
                   aria-label={t("titlebar.language")}
-                  className={cn(
-                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-                    "hover:bg-accent hover:text-foreground",
-                  )}
+                  className={cn(headerIconButtonClass, "text-muted-foreground")}
                 >
-                  <Languages className="size-4" />
+                  <span className={headerIconSurfaceClass}>
+                    <Languages className="size-4" />
+                  </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">

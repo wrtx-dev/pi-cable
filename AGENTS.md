@@ -978,6 +978,11 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
+- **顶栏按钮 hover 背景统一**：图标动作（收起侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 界面语言）
+  均以 40×44 外层作为命中区，实际 hover / 焦点视觉面是居中的 28×28 `rounded-md`
+  （`headerIconButtonClass` / `headerIconSurfaceClass`），与界面语言按钮完全一致
+  （不再出现 40×44 整块 hover 与 28×28 混用）；禁用态 `opacity-40`，焦点环 `ring-2` 落在 28×28
+  视觉面上；设置页「返回」为 28px 高文字按钮；Windows / Linux 窗口控制按钮仍保持 44×44 整格 hover。
 - `⌨` 是**系统终端入口**（§7.8：本机 / 远程 `ssh -t`）；内嵌终端的开关是输入框下方独立的「终端」按钮（§7.15），
   面板头部也保留「在系统终端中打开」。
 - 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
