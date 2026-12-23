@@ -274,6 +274,7 @@ interface PiTransport {
 
 ```
 pi-agent-gui/
+├─ .gitattributes       # 统一 LF 行尾（Windows 检出也不变成 CRLF，§13）
 ├─ .github/
 │  └─ workflows/
 │     └─ release-package.yml # release/* 分支自动打包（macOS / Windows / Linux + MSIX，§11.2）
@@ -313,6 +314,7 @@ pi-agent-gui/
 │  ├─ embedded-terminal.ts # 内嵌终端 PTY 管理器（node-pty；本地 shell / ssh；§7.15）
 │  │  ├─ system-prompt.ts    # 重放 system entry → SystemPromptView；附加指令文件读写
 │  │  ├─ pi-transport.ts     # PiTransport 接口 + LocalProcessTransport
+│  │  ├─ windows-spawn.ts    # Windows 可执行文件解析（pi.cmd）与批处理经 cmd.exe 启动（§6.1）
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
 │  │  ├─ pi-runtime-settings.ts # 运行时四开关的视图归一化（只读 get_state）
 │  │  ├─ pi-agent-config.ts  # 只读：定位/解析 Pi 的配置文件（§0 红线，不写）
@@ -431,6 +433,15 @@ pi --mode rpc
   `~/.local/bin` 或 nvm 目录里 —— 于是「`npm start` 能跑、dmg 报找不到 pi」。
   修法是把登录 shell（`$SHELL -ilc 'printf %s "$PATH"'`，3s 超时）的 PATH 与一组常见
   工具目录合并前置进 `process.env.PATH`；只影响本进程与子进程，**不写任何配置文件**。
+  - Windows 不探测 POSIX 登录 shell（`$SHELL` 不可用），直接合并候选目录（含
+    `%USERPROFILE%\.pi\agent\bin`、`%APPDATA%\npm`、`%LOCALAPPDATA%\pi-node\current`），
+    候选目录之间必须用平台分隔符 `;`。
+- **Windows 可执行文件启动**（`windows-spawn.ts`）：Windows 版 `pi` 的官方启动器是
+  `pi.cmd`（裸名 `pi` 可能是不可执行的 POSIX 脚本）。Node 22 禁止直接 `spawn` `.cmd` / `.bat`
+  （同步 `EINVAL`），因此本地探测（`probe.ts`）、RPC 传输（`pi-transport.ts`）与 CLI（`pi-cli.ts`）
+  统一经 `spawnExecutable`：先按 PATH + PATHEXT 解析真实可执行文件（无扩展名的路径补 `.cmd` / `.exe`），
+  批处理再经 `cmd.exe /d /e:on /v:off /s /c` 启动，参数按批处理二次解析规则转义
+  （双引号包裹 + 双引号翻倍 + `%` 阻断展开；拒绝含换行的参数）。所有子进程默认 `windowsHide: true`。
 - **同样要补 `SSH_AUTH_SOCK`**：Finder 启动的应用不继承 ssh-agent 的 socket，
   私钥带口令、只加载在 agent 里时必然连不上。`ensureSshAgent()` 依次尝试
   `launchctl getenv SSH_AUTH_SOCK` 与 `/private/tmp/com.apple.launchd.*/Listeners`，
@@ -1224,6 +1235,8 @@ interface WorkspaceGroup {
 - **设置页提供「检测已安装」**（`system:detect-terminals`）：只读扫描 macOS 的
   `/Applications`、`~/Applications` 下的已知 `.app`，以及 PATH 里的已知可执行文件，
   列出真实存在的终端；点一项就填进 `backend.terminal`（仍可手改）。
+  Windows 上列出 Windows Terminal（PATH 中的 `wt.exe`；Store 应用执行别名用 `access(F_OK)`
+  检测，`existsSync`/`stat` 会因其重解析点属性报 EACCES）。
   扫描只在用户点开下拉时执行，不随设置页加载跑；一个都没找到时提示可直接填路径。
 - 各终端的「指定工作目录」参数不同，按已知类型映射（`ghostty`、`gnome-terminal`、`alacritty` 用 `--working-directory=`、`konsole --workdir`、`kitty --directory`、`wezterm start --cwd`）。
 - `x-terminal-emulator` 是 Debian 的符号链接封装，参数是否成立取决于它指向的真实终端：先 `realpath` 解析，命中已知终端就用它的专用参数，否则用通用的 `-e sh -c 'cd <dir> && exec $SHELL'`。
@@ -1507,7 +1520,7 @@ Pi 的会话归属于一个工作目录（`cwd`）。当前实现只在子进程
 | 3 | 进程 cwd | 仅当它不是家目录、`/`、`/tmp` 等「不像工作目录」的路径 |
 | 4 | 无 | 候选为空；欢迎页照常显示（`health.workspace.path === null`） |
 
-判定「不像工作目录」的路径：`/`、`$HOME`、`/tmp`、`$HOME/.config` 等系统位置。
+判定「不像工作目录」的路径：`/`、`$HOME`、`/tmp`、`$HOME/.config` 等系统位置；Windows 上还包括盘符根目录（`C:\`）与 `%windir%`（路径比较大小写不敏感）。`prepareWorkspace` 支持 `~/` 与 `~\` 前缀展开到家目录。
 
 **两类候选的校验规则不同，不要合并**：
 
@@ -2126,7 +2139,7 @@ busy = streaming                                   // 正在生成
 - 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
-  - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释。
+  - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释（Windows 上用户配置的 `.cmd`/`.bat` 终端经 `cmd.exe` 启动时也按批处理转义规则处理参数，§6.1）。
   - 内嵌终端（§7.15）：`terminal:write` 只接受已创建的 id 与字符串（≤1MiB UTF-8 字节），`resize` 尺寸夹紧；`create` 不接受路径 /
     shell / 主机，只从活动运行时取目标；PTY 本身是用户显式打开的交互式 shell（可输入任意命令是终端语义，不是额外授权）。
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。

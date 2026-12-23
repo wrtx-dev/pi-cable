@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   baseName,
+  defaultTerminalLaunch,
   knownTerminalArgs,
   knownTerminalCommandArgs,
   remoteTerminalArgv,
@@ -90,6 +91,31 @@ describe("resolveConfiguredTerminal", () => {
       file: "wt",
       args: ["-d", "C:\\w"],
     });
+  });
+});
+
+describe("defaultTerminalLaunch", () => {
+  it("Windows 默认 cmd 安全引用目录并用 verbatim 命令串启动", () => {
+    const dir = "C:\\w\\p&echo pwned";
+    expect(defaultTerminalLaunch("win32", dir)).toEqual({
+      file: "cmd.exe",
+      args: [
+        "/d",
+        "/e:on",
+        "/v:off",
+        "/s",
+        "/c",
+        `"start "" cmd /K cd /d "${dir}""`,
+      ],
+      windowsVerbatimArguments: true,
+    });
+    // `%` 必须阻断展开，`!` 依赖 /v:off 保持字面量。
+    expect(defaultTerminalLaunch("win32", "C:\\100%\\x")?.args.at(-1)).toContain("%cd:~,%");
+    expect(defaultTerminalLaunch("darwin", "/w")).toEqual({
+      file: "open",
+      args: ["-a", "Terminal", "/w"],
+    });
+    expect(defaultTerminalLaunch("linux", "/w")).toBeNull();
   });
 });
 

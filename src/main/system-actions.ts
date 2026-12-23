@@ -9,15 +9,15 @@
  *    避免路径里的空格、引号、`;` 等被解释成命令。
  */
 
-import { spawn } from "node:child_process";
 import { access, chmod, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, posix, join } from "node:path";
 import { shell } from "electron";
 import { tm } from "./i18n";
 import { isValidSshAlias } from "./ssh-config";
 import { buildSshInvocation } from "./ssh-targets";
+import { resolveExecutablePath, spawnExecutable } from "./windows-spawn";
 import {
   defaultTerminalLaunch,
   knownTerminalArgs,
@@ -90,11 +90,25 @@ export async function cleanupRemoteTerminalTempDirs(): Promise<void> {
  * @returns 存在且可执行时返回 true。
  */
 async function isExecutable(bin: string): Promise<boolean> {
+  // Windows：按 PATH + PATHEXT 解析（wt.exe / cmd.exe / 自定义 .cmd 路径），
+  // 不能用 POSIX 的 `:` 拆分 PATH（会把 `C:\…` 拆坏），X_OK 在 Windows 上也不检查 ACL。
+  if (process.platform === "win32") {
+    const resolved = resolveExecutablePath(bin);
+    const hasPath = /[\\/]/u.test(resolved) || /^[A-Za-z]:/u.test(resolved);
+    if (!hasPath) return false;
+    try {
+      // access(F_OK) 而不是 stat：Store 应用执行别名（wt.exe）的 stat 会报 EACCES。
+      await access(resolved, constants.F_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   // 含路径分隔符时按绝对/相对路径检查，否则逐个 PATH 目录试。
-  const candidates = bin.includes("/")
+  const candidates = /[\\/]/u.test(bin)
     ? [bin]
     : (process.env.PATH ?? "")
-        .split(":")
+        .split(delimiter)
         .filter(Boolean)
         .map((dir) => `${dir}/${bin}`);
 
@@ -124,6 +138,7 @@ function launchDetached(
   args: string[],
   cwd?: string,
   env?: NodeJS.ProcessEnv,
+  windowsVerbatimArguments = false,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -135,7 +150,7 @@ function launchDetached(
     };
 
     try {
-      const child = spawn(bin, args, {
+      const child = spawnExecutable(bin, args, {
         // 不继承 stdio：终端自己接管界面，我们不需要也不应该读它的输出。
         stdio: "ignore",
         detached: true,
@@ -144,6 +159,10 @@ function launchDetached(
         // 环境变量沿用当前进程，保证终端里继承到同样的 PATH 与配置；
         // 远程终端带 askpass 时传入含 SSH_ASKPASS / 密码变量的副本。
         env: env ?? process.env,
+        // 终端窗口是用户要看的东西，不能隐藏控制台窗口。
+        windowsHide: false,
+        // 默认 Windows 终端已自带完整命令行引号，需要原样交给 cmd.exe /c。
+        ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
@@ -178,10 +197,20 @@ function launchDetached(
  * @returns 真实路径；无法解析时为 null。
  */
 async function resolveRealPath(bin: string): Promise<string | null> {
-  const candidates = bin.includes("/")
+  if (process.platform === "win32") {
+    const resolved = resolveExecutablePath(bin);
+    const hasPath = /[\\/]/u.test(resolved) || /^[A-Za-z]:/u.test(resolved);
+    if (!hasPath) return null;
+    try {
+      return await realpath(resolved);
+    } catch {
+      return null;
+    }
+  }
+  const candidates = /[\\/]/u.test(bin)
     ? [bin]
     : (process.env.PATH ?? "")
-        .split(":")
+        .split(delimiter)
         .filter(Boolean)
         .map((dir) => `${dir}/${bin}`);
 
@@ -204,10 +233,17 @@ async function resolveRealPath(bin: string): Promise<string | null> {
 async function runLaunch(launch: TerminalLaunch): Promise<string | null> {
   // 只对「按名字找」的路径做可执行探测：绝对路径交给 spawn 自己报错，
   // 这样 `open -a`、`.app` 之类不适用 PATH 探测的入口不会被误判。
-  if (!launch.file.includes("/") && launch.file !== "open" && launch.file !== "cmd") {
+  const hasPath = /[\\/]/u.test(launch.file) || /^[A-Za-z]:/u.test(launch.file);
+  if (!hasPath && launch.file !== "open") {
     if (!(await isExecutable(launch.file))) return tm("main.termNotFound");
   }
-  return launchDetached(launch.file, launch.args, launch.cwd, launch.env);
+  return launchDetached(
+    launch.file,
+    launch.args,
+    launch.cwd,
+    launch.env,
+    launch.windowsVerbatimArguments === true,
+  );
 }
 
 /**
@@ -300,7 +336,9 @@ export function planMacCommandScript(
   for (const spec of secretSpecs) {
     const value = envOverrides?.[spec.key];
     if (value === undefined) continue;
-    const filePath = join(dir, spec.fileName);
+    // 这是 macOS 的 `.command` 脚本，路径一律用 POSIX 分隔符（在非 macOS 上跑单测时
+    // `path.join` 会得到反斜杠，脚本内容就错了）。
+    const filePath = posix.join(dir.replace(/\\/gu, "/"), spec.fileName);
     secretFiles.push({ path: filePath, value });
     lines.push(`export ${spec.key}="$(cat ${shellQuote(filePath)})"`);
     lines.push(`rm -f ${shellQuote(filePath)}`);

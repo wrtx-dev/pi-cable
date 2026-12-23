@@ -4,6 +4,8 @@
  * 只测纯解析函数：真读 `~/.ssh/config` 的行为在集成里验证。
  */
 
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isValidSshAlias, parseIncludeDirectives, parseSshConfigHosts } from "./ssh-config";
 
@@ -40,10 +42,10 @@ describe("parseSshConfigHosts", () => {
 
 describe("parseIncludeDirectives", () => {
   it("展开 ~ 并按基准目录解析相对路径", () => {
-    const dir = "/home/u/.ssh";
+    const dir = resolve("/home/u/.ssh");
     const paths = parseIncludeDirectives("Include conf.d/*\nInclude ~/other.conf", dir);
-    expect(paths[0]).toBe("/home/u/.ssh/conf.d/*");
-    expect(paths[1]?.endsWith("/other.conf")).toBe(true);
+    expect(paths[0]).toBe(resolve(dir, "conf.d/*"));
+    expect(paths[1]).toBe(resolve(homedir(), "other.conf"));
   });
 
   it("没有 Include 时返回空数组", () => {

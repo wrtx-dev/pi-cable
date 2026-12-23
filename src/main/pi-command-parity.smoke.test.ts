@@ -22,7 +22,6 @@
  * 本机没装 `pi` 时整组跳过。
  */
 
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,34 +29,24 @@ import { afterAll, describe, expect, it } from "vitest";
 import { defaultSettings } from "./config-store";
 import { LocalProcessTransport } from "./pi-transport";
 import { PiService } from "./pi-service";
+import { runPiVersion } from "./probe";
 import type { SessionIndex } from "./session-index";
 import { RecordingTransport } from "./testing/recording-transport";
 
-/**
- * 本机是否装了 `pi`。
- *
- * @returns 可执行且打印版本时为 true。
- */
-function hasPi(): boolean {
-  try {
-    execFileSync(process.env.PI_GUI_PI_PATH?.trim() || "pi", ["--version"], {
-      stdio: "ignore",
-      timeout: 10_000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const available = hasPi();
+// 本机是否装了 `pi`：复用探针（Windows 上需经 windows-spawn 解析 pi.cmd，
+// 直接 execFileSync("pi") 会得到 ENOENT/EINVAL，导致整组冒烟在 Windows 上静默跳过）。
+const available = (
+  await runPiVersion("", process.cwd(), process.env.PI_GUI_PI_PATH?.trim() || undefined)
+).ok;
 const base = available ? await mkdtemp(join(tmpdir(), "pi-cable-parity-")) : "";
 const sessionDir = join(base, "sessions");
 const userData = join(base, "userdata");
 const workspace = join(base, "workspace");
 
 afterAll(async () => {
-  if (base) await rm(base, { recursive: true, force: true });
+  // Windows 上刚被 taskkill 的子进程可能还短暂占用 workspace 目录（EBUSY），
+  // 重试几次等句柄释放（测试夹具清理失败不应变成套件失败）。
+  if (base) await rm(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 });
 
 /**

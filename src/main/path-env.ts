@@ -85,9 +85,17 @@ function candidateDirs(platform: NodeJS.Platform = process.platform): string[] {
     join(home, ".bun", "bin"),
     join(home, ".npm-global", "bin"),
   ];
-  // POSIX 专属目录只在 macOS / Linux 加：Windows 上塞 `C:` 之外的分隔符
-  // 只会污染 PATH（review 指出的整类问题）。
-  if (platform === "win32") return common;
+  // Windows：补上 npm 全局 bin（`npm i -g` 装的 pi 落在这里）与 Pi 自带 Node 目录。
+  // 这些都是本机绝对路径，不依赖 shell 的 PATH。
+  if (platform === "win32") {
+    const appData = process.env.APPDATA?.trim();
+    const localAppData = process.env.LOCALAPPDATA?.trim();
+    return [
+      ...common,
+      ...(appData ? [join(appData, "npm")] : []),
+      ...(localAppData ? [join(localAppData, "pi-node", "current")] : []),
+    ];
+  }
   return [...common, "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"];
 }
 
@@ -137,11 +145,21 @@ function loginShellPath(shell: string): Promise<string | null> {
  * 副作用：修改 `process.env.PATH`。必须在任何 `pi` / `ssh` / 终端子进程启动之前调用。
  */
 export async function ensureToolPath(): Promise<void> {
-  const shell = process.env.SHELL?.trim() || "/bin/sh";
-  const fromShell = await loginShellPath(shell);
+  // Windows 没有 POSIX 登录 shell（Git Bash 的 `$SHELL` 在这里也解析不到），
+  // 且 GUI 进程本就继承注册表里的用户 PATH；直接跳过 shell 探测，只合并候选目录。
+  const fromShell =
+    process.platform === "win32"
+      ? null
+      : await loginShellPath(process.env.SHELL?.trim() || "/bin/sh");
   // 顺序：登录 shell 的 PATH 在前（包含用户自己的工具链），
   // 其次是我们列出的常见目录，最后才是进程原有的 PATH。
-  process.env.PATH = mergePathValues([fromShell ?? undefined, candidateDirs().join(":"), process.env.PATH]);
+  // 注意候选目录之间必须用平台分隔符（Windows 是 `;`）：用 `:` 会把 `C:\…` 拼坏，
+  // 整段变成一条无效 PATH（system32 与 pi 都会从 PATH 里掉出去）。
+  process.env.PATH = mergePathValues([
+    fromShell ?? undefined,
+    candidateDirs().join(delimiter),
+    process.env.PATH,
+  ]);
 }
 
 /**

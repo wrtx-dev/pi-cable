@@ -155,6 +155,8 @@ describe("红线守卫（§0：不侵入 Pi）", () => {
       "probe.ts",
       "pi-cli.ts",
       "pi-transport.ts",
+      // Windows 可执行文件解析与 .cmd/.bat 经 cmd.exe 启动（只拉起子进程，不写配置）。
+      "windows-spawn.ts",
       // 一次性子进程登记表（只做进程信号与登记，不触碰 Pi 配置）。
       "child-registry.ts",
       "system-actions.ts",

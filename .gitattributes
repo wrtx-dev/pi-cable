@@ -1,0 +1,23 @@
+# 行尾统一为 LF（AGENTS.md §13 格式门禁）。
+# Windows 上 core.autocrlf=true 时也必须按 LF 检出，否则 `npm run lint`
+# 的格式检查会把整个仓库判成 CRLF 失败。
+* text=auto eol=lf
+
+# 二进制资源不做行尾转换。
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.exe binary
+*.dll binary
+*.node binary
+*.pdb binary
+*.so binary
+*.dylib binary

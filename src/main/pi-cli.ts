@@ -13,9 +13,10 @@
  *   agent 目录；`PI_GUI_AGENT_DIR` 仅影响本应用的文件读写与 RPC 主会话（§19.1）。
  */
 
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { tm } from "./i18n";
+import { spawnExecutable } from "./windows-spawn";
 
 /** 一次 CLI 调用的结果。 */
 export interface PiCliResult {
@@ -68,14 +69,28 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
       resolve({ code: null, stdout: "", stderr: "", timedOut: false, cancelled: true });
       return;
     }
-    const child = spawn(exe, fullArgs, {
-      cwd: options.cwd,
-      // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      // 独立进程组：killing 整组时能带上 npm / 浏览器回调服务等孙进程。
-      detached: process.platform !== "win32",
-    });
+    // Windows 上 pi 是 `pi.cmd`：需经 windows-spawn 解析并走 cmd.exe（否则 EINVAL）。
+    let child: ChildProcess;
+    try {
+      child = spawnExecutable(exe, fullArgs, {
+        cwd: options.cwd,
+        // 环境沿用当前进程：CLI 依赖 PI_* 与各 provider 的密钥变量。
+        env: process.env,
+        stdio: ["ignore", "pipe", "pipe"],
+        // 独立进程组：killing 整组时能带上 npm / 浏览器回调服务等孙进程。
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      resolve({
+        code: null,
+        stdout: "",
+        stderr: tm("main.cliFailed", {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+        timedOut: false,
+      });
+      return;
+    }
     // 登记到退出清理表：`pi mcp login` 可以等待 300s，退出时不能把它留成孤儿。
     trackChild(child, { group: true });
 
@@ -133,13 +148,13 @@ export function runPi(args: string[], options: PiCliOptions = {}): Promise<PiCli
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (stdoutBytes < LIMIT) {
         stdoutChunks.push(chunk);
         stdoutBytes += chunk.length;
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       if (stderrBytes < LIMIT) {
         stderrChunks.push(chunk);
         stderrBytes += chunk.length;

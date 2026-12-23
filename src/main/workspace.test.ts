@@ -1,8 +1,8 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { resolveInitialWorkspace } from "./workspace";
+import { isNotAWorkspace, resolveInitialWorkspace } from "./workspace";
 import { defaultSettings } from "./config-store";
 
 /**
@@ -23,6 +23,19 @@ const settingsWith = (patch: { cwd?: string; lastWorkspace?: string }) => {
   settings.backend.lastWorkspace = patch.lastWorkspace ?? "";
   return settings;
 };
+
+describe("isNotAWorkspace", () => {
+  it.skipIf(process.platform !== "win32")(
+    "Windows 系统目录 / 大小写不同的家目录不算 workspace",
+    () => {
+      const windir = process.env.windir ?? process.env.WINDIR ?? "C:\\Windows";
+      expect(isNotAWorkspace(join(windir, "System32"))).toBe(true);
+      // %windir% 通常是全大写，进程 cwd 可能是首字母大写：大小写不敏感比较。
+      expect(isNotAWorkspace(join(windir, "System32").toLowerCase())).toBe(true);
+      expect(isNotAWorkspace(homedir().toLowerCase())).toBe(true);
+    },
+  );
+});
 
 describe("resolveInitialWorkspace", () => {
   it("config.cwd 优先，且不校验存在性（由 start() 报错）", () => {

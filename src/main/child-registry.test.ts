@@ -84,9 +84,10 @@ describe("child-registry", () => {
       expect(alive(plain)).toBe(true);
       if (process.platform !== "win32") expect(pidAlive(grandchildPid)).toBe(true);
 
-      // 开始清理；在宽限期内再登记一个迟到子进程，清理必须等它被回收。
+      // 开始清理；清理期间（在宽限期内）再登记一个迟到子进程，清理必须等它被回收。
+      // 立刻登记而不是等 40ms：Windows 上 taskkill /F 瞬间完成，等一下就错过了清理窗口，
+      // 迟到进程会在清理函数返回后才登记（测试会因事件循环时序假失败）。
       const terminating = terminateTrackedChildren(200);
-      await new Promise((resolve) => setTimeout(resolve, 40));
       const late = spawnSleeper();
       trackChild(late, { group: process.platform !== "win32" });
 

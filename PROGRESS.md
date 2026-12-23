@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-23（M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-23（M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -100,6 +100,7 @@
 | M102 @ 补全强制刷新 | 打开 `@` 面板时 force 绕过 5s 缓存/旧在途扫描（本地+远程），新增文件立即可见；请求序号防旧结果覆盖；补单测 | 已完成 |
 | M103 Windows OpenSSH 服务器 | 连接测试/probe 回退 PowerShell；会话列表/workspace/文件/@/导出/Git/终端/Pi RPC 的 Windows 分支；GBK 错误解码；Windows 路径分组兼容 | 已完成 |
 | M104 远程工作区串入本机列表 | 活动运行时在远程主机时，不再把远端 workspace / sessionFile 传给本机分组，避免本机分区补出远端 workspace 空组或错高亮 | 已完成 |
+| M105 Windows 本地运行 | `windows-spawn.ts`（`pi.cmd` 解析 + 批处理 cmd.exe 转义）；修复 PATH 拼接、终端探测/打开的 Windows 路径与执行别名（wt.exe）；补充 `.gitattributes` LF 归位与 package-lock；Windows 下单测全绿 | 已完成（dev + 打包产物 CDP/隔离会话实测；Linux 打包与 Windows askpass 见 TODO P0） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2979,6 +2980,34 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 独立评审（§16.4，subagent `reviewer` 只读）：`No issues found`，逐项核对 `localMachineScope` 远程/本机分支、本机 `groupByWorkspace` 作用域、多机 `machines` 本机条目 `currentFile`、`renderGroups` 显式传参、远程分区 `isActiveHost`、`WorkspaceGroup` 高亮/新会话占位、未落盘会话自动展开作用域键、新增单测覆盖；无真实缺陷。
   - 未验证项：无新增人工验收项；真实远程主机路径组合沿用既有 TODO P0 Windows 远端项。
 
+### M105 Windows 本地运行验证与修复（2026-12-23）
+
+- 环境：Windows 11 x64（MINGW64），Node v22.24.0，npm 10.9.9，Pi 1.11.0，分支 `fix/windows-runtime`（自 `develop` @ `5edff9d` 切出）。
+- 现象（均为实机实测，非推测）：
+  - **启动即显示「找不到可用的 Pi」**：Windows 版 `pi` 是 `~/.pi/agent/bin/pi.cmd`（裸名 `pi` 只是 POSIX shell 脚本）；`spawn("pi")` 报 `ENOENT`，直接 spawn `.cmd` 在 Node 22 上同步抛 `EINVAL`（CVE-2024-27980 修复后禁止无 shell 启动 `.cmd`/`.bat`）。健康探测、RPC 传输、CLI 三处都受影响。
+  - **PATH 被拼坏**：`ensureToolPath()` 把候选目录用 `:` 连接（Windows 分隔符是 `;`），且在 Windows 上尝试探测不存在的 POSIX 登录 shell。
+  - **`npm run lint` 在 Windows 必败**：仓库无 `.gitattributes`，`core.autocrlf=true` 检出为 CRLF，格式门禁报 287 处；`npm ci` 因 package-lock 缺 `@types/react@19.3.4`（optional peer）直接失败。
+  - **Windows 单测 19 例失败**：测试把 POSIX 路径/分隔符/`chmod`/`/bin/sh` 当通用事实，且 `child-registry` 用例在 Windows 上存在事件循环竞态假失败。
+  - **终端探测/打开**：`pickTerminalCandidates` / `isExecutable` / `resolveRealPath` 用 `:` 拆 PATH、无 `.exe` 归一，并因 Windows Terminal 的 `wt.exe` 是 Store 应用执行别名（`existsSync`/`stat` 报 EACCES）而检测为空；`knownTerminalArgs` 不识别带 `.exe` 的 `wt.exe`。
+  - **工作区校验**：`isNotAWorkspace` 用 `normalized === sep` 判根目录，在 Windows 上永远不成立（根目录是 `C:\`）；`~\` 形式无法展开；桌面启动的 cwd 可能是 `C:\Windows\System32`。
+- 修复：
+  - 新增 `src/main/windows-spawn.ts`：`resolveExecutablePath` 按 PATH + PATHEXT 解析真实可执行文件（无扩展名的路径补 `.cmd`/`.exe`；Store 应用执行别名用 `access(F_OK)` 兜底）；`.cmd`/`.bat` 经 `cmd.exe /d /e:on /v:off /s /c` 启动，参数按批处理二次解析规则转义（双引号包裹 + 内嵌引号翻倍 + `%` 阻断展开；拒绝换行），并默认 `windowsHide: true`。
+  - `probe.ts` / `pi-transport.ts` / `pi-cli.ts` 统一改用 `spawnExecutable`（同步抛错也转成可读错误）；`path-env.ts` 改用平台分隔符 `;`，Windows 跳过 POSIX 登录 shell，候选目录补 `%APPDATA%\npm` 与 `%LOCALAPPDATA%\pi-node\current`。
+  - `terminal.ts` / `system-actions.ts`：纯函数按目标平台选择 `posix`/`win32` 路径规则；PATH 按平台分隔符拆分；Windows 检测 `wt.exe`（access 判存在）并在查表时剥离 `.exe/.cmd/.bat`；`launchDetached` 改走 `spawnExecutable`；`planMacCommandScript` 修正在非 macOS 跑单测时路径被拼成反斜杠。
+  - `workspace.ts`：根目录改按 `parse(path).root` 判断；Windows 排除 `%windir%`（含大小写不敏感比较）；支持 `~\` 展开。
+  - 新增 `.gitattributes`（`* text=auto eol=lf` + 二进制白名单）并归一当前工作树行尾；`package-lock.json` 补 optional peer 条目（`npm ci --dry-run` 通过）。
+  - 单测适配跨平台（`delimiter` / `resolve` / `join`、假 pi 在 Windows 用 `.cmd` + fail.flag、权限位断言仅 POSIX、`child-registry` 迟到子进程立即登记），并新增 `windows-spawn.test.ts`（PATH/PATHEXT 解析、批处理参数含空格/引号/`&`/`%` 原样送达）。
+  - 独立评审后的补修（见下方评审记录）：`workspace.ts` 的 Windows 比较改为大小写不敏感；Windows 默认终端改为安全引用目录 + `windowsVerbatimArguments`（修复目录含 `&` 时的 cmd 注入）；`isExistingFile` 的 access 兜底仅用于 `.exe/.com`；导出 `buildBatchCommandLine` / `quoteCmdArgument` 并补跨平台单测；两个真实 `pi` 冒烟套件的 `hasPi()` 改用 `runPiVersion`（Windows 上不再静默跳过）；终端 PATH 拆分时剔除外层引号。
+  - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10 / §7.10。
+- 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兜底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
+- 验证：
+  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 638 例全绿**（88 文件通过，632 passed + 6 skipped；rebase 前为 636 / 630+6，新增 2 例来自 develop 的 session-groups 测试；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
+  - CI（临时分支 `ci/windows-runtime` 触发 Run 51349564699）：Validate（ubuntu `npm ci` + lint + test）通过、Package Windows 通过、Package Linux 通过；Package macOS 因 runner 容量持续 queued（未失败）；Publish GitHub Release 条件不满足按预期跳过。
+  - dev（`npm start` + CDP）：欢迎页显示 `pi 1.11.0` 与历史会话；点「继续上次会话」成功加载（Pi RPC 子进程存活）；设置 › 后端「检测」显示 `pi 1.11.0 · pi`；打开内嵌终端显示 `cmd.exe` 提示符并可交互；打开会话后关闭窗口无残留子进程。
+  - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP）：欢迎页/继续会话/设置/内嵌终端（node-pty prebuild 加载）全部正常；`systemApi.detectTerminals()` 返回 Windows Terminal；`systemApi.openTerminal()` 在目标目录打开 cmd 窗口；`windowApi.close()` 后确认应用派生的 cmd / node（pi-launcher）进程已全部退出。
+  - 隔离会话目录端到端（`PI_GUI_SESSION_DIR=<temp>\\sessions`，不污染真实 Pi 会话）：`runtimeApi.ensure` 创建临时 workspace 与 `.jsonl`；`prompt` 发「只回复中文『好的』…」得到助手文本「好的」与 usage（input 1402 / output 21 / cacheRead 256）；`runBash("echo hello-from-windows")` 返回 exit 0 + 输出；`listSessions` 正确解析 Windows cwd / 预览；`listWorkspaceFiles` 列出中文文件名；测试会话与临时文件已清理。
+  - 未验证项（记 `TODO.md` P0）：Windows 自定义 SSH 主机密码 / 密钥口令的 askpass（产物是 POSIX `.sh`，Windows OpenSSH 未实跑）；Windows 远程终端真实窗口（`wt`）；Linux 打包与 Linux node-pty 编译。
+
 ### M103 Windows OpenSSH 服务器支持（2026-12-22）
 
 - 现象：添加 Windows SSH 服务器（cmd 默认 shell）时「测试连接」失败，报 `SSH 测试连接失败` 且错误是 GBK 乱码（cmd 不识别 `uname` / `printf`）；后续连接也无法探测 Windows 上的 `pi.cmd`。
@@ -3241,6 +3270,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-23 | M105 Windows 本地运行 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；7 条非阻断（工作区大小写比较、Windows 默认终端 cmd 注入、Store 执行别名判定、批处理转义缺跨平台单测、Windows 冒烟静默跳过、AGENTS §7.10 未同步、缺评审记录） | 全部修复并补测试：workspace 大小写不敏感 + 测试、defaultTerminalLaunch 安全引用 + verbatim + 测试、access 兜底限制 .exe/.com、导出 buildBatchCommandLine/quoteCmdArgument 跨平台测试、hasPi 改用 runPiVersion（Windows 真实 RPC 冒烟 11 例运行通过）、AGENTS §7.10 与 PROGRESS 评审记录同步；lint/test 636 例/package 通过，CI validate + Windows/Linux package 通过 |
 | 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
 | 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
 | 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
@@ -3366,6 +3396,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 项 | 现状 | 影响 |
 |---|---|---|
 | Windows 进程树清理 | Windows 无进程组，`taskkill /T /F` 只能从仍存活的父进程枚举后代；若父包装进程先退出，剩余孙进程无法再定位（POSIX 由进程组轮询覆盖）。彻底解决需原生 Job Object（`KILL_ON_JOB_CLOSE`）或原生依赖 | 记入 `TODO.md` P4；Windows 上退出时仍会强杀所有存活父进程及其当前后代 |
+| Windows 自定义 SSH 密码 / 口令 askpass | askpass 辅助脚本仍是 POSIX `ssh-askpass.sh`（Windows 上 `chmod` 不映射权限位；Win32-OpenSSH 9.5 / Git ssh 是否执行 `.sh` 且支持 `SSH_ASKPASS_REQUIRE=force` 未实测）。证书 / ssh-agent 认证路径不受影响 | 记入 `TODO.md` P0；实机验证后再决定补 Windows askpass 还是明确限制 |
 | Forge 8 dev 不自动重启主进程 | `@electron-forge/plugin-vite` 在 dev 把 main/preload 构建放进子进程，`hotRestart` 在子进程里调 `requestAppRestart()` 找不到 handler（实测 PID 不变，TTY 与非 TTY 都一样） | 改完主进程需在 Forge 交互界面按 `r` 或重跑 `npm start`；electron-vite 时代的自动重启已不可用 |
 | `tool_call` 修改后的参数不可见 | 扩展就地改 `event.input` 会生效，但 `tool_execution_start` 早于 `tool_call`，`bash` 的 `toolResult.details` 为 `null`，会话与事件里都没有最终参数 | 「修改后执行」时工具卡片仍显示模型原始命令，输出却来自新命令，看起来对不上；缓解：扩展自行 `notify` 新命令 |
 

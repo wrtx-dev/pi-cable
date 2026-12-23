@@ -74,7 +74,10 @@ describe("SshCredentialStore", () => {
     const raw = await readFile(file, "utf8");
     expect(raw).not.toContain("secret-password");
     expect(raw).not.toContain("secret-passphrase");
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // Windows 的 chmod 不映射到 POSIX 权限位（返回 0o666），文件权限靠用户目录 ACL 保护。
+    if (process.platform !== "win32") {
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
+    }
 
     await store.deleteAll("prod");
     expect(store.has("prod")).toBe(false);
@@ -111,7 +114,9 @@ describe("SshCredentialStore", () => {
 describe("ensureSshAskpassHelper", () => {
   it("生成 0700 脚本：口令提示读 PI_CABLE_SSH_PASSPHRASE，其余读密码", async () => {
     const script = await ensureSshAskpassHelper(dir);
-    expect((await stat(script)).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") {
+      expect((await stat(script)).mode & 0o777).toBe(0o700);
+    }
     const content = await readFile(script, "utf8");
     expect(content).toContain("*[Pp]assphrase*)");
     expect(content).toContain("PI_CABLE_SSH_PASSPHRASE");

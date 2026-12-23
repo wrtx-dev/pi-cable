@@ -6,11 +6,12 @@
  * `pi --version` 并汇报结果。
  */
 
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { tm } from "./i18n";
 import type { HealthReport } from "../shared/types";
+import { spawnExecutable } from "./windows-spawn";
 
 /** `pi --version` 的允许耗时，超过则判定探针失败。 */
 const PROBE_TIMEOUT_MS = 5_000;
@@ -60,11 +61,18 @@ export async function runPiVersion(
   return new Promise<HealthReport>((resolve) => {
     // 改用 spawn 并设置独立进程组：`pi --version` 若是会派生子进程的包装器，
     // 退出清理 / 超时也能用整组信号终止（execFile 类型不支持 detached）。
-    const child = spawn(exe, ["--version"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
-      detached: process.platform !== "win32",
-    });
+    // Windows 上 `pi` 是 `pi.cmd`，需经 windows-spawn 解析并走 cmd.exe（否则 EINVAL）。
+    let child: ChildProcess;
+    try {
+      child = spawnExecutable(exe, ["--version"], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: process.env,
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      resolve(failure(error instanceof Error ? error.message : String(error), false));
+      return;
+    }
     // 登记到退出清理表：退出时仍在跑的 `pi --version` 也要被终止。
     trackChild(child, { group: true });
 
@@ -111,13 +119,13 @@ export async function runPiVersion(
       });
     };
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout?.on("data", (chunk: Buffer) => {
       if (stdoutBytes < LIMIT) {
         stdoutChunks.push(chunk);
         stdoutBytes += chunk.length;
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       if (stderrBytes < LIMIT) {
         stderrChunks.push(chunk);
         stderrBytes += chunk.length;
