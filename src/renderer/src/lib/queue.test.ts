@@ -26,6 +26,8 @@ describe("队列纯函数", () => {
     expect(restoreQueuedToDraft("草稿", { steering: ["a"], followUp: [] })).toBe("a\n\n草稿");
     expect(restoreQueuedToDraft("草稿", { steering: [], followUp: [] })).toBe("草稿");
     expect(restoreQueuedToDraft("  \n", { steering: ["a"], followUp: [] })).toBe("a");
+    expect(restoreQueuedToDraft("  \n", { steering: [], followUp: [] })).toBe("  \n");
+    expect(restoreQueuedToDraft("  \n", undefined)).toBe("  \n");
   });
 });
 

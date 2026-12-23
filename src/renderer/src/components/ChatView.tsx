@@ -226,6 +226,9 @@ export function ChatView({
   const navJumpTargetRef = useRef<{ ordinal: number } | null>(null);
   /** 跳转后的落点校正定时器（判断是否真正贴底 / 按实际视口恢复激活项）。 */
   const navJumpSettleTimerRef = useRef<number | null>(null);
+  /** 当前 sessionKey 的镜像：定时器回调据此拒绝跨会话的迟到校正。 */
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
 
   /** 取消正在进行的跳转保护 / 落点校正（用户主动交互时调用）。 */
   const cancelNavJumpProtection = useCallback(() => {
@@ -460,6 +463,7 @@ export function ChatView({
       setFollowing(false);
       setActiveUserOrdinal(ordinal);
       navJumpTargetRef.current = { ordinal };
+      const jumpSession = sessionKeyRef.current;
       // 立即跳转（`auto`）：窗口未聚焦 / 后台时浏览器平滑滚动可能被节流而不前进，
       // 快速定位不需要动画，也避免中途滚动事件干扰激活项。
       virtualizer.scrollToIndex(target.sectionIndex, { align: "start", behavior: "auto" });
@@ -468,6 +472,7 @@ export function ChatView({
       // - 否则保持不跟随，按实际滚动位置推导激活的用户消息（中间行被 clamp 也不会错位）。
       navJumpSettleTimerRef.current = window.setTimeout(() => {
         navJumpSettleTimerRef.current = null;
+        if (sessionKeyRef.current !== jumpSession) return;
         if (navJumpTargetRef.current?.ordinal !== ordinal) return;
         navJumpTargetRef.current = null;
         const element = scrollRef.current;

@@ -232,8 +232,11 @@ export function activeUserOrdinalAtScroll(
  * @returns 目标序号；没有可跳转目标时返回 null。
  */
 export function steppingUserOrdinal(current: number, count: number, delta: -1 | 1): number | null {
-  if (count <= 0) return null;
-  if (current < 0 || current >= count) return delta < 0 ? null : 0;
+  if (count <= 0 || !Number.isFinite(current)) return null;
+  if (current === -1) return delta === 1 ? 0 : null;
+  if (current < 0) return null;
+  // 越过末尾（脏状态）：上一条钳到末条，下一条无目标。
+  if (current >= count) return delta === -1 ? count - 1 : null;
   const next = current + delta;
   if (next < 0 || next >= count) return null;
   return next;

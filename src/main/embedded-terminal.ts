@@ -66,6 +66,8 @@ interface TerminalEntry {
   flushTimer: NodeJS.Timeout | null;
   /** 是否因输出超过高水位而暂停了 PTY（等待渲染层 ack）。 */
   paused: boolean;
+  /** 等待渲染层 ack 的超时兜底定时器（渲染层重载 / 丢失 ack 时自动恢复）。 */
+  ackTimer: NodeJS.Timeout | null;
 }
 
 /** 输出合帧窗口（ms）：逐字符输出合并成一批，避免逐帧 IPC。 */
@@ -74,8 +76,16 @@ const OUTPUT_COALESCE_MS = 16;
 /** 输出高水位（字符数）：达到后立即 flush 并暂停 PTY，等 xterm 消费完再恢复。 */
 const OUTPUT_HIGH_WATER = 64 * 1024;
 
-/** 允许的最大写入块（1MB）：防止一次 IPC 塞入异常巨大的字符串。 */
-const MAX_WRITE_CHARS = 1_048_576;
+/**
+ * 高水位暂停后等待渲染层 `ack` 的最长时间。
+ *
+ * 渲染层重载 / 崩溃 / IPC 丢失会让 ack 永远不来；没有这个兜底 PTY 会一直
+ * 处于 pause，终端表现为彻底卡死。超时后先恢复输出，再次超过高水位会重新暂停。
+ */
+const ACK_TIMEOUT_MS = 5_000;
+
+/** 允许的单次 IPC 写入上限（1MiB UTF-8 字节）：防止一次 IPC 塞入异常巨大的字符串。 */
+export const MAX_TERMINAL_WRITE_BYTES = 1_048_576;
 
 /** 默认终端尺寸（字符列 / 行）。 */
 const DEFAULT_COLS = 80;
@@ -199,12 +209,27 @@ export class EmbeddedTerminalManager {
       env = toPtyEnv(invocation.env);
       shell = "ssh";
     } else {
-      const exists = await stat(workspace).then(
-        (info) => info.isDirectory(),
-        () => false,
-      );
+      let info: Awaited<ReturnType<typeof stat>> | null = null;
+      try {
+        info = await stat(workspace);
+      } catch (cause) {
+        if (this.generation !== generation) throw new Error(tm("terminal.createCancelled"));
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          throw new Error(tm("main.termDirMissing", { path: workspace }));
+        }
+        // 权限 / I/O 等错误必须保留真实原因，不能统一说「目录不存在」误导用户。
+        throw new Error(
+          tm("terminal.dirAccessFailed", {
+            path: workspace,
+            detail: code ?? (cause instanceof Error ? cause.message : String(cause)),
+          }),
+        );
+      }
       if (this.generation !== generation) throw new Error(tm("terminal.createCancelled"));
-      if (!exists) throw new Error(tm("main.termDirMissing", { path: workspace }));
+      if (!info.isDirectory()) {
+        throw new Error(tm("terminal.dirNotDirectory", { path: workspace }));
+      }
       const spec = resolveLocalShell(process.env, process.platform);
       file = spec.file;
       args = spec.args;
@@ -246,6 +271,7 @@ export class EmbeddedTerminalManager {
       pendingOutputChars: 0,
       flushTimer: null,
       paused: false,
+      ackTimer: null,
     };
     this.entries.set(id, entry);
 
@@ -265,6 +291,7 @@ export class EmbeddedTerminalManager {
     });
     child.onExit(({ exitCode, signal }) => {
       entry.exited = true;
+      this.clearAckTimer(entry);
       for (const wake of entry.waiters.splice(0)) wake();
       // 主动 dispose 已摘除条目：不把「自己关掉的终端」当成异常退出通知。
       if (this.entries.get(id) !== entry) {
@@ -284,12 +311,13 @@ export class EmbeddedTerminalManager {
    * 向终端写入键盘输入。
    *
    * @param id 终端会话 id。
-   * @param data 输入文本（限制 1MB，空串忽略）。
+   * @param data 输入文本（单次 IPC 限制 1MiB UTF-8 字节，空串忽略；渲染层负责对超长粘贴分片）。
    */
   write(id: string, data: string): void {
     const entry = this.entries.get(id);
     if (!entry || entry.exited) return;
-    if (typeof data !== "string" || data.length === 0 || data.length > MAX_WRITE_CHARS) return;
+    if (typeof data !== "string" || data.length === 0) return;
+    if (Buffer.byteLength(data, "utf8") > MAX_TERMINAL_WRITE_BYTES) return;
     try {
       entry.pty.write(data);
     } catch {
@@ -305,18 +333,41 @@ export class EmbeddedTerminalManager {
   ack(id: string): void {
     const entry = this.entries.get(id);
     if (!entry || entry.exited || !entry.paused) return;
+    this.resumeEntry(entry);
+  }
+
+  /**
+   * 恢复被 ack 流控暂停的 PTY，并清掉 ack 超时兜底。
+   *
+   * @param entry 终端条目。
+   */
+  private resumeEntry(entry: TerminalEntry): void {
+    this.clearAckTimer(entry);
     entry.paused = false;
     try {
       entry.pty.resume();
     } catch {
       // 已退出。
     }
-    if (entry.pendingOutput.length > 0) {
+    // 暂停期间仍可能收到数据并已经挂了合帧定时器：已有定时器就让它照常触发，
+    // 不再覆盖（否则旧定时器泄漏且两轮回调重复 flush）。
+    if (entry.pendingOutput.length > 0 && entry.flushTimer === null) {
       entry.flushTimer = setTimeout(() => {
         entry.flushTimer = null;
         this.flushOutput(entry);
       }, OUTPUT_COALESCE_MS);
     }
+  }
+
+  /**
+   * 清掉 ack 超时兜底定时器。
+   *
+   * @param entry 终端条目。
+   */
+  private clearAckTimer(entry: TerminalEntry): void {
+    if (entry.ackTimer === null) return;
+    clearTimeout(entry.ackTimer);
+    entry.ackTimer = null;
   }
 
   /**
@@ -398,6 +449,13 @@ export class EmbeddedTerminalManager {
     // 高水位输出先暂停 PTY，等渲染层 xterm 消费完回调 ack 再恢复。
     if (chars >= OUTPUT_HIGH_WATER && !entry.paused) {
       entry.paused = true;
+      this.clearAckTimer(entry);
+      entry.ackTimer = setTimeout(() => {
+        entry.ackTimer = null;
+        if (!entry.paused || entry.exited || this.entries.get(entry.id) !== entry) return;
+        this.resumeEntry(entry);
+      }, ACK_TIMEOUT_MS);
+      entry.ackTimer.unref?.();
       try {
         entry.pty.pause();
       } catch {
@@ -413,6 +471,7 @@ export class EmbeddedTerminalManager {
    * @param entry 终端条目。
    */
   private clearPendingOutput(entry: TerminalEntry): void {
+    this.clearAckTimer(entry);
     if (entry.flushTimer !== null) {
       clearTimeout(entry.flushTimer);
       entry.flushTimer = null;
@@ -458,15 +517,17 @@ export class EmbeddedTerminalManager {
       }
       signalProcessGroupByPid(pid, "SIGKILL");
     }, 600);
+    force.unref?.();
+    let deadline: NodeJS.Timeout | null = null;
+    const deadlineReached = new Promise<void>((resolve) => {
+      deadline = setTimeout(resolve, 1_500);
+      deadline.unref?.();
+    });
     try {
-      await Promise.race([
-        finished,
-        new Promise<void>((resolve) => {
-          setTimeout(resolve, 1_500);
-        }),
-      ]);
+      await Promise.race([finished, deadlineReached]);
     } finally {
       clearTimeout(force);
+      if (deadline !== null) clearTimeout(deadline);
     }
   }
 }

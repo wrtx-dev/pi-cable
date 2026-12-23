@@ -595,7 +595,8 @@ pi --mode rpc
     4 位以上按内容自然增宽（正文预留按 `1000` 起 34px 保守计算，实际胶囊宽度由等宽数字决定，
     约 32–33px）；`ChevronUp` 上一条 / 计数按钮（`w-full`、
     无图标，点击打开 DropdownMenu 目录）/ `ChevronDown` 下一条；上一条 / 下一条 24×24 命中区，
-    计数按钮约 26×25；边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转；计数按钮带包含
+    计数按钮约 26×25；边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转，且不使用 `pointer-events-none`
+    （保证禁用态 Tooltip 仍可悬停显示）；计数按钮带包含
     当前/总数的完整 `aria-label`（如「跳转到用户消息（当前 105/105）」）与 Tooltip；
     目录项显示序号 + 折叠空白后的 120 字符预览（最多 2 行，标题给完整预览；空文本显示
     「（无文本消息）」），当前项 `aria-current="true"` + `Check`；目录仅在打开时渲染条目。
@@ -734,8 +735,13 @@ Tab）不再重复消费。
     `steering`（先）与 `followUp`（后）逐条用空行 `\n\n` 连接，放在**当前草稿之前**（与草稿也用 `\n\n` 分隔；
     纯空白草稿不参与拼接），光标落到末尾并退出历史浏览态；不中止当前生成。恢复后顶部轻提示
     「已恢复 N 条排队消息到输入框」；无排队时提示「没有可恢复的排队消息」且不改草稿；
-    连按（`event.repeat`）与在途请求去重。该键在补全面板 / 普通历史 `↑` 之前消费（只认单独 Alt+Up，
-    带 Shift/Ctrl/Cmd 的不触发）。「清空队列」按钮复用同一 TUI 顺序与分隔规则。
+    连按（`event.repeat`）与在途请求去重；无排队消息时原样返回草稿（纯空白草稿也不能被吞）。
+    该键在补全面板 / 普通历史 `↑` 之前消费（只认单独 Alt+Up，带 Shift/Ctrl/Cmd 的不触发）。
+    「清空队列」按钮复用同一 TUI 顺序与分隔规则，恢复请求的拒绝统一走 `catch` 兜底。
+  - **停止 / Esc 的收尾顺序**：先 `clear_queue`，再等 `abort` 响应（仅 `Unknown command` 之外的失败不阻断本地收尾；等待上限 1.5s），
+    并在入口 / 清队列后 / abort 后校验 runtimeId 与 `agent_start` 轮次守卫：被新轮或切运行时超越的迟到 stop
+    不 abort、不清 streaming、不回填旧队列；正常停止后仅在焦点空闲（body / 自身 / 停止按钮）时把焦点还给输入框，
+    已移到其它控件时不抢焦点。
   - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），并提示 `!command` 可直接执行，
     避免用户猜当前会走哪条；输入以 `!` 开头时右下提示改为「直接执行、不打断本轮」，
     说明 `!command` 不进入 steer / follow-up。
@@ -1377,8 +1383,12 @@ interface SystemPromptView {
       按当前 `leafId → parentId` 取活动分支（忽略废弃分支 / 非消息 entry / system），
       把 `message` 原样还原并把 `compaction` entry 在原位转成 `compactionSummary` 卡片；
       多次压缩各自保留摘要卡，压缩前原文全部保留，与实时压缩结束时看到的顺序一致。
-      仅当响应缺少 `entries` 或 Pi 明确不支持 `get_entries`（unknown / unsupported）时退回
-      `get_messages`，并在 stderr 写一条降级诊断；超时、传输层消失与其它拒绝原样上抛（不二次等待）。
+      仅当响应缺少 `entries` 或 Pi 明确不支持 `get_entries`（成功响应缺 field、拒绝原文以
+      `Unknown command` 开头，或极旧版 success:false 缺 `error`）时退回 `get_messages`，
+      并在 stderr 写一条降级诊断；超时、传输层消失与其它拒绝（含 unsupported 其它文案）原样上抛（不二次等待）。
+      `session-history` 对损坏数据（非对象 / 非法或重复 id / leafId 缺失或 null 但 entries 非空 /
+      parentId 缺失、类型异常或循环 / 链断）记录 stderr 诊断，并优先回退追加顺序全部 entry，
+      不静默丢压缩前历史。
       所有快照路径（启动 / 切换 / 分叉克隆后重载 / 切回后台运行时）共用该结果（§8、§7.12）。
   - **压缩何时可用由 Pi 决定**：`prepareCompaction` 找不到切点（例如最近一条消息本身就撑满
     `keepRecentTokens`，或总量太小）就返回 `Nothing to compact (session too small)`。
@@ -1411,7 +1421,7 @@ interface SystemPromptView {
 |---|---|---|
 | 分帧 O(n) | 见 §6.2：分片数组 + 只在换行处 join | 50MB 一行 4.5s → 0.13s |
 | 展示载荷裁剪 | 主进程 `display-payload.ts`：图片 base64 清空 + 单个文本块上限 64KB（附 `truncated.fullChars`）；实时事件（`message_*` / `tool_execution_*`）走同一套规则 | IPC 载荷 50MB → 355KB |
-| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB；只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存；活动运行时关闭时清空），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图；不复制每张图片的 data URL |
+| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB；只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图；不复制每张图片的 data URL |
 | 压缩后历史重建 | `getMessages()` 走 `get_entries` → 按当前 `leafId→parentId` 取活动分支，`message` 原样保留、`compaction` 原位转 `compactionSummary`；`display-payload` 仅裁剪生成给 IPC 的那份（图片/文本上限同上） | 重开会话仍显示压缩前全部原文 + 摘要卡；合成 30MB raw：JSON parse 45ms、重建/裁剪 <1ms、IPC 载荷 1.9MB（vite-node 本机实测）；代价：首次加载需传输并解析整份原始会话（含废弃分支与压缩前内容，远程经 ssh stdout），耗时 / 内存随 raw 体积线性增长且无额外体积上限（超大 / 远程会话仍显示「载入中」提示） |
 | 消息列表虚拟化 | `ChatView` 用 `@tanstack/react-virtual` 按滚动位置渲染分块（折叠区算一块），`measureElement` 校正高度 | 1849 条不再整体挂载；不再需要「载入更早」按钮，生成中也不会把正在回看的内容顶走 |
 | Markdown 记忆化 | `MarkdownContent` 用 `React.memo`，流式增量时只重解析变化的那条 | 流式期间不再整列重解析 |
@@ -1977,7 +1987,8 @@ busy = streaming                                   // 正在生成
 - 远程：复用 `buildSshInvocation(host, remoteTerminalCommand(workspace), { tty: true, keepalive: true })`
   （端口 / 用户 / 证书 / 密码 askpass / ProxyJump / 保活与 §4.2 完全一致），在 PTY 里跑 `ssh`；
   远端命令执行 `cd '<workspace>' && exec "${SHELL:-/bin/sh}" -l`。
-- 尺寸 `normalizeTerminalSize` 夹紧到 `cols 20–400 / rows 5–200`（缺省 80×24）；单次 `write` 上限 1MB。
+- 尺寸 `normalizeTerminalSize` 夹紧到 `cols 20–400 / rows 5–200`（缺省 80×24）；单次 `write` 上限 1MiB（UTF-8 字节；渲染层先按 64K 码元分片并避免劈开代理对 / CRLF；主进程仍校验并写 stderr 诊断）。
+- workspace 校验区分 `ENOENT` / `ENOTDIR`（目录不存在）、非文件夹（`terminal.dirNotDirectory`）与权限 / I/O 失败（`terminal.dirAccessFailed` 带 errno），不把一切 stat 失败都报成不存在。
 - 生命周期：
   - 渲染层关闭面板 / 切换 workspace（React `key = host|workspace`）/ 重启时 `dispose`；
   - 窗口关闭、`webContents` 整页 reload（`did-start-navigation` 主帧）、`render-process-gone`、应用退出
@@ -1985,15 +1996,20 @@ busy = streaming                                   // 正在生成
   - `disposeAll` / `killAllSync` 递增 generation，`create()` 在 `await stat` 后若代际变化则放弃 spawn
     （防止「点开瞬间关窗」留下无人管理的进程）；
   - 输出按 16ms 合帧；单批 ≥64KB 时暂停 PTY，渲染层 `xterm.write` 回调后发 `ack` 再恢复（流控，防 `yes` 洪泛）；
+    暂停后 5s 等不到 ack 自动恢复兜底（渲染层重载 / 丢 ack 不卡死）；合帧定时器不覆盖已有定时器；
   - 主动 dispose 的 id 已被摘除，不向界面推送「退出」；进程自行退出 / `exit` 命令发送 exit 事件；
-  - POSIX 只用安全组信号（先 `kill(-pid, 0)` 探活避免 pid 复用误伤）；Windows `pty.kill()` 不带信号，
-    强制结束走 `taskkill /T /F`（§7.15 评审修复）。
+  - POSIX 只用安全组信号（先 `kill(-pid, 0)` 探活避免 pid 复用误伤；`forceKillProcessTreeByPid` 在进程组消失时
+    不再补裸 pid SIGKILL）；Windows `pty.kill()` 不带信号，强制结束走 `taskkill /T /F`（§7.15 评审修复）；
+  - `terminate` 的 600ms 升级定时器与 1.5s 等待定时器都 `unref` 并在 `finally` 清理。
 
 **渲染层交互与边界**
 - `window.terminalApi`：`create(options?)` / `write(id, data)` / `resize(id, cols, rows)` / `ack(id)` / `dispose(id)`
   + `onData` / `onExit` 订阅；`WRITE` / `RESIZE` / `ACK` 走 `ipcRenderer.send`（不等回执），其余 invoke。
 - 创建响应前到达的输出 / 快速退出按 id 缓冲，`create` 成功后按顺序交付，避免首屏提示符或立即退出的 shell 丢失；
-  输出写入 callback 内发 ack（流控）。
+  输出写入 callback 内发 ack（流控）。创建期间布局变化会让 `terminal.cols/rows` 与 create 请求尺寸不同：
+  响应返回后若 fit 本身改变了尺寸由 onResize 同步，若 fit 无变化但尺寸已过期则补发一次 resize（不重复 IPC）。
+- 组件挂载目标用最近一次有效 `{host, workspace}`：切换会话 / 运行时的短暂 workspace 空档不卸载终端（PTY 不被误杀），
+  只有真正拿到新目标（React key = host|workspace）才重挂；回欢迎页 / 关闭面板才卸载。
 - 焦点：创建完成时只有焦点仍在原处（或面板内 / body）且不在其它输入框时才聚焦 xterm，
   防止异步启动抢占用户在 Composer 正在输入的内容；重启按钮聚焦终端。
 - 主题：从 `--background` / `--foreground` 等 CSS 变量解析背景 / 前景 / 光标 / 选区（隐藏探针转 hex），
@@ -2103,7 +2119,7 @@ busy = streaming                                   // 正在生成
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
   - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释。
-  - 内嵌终端（§7.15）：`terminal:write` 只接受已创建的 id 与字符串（≤1MB），`resize` 尺寸夹紧；`create` 不接受路径 /
+  - 内嵌终端（§7.15）：`terminal:write` 只接受已创建的 id 与字符串（≤1MiB UTF-8 字节），`resize` 尺寸夹紧；`create` 不接受路径 /
     shell / 主机，只从活动运行时取目标；PTY 本身是用户显式打开的交互式 shell（可输入任意命令是终端语义，不是额外授权）。
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。

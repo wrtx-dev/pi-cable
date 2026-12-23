@@ -78,7 +78,7 @@ import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
 import { prepareRemoteWorkspace } from "./remote-workspace";
 import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
-import { EmbeddedTerminalManager } from "./embedded-terminal";
+import { EmbeddedTerminalManager, MAX_TERMINAL_WRITE_BYTES } from "./embedded-terminal";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
@@ -272,9 +272,6 @@ function releaseCoalescer(runtimeId: string): void {
   eventCoalescers.delete(runtimeId);
   coalescer.flush();
   coalescer.dispose();
-  // 只在该运行时仍是活动会话时清图片缓存：切换时先摘除旧运行时不能误清
-  // 新活动会话刚拿到的图片 refs；活动运行时关闭 / 退出清理时旧图不再使用。
-  if (runtimeId === activeRuntimeId) imageStore.clear();
 }
 
 /**
@@ -486,7 +483,17 @@ function registerIpcHandlers(): void {
     });
   });
   ipcMain.on(IPC_TERMINAL.WRITE, (_event, id: unknown, data: unknown) => {
-    if (typeof id === "string" && typeof data === "string") embeddedTerminals?.write(id, data);
+    if (typeof id !== "string" || typeof data !== "string") return;
+    const bytes = Buffer.byteLength(data, "utf8");
+    if (bytes > MAX_TERMINAL_WRITE_BYTES) {
+      // 渲染层已按 64K 分片；走到这里说明调用方绕过桥接直接塞超长输入，
+      // 明确拒绝并留诊断，而不是无声吞掉。
+      process.stderr.write(
+        `[terminal] 忽略超长输入（${bytes} 字节 > ${MAX_TERMINAL_WRITE_BYTES}）\n`,
+      );
+      return;
+    }
+    embeddedTerminals?.write(id, data);
   });
   ipcMain.on(
     IPC_TERMINAL.RESIZE,

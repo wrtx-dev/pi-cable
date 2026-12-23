@@ -440,6 +440,16 @@ export function Composer({
       applyRestoredQueue(cleared);
     } catch {
       // onStop 自身已兜底；这里不把异常抛给事件处理器。
+    } finally {
+      // 点击「停止」按钮时焦点原本在按钮上；停止后按钮消失，必须把焦点还给输入框。
+      // 但 await 期间用户若已主动聚焦别的输入框 / 对话框，不能把焦点抢回来。
+      const active = document.activeElement;
+      const focusIsFree =
+        active === null ||
+        active === document.body ||
+        active === textareaRef.current ||
+        (active instanceof HTMLElement && active.closest("[data-composer-stop]") !== null);
+      if (focusIsFree) textareaRef.current?.focus();
     }
   }, [applyRestoredQueue, onStop]);
 
@@ -459,7 +469,7 @@ export function Composer({
       // 必须在补全面板 / 历史浏览之前消费：队列恢复优先于面板移动与普通 ↑。
       if (isQueueDequeueKey(event)) {
         event.preventDefault();
-        if (!event.repeat) void restoreQueuedMessages();
+        if (!event.repeat) void restoreQueuedMessages().catch(() => undefined);
         return;
       }
 
@@ -663,7 +673,7 @@ export function Composer({
             })}
             <button
               type="button"
-              onClick={() => void restoreQueuedMessages()}
+              onClick={() => void restoreQueuedMessages().catch(() => undefined)}
               className="rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
@@ -770,6 +780,7 @@ export function Composer({
 
                   <button
                     type="button"
+                    data-composer-stop=""
                     onClick={() => void stopAndRestoreQueued()}
                     className={cn(
                       "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border transition-colors",

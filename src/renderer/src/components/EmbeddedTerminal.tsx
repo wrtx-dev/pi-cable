@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readableIpcError } from "@renderer/lib/pi-errors";
+import { splitTerminalInput } from "@renderer/lib/terminal-input";
 import { cn, tilde } from "@renderer/lib/utils";
 import type { EmbeddedTerminalExit } from "@shared/types";
 
@@ -321,7 +322,10 @@ export function EmbeddedTerminal({
       });
 
       terminal.onData((data) => {
-        if (activeId !== null) window.terminalApi.write(activeId, data);
+        if (activeId === null) return;
+        const id = activeId;
+        // 超长粘贴（>1MB）先分片，避免主进程按单次 IPC 上限整段丢弃。
+        for (const chunk of splitTerminalInput(data)) window.terminalApi.write(id, chunk);
       });
       terminal.onResize(({ cols, rows }) => {
         if (activeId !== null) window.terminalApi.resize(activeId, cols, rows);
@@ -353,10 +357,12 @@ export function EmbeddedTerminal({
         attributeFilter: ["class", "style"],
       });
 
+      const createdCols = terminal.cols;
+      const createdRows = terminal.rows;
       try {
         const info = await window.terminalApi.create({
-          cols: terminal.cols,
-          rows: terminal.rows,
+          cols: createdCols,
+          rows: createdRows,
         });
         if (cancelled) {
           void window.terminalApi.dispose(info.id).catch(() => undefined);
@@ -368,15 +374,30 @@ export function EmbeddedTerminal({
         setStatus("ready");
         // 先交付创建前就到达的输出 / 快速退出事件，再决定是否抢焦点。
         flushBuffered();
-        // 创建期间面板可能刚完成布局：再 fit 一次，把尺寸同步给 PTY。
-        try {
-          fit.fit();
-        } catch {
-          // 忽略。
-        }
-        // 只在用户没有把焦点移到其它输入控件时聚焦终端：异步 create 期间
-        // 可能已经在 Composer 里打字，无条件 focus 会把按键送进 shell。
+        // 创建期间面板可能刚完成布局（甚至已收到尺寸变化但 activeId 还没有，
+        // onResize 被丢弃）：再 fit 一次后必须显式把当前 cols/rows 同步给 PTY，
+        // 否则 PTY 会一直停在 create 请求时的旧尺寸。
         if (activeId !== null) {
+          const beforeCols = terminal.cols;
+          const beforeRows = terminal.rows;
+          try {
+            fit.fit();
+          } catch {
+            // 忽略。
+          }
+          const fitChanged =
+            terminal.cols !== beforeCols || terminal.rows !== beforeRows;
+          // fit 若刚改变尺寸会同步触发 onResize（此时 activeId 已就位）并已发送；
+          // 只有 fit 无变化、但创建期间 ResizeObserver 已改过 terminal.cols/rows
+          //（当时 onResize 因 activeId 为空被丢弃）才补发，避免重复 IPC。
+          if (
+            !fitChanged &&
+            (terminal.cols !== createdCols || terminal.rows !== createdRows)
+          ) {
+            window.terminalApi.resize(activeId, terminal.cols, terminal.rows);
+          }
+          // 只在用户没有把焦点移到其它输入控件时聚焦终端：异步 create 期间
+          // 可能已经在 Composer 里打字，无条件 focus 会把按键送进 shell。
           const current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
           const inTerminal = current?.closest("[data-embedded-terminal]") !== null;

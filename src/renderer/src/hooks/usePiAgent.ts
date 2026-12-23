@@ -50,6 +50,9 @@ import {
 /** `!command` 实时输出最多保留的尾部字符数（与主进程文本块裁剪上限一致）。 */
 const BASH_LIVE_LIMIT = 64 * 1024;
 
+/** 停止生成时等待 Pi `abort` 响应的上限（毫秒）；超时后本地先恢复空闲。 */
+const STOP_ABORT_TIMEOUT_MS = 1_500;
+
 /** `window` 上由 preload 注入的桥接对象。 */
 declare global {
   interface Window {
@@ -157,7 +160,8 @@ export interface PiAgentController {
   /**
    * 中止当前运行；先清空排队消息并返回给调用方恢复到输入框（TUI 同逻辑）。
    *
-   * 清除失败时返回空队列；abort 不阻塞返回值（与 TUI `void abort()` 一致）。
+   * 清除失败时返回空队列；等待 abort 完成（或失败）后再把界面置为空闲，
+   * 避免用户立刻发送时 Pi 仍处于运行态而拒绝 prompt。
    */
   stop: () => Promise<QueuedMessages>;
   /**
@@ -323,9 +327,14 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
   const sessionRef = useRef<SessionState | null>(null);
   sessionRef.current = session;
+  /** 当前 runtimeId 的镜像：丢弃跨运行时切换的迟到异步收尾。 */
+  const runtimeIdRef = useRef(runtimeId);
+  runtimeIdRef.current = runtimeId;
 
   /** 本轮运行的真实起点，用于 `durationMs` 缺失时兜底。 */
   const turnStartedAtRef = useRef<number | null>(null);
+  /** 每次 `agent_start` 递增：用于丢弃迟到的 stop 收尾，避免误清随后开始的新轮。 */
+  const runSeqRef = useRef(0);
 
   /**
    * 会话扫描的并发控制。
@@ -579,6 +588,7 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
         }
 
         case "agent_start": {
+          runSeqRef.current += 1;
           // 记录真实起点，供 `durationMs` 缺失时计算吞吐。
           turnStartedAtRef.current = Date.now();
           setThroughput(startThroughput());
@@ -825,6 +835,9 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
 
   const stop = useCallback(async (): Promise<QueuedMessages> => {
     if (runtimeId === "") return emptyQueue;
+    // 在任何 await 之前记下当前轮次：清队列期间旧轮可能已结束并开始新轮，
+    // 之后若拿新序号做比较，迟到的 markStopped 就会误清新轮。
+    const runSeq = runSeqRef.current;
     let cleared: QueuedMessages = emptyQueue;
     try {
       // 先清队列再中止（docs/rpc-commands.md#clear_queue）：返回文本供编辑框恢复，
@@ -833,16 +846,31 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     } catch {
       // 清队列失败（进程可能已退出）：仍继续 abort 与本地收尾，避免卡在生成态。
     }
+    // 先等 abort 响应（失败不阻断本地收尾）：若立刻把界面置为空闲并恢复文本，
+    // 用户马上发送会走 prompt，而 Pi 仍在运行，返回 Agent is already processing。
+    // 给等待设上限：Pi 卡死时不能把队列恢复与本地空闲拖住 120s。
+    // 清队列期间若旧轮已结束 / 切了运行时：迟到的 stop 不能再 abort、清态，
+    // 也不能把旧会话的排队文本恢复到新输入框。
+    if (runtimeIdRef.current !== runtimeId || runSeqRef.current !== runSeq) {
+      return emptyQueue;
+    }
+    const abortPromise = window.runtimeApi.abort(runtimeId).catch(() => undefined);
+    let timeout: number | null = null;
+    await Promise.race([
+      abortPromise,
+      new Promise<void>((resolve) => {
+        timeout = window.setTimeout(resolve, STOP_ABORT_TIMEOUT_MS);
+      }),
+    ]);
+    if (timeout !== null) window.clearTimeout(timeout);
+    // 若等待期间已开始新一轮（例如 agent_settled 先到、用户立即发送），
+    // 迟到的 stop 收尾不能把新轮误标为已停止，也不能回填旧队列。
+    if (runtimeIdRef.current !== runtimeId || runSeqRef.current !== runSeq) {
+      return emptyQueue;
+    }
     dispatch({ type: "markStopped" });
     turnStartedAtRef.current = null;
-    // 不等待 abort 响应再恢复文本（TUI 也是 void abort()）：清空后立刻返回，
-    // 让编辑器立刻拿回排队内容；abort 收尾后刷新统计。
-    void window.runtimeApi
-      .abort(runtimeId)
-      .catch(() => undefined)
-      .finally(() => {
-        void refreshStats();
-      });
+    void refreshStats();
     return cleared;
   }, [refreshStats, runtimeId]);
 

@@ -102,10 +102,22 @@ describe("session-history", () => {
 
   it("leafId 为 null 表示空会话；缺失 / 找不到时回退最后一条；无 id 时按线性顺序", () => {
     const entries = [msg("u1", null, "user", "a"), msg("u2", "u1", "user", "b")];
-    expect(activeBranchEntries(entries, null)).toEqual([]);
-    expect(buildDisplayMessagesFromEntries(entries, null)).toEqual([]);
-    // 找不到 leafId → 回退追加顺序最后一条（与 Pi buildSessionPath 一致）。
-    expect(activeBranchEntries(entries, "missing-id").map((e) => e.id)).toEqual(["u1", "u2"]);
+    expect(activeBranchEntries([], null)).toEqual([]);
+    // 非空 entries 却给 leafId null（数据不一致）：不静默丢历史，回退全部并诊断。
+    const nullWithEntries: string[] = [];
+    expect(
+      activeBranchEntries(entries, null, (message) => nullWithEntries.push(message)),
+    ).toEqual(entries);
+    expect(nullWithEntries[0]).toContain("leafId 为 null");
+    expect(buildDisplayMessagesFromEntries(entries, null)).toHaveLength(2);
+    // 找不到 leafId → 回退追加顺序最后一条（与 Pi buildSessionPath 一致）并给出诊断。
+    const warnings: string[] = [];
+    expect(
+      activeBranchEntries(entries, "missing-id", (message) => warnings.push(message)).map(
+        (e) => e.id,
+      ),
+    ).toEqual(["u1", "u2"]);
+    expect(warnings[0]).toContain('leafId "missing-id"');
     // 旧版无 id entry：保持线性顺序。
     const legacy = [
       { type: "message", message: { role: "user", content: "旧一" } },
@@ -115,9 +127,73 @@ describe("session-history", () => {
       "user",
       "assistant",
     ]);
-    // 损坏的循环 parent 链不会死循环。
+    // 损坏的循环 parent 链不会死循环，并给出诊断。
     const cyclic = [msg("a", "b", "user"), msg("b", "a", "user")];
-    expect(activeBranchEntries(cyclic, "a")).toHaveLength(2);
+    const cycleWarnings: string[] = [];
+    expect(
+      activeBranchEntries(cyclic, "a", (message) => cycleWarnings.push(message)),
+    ).toHaveLength(2);
+    expect(cycleWarnings[0]).toContain("循环");
+    // parentId 指向缺失节点：不静默截断，回退追加顺序并诊断。
+    const broken = [
+      msg("root", null, "user", "根"),
+      msg("orphan", "gone", "user", "断链消息"),
+      msg("leaf", "orphan", "assistant", [{ type: "text", text: "尾" }]),
+    ];
+    const brokenWarnings: string[] = [];
+    expect(
+      activeBranchEntries(broken, "leaf", (message) => brokenWarnings.push(message)).map(
+        (e) => e.id,
+      ),
+    ).toEqual(["root", "orphan", "leaf"]);
+    expect(brokenWarnings[0]).toContain('parentId "gone" 缺失');
+    // leafId 不是合法字符串、parentId 类型异常也必须诊断并回退。
+    const invalidLeafWarnings: string[] = [];
+    expect(
+      activeBranchEntries(entries, "", (message) => invalidLeafWarnings.push(message)).map(
+        (e) => e.id,
+      ),
+    ).toEqual(["u1", "u2"]);
+    expect(invalidLeafWarnings[0]).toContain("leafId 缺失");
+    const invalidParent = [msg("a", null, "user"), { ...msg("b", 123 as never, "user"), parentId: 123 }];
+    const invalidParentWarnings: string[] = [];
+    expect(
+      activeBranchEntries(invalidParent, "b", (message) =>
+        invalidParentWarnings.push(message),
+      ).map((e) => e.id),
+    ).toEqual(["a", "b"]);
+    expect(invalidParentWarnings[0]).toContain("parentId 类型异常");
+    const malformedWarnings: string[] = [];
+    const malformed = [
+      null,
+      "bad",
+      msg("dup", null, "user", "一"),
+      msg("dup", "dup", "user", "二"),
+    ];
+    expect(
+      buildDisplayMessagesFromEntries(malformed, "dup", (message) =>
+        malformedWarnings.push(message),
+      ).length,
+    ).toBe(1);
+    expect(malformedWarnings.some((message) => message.includes("非对象"))).toBe(true);
+    expect(malformedWarnings.some((message) => message.includes("重复 id"))).toBe(true);
+    const noIdWarnings: string[] = [];
+    buildDisplayMessagesFromEntries([{ type: "message", message: { role: "user" } }], "x", (message) =>
+      noIdWarnings.push(message),
+    );
+    expect(noIdWarnings.some((message) => message.includes("id 缺失或非法"))).toBe(true);
+    const badIdWarnings: string[] = [];
+    expect(
+      buildDisplayMessagesFromEntries(
+        [
+          msg("ok", null, "user", "正常"),
+          { type: "message", id: 42, parentId: "ok", message: { role: "user", content: "坏 id" } },
+        ],
+        "ok",
+        (message) => badIdWarnings.push(message),
+      ),
+    ).toHaveLength(2);
+    expect(badIdWarnings.some((message) => message.includes("id 缺失或非法"))).toBe(true);
   });
 
   it("跳过 system / 非消息 entry，归一化缺失 content，并过滤损坏项", () => {
