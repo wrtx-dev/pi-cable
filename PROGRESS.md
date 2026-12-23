@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-23（M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-23（M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -101,6 +101,7 @@
 | M103 Windows OpenSSH 服务器 | 连接测试/probe 回退 PowerShell；会话列表/workspace/文件/@/导出/Git/终端/Pi RPC 的 Windows 分支；GBK 错误解码；Windows 路径分组兼容 | 已完成 |
 | M104 远程工作区串入本机列表 | 活动运行时在远程主机时，不再把远端 workspace / sessionFile 传给本机分组，避免本机分区补出远端 workspace 空组或错高亮 | 已完成 |
 | M105 Windows 本地运行 | `windows-spawn.ts`（`pi.cmd` 解析 + 批处理 cmd.exe 转义）；修复 PATH 拼接、终端探测/打开的 Windows 路径与执行别名（wt.exe）；补充 `.gitattributes` LF 归位与 package-lock；Windows 下单测全绿 | 已完成（dev + 打包产物 CDP/隔离会话实测；Linux 打包与 Windows askpass 见 TODO P0） |
+| M106 侧边栏活动会话定位 | 固定「活动会话」快捷面板（跨机器列运行中/当前会话，点击直接 activate）；机器与工作区标题运行中徽标（折叠可见）；活动机器切换自动展开；纯函数 sidebar-activity + 6 例单测 | 已完成（dev + 打包产物 CDP 实测面板/点击/徽标；多台真实远程主机视觉见 TODO P0） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2963,6 +2964,23 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M106 侧边栏活动会话快捷定位（2026-12-23）
+
+- 痛点：本机与多台远程主机同时有会话运行或存在多个运行时，侧边栏是「机器 → 工作区 → 会话」折叠层级，活动会话可能藏在折叠的机器分区或工作区分组里，要逐个展开找圆点。
+- 修复：
+  - 新增 `src/renderer/src/lib/sidebar-activity.ts`：`selectActiveRuntimes`（只保留 busy 或当前活动，运行中优先、当前活动其次、保持创建顺序）、`countRunningRuntimes`（按机器键 `local`/主机名与 `workspaceScopeKey(host, workspace)` 统计 busy，未落盘新会话也计入）与 `nextAutoExpandMachine`（自动展开活动机器的纯状态转移）；新增 9 例单测。
+  - 新增 `src/renderer/src/components/ActiveSessionsPanel.tsx`：位于「新建工作区」操作行下方、可滚动列表上方（固定不随列表滚动），≥2 条活动会话时显示；每行状态圆点（运行中绿色 / 当前空闲弱化）、会话显示名、workspace 短名、运行中文字，多机时带主机徽标（超长截断，`max-w-20`）；当前项左侧 2px 竖条 + `bg-accent` + `aria-current="page"`；面板 `max-h-36` 内部滚动；点击直接 `runtimes.activate(runtimeId)`（不依赖远程会话列表是否加载）。
+  - `Sidebar.tsx`：新增 `runtimes` / `activeRuntimeId` / `onActivateRuntime` props；传入机器与工作区的 `runningCount` + `runningLabel`；活动机器键变化时经 `nextAutoExpandMachine` 自动展开该机器分区（仅在真正换机器时；手动收起同机不会被重新弹开；保存并重启导致活跃运行时短暂为空时保留上次机器键，同机重建也不会误弹开）；`activeRuntime` 直接传 `RuntimeInfo` 引用，避免 App 内联对象每帧击穿 memo。
+  - `src/main/index.ts`：`runtime:set-active` 收到本机运行时后同步 `store.setLastWorkspace(entry.workspace)`，修复从活动会话面板直接 activate 时不更新下次启动 workspace 的问题。`ActiveSessionsPanel` 容器补 `role="region"`。
+  - `MachineSection.tsx` / `WorkspaceGroup.tsx`：标题右侧新增绿色圆点 + 运行中数量徽标（`data-machine-running` / `data-workspace-running`，折叠时也可见，tooltip 为 `sidebar.runningCount`）。
+  - `i18n` 新增 `sidebar.activeSessions` / `sidebar.runningCount` 中英文案；同步 `AGENTS.md` §5 / §7.7。
+- 验证：
+  - `npm run lint` 通过；`npm test` **89 文件 / 647 例**（641 passed + 6 skipped）全绿；`npm run package` 成功。
+  - dev（`PI_GUI_SESSION_DIR` 隔离临时目录 + CDP）：新建 work1/work2 两个本地运行时，work1 执行 `!sleep 25` 运行中 + 当前 work2 → 顶部面板显示「活动会话 2」两项（work1 绿点运行中、work2 当前高亮）；work2 分组标题显示运行中徽标（`data-workspace-running="1"`）；点击 work1 行成功切回并显示运行中 bash 卡片；后台空闲运行时回收后只剩 1 条活动会话时面板自动隐藏；控制台无 `[role=alert]` 错误。
+  - 生产打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP，隔离临时目录）：同流程重现活动会话面板（两项）、点击运行中行切换成功、无错误；临时目录与进程已清理。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：无阻断缺陷；2 条 P2（活动运行时短暂为空时清空上次机器键会在保存并重启后误弹开、快捷面板 activate 不同步 lastWorkspace）+ 小项（面板 `role="region"`、JSDoc/AGENTS 文案与实现对齐）——已全部修复：新增 `nextAutoExpandMachine` 纯函数 + 3 例测试；`runtime:set-active` 本机同步 `setLastWorkspace`；其余同步修改。
+  - 未验证项（记 `TODO.md` P0）：多台真实远程主机同时 busy 时的面板主机徽标与机器分区徽标视觉/点击（纯函数已覆盖 host 分类与计数，本机用双本地运行时验证了布局与交互）。
+
 ### M104 远程工作区串入本机列表（2026-12-23）
 
 - 现象：活动会话在远程 SSH 主机的 Windows 工作区时，本机分区列表里出现该远端 workspace 的空分组（截图为 `C:\Users\chenk\project\pi-projects\pi-cable`，因同名消歧显示为 `pi-projects/pi-cable`），与远程主机分区内的同名 workspace 重复。
@@ -3270,6 +3288,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-23 | M106 侧边栏活动会话快捷定位 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；2 条 P2（保存并重启后活动机器误弹开、快捷面板 activate 不同步 lastWorkspace）+ 小项（无 `role="region"`、JSDoc/AGENTS 文案歧义） | 全部修复：`nextAutoExpandMachine` 纯函数 + 3 例测试；`runtime:set-active` 本机同步 `setLastWorkspace`；面板 `role="region"`；注释与 §7.7 文案校正；lint/test 647 例（641 passed + 6 skipped）/package/dev+打包 CDP 通过 |
 | 2026-12-23 | M105 Windows 本地运行 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；7 条非阻断（工作区大小写比较、Windows 默认终端 cmd 注入、Store 执行别名判定、批处理转义缺跨平台单测、Windows 冒烟静默跳过、AGENTS §7.10 未同步、缺评审记录） | 全部修复并补测试：workspace 大小写不敏感 + 测试、defaultTerminalLaunch 安全引用 + verbatim + 测试、access 兜底限制 .exe/.com、导出 buildBatchCommandLine/quoteCmdArgument 跨平台测试、hasPi 改用 runPiVersion（Windows 真实 RPC 冒烟 11 例运行通过）、AGENTS §7.10 与 PROGRESS 评审记录同步；lint/test 636 例/package 通过，CI validate + Windows/Linux package 通过 |
 | 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
 | 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |

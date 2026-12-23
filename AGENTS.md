@@ -363,6 +363,7 @@ pi-agent-gui/
 │     │  │  └─ useSettings.tsx     # 应用配置
 │     │  ├─ components/
 │     │  │  ├─ ui/           # shadcn/ui 生成的组件
+│     │  │  ├─ ActiveSessionsPanel.tsx # 侧栏「活动会话」快捷面板（跨机器运行中会话定位，§7.7）
 │     │  │  ├─ BrandBar.tsx      # 左栏顶部：图标 + 产品名 + 拖拽区（§7.5）
 │     │  │  ├─ MainHeader.tsx     # 主区 44px 顶行：收起侧栏 + 工具图标 + 窗口控制（§7.5）
 │     │  │  ├─ GitBranchBadge.tsx # 输入框右上方当前 Git 分支胶囊（§7.1、§7.5）
@@ -414,7 +415,7 @@ pi-agent-gui/
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
-│     │  ├─ lib/            # chat-state / session-groups / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
+│     │  ├─ lib/            # chat-state / session-groups / sidebar-activity / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
 └─ README.md
 ```
@@ -1124,11 +1125,13 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 数据来源：本机一台 + 已导入的 `~/.ssh/config` Host 别名（只读解析）+ 应用内自定义主机（§4.2、§7.6）。
   `~/.ssh/config` 本身仍只读、不改写；自定义主机资料存应用 `config.json`，密码加密存 `userData/ssh-credentials.json`。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
-- 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
+- 分区行可折叠（chevron + 主机名 + 会话总数 + 运行中徽标），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
 - 远程主机连接失败时，分区内显示错误原因与就地「重试」按钮（重发 `sshSessions`，不等 30s 轮询）。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
 - 分区排序：本机置顶，其余按最近活动时间倒序。
 - 折叠状态持久化到 `localStorage`，键 `pi-gui-machine-expanded`（存「已展开」集合，同工作区规则）。
+- **运行中徽标**：机器分区与 workspace 分组标题右侧显示绿色圆点 + 运行中数量（`data-machine-running` / `data-workspace-running`，tooltip 为「N 个会话运行中」）；**折叠时也可见**，统计来自全部 `busy` 运行时（含尚未落盘的新会话），按机器键（本机 `local` / 远程主机名）与 `workspaceScopeKey(host, workspace)` 匹配。
+- **活动机器自动展开**：活动运行时换到另一台机器时（包括首次载入），自动把该机器分区加入展开集合；用户在同一次会话中手动收起当前机器不会被重新弹开（仅当再次切到别的机器再切回才重新展开）。
 
 **三层之间的视觉区分**（240px 宽下不靠缩进、靠字号与结构）：
 
@@ -1140,6 +1143,15 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 - **远程工作区行额外带主机名徽标**（10px 等宽、`dim`，位于计数左侧）：即使分区标题因滚动离开视野，
   每行也能自己说明在哪台机器上。本地行不带任何徽标。
+
+**活动会话快捷面板（跨机器定位运行中 / 当前会话）**
+
+- 位置：侧栏「新建工作区」操作行下方、可滚动列表上方，**固定不随列表滚动**（`ActiveSessionsPanel.tsx` + `lib/sidebar-activity.ts` 纯函数）。
+- 显示条件：`selectActiveRuntimes(runtimes, activeRuntimeId)` 返回至少 2 条时显示（只有一个空闲当前会话时不占位；空闲后台运行时会被回收，忽略）。
+- 条目范围与排序：只含 `busy === true` 或当前活动的运行时；运行中优先、同为运行中时当前活动优先、其余保持运行时创建顺序。
+- 每条显示：状态圆点（运行中 = `emerald-500`，当前空闲 = 前景色弱化）、会话显示名（`sessionLabel`；未落盘新会话回退 `runtime.title` / 「新会话」）、workspace 短名（运行中条目标注「运行中」文字）；多机时带主机徽标（本地显示「本机」）。当前活动项用左侧 2px 竖条 + `bg-accent` 高亮并带 `aria-current="page"`。列表最高 `max-h-36` 内部滚动，不挤掉下方会话列表。
+- 点击条目：直接 `runtimes.activate(runtimeId)` 切过去（不依赖对应主机的会话列表是否已加载）；切换后活动机器的自动展开与 workspace 高亮按上述规则生效。
+- 数据源是主进程运行时列表（含未落盘新会话），因此远程主机列表仍在 loading / 失败时也能从面板直接回到正在跑的会话。
 
 **数据结构（renderer 纯函数，`lib/session-groups.ts`）**
 

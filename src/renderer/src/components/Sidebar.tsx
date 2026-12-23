@@ -9,6 +9,7 @@
 
 import { FolderPlus, Server } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ActiveSessionsPanel } from "@renderer/components/ActiveSessionsPanel";
 import { BrandBar } from "@renderer/components/BrandBar";
 import { MachineSection } from "@renderer/components/MachineSection";
 import { WorkspaceGroup } from "@renderer/components/WorkspaceGroup";
@@ -25,13 +26,18 @@ import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
 import { groupByWorkspace, localMachineScope } from "@renderer/lib/session-groups";
 import {
+  countRunningRuntimes,
+  nextAutoExpandMachine,
+  selectActiveRuntimes,
+} from "@renderer/lib/sidebar-activity";
+import {
   expandWorkspaceGroupState,
   isWorkspaceGroupOpen,
   toggleWorkspaceGroupState,
   workspaceScopeKey,
   type WorkspaceGroupPrefs,
 } from "@renderer/lib/workspace-prefs";
-import type { RemoteHostSummary } from "@shared/types";
+import type { RemoteHostSummary, RuntimeInfo } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -91,6 +97,9 @@ function SidebarInner({
   onNewInWorkspace,
   running,
   onCloseRuntime,
+  runtimes,
+  activeRuntimeId,
+  onActivateRuntime,
   busy,
   platform,
 }: {
@@ -154,6 +163,12 @@ function SidebarInner({
   running: Set<string>;
   /** 结束某个会话的运行（先确认再中止）。 */
   onCloseRuntime: (path: string) => void;
+  /** 全部运行时（含本机与远程），用于活动会话面板与分区运行中徽标（§7.7）。 */
+  runtimes: RuntimeInfo[];
+  /** 当前活动运行时 id（活动会话面板的高亮依据）。 */
+  activeRuntimeId: string | undefined;
+  /** 直接切换到某个已存在的运行时（活动会话面板点击）。 */
+  onActivateRuntime: (runtimeId: string) => void;
   busy: boolean;
   platform: string | undefined;
 }): JSX.Element {
@@ -168,6 +183,15 @@ function SidebarInner({
     expanded: readExpanded(),
     collapsedCurrent: new Set(),
   }));
+
+  /** 「活动会话」面板条目：当前活动 + 所有运行中（§7.7）。 */
+  const activeRuntimeItems = useMemo(
+    () => selectActiveRuntimes(runtimes, activeRuntimeId),
+    [activeRuntimeId, runtimes],
+  );
+
+  /** 运行中会话按机器 / 工作区的计数，用于分区标题徽标。 */
+  const runtimeCounts = useMemo(() => countRunningRuntimes(runtimes), [runtimes]);
 
   // 非当前分组的展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
   useEffect(() => {
@@ -278,6 +302,8 @@ function SidebarInner({
       loading?: boolean;
       /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
       currentFile?: string;
+      /** 该机器下正在运行的会话数（折叠时也能在标题看到）。 */
+      runningCount: number;
     }> = [
       {
         key: "local",
@@ -287,6 +313,7 @@ function SidebarInner({
         // 本机分区的当前会话文件同样只取本机作用域：远程活动时传 undefined，
         // 否则多机渲染会拿远端 sessionFile 去比对本机会话条目。
         currentFile: localScope.currentSessionFile,
+        runningCount: runtimeCounts.byMachine.get("local") ?? 0,
       },
     ];
 
@@ -308,6 +335,7 @@ function SidebarInner({
         currentFile: isActiveHost ? activeRuntime?.sessionFile : undefined,
         error: remote.ok === false ? remote.error : undefined,
         loading: remote.loading === true,
+        runningCount: runtimeCounts.byMachine.get(remote.host) ?? 0,
       });
     }
 
@@ -320,15 +348,31 @@ function SidebarInner({
     homeDir,
     localScope.currentSessionFile,
     remoteHosts,
+    runtimeCounts,
     t,
   ]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
+  /** 上一次活动运行时所在的机器键：仅在真正换机器时自动展开，不干扰手动收起。 */
+  const lastActiveMachineRef = useRef<string | null>(null);
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
     saveExpandedMachines(expandedMachines);
   }, [expandedMachines]);
+
+  // 活动运行时换到另一台机器时，自动展开那台机器的分区（§7.7）。
+  // 依赖只有 activeMachineKey：用户在同一次会话中手动收起当前机器区块时不会被重新弹开；
+  // 切到其它机器再切回来才重新展开。
+  const activeMachineKey = activeRuntime ? activeRuntime.host ?? "local" : null;
+  useEffect(() => {
+    const transition = nextAutoExpandMachine(lastActiveMachineRef.current, activeMachineKey);
+    lastActiveMachineRef.current = transition.nextKey;
+    if (!transition.expand || activeMachineKey === null) return;
+    setExpandedMachines((previous) =>
+      previous.has(activeMachineKey) ? previous : new Set(previous).add(activeMachineKey),
+    );
+  }, [activeMachineKey]);
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
@@ -352,6 +396,10 @@ function SidebarInner({
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
           open={isOpen(prefKey, group.isCurrent)}
+          runningCount={runtimeCounts.byWorkspace.get(prefKey) ?? 0}
+          runningLabel={t("sidebar.runningCount", {
+            count: String(runtimeCounts.byWorkspace.get(prefKey) ?? 0),
+          })}
           currentSessionFile={currentFile}
           // 当前组默认展开，也允许点击收起（切走后按普通分组的展开集合处理）。
           onToggle={() => toggleGroup(prefKey, group.isCurrent)}
@@ -417,6 +465,20 @@ function SidebarInner({
         </Tooltip>
       </div>
 
+      {/* 活动会话快捷面板（§7.7）：多条运行时并行时固定在列表上方，
+          不受机器/工作区折叠影响；只有 ≥2 条活动会话时才占位。 */}
+      {activeRuntimeItems.length >= 2 ? (
+        <ActiveSessionsPanel
+          items={activeRuntimeItems}
+          activeRuntimeId={activeRuntimeId}
+          sessions={sessions}
+          remoteHosts={remoteHosts}
+          homeDir={homeDir}
+          multiMachine={multiMachine}
+          onSelect={onActivateRuntime}
+        />
+      ) : null}
+
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {groups.length === 0 && remoteHosts.length === 0 ? (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">
@@ -433,6 +495,10 @@ function SidebarInner({
                 label={machine.label}
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
+                runningCount={machine.runningCount}
+                runningLabel={t("sidebar.runningCount", {
+                  count: String(machine.runningCount),
+                })}
                 open={expandedMachines.has(machine.key)}
                 onAdd={
                   machine.host && onNewRemoteWorkspace

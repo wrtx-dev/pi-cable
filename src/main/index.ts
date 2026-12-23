@@ -841,8 +841,12 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
     // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
     // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
-    if (runtimeId && !manager.get(runtimeId)) return;
+    const entry = runtimeId ? manager.get(runtimeId) : undefined;
+    if (runtimeId && !entry) return;
     activeRuntimeId = runtimeId;
+    // 活动会话面板直接 activate 已有运行时不经过 ensure；本机切 workspace 时
+    // 同步 lastWorkspace，否则下次启动仍回到旧 workspace（评审发现）。
+    if (entry && !entry.host) await store.setLastWorkspace(entry.workspace);
     // 认领即解除保护窗口：之后由「活动运行时」这层身份保护它（回收永远跳过活动项）。
     if (runtimeId) manager.acknowledge(runtimeId);
     await recycleIdleExcept(activeRuntimeId);

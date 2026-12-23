@@ -25,6 +25,8 @@ import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/sessio
  * @param props.busy 正在切换 workspace 时禁用入口。
  * @param props.newSessionPending 当前 workspace 有一条尚未落盘的新会话（组内占位）。
  * @param props.currentAnchor 是否当前分组（供侧边栏滚动定位）。
+ * @param props.runningCount 该组运行中的会话数（>0 时标题显示绿色徽标，折叠也可见）。
+ * @param props.runningLabel 运行中徽标的 tooltip。
  * @param props.onSelectSession 选中会话。
  * @param props.onRenameCurrent 重命名当前会话（只有当前会话可改名）。
  * @param props.onCopyPath 复制会话文件路径。
@@ -38,6 +40,8 @@ export function WorkspaceGroup({
   busy,
   newSessionPending,
   currentAnchor,
+  runningCount = 0,
+  runningLabel,
   onSelectSession,
   onRenameCurrent,
   onCopyPath,
@@ -55,6 +59,10 @@ export function WorkspaceGroup({
   newSessionPending: boolean;
   /** 是否当前分组：侧边栏据此把它滚进可视区（`data-current-workspace`）。 */
   currentAnchor: boolean;
+  /** 该组运行中的会话数（>0 时标题显示绿色徽标）。 */
+  runningCount?: number;
+  /** 运行中徽标的 tooltip / aria-label。 */
+  runningLabel?: string;
   onSelectSession: (path: string) => void;
   onRenameCurrent: () => void;
   onCopyPath: (path: string) => void;
@@ -143,6 +151,18 @@ export function WorkspaceGroup({
             >
               {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
             </span>
+
+            {/* 运行中数量：折叠时也显示，提醒用户这组里有会话在跑（§7.7）。 */}
+            {runningCount > 0 ? (
+              <span
+                data-workspace-running={runningCount}
+                title={runningLabel}
+                className="flex shrink-0 items-center gap-0.5 font-mono text-2xs tabular-nums leading-none text-emerald-600 dark:text-emerald-400"
+              >
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {runningCount}
+              </span>
+            ) : null}
 
             {/* 计数不再画成带边框的小方块（看起来像输入框/按钮，和右侧 + 抢注意力）：
                 纯数字、等宽、偏弱；0 条会话时不显示，免得每行都挂一个 0。 */}

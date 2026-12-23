@@ -1743,10 +1743,10 @@ export function App(): JSX.Element {
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
             remoteHosts={remoteSummaries}
-            activeRuntime={(() => {
-              const info = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
-              return info ? { host: info.host, workspace: info.workspace, sessionFile: info.sessionFile } : undefined;
-            })()}
+            activeRuntime={activeRuntime}
+            runtimes={runtimes.runtimes}
+            activeRuntimeId={runtimes.activeId ?? undefined}
+            onActivateRuntime={runtimes.activate}
             onExpandMachine={(host, force) => void loadHostSessions(host, force)}
             onChooseHosts={() => setHostsDialogOpen(true)}
             onRefreshMachine={(host) => void loadHostSessions(host, true)}
