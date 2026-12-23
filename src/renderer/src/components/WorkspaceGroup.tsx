@@ -11,7 +11,7 @@ import { SessionItem } from "@renderer/components/SessionItem";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { UNKNOWN_WORKSPACE } from "@renderer/lib/session-groups";
-import { cn } from "@renderer/lib/utils";
+import { baseName, cn } from "@renderer/lib/utils";
 import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/session-groups";
 
 /**
@@ -216,7 +216,7 @@ export function WorkspaceGroup({
               // 只有当前会话能被 Pi 重命名（set_session_name 作用于已加载会话）。
               onRename={session.path === currentSessionFile ? onRenameCurrent : undefined}
               onCopyPath={() => onCopyPath(session.path)}
-              running={running.has(session.path.slice(session.path.lastIndexOf("/") + 1))}
+              running={running.has(baseName(session.path))}
               onCloseRuntime={() => onCloseRuntime(session.path)}
             />
           ))}

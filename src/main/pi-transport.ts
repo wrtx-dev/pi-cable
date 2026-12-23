@@ -13,6 +13,7 @@ import type { Target } from "../shared/types";
 import { JsonlDecoder, encodeRecord } from "./jsonl";
 import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { buildSshInvocation } from "./ssh-targets";
+import { isWindowsRemotePath, quoteCmdArg } from "./remote-platform";
 import { tm } from "./i18n";
 
 /**
@@ -226,16 +227,17 @@ export class LocalProcessTransport implements PiTransport {
     let args: string[];
     let env: NodeJS.ProcessEnv = process.env;
     if (target.kind === "ssh") {
-      // 远端整条命令交给远端的 sh 执行，因此逐段做单引号转义，
-      // 避免 sessionDir / 追加指令路径里的空格把参数拆开。
+      // 远端整条命令交给远端 shell 执行：POSIX 做单引号转义；Windows OpenSSH 的
+      // 默认 cmd 不支持单引号，改走 `cd /d` + 双引号参数（pi.cmd）。
       // `buildSshInvocation` 负责 BatchMode / 保活 / 自定义主机选项与 askpass 环境。
+      const argv = [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])];
+      const windowsRemote =
+        isWindowsRemotePath(target.cwd ?? "") || isWindowsRemotePath(argv[0] ?? "");
       const invocation = buildSshInvocation(
         target.host,
-        buildRemoteCommand(
-          [options.remotePiPath?.trim() || "pi", ...RPC_ARGS, ...(options.extraArgs ?? [])],
-          target.cwd,
-          options.remotePathPrefix?.trim(),
-        ),
+        windowsRemote
+          ? buildWindowsRemoteCommand(argv, target.cwd, options.remotePathPrefix?.trim())
+          : buildRemoteCommand(argv, target.cwd, options.remotePathPrefix?.trim()),
         { keepalive: true },
       );
       args = invocation.args;
@@ -578,4 +580,26 @@ function buildRemoteCommand(
       : `PATH=${shellQuote(pathPrefix)}:"$PATH" `;
   const command = `${prefix}exec ${argv.map(shellQuote).join(" ")}`;
   return cwd ? `cd ${shellQuote(cwd)} && ${command}` : command;
+}
+
+/**
+ * 构造 Windows 远端命令：`cd /d "cwd" && "pi.cmd" "--mode" "rpc" ...`。
+ *
+ * cmd 没有 POSIX 单引号语义，统一用双引号参数；PATH 前缀若存在用 `set "PATH=...;%PATH%"`。
+ *
+ * @param argv 远端要执行的命令与参数。
+ * @param cwd 远端工作目录（Windows 路径）。
+ * @param pathPrefix 远端 PATH 前缀（Windows 用分号分隔；为空省略）。
+ * @returns 供 `ssh <host> <command>` 使用的命令字符串。
+ */
+function buildWindowsRemoteCommand(
+  argv: string[],
+  cwd: string | undefined,
+  pathPrefix: string | undefined,
+): string {
+  const prefix = pathPrefix
+    ? `set "PATH=${pathPrefix.replace(/"/gu, "").replace(/%/gu, "%%")};%PATH%" && `
+    : "";
+  const command = `${prefix}${argv.map(quoteCmdArg).join(" ")}`;
+  return cwd ? `cd /d ${quoteCmdArg(cwd)} && ${command}` : command;
 }

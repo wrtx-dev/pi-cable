@@ -34,9 +34,10 @@ export interface WorkspaceGroup {
  * @returns 缩写后的路径。
  */
 export function tildePath(path: string, home?: string): string {
-  if (!home || home === "/") return path;
+  if (!home || home === "/" || home === "\\") return path;
   if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  const prefix = home.endsWith("\\") || home.endsWith("/") ? home : `${home}${path.includes("\\") ? "\\" : "/"}`;
+  return path.startsWith(prefix) ? `~${path.slice(home.length)}` : path;
 }
 
 /**
@@ -46,9 +47,9 @@ export function tildePath(path: string, home?: string): string {
  * @returns 末段目录名；根路径返回 `/`。
  */
 function baseNameOf(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
+  const trimmed = path.replace(/[\\/]+$/u, "");
   if (trimmed === "") return "/";
-  const index = trimmed.lastIndexOf("/");
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   return index === -1 ? trimmed : trimmed.slice(index + 1);
 }
 
@@ -60,8 +61,8 @@ function baseNameOf(path: string): string {
  * @returns 在目录内时返回 true。
  */
 function isUnder(path: string, directory: string): boolean {
-  const normalized = directory.replace(/\/+$/, "");
-  return path === normalized || path.startsWith(`${normalized}/`);
+  const normalized = directory.replace(/[\\/]+$/u, "");
+  return path === normalized || path.startsWith(`${normalized}/`) || path.startsWith(`${normalized}\\`);
 }
 
 /**
@@ -237,9 +238,9 @@ function disambiguateLabels(groups: WorkspaceGroup[], homeDir?: string): void {
 
     // 取「家目录相对路径」的末两段，形如 `projects/api`。
     const relative = homeDir && isUnder(group.key, homeDir)
-      ? group.key.slice(homeDir.replace(/\/+$/, "").length + 1)
-      : group.key.replace(/^\/+/, "");
-    const segments = relative.split("/").filter(Boolean);
+      ? group.key.slice(homeDir.replace(/[\\/]+$/u, "").length + 1)
+      : group.key.replace(/^[\\/]+/u, "");
+    const segments = relative.split(/[\\/]/u).filter(Boolean);
     const tail = segments.slice(-2).join("/");
     group.label = tail || group.label;
   }

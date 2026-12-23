@@ -4,6 +4,7 @@ import {
   knownTerminalArgs,
   knownTerminalCommandArgs,
   remoteTerminalArgv,
+  remoteTerminalCommand,
   resolveConfiguredTerminal,
   resolveConfiguredTerminalCommand,
   shellQuote,
@@ -109,6 +110,16 @@ describe("远程终端命令参数", () => {
     expect(remoteTerminalArgv("thinkpad", "/a\'b")[3]).toBe(
       'cd \'/a\'\\\'\'b\' && exec "${SHELL:-/bin/sh}" -l',
     );
+  });
+
+  it("Windows 远程 workspace 用交互 PowerShell 并定位到目录", () => {
+    const cmd = remoteTerminalCommand("C:\\Users\\u\\proj");
+    expect(cmd).toContain("powershell -NoLogo -NoExit");
+    expect(cmd).not.toContain("-NonInteractive");
+    const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)$/u.exec(cmd)?.[1] ?? "";
+    const script = Buffer.from(encoded, "base64").toString("utf16le");
+    expect(script).toContain("Set-Location -LiteralPath");
+    expect(remoteTerminalArgv("pc", "C:\\Users\\u\\proj")[3]).toBe(cmd);
   });
 
   it("已知终端映射运行命令参数，未知终端返回 undefined", () => {

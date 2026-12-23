@@ -43,6 +43,7 @@
 | 项 | 说明 | 验证方式 |
 |---|---|---|
 | 真实远程会话端到端 | 假 ssh/pi 已覆盖 UI；真机完整走一轮（开历史会话 → prompt → 工具卡 / diff / 状态卡） | `thinkpad` 等真机操作 + 截图 |
+| Windows 远端真实模型对话（M103） | 已用真机 Windows 10 OpenSSH 验证连接测试 / probe / `sshSessions` / `ensure` 启动 Pi RPC / 文件列表 / workspace / `@` 批量 / 导出复制 / 交互 PowerShell；真实模型流式 prompt 与工具卡未实跑 | 在 Windows 远程会话发一条 prompt，确认流式输出、工具卡、会话写回与侧栏预览 |
 | dmg 版 SSH 连通性 | macOS 本地网络权限 / 重签后的 TCC 授权 | 安装新 dmg → 首次连接允许「本地网络」→ 导入主机能列会话；失败时重启应用重授权 |
 | 远程终端真实窗口（M66） | 自动化只到 `open -a`/假 kitty 的 argv 与脚本；真实 GUI 终端未点开 | 远程会话点 `⌨`：macOS Terminal/已配置 `.app` 打开新窗口并停在远端 workspace；Linux 已知终端同理 |
 | 自定义 SSH 主机真实连接（M68/M69） | 假 ssh 验证了选项 / askpass 环境 / 密码与口令加密落盘 / ProxyJump / 主机键策略 / 测试连接；真实密码认证、加密私钥口令与跳板机未对真机验证 | 「设置 › SSH › 添加自定义主机」分别用密码、私钥（含口令）与跳板机各连一次并点「测试连接」：应显示会话、可开会话与终端；重启后凭据仍可解密连接；删除后不可用 |

@@ -74,6 +74,23 @@ describe("groupByWorkspace", () => {
     expect(new Set(labels).size).toBe(2);
   });
 
+  it("Windows 路径按反斜杠取末段、家目录缩写与同名消歧", () => {
+    const groups = groupByWorkspace(
+      [
+        session({ path: "C:\\s1", cwd: "C:\\Users\\chenk\\projects\\api" }),
+        session({ path: "C:\\s2", cwd: "D:\\work\\api" }),
+        session({ path: "C:\\s3", cwd: "C:\\Users\\chenk" }),
+      ],
+      undefined,
+      "C:\\Users\\chenk",
+      undefined,
+    );
+    const labels = groups.map((g) => g.label);
+    expect(labels).toContain("~");
+    expect(labels).toContain("projects/api");
+    expect(labels).toContain("work/api");
+  });
+
   it("组内按时间倒序", () => {
     const groups = groupByWorkspace(
       [

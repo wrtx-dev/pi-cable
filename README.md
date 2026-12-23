@@ -83,6 +83,7 @@ Pi 升级时也不必跟着它的内部 API 改一遍。
   支持新增、编辑、删除与**测试连接**。密码与口令用 Electron `safeStorage` 加密存到
   `userData/ssh-credentials.json`，不写 `config.json` 或 `~/.ssh/config`。
   远程会话可列出并打开历史会话、在远端打开内嵌或系统终端、导出会话。
+  远端支持 Linux / macOS 与 Windows OpenSSH 服务器（PowerShell 脚本适配、cmd 中文错误自动转码）。
 
 **Pi 自身的配置（只读 + 运行时开关）**
 

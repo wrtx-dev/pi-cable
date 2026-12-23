@@ -267,6 +267,7 @@ interface PiTransport {
     用户离开），空闲连接被 NAT / 防火墙清掉会表现成「发消息没反应、几秒后进程退出」。
   - 前提校验：`ssh … pi --version` 探测，失败给出可读原因（密钥未配置 / 远端无 `pi` / 主机不可达）。
 - **核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
+- **Windows OpenSSH 服务器支持**：`probeRemote` 在 POSIX 探测失败（非 ssh 255）或 `os` 取不到（cmd 输出 unknown）时回退 PowerShell 探测，得到 `os: "Windows"` / 架构 / `pi.cmd` 路径；`remote-platform.ts` 把 PowerShell 脚本以 `-EncodedCommand`（UTF-16LE Base64，关闭 Progress、UTF-8 输出）执行，路径参数走 Base64 不进 shell。会话列表、workspace 校验与创建、文件列表与 `@` 批量读取、导出复制、Git 分支、交互终端（`powershell -NoLogo -NoExit`）与 Pi RPC（cmd `cd /d` + `pi.cmd` 双引号参数）都有 Windows 分支；PowerShell 脚本同样遵守 §0 红线（不写 Pi 配置目录）。`ssh-exec` 按 UTF-8 解码、遇替换符回退 GBK，避免 cmd 中文报错乱码；侧栏 workspace 分组与 `~` 缩写兼容 `/` 与 `\`。
 - 主机选择、自定义主机增删改与密码管理在 **设置 › SSH**（§7.6）；应用**不写** `~/.ssh/config`，渲染层也永远拿不到密码明文（§10）。
 
 ## 5. 目录结构
@@ -331,6 +332,7 @@ pi-agent-gui/
 │  │  ├─ ssh-connections.ts  # 自定义 SSH 主机字段校验 / 归一化（§4.2）
 │  │  ├─ ssh-credentials.ts  # 自定义主机密码 / 密钥口令 safeStorage 加密存储 + askpass 脚本
 │  │  ├─ ssh-targets.ts      # 统一 ssh 目标解析（选项 / askpass / 保活）
+│  │  ├─ remote-platform.ts  # Windows OpenSSH / PowerShell 远程脚本与路径辅助（§4.2）
 │  │  ├─ menu.ts              # macOS 最小应用菜单（§7.5）
 │  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
 │  │  ├─ pi-mcp.ts           # MCP 只读清单 / 探测 / 登录登出（§20.2）
@@ -1991,7 +1993,8 @@ busy = streaming                                   // 正在生成
   `cwd = workspace`，`TERM=xterm-256color`、`COLORTERM=truecolor`。
 - 远程：复用 `buildSshInvocation(host, remoteTerminalCommand(workspace), { tty: true, keepalive: true })`
   （端口 / 用户 / 证书 / 密码 askpass / ProxyJump / 保活与 §4.2 完全一致），在 PTY 里跑 `ssh`；
-  远端命令执行 `cd '<workspace>' && exec "${SHELL:-/bin/sh}" -l`。
+  远端命令执行 `cd '<workspace>' && exec "${SHELL:-/bin/sh}" -l`；Windows workspace 执行
+  `powershell -NoLogo -NoExit -EncodedCommand …`（`Set-Location` 到 workspace 后保留提示符）。
 - 尺寸 `normalizeTerminalSize` 夹紧到 `cols 20–400 / rows 5–200`（缺省 80×24）；单次 `write` 上限 1MiB（UTF-8 字节；渲染层先按 64K 码元分片并避免劈开代理对 / CRLF；主进程仍校验并写 stderr 诊断）。
 - workspace 校验区分 `ENOENT` / `ENOTDIR`（目录不存在）、非文件夹（`terminal.dirNotDirectory`）与权限 / I/O 失败（`terminal.dirAccessFailed` 带 errno），不把一切 stat 失败都报成不存在。
 - 生命周期：
