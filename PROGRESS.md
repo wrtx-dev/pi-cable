@@ -2976,7 +2976,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 生产构建（隔离 user-data-dir + 假 ssh/假 pi + 假自定义主机 `PC` 返回 Windows workspace `C:\Users\chenk\project\pi-projects\pi-cable` 与带 header 的会话；CDP）：欢迎页 2 张卡片（remote PC 与 local local-ws）；点击 PC 卡片进入远端运行时后，`本机` 分区仅显示 `local-ws`（1 条本机会话），`PC` 分区显示 `pi-cable`（1 条远端会话）且为当前；无远端路径串入本机分区，`[role=alert]` 为空，控制台无异常。
   - dev 通道（`npm start` + 同一隔离数据/假 ssh/假 pi，CDP）：同样从欢迎页点击 PC 卡片，`本机` 仅 `local-ws`，`PC` 仅 `pi-cable` 当前，`runtimeApi.list()` 远端 workspace/sessionFile 正确，无异常。
   - 测试产物与进程已清理（临时 userData / 假 ssh / 假 pi 全部删除）。
-  - 审查：`pi_subagent`（reviewer，只读）180s 超时无输出；`pi -p` 90s 无响应/被中止；实现者逐文件自查（作用域分层、多机/单机渲染、useMemo 依赖、默认参数陷阱、远端活动与本机活动两种路径）无未处理发现。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：`No issues found`，逐项核对 `localMachineScope` 远程/本机分支、本机 `groupByWorkspace` 作用域、多机 `machines` 本机条目 `currentFile`、`renderGroups` 显式传参、远程分区 `isActiveHost`、`WorkspaceGroup` 高亮/新会话占位、未落盘会话自动展开作用域键、新增单测覆盖；无真实缺陷。
   - 未验证项：无新增人工验收项；真实远程主机路径组合沿用既有 TODO P0 Windows 远端项。
 
 ### M103 Windows OpenSSH 服务器支持（2026-12-22）
@@ -3241,7 +3241,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
-| 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审通道不可用（`pi_subagent` 180s 超时、`pi -p` 90s 无响应）；实现者自查无发现，双通道 CDP 已验证 | 已记录，无未修项 |
+| 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
 | 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
 | 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |
