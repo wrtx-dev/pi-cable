@@ -80,7 +80,11 @@ function CapsuleNav({
             }}
             aria-disabled={prevOrdinal === null}
             aria-label={t("chat.prevUser")}
-            className={cn(edgeButton, prevOrdinal === null && "pointer-events-none opacity-30")}
+            className={cn(
+              edgeButton,
+              prevOrdinal === null &&
+                "cursor-not-allowed opacity-30 hover:bg-transparent hover:text-muted-foreground",
+            )}
           >
             <ChevronUp className="size-3.5" aria-hidden />
           </button>
@@ -158,7 +162,11 @@ function CapsuleNav({
             }}
             aria-disabled={nextOrdinal === null}
             aria-label={t("chat.nextUser")}
-            className={cn(edgeButton, nextOrdinal === null && "pointer-events-none opacity-30")}
+            className={cn(
+              edgeButton,
+              nextOrdinal === null &&
+                "cursor-not-allowed opacity-30 hover:bg-transparent hover:text-muted-foreground",
+            )}
           >
             <ChevronDown className="size-3.5" aria-hidden />
           </button>

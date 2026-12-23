@@ -193,6 +193,21 @@ export function App(): JSX.Element {
   const [view, setView] = useState<View>("chat");
   /** 内嵌终端面板开关（§7.15，实验分支）；默认收起。 */
   const [terminalOpen, setTerminalOpen] = useState(false);
+  /**
+   * 内嵌终端最近一次有效目标（host + workspace）。
+   *
+   * 切换会话 / 运行时的瞬间 `workspace` 可能短暂为空；若直接按当前值条件渲染，
+   * 终端会被卸载并杀掉 PTY、输出全丢。这里保留上一帧目标，只有真正拿到新目标
+   * （key = host|workspace）时才按新目标重挂。
+   */
+  const terminalTargetRef = useRef<{ host?: string; workspace: string } | null>(null);
+  const terminalTarget =
+    activeRuntime && workspace
+      ? { host: activeRuntime.host, workspace }
+      : terminalTargetRef.current;
+  if (activeRuntime && workspace) {
+    terminalTargetRef.current = { host: activeRuntime.host, workspace };
+  }
 
   /**
    * 设置页选中的分类。
@@ -374,8 +389,12 @@ export function App(): JSX.Element {
    * 失败时用错误横幅提示。
    */
   const openTerminal = useCallback(async () => {
-    const error = await window.systemApi.openTerminal();
-    setActionError(error);
+    try {
+      setActionError(await window.systemApi.openTerminal());
+    } catch (cause) {
+      // IPC 自身失败（通道异常 / 主进程拒绝）也必须走同一错误横幅，不能变未处理 rejection。
+      setActionError(readableIpcError(cause));
+    }
   }, []);
 
   /**
@@ -389,8 +408,11 @@ export function App(): JSX.Element {
    * 在文件管理器打开 workspace。
    */
   const openFolder = useCallback(async () => {
-    const error = await window.systemApi.openFolder();
-    setActionError(error);
+    try {
+      setActionError(await window.systemApi.openFolder());
+    } catch (cause) {
+      setActionError(readableIpcError(cause));
+    }
   }, []);
 
   /**
@@ -2047,15 +2069,15 @@ export function App(): JSX.Element {
 
           {/* 内嵌终端面板（§7.15）：位于主区底部；切到设置页时随 main 一起隐藏
               （display:none，不卸载 PTY / xterm 状态），回到对话仍在。 */}
-          {terminalOpen && !showWelcome && workspace ? (
+          {terminalOpen && !showWelcome && terminalTarget ? (
             // 扩展提问抽屉打开时（dense）先让出终端高度：抽屉必须能完整显示，
             // 但组件保持挂载（仅 display:none），PTY 与输出不丢，抽屉关闭后恢复。
             <div className={cn("shrink-0", extUi.drawer && "hidden")}>
               <Suspense fallback={<div className="h-60 shrink-0 border-t border-border" />}>
                 <EmbeddedTerminal
-                  key={`${activeRuntime?.host ?? ""}|${workspace}`}
-                  workspace={workspace}
-                  host={activeRuntime?.host}
+                  key={`${terminalTarget.host ?? ""}|${terminalTarget.workspace}`}
+                  workspace={terminalTarget.workspace}
+                  host={terminalTarget.host}
                   homeDir={health?.homeDir}
                   onClose={() => setTerminalOpen(false)}
                   onOpenExternal={() => void openTerminal()}

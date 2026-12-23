@@ -68,5 +68,7 @@ export function restoreQueuedToDraft(draft: string, cleared: QueuedMessages | un
   const queuedText = flattenQueue(cleared)
     .map((item) => item.text)
     .join("\n\n");
-  return [queuedText, draft].filter((text) => text.trim() !== "").join("\n\n");
+  // 没有任何排队消息时原样返回草稿（纯空白草稿也不能被吞掉）。
+  if (queuedText.trim() === "") return draft;
+  return draft.trim() === "" ? queuedText : `${queuedText}\n\n${draft}`;
 }

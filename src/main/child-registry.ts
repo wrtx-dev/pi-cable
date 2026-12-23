@@ -201,7 +201,8 @@ export function signalProcessGroupByPid(pid: number, signal: NodeJS.Signals): bo
 /**
  * 强制终止一个不归 `child-registry` 跟踪的子进程树（用于 node-pty 的 shell）。
  *
- * - POSIX：先向进程组发 SIGKILL（仅在组仍存在时），再补一次单进程 SIGKILL；
+ * - POSIX：仅当进程组仍存在时向整组发 SIGKILL；组已消失（ESRCH）时不再
+ *   补发单进程信号，因为该 pid 可能已被系统复用到无关进程；
  * - Windows：`taskkill /pid <pid> /T /F`（node-pty 的 `kill(signal)` 不支持信号）。
  *
  * @param pid 进程 id。
@@ -219,12 +220,10 @@ export function forceKillProcessTreeByPid(pid: number): void {
     }
     return;
   }
+  // 命令以 `detached` / setsid 启动，shell 自身就是进程组组长；组存在时
+  // `kill(-pid, SIGKILL)` 已经覆盖它。探测不到组（ESRCH）说明原进程已退出，
+  // 此时绝不能再按裸 pid 发信号，否则 PID 复用后会误杀无关进程。
   signalProcessGroupByPid(pid, "SIGKILL");
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch {
-    // 已经退出。
-  }
 }
 
 /**

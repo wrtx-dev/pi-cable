@@ -5,10 +5,10 @@
  * 不真正 fork shell（真实 PTY 在打包产物上做端到端实测）。
  */
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { EmbeddedTerminalData, EmbeddedTerminalExit } from "../shared/types";
 import {
   EmbeddedTerminalManager,
@@ -174,6 +174,10 @@ describe("EmbeddedTerminalManager", () => {
     await expect(manager.create()).rejects.toThrow(/workspace|工作目录/i);
     target = { workspace: join(workspaceDir, "does-not-exist") };
     await expect(manager.create()).rejects.toThrow(/Directory does not exist|目录不存在/i);
+    const filePath = join(workspaceDir, "not-a-dir.txt");
+    await writeFile(filePath, "x", "utf8");
+    target = { workspace: filePath };
+    await expect(manager.create()).rejects.toThrow(/not a directory|不是文件夹/i);
   });
 
   it("创建在 await stat 期间被 disposeAll 取消：不再 spawn", async () => {
@@ -216,6 +220,92 @@ describe("EmbeddedTerminalManager", () => {
     manager.ack(info.id);
     expect(fake.paused).toBe(false);
     await manager.dispose(info.id);
+  });
+
+  it("write 按 UTF-8 字节限制 1MiB：恰好 1MiB ASCII 接受，中文超限整条忽略", async () => {
+    const { fake, spawn } = createFakeSpawn();
+    const manager = new EmbeddedTerminalManager(
+      () => ({ workspace: workspaceDir }),
+      { onData: () => undefined, onExit: () => undefined },
+      spawn as never,
+    );
+    const info = await manager.create();
+    const ascii = "a".repeat(1_048_576);
+    manager.write(info.id, ascii);
+    expect(fake.written).toEqual([ascii]);
+    const over = "你".repeat(Math.floor(1_048_576 / 3) + 1);
+    manager.write(info.id, over);
+    expect(fake.written).toHaveLength(1);
+    await manager.dispose(info.id);
+  });
+
+  it("高水位暂停后渲染层不 ack：超时自动恢复 PTY", async () => {
+    const { fake, spawn } = createFakeSpawn();
+    const manager = new EmbeddedTerminalManager(
+      () => ({ workspace: workspaceDir }),
+      { onData: () => undefined, onExit: () => undefined },
+      spawn as never,
+    );
+    const info = await manager.create();
+    vi.useFakeTimers();
+    try {
+      fake.emitData("x".repeat(70_000));
+      expect(fake.paused).toBe(true);
+      vi.advanceTimersByTime(5_000);
+      expect(fake.paused).toBe(false);
+      // 正常 ack 仍然有效（再次暂停后立即恢复）。
+      fake.emitData("y".repeat(70_000));
+      expect(fake.paused).toBe(true);
+      manager.ack(info.id);
+      expect(fake.paused).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    await manager.dispose(info.id);
+  });
+
+  it("ack 恢复时已有合帧定时器：不覆盖、不重复注册", async () => {
+    const { fake, spawn } = createFakeSpawn();
+    const batches: string[] = [];
+    const manager = new EmbeddedTerminalManager(
+      () => ({ workspace: workspaceDir }),
+      { onData: (payload) => batches.push(payload.data), onExit: () => undefined },
+      spawn as never,
+    );
+    const info = await manager.create();
+    vi.useFakeTimers();
+    try {
+      fake.emitData("x".repeat(70_000));
+      expect(batches).toHaveLength(1);
+      fake.emitData("tail");
+      // 1 个 ack 兜底 + 1 个合帧定时器。
+      expect(vi.getTimerCount()).toBe(2);
+      manager.ack(info.id);
+      // ack 清掉兜底，但保留已有合帧定时器，不额外新建。
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(16);
+      expect(batches).toEqual(["x".repeat(70_000), "tail"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    await manager.dispose(info.id);
+  });
+
+  it("dispose 快速退出：不遗留 600ms / 1.5s 定时器", async () => {
+    const { spawn } = createFakeSpawn();
+    const manager = new EmbeddedTerminalManager(
+      () => ({ workspace: workspaceDir }),
+      { onData: () => undefined, onExit: () => undefined },
+      spawn as never,
+    );
+    const info = await manager.create();
+    vi.useFakeTimers();
+    try {
+      await manager.dispose(info.id);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("远程目标：走 ssh -t 到 workspace，不暴露本机 shell", async () => {

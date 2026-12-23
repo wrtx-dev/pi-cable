@@ -79,7 +79,7 @@ class ImageStore {
     };
   }
 
-  /** 清空（活动运行时被关闭时调用，避免留着旧会话的图片；见 `releaseCoalescer`）。 */
+  /** 清空缓存（测试 / 需要主动释放时调用；常规显示由 LRU 上限自动淘汰）。 */
   clear(): void {
     this.entries.clear();
   }

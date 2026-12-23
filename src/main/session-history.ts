@@ -62,28 +62,62 @@ function timestampMs(timestamp: unknown): number {
  *
  * @param entries `get_entries` 返回的原始 entry 列表（追加顺序，可能含废弃分支）。
  * @param leafId 当前叶节点 id（null 表示空会话）。
+ * @param onWarning 数据不一致时的诊断回调（由调用方写入 stderr）。
  * @returns 活动分支上的 entry（根在前）。
  */
 export function activeBranchEntries(
   entries: readonly unknown[],
   leafId: unknown,
+  onWarning?: (message: string) => void,
 ): RawSessionEntry[] {
-  const records = entries.filter(isRecord) as RawSessionEntry[];
+  const records: RawSessionEntry[] = [];
+  let ignored = 0;
+  for (const entry of entries) {
+    if (isRecord(entry)) records.push(entry as RawSessionEntry);
+    else ignored += 1;
+  }
+  if (ignored > 0) onWarning?.(`忽略 ${ignored} 条非对象 entry`);
   if (records.length === 0) return [];
-  if (leafId === null) return [];
 
   const byId = new Map<string, RawSessionEntry>();
+  let duplicateIds = 0;
+  let invalidIds = 0;
   for (const record of records) {
-    if (typeof record.id === "string" && !byId.has(record.id)) {
-      byId.set(record.id, record);
+    if (typeof record.id !== "string" || record.id === "") {
+      invalidIds += 1;
+      continue;
     }
+    if (byId.has(record.id)) {
+      duplicateIds += 1;
+      continue;
+    }
+    byId.set(record.id, record);
   }
-  // 旧版 v1 会话 / 手写文件没有 id：保持线性顺序，不因无法回溯而丢历史。
-  if (byId.size === 0) return records;
+  if (duplicateIds > 0) onWarning?.(`存在 ${duplicateIds} 条重复 id 的 entry，保留首次出现`);
+  if (invalidIds > 0) {
+    onWarning?.(
+      `存在 ${invalidIds} 条 id 缺失或非法的 entry，无法安全回溯活动分支，` +
+        "回退为追加顺序全部 entry",
+    );
+    return records;
+  }
+  if (leafId === null) {
+    onWarning?.(
+      `leafId 为 null 但存在 ${records.length} 条 entry，回退为追加顺序全部 entry`,
+    );
+    return records;
+  }
 
   let leaf: RawSessionEntry | undefined;
   if (typeof leafId === "string" && leafId !== "") {
     leaf = byId.get(leafId);
+    if (!leaf) {
+      onWarning?.(
+        `leafId "${leafId}" 不在 entries 中，回退到追加顺序最后一条（可能不是当前分支）`,
+      );
+    }
+  } else {
+    onWarning?.("leafId 缺失或类型异常，回退到追加顺序最后一条（可能不是当前分支）");
   }
   leaf ??= records[records.length - 1];
   if (!leaf) return [];
@@ -91,12 +125,30 @@ export function activeBranchEntries(
   const path: RawSessionEntry[] = [];
   const visited = new Set<RawSessionEntry>();
   let current: RawSessionEntry | undefined = leaf;
-  while (current && !visited.has(current)) {
+  while (current) {
+    if (visited.has(current)) {
+      onWarning?.("parentId 链出现循环，活动分支回退为追加顺序全部 entry");
+      return records;
+    }
     visited.add(current);
     path.push(current);
-    const parentId: string | null =
-      typeof current.parentId === "string" ? current.parentId : null;
-    const parent: RawSessionEntry | undefined = parentId ? byId.get(parentId) : undefined;
+    const rawParent = current.parentId;
+    if (rawParent === null) break;
+    if (typeof rawParent !== "string" || rawParent === "") {
+      onWarning?.(
+        `entry "${String(current.id ?? "?")}" 的 parentId 类型异常，` +
+          "活动分支回退为追加顺序全部 entry（可能包含废弃分支）",
+      );
+      return records;
+    }
+    const parent: RawSessionEntry | undefined = byId.get(rawParent);
+    if (!parent) {
+      onWarning?.(
+        `entry "${String(current.id ?? "?")}" 的 parentId "${rawParent}" 缺失，` +
+          "活动分支回退为追加顺序全部 entry（可能包含废弃分支）",
+      );
+      return records;
+    }
     current = parent;
   }
   return path.reverse();
@@ -144,14 +196,16 @@ function displayMessageFromEntry(raw: unknown): AgentMessage | null {
  *
  * @param entries `get_entries` 返回的原始 entry 列表。
  * @param leafId 当前叶节点 id。
+ * @param onWarning 数据不一致时的诊断回调。
  * @returns 按时间顺序排列的界面消息。
  */
 export function buildDisplayMessagesFromEntries(
   entries: readonly unknown[],
   leafId: unknown,
+  onWarning?: (message: string) => void,
 ): AgentMessage[] {
   const messages: AgentMessage[] = [];
-  for (const entry of activeBranchEntries(entries, leafId)) {
+  for (const entry of activeBranchEntries(entries, leafId, onWarning)) {
     if (entry.type === "message") {
       const message = displayMessageFromEntry(entry.message);
       if (message) messages.push(message);

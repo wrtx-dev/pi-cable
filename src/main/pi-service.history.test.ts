@@ -138,6 +138,41 @@ describe("PiService.getMessages 历史来源", () => {
     }
   });
 
+  it("只有 Unknown command 或缺 error 字段才降级；其它 unsupported 错误原样上抛", async () => {
+    const { service, fake } = await createService();
+    try {
+      const replace = (result: { success?: boolean; error?: string; data?: unknown }) => {
+        const handler = fake.handle;
+        fake.handle = (command) => (command.type === "get_entries" ? result : handler(command));
+      };
+      replace({ success: false, error: "unsupported locale setting" });
+      const before = fake.sent.filter((item) => item.type === "get_messages").length;
+      await expect(service.getMessages()).rejects.toThrow("unsupported locale setting");
+      expect(fake.sent.filter((item) => item.type === "get_messages").length).toBe(before);
+
+      replace({ success: false, error: "Unknown command: get_entries" });
+      expect((await service.getMessages()).map((m) => m.role)).toEqual([
+        "compactionSummary",
+        "user",
+      ]);
+
+      // 极旧版响应 success:false 且完全缺 error 字段：手工推原始记录模拟。
+      const handler = fake.handle;
+      fake.handle = (command) => (command.type === "get_entries" ? undefined : handler(command));
+      const pending = service.getMessages();
+      const last = fake.sent[fake.sent.length - 1];
+      fake.push({
+        id: last?.payload.id as string,
+        type: "response",
+        command: "get_entries",
+        success: false,
+      });
+      expect((await pending).map((m) => m.role)).toEqual(["compactionSummary", "user"]);
+    } finally {
+      await service.stop();
+    }
+  });
+
   it("传输层已消失时不降级，直接报未运行", async () => {
     const { service, fake } = await createService();
     await service.stop();

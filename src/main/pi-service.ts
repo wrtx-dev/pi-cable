@@ -140,17 +140,23 @@ class RequestTimeoutError extends Error {
 /**
  * 判断错误是否只是「Pi 版本不支持 get_entries」。
  *
- * 只认命令响应明确拒绝（`rejectedCommand === "get_entries"`）且错误原文是
- * unknown / unsupported / not supported；超时、传输层断开或其它协议错误返回 false。
+ * 只认命令响应明确拒绝（`rejectedCommand === "get_entries"`）且：
+ * - 错误原文以 `Unknown command` 开头（旧版 RPC 对未知命令的固定文案）；
+ * - 或响应完全缺少 `error` 字段（极旧版 success:false 形状）。
+ * 其它 unsupported / 权限 / 解析错误都视为真实失败，不能静默降级丢历史。
  *
  * @param error 捕获到的错误。
  * @returns 可以安全退回 `get_messages` 时 true。
  */
 function isUnsupportedEntriesError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  const rejectedCommand = (error as Error & { rejectedCommand?: string }).rejectedCommand;
-  if (rejectedCommand !== "get_entries") return false;
-  return /unknown command|unsupported|not supported/i.test(error.message);
+  const tagged = error as Error & {
+    rejectedCommand?: string;
+    rejectedErrorText?: string;
+  };
+  if (tagged.rejectedCommand !== "get_entries") return false;
+  if (tagged.rejectedErrorText === "") return true;
+  return /^unknown command\b/i.test(tagged.rejectedErrorText ?? error.message);
 }
 
 /**
@@ -663,11 +669,17 @@ export class PiService {
     clearTimeout(pending.timer);
 
     if (record.success === false) {
-      const error = new Error(String(record.error ?? tm("main.commandFailed", { command }))) as Error & {
+      const errorText = typeof record.error === "string" ? record.error : "";
+      const error = new Error(
+        errorText || tm("main.commandFailed", { command }),
+      ) as Error & {
         rejectedCommand?: string;
+        rejectedErrorText?: string;
       };
-      // 标记拒绝来源命令，供调用方区分「旧版不支持该命令」与真实失败。
+      // 标记拒绝来源命令与原始错误文本（缺失时为空串），供调用方精确区分
+      // 「旧版不支持该命令」与真实失败。
       error.rejectedCommand = command;
+      error.rejectedErrorText = errorText;
       pending.reject(error);
       return;
     }
@@ -1072,7 +1084,11 @@ export class PiService {
     try {
       const data = await this.request<{ entries?: unknown; leafId?: unknown }>("get_entries");
       if (Array.isArray(data?.entries)) {
-        const messages = buildDisplayMessagesFromEntries(data.entries, data.leafId);
+        const messages = buildDisplayMessagesFromEntries(
+          data.entries,
+          data.leafId,
+          (warning) => this.emitStderr(`[history] ${warning}\n`),
+        );
         // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
         // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
         return truncateForDisplay(messages);

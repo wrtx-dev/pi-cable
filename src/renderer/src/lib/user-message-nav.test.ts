@@ -166,5 +166,12 @@ describe("user-message-nav", () => {
     expect(steppingUserOrdinal(-1, 1, 1)).toBe(0);
     expect(steppingUserOrdinal(-1, 1, -1)).toBeNull();
     expect(steppingUserOrdinal(0, 0, 1)).toBeNull();
+    // 越界 / NaN：上一条钳到末条，下一条无目标，NaN 无效。
+    expect(steppingUserOrdinal(3, 3, -1)).toBe(2);
+    expect(steppingUserOrdinal(3, 3, 1)).toBeNull();
+    expect(steppingUserOrdinal(99, 3, -1)).toBe(2);
+    expect(steppingUserOrdinal(99, 3, 1)).toBeNull();
+    expect(steppingUserOrdinal(Number.NaN, 3, 1)).toBeNull();
+    expect(steppingUserOrdinal(-2, 3, 1)).toBeNull();
   });
 });
