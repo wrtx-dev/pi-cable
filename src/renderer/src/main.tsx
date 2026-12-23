@@ -11,6 +11,9 @@ import { App } from "@renderer/App";
 import { ErrorBoundary } from "@renderer/components/ErrorBoundary";
 import { SettingsProvider } from "@renderer/hooks/useSettings";
 import "@renderer/styles/globals.css";
+// xterm 基础样式很小（约 4KB），直接随主样式加载：懒加载面板时不会出现
+// dev / 生产 CSS 路径解析差异；终端 JS 仍由 App 通过 lazy() 按需加载。
+import "@xterm/xterm/css/xterm.css";
 
 /**
  * 挂载应用。

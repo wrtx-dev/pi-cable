@@ -197,7 +197,7 @@ function IconAction({
  * @param props.onBackToChat 从设置页返回对话。
  * @param props.onOpenSettings 打开设置页。
  * @param props.onInspectPrompt 打开 System Prompt 弹窗。
- * @param props.onOpenTerminal 在当前 workspace 打开终端。
+ * @param props.onOpenTerminal 在当前 workspace 打开系统终端。
  * @param props.onOpenFolder 在文件管理器中打开当前 workspace。
  */
 export function MainHeader({
@@ -318,25 +318,24 @@ export function MainHeader({
           </IconAction>
         ) : (
           <>
-            {/* 文件夹操作的是本机路径：远程会话里点了只会打开一个不存在的目录，
-                因此不渲染（§4.2、§7.8）。终端在远程保留：主进程自动走 `ssh -t`。 */}
-            {remote ? null : (
-              <IconAction
-                label={t("workspace.openFolder")}
-                disabled={!hasWorkspace}
-                onClick={onOpenFolder}
-              >
-                <FolderOpen className="size-4" />
-              </IconAction>
-            )}
-
-            <IconAction
-              label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
-              disabled={!hasWorkspace}
-              onClick={onOpenTerminal}
-            >
-              <Terminal className="size-4" />
-            </IconAction>
+            {/* 无 workspace 时整组不渲染（§7.8）：不显示点了没反应的禁用图标。
+                文件夹操作的是本机路径：远程会话里点了只会打开一个不存在的目录，
+                因此也不渲染（§4.2、§7.8）。终端在远程保留：主进程自动走 `ssh -t`。 */}
+            {hasWorkspace ? (
+              <>
+                {remote ? null : (
+                  <IconAction label={t("workspace.openFolder")} onClick={onOpenFolder}>
+                    <FolderOpen className="size-4" />
+                  </IconAction>
+                )}
+                <IconAction
+                  label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
+                  onClick={onOpenTerminal}
+                >
+                  <Terminal className="size-4" />
+                </IconAction>
+              </>
+            ) : null}
 
             {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
                 远端同样有，因此远程也保留。 */}

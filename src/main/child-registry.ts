@@ -173,6 +173,61 @@ export function killChildProcessTree(
 }
 
 /**
+ * 仅当 POSIX 进程组仍存在时向整组发信号。
+ *
+ * 先 `kill(-pid, 0)` 探测，避免 pid 已被系统复用后误伤无关进程组；
+ * Windows 没有进程组信号，直接返回 false（由调用方走 `taskkill` / `pty.kill()`）。
+ *
+ * @param pid 进程组 id（node-pty 的 shell pid）。
+ * @param signal 信号。
+ * @returns 已发送返回 true；不存在 / 非 POSIX 返回 false。
+ */
+export function signalProcessGroupByPid(pid: number, signal: NodeJS.Signals): boolean {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(-pid, 0);
+  } catch (error) {
+    // EPERM 说明进程组存在但无权限，同样视为存在；其它错误（ESRCH）表示已消失。
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 强制终止一个不归 `child-registry` 跟踪的子进程树（用于 node-pty 的 shell）。
+ *
+ * - POSIX：先向进程组发 SIGKILL（仅在组仍存在时），再补一次单进程 SIGKILL；
+ * - Windows：`taskkill /pid <pid> /T /F`（node-pty 的 `kill(signal)` 不支持信号）。
+ *
+ * @param pid 进程 id。
+ */
+export function forceKillProcessTreeByPid(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === "win32") {
+    try {
+      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      // 进程已经退出。
+    }
+    return;
+  }
+  signalProcessGroupByPid(pid, "SIGKILL");
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // 已经退出。
+  }
+}
+
+/**
  * 等待一组跟踪条目彻底消失（组长退出且进程组为空），带超时。
  *
  * 轮询而不是只等 `exit` 事件：`exit` 只说明组长没了，孙进程可能还在组里。

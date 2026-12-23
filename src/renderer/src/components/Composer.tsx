@@ -2,8 +2,8 @@
  * 输入区。
  *
  * 交互约定（AGENTS.md §7.1、§7.6）：
- * - 发送键由设置决定（Enter / Cmd/Ctrl+Enter），Shift+Enter 始终换行；
- *   Cmd/Ctrl+Enter 两种配置下都发送，生成中按当前引导 / 跟进选择路由；
+ * - 空闲时发送键由设置决定（Enter / Cmd/Ctrl+Enter），Shift+Enter 始终换行；
+ *   生成中 Enter 始终发送当前引导/跟进选择，Cmd/Ctrl+Enter 发送相反语义；
  * - **生成中**发送普通文本不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
  *   `引导（steer）` 在本轮工具调用后立刻插入，`跟进（follow-up）` 等本轮结束；
  *   默认语义来自设置，输入区切换会写回配置（后续沿用）；
@@ -12,10 +12,19 @@
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
 
-import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  CornerDownRight,
+  Loader2,
+  Square,
+  SquareTerminal,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
-import { isComposerSubmitEnter } from "@renderer/lib/composer-send-key";
+import { isComposerSubmitEnter, streamingEnterMode } from "@renderer/lib/composer-send-key";
+import { composerSendHint } from "@renderer/lib/composer-hints";
+import { useWindowState } from "@renderer/hooks/useWindowState";
 import { routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
@@ -72,6 +81,9 @@ const DENSE_MAX_HEIGHT_PX = 96;
  *   第二个参数是键盘直输 `/compact <说明>`、`/name <名称>` 时的可选参数。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
+ * @param props.terminalOpen 内嵌终端面板是否打开（输入框下方的终端按钮）。
+ * @param props.terminalAvailable 当前是否有可启动内嵌终端的活动运行时 / workspace。
+ * @param props.onToggleTerminal 切换内嵌终端面板。
  */
 export function Composer({
   onSend,
@@ -93,6 +105,9 @@ export function Composer({
   dense = false,
   disabled = false,
   history = [],
+  terminalOpen = false,
+  terminalAvailable = true,
+  onToggleTerminal,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
@@ -126,8 +141,19 @@ export function Composer({
   disabled?: boolean;
   /** 历史发送内容（旧 → 新），含 `!command` 直接执行的命令。 */
   history?: string[];
+  /** 内嵌终端面板是否打开。 */
+  terminalOpen?: boolean;
+  /** 当前是否可启动内嵌终端。 */
+  terminalAvailable?: boolean;
+  /** 切换内嵌终端面板；省略时不显示按钮。 */
+  onToggleTerminal?: () => void;
 }): JSX.Element {
   const { t } = useSettings();
+  const windowState = useWindowState();
+  const isMac = windowState?.platform
+    ? windowState.platform === "darwin"
+    : /Mac/i.test(navigator.platform);
+  const sendHint = composerSendHint({ streaming, mode: streamingMode, sendKey, isMac });
   const [value, setValue] = useState("");
   /** 历史浏览下标：null = 不在浏览历史（正在写新内容）。 */
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
@@ -287,19 +313,24 @@ export function Composer({
   const resize = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
-    // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方，
-    // 草稿仍可滚动查看，不会被裁掉。
-    const limit = dense ? DENSE_MAX_HEIGHT_PX : MAX_HEIGHT_PX;
+    // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方；
+    // 内嵌终端打开时按剩余视口动态限制草稿高度，保证输入框不会被终端顶出窗口（§7.11 / §7.15）。
+    const terminalLimit = terminalOpen
+      ? Math.max(46, Math.min(MAX_HEIGHT_PX, window.innerHeight - 416 - 140))
+      : MAX_HEIGHT_PX;
+    const limit = dense ? DENSE_MAX_HEIGHT_PX : terminalLimit;
     element.style.height = "0px";
     const next = Math.min(element.scrollHeight, limit);
     element.style.height = `${next}px`;
     // 内容超过上限时允许内部滚动。
     element.style.overflowY = element.scrollHeight > limit ? "auto" : "hidden";
-  }, [dense]);
+  }, [dense, terminalOpen]);
 
-  // 内容变化后重算高度，保证粘贴大段文本时也能正确伸缩。
+  // 内容变化 / 窗口高度变化后重算高度，保证粘贴大段文本时也能正确伸缩。
   useEffect(() => {
     resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
   }, [value, resize]);
 
   /**
@@ -307,7 +338,7 @@ export function Composer({
    *
    * 空内容不发送；发送期间禁用重复提交，避免同一条消息被提交两次。
    */
-  const submit = useCallback(async () => {
+  const submit = useCallback(async (modeOverride?: StreamingSendMode) => {
     // 保留原始文本：`!command` 必须位于第 0 列（前导空白按普通文本），
     // 若先 trim 再解析，粘贴的缩进 `!` 片段会被误当成 shell 执行。
     const raw = value;
@@ -331,7 +362,7 @@ export function Composer({
       }
       // 生成中必须显式声明语义，否则 Pi 会直接拒绝普通 prompt；
       // 但 `!command` 例外：它走 onSend（RPC `bash`），可以在本轮运行中直接执行。
-      const route = routeComposerInput(raw, streaming, streamingMode);
+      const route = routeComposerInput(raw, streaming, modeOverride ?? streamingMode);
       if (route === "steer") await onSteer(raw);
       else if (route === "followUp") await onFollowUp(raw);
       else await onSend(raw);
@@ -361,7 +392,8 @@ export function Composer({
   /**
    * 处理键盘事件。
    *
-   * - 按配置决定 Enter 还是 Ctrl/Cmd+Enter 提交，Shift+Enter 始终换行；
+   * - 空闲时按配置决定 Enter 还是 Ctrl/Cmd+Enter 提交，Shift+Enter 始终换行；
+   * - 生成中 Enter 发当前语义，Cmd/Ctrl+Enter 发相反语义；
    * - Esc：生成中且允许时中止当前运行。
    */
   const handleKeyDown = useCallback(
@@ -433,8 +465,17 @@ export function Composer({
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
 
-        // Enter 模式：Enter 与 Cmd/Ctrl+Enter 都发送；Ctrl+Enter 模式：仅 Cmd/Ctrl+Enter。
-        // 两种模式下 Cmd/Ctrl+Enter 都按当前引导/跟进语义提交（空闲时普通发送）。
+        if (streaming) {
+          // 生成中：Enter 发当前语义，Cmd/Ctrl+Enter 发相反语义（§7.1）。
+          const mode = streamingEnterMode(event, streamingMode);
+          if (mode !== null) {
+            event.preventDefault();
+            void submit(mode);
+          }
+          return;
+        }
+
+        // 空闲时按发送键设置：Enter 模式两种 Enter 都发；Ctrl+Enter 模式仅修饰键发。
         if (isComposerSubmitEnter(event, sendKey)) {
           event.preventDefault();
           void submit();
@@ -458,6 +499,7 @@ export function Composer({
       pickPaletteItem,
       sendKey,
       streaming,
+      streamingMode,
       submit,
       trigger,
     ],
@@ -500,7 +542,12 @@ export function Composer({
         // （状态栏已整条移除）。
         // 达到上限时由**补全面板**先收缩（它内部可滚动），输入框与发送按钮保持可见 ——
         // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
-        dense ? "max-h-[calc(100dvh-322px)]" : "max-h-[calc(100dvh-176px)]",
+        // 内嵌终端打开（且抽屉未开）时再扣掉 240px 终端高度，避免输入区被终端盖住。
+        dense
+          ? "max-h-[calc(100dvh-322px)]"
+          : terminalOpen
+            ? "max-h-[calc(100dvh-416px)]"
+            : "max-h-[calc(100dvh-176px)]",
       )}
     >
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-col">
@@ -684,31 +731,40 @@ export function Composer({
           </div>
         </div>
 
-        {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}
-        <div className="mt-1.5 flex items-center justify-between px-1 text-2xs text-muted-foreground">
-          <span>
-            {t("composer.hintSend", {
-              key: sendKey === "enter" ? t("composer.sendKeyBoth") : t("composer.sendKeyCtrlEnter"),
-            })}
+        {/* 发送提示（§7.1）：空闲 / 生成中按模式与系统显示（macOS Cmd / 其它 Ctrl）。
+            页脚右侧仅保留 `!` 直接执行 / 排队上下文提示与内嵌终端入口（§7.15）。 */}
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-2xs text-muted-foreground">
+          <span className="min-w-0">
+            {t(sendHint.key, sendHint.params)}
           </span>
-          <span>
-            {streaming
-              ? [
-                  escStops ? t("composer.hintStop") : "",
-                  // `!command` 在生成中直接走 bash，不进入 steers / follow-up：
-                  // 提示必须跟着变，否则用户会误以为这条也会排队或引导本轮。
-                  value.startsWith("!")
-                    ? t("composer.hintBashStreaming")
-                    : // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
-                      // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
-                      t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : hasQueued(queue)
-                ? t("composer.hintQueued")
-                : ""}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {streaming && value.startsWith("!") ? (
+              <span>{t("composer.hintBashStreaming")}</span>
+            ) : !streaming && hasQueued(queue) ? (
+              <span>{t("composer.hintQueued")}</span>
+            ) : null}
+            {onToggleTerminal ? (
+              <button
+                type="button"
+                data-embedded-terminal-toggle=""
+                aria-pressed={terminalOpen}
+                aria-label={terminalOpen ? t("terminal.hide") : t("terminal.show")}
+                title={terminalOpen ? t("terminal.hide") : t("terminal.show")}
+                disabled={!terminalAvailable}
+                onClick={onToggleTerminal}
+                className={cn(
+                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors",
+                  terminalOpen
+                    ? "bg-accent text-foreground"
+                    : "hover:bg-accent hover:text-foreground",
+                  "disabled:pointer-events-none disabled:opacity-40",
+                )}
+              >
+                <SquareTerminal className="size-3.5" aria-hidden />
+                <span>{t("terminal.title")}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

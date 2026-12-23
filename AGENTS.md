@@ -138,6 +138,9 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
 - **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 默认展开（也可点击收起）。
+- **内嵌终端（实验分支 `feat/embedded-terminal`）**：主区底部用 `@xterm/xterm` + `node-pty`
+  内嵌一个交互式终端面板，输入框下方独立「终端」按钮开关；本机在当前 workspace 启动登录 shell，
+  远程复用 `ssh -t`（§7.15）；顶行 `⌨` 仍是打开系统终端，面板头部也保留系统终端入口。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
 - **运行状态信息**：workspace 绝对路径、token 吞吐（tok/s）、上下文窗口占用、累计 token 与费用统计。
@@ -164,6 +167,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 | Markdown | react-markdown + remark-gfm | 消息渲染 |
 | 代码高亮 | rehype-highlight（highlight.js） | 代码块 |
 | Diff | 不使用第三方 diff 库 | 直接消费 Pi `edit` 工具给出的 unified `patch`（§7.4） |
+| 内嵌终端（实验） | `@xterm/xterm` + `@xterm/addon-fit` + `node-pty` | 前端 xterm.js 渲染，主进程 PTY；`node-pty` 原生模块在 Vite 主进程构建中 external，打包随 app 复制（§7.15、§11） |
 | 样式 | Tailwind CSS + shadcn/ui | shadcn/ui 组件（button/input/textarea/dialog/dropdown-menu/collapsible/switch/slider/select 等）+ CSS 变量做深浅色主题 |
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
@@ -291,6 +295,7 @@ pi-agent-gui/
 │  └─ pi-embedded-changes.md # 对 Pi 配置/工具/运行时的嵌入型更改清单（审核用）
 ├─ scripts/
 │  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题（仅 Linux 生效）
+│  ├─ ensure-pty-helper.mjs # 保证 node-pty 的 spawn-helper 有可执行位（POSIX）
 │  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
 ├─ src/
 │  ├─ forge-env.d.ts    # Forge 注入的编译期常量（MAIN_WINDOW_VITE_*）
@@ -304,6 +309,7 @@ pi-agent-gui/
 │  │  ├─ i18n.ts             # 主进程侧 tm()：跟随配置语言输出错误文案
 │  │  ├─ window-controls.ts  # 窗口按钮 IPC + 最大化状态推送
 │  │  ├─ system-actions.ts   # 打开终端 / 文件管理器（平台适配 + 白名单）
+│  ├─ embedded-terminal.ts # 内嵌终端 PTY 管理器（node-pty；本地 shell / ssh；§7.15）
 │  │  ├─ system-prompt.ts    # 重放 system entry → SystemPromptView；附加指令文件读写
 │  │  ├─ pi-transport.ts     # PiTransport 接口 + LocalProcessTransport
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
@@ -383,6 +389,7 @@ pi-agent-gui/
 │     │  │  ├─ ToolCallCard.tsx
 │     │  │  ├─ ErrorBoundary.tsx # 渲染异常兜底（§13）
 │     │  │  ├─ DiffView.tsx
+│     │  │  ├─ EmbeddedTerminal.tsx # 内嵌终端面板（xterm.js；§7.15）
 │     │  │  ├─ ThinkingBlock.tsx
 │     │  │  ├─ Markdown.tsx
 │     │  │  ├─ ConfirmDialog.tsx # 通用确认框（关闭运行时等）
@@ -541,7 +548,7 @@ pi --mode rpc
   整组在侧栏剩余宽度内横向居中）→
   `＋新建工作区`（右侧带服务器图标；对话框内可选本机 / 已导入远程主机）→ 机器分区 / 工作区 / 会话列表 →
   底部状态卡。
-- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
+- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端`（系统终端，§7.8） /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
   该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
@@ -601,7 +608,7 @@ pi --mode rpc
   且（`↑` 时）草稿为空或光标在首位时才接管方向键，不抢多行草稿内部的移动。
   历史**只存内存**：跨重启的历史属于会话内容，由 Pi 的会话文件承载（§9.2 不允许
   把业务数据塞 localStorage）。
-- 键盘：`Enter` 发送（或 `Cmd/Ctrl+Enter`，见设置；**`Cmd/Ctrl+Enter` 在两种发送键配置下始终发送**，生成中按当前引导 / 跟进选择路由，空闲时普通发送）、`Shift+Enter` 换行、`Esc` 停止生成；
+- 键盘：`Enter` 发送（空闲时发送键设置决定 Enter / Cmd/Ctrl+Enter；生成中 **Enter 始终按当前引导 / 跟进选择发送，`Cmd/Ctrl+Enter` 发送相反语义**（当前跟进 → 引导、当前引导 → 跟进，不依赖发送键设置））、`Shift+Enter` 换行、`Esc` 停止生成；
   `Ctrl/Cmd+P` 下一个模型、`Shift+Ctrl/Cmd+P` 上一个模型、`Shift+Tab` 循环思考等级
   （`Shift+Ctrl/Cmd+Tab` 反向）。`Shift+Tab` **只在输入框内生效**，其它位置保留平台的反向焦点导航；
 循环键在**模态（对话框 / 扩展提问抽屉）打开或设置页时不生效**，且已被内层消费的按键（如补全面板的
@@ -628,7 +635,7 @@ Tab）不再重复消费。
     单文件 256KB、单次合计 512KB 为上限，越界 / 不存在 / 二进制一律**保留原 token**，
     原因写入 stderr 诊断。
   - 面板：`↑↓` 选择、`Tab`/`Enter` 确认、`Esc` 关闭（只关面板，不中止生成）；
-    面板只消费 `Tab` 与**无修饰键**的 `Enter`；`Cmd/Ctrl+Enter` 仍落到发送（生成中按当前引导/跟进），
+    面板只消费 `Tab` 与**无修饰键**的 `Enter`；`Cmd/Ctrl+Enter` 仍落到发送（生成中按相反语义），
     `Shift+Enter` 仍落到换行。无匹配时面板不出现（含应用动作也要一起过滤）。
   - **高亮项滚动**：`↑↓` 循环、过滤或鼠标悬停改变高亮后，若高亮项在列表可视区外，
     自动调整列表自身 `scrollTop` 把它完整滚入可视区（在绘制前生效，首项 ↔ 末项循环时同样生效）；
@@ -662,7 +669,14 @@ Tab）不再重复消费。
   - **生成中的语义切换不做两段式控件**：它是「当前会把这条投递到哪儿」的状态，
     两段式在输入框里太抢眼（实测显得杂乱）。改成一个可点击循环的胶囊，
     位置在元信息行左侧，与模型 / 思考同属「这次会怎样」的信息层。
-- **Cmd/Ctrl+Enter 快捷提交**：输入框在生成中选择「引导 / 跟进」后，按 `Cmd/Ctrl+Enter` 始终按当前选择提交（`steer` / `follow-up`），不要求先把发送键设置切成 `Ctrl+Enter`；空闲时同一快捷键发送普通消息。发送键设置只决定单独 `Enter` 是发送还是换行。
+- **发送提示与组合键（§7.1 页脚）**：输入框下方的发送提示固定为：
+  - 空闲：`Enter 发送 · Shift+Enter 换行`（发送键设为 `Cmd/Ctrl+Enter` 时沿用旧提示，空闲 Enter 只换行）；
+  - 生成中、模式=跟进：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 引导`；其他系统 `… · Ctrl+Enter 引导`；
+  - 生成中、模式=引导：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`；其他系统 `… · Ctrl+Enter 跟进`。
+  生成中 `Enter` 始终发送当前选择，`Cmd/Ctrl+Enter` 发送**相反**语义（当前跟进 → 引导、当前引导 → 跟进），
+  不受发送键设置影响；空闲时发送键设置决定单独 `Enter` 是发送还是换行（`Cmd/Ctrl+Enter` 仍可发送）。
+  - 页脚右侧只保留 `!command` 直接执行 / 排队上下文提示（按需出现）与独立的「终端」按钮（§7.15）；
+    不再常驻 `Esc 停止` 或当前语义说明（含在左侧发送提示里）。
 - **生成中的发送（steer / follow-up）**：运行中 `prompt` 必须显式声明 `streamingBehavior`，
   否则 Pi 直接拒绝。输入区因此提供两种语义，靠一个小切换控制本次发送：
   - **引导（steer）**：本轮工具调用结束后立刻插入，能马上改方向（默认）；
@@ -675,9 +689,7 @@ Tab）不再重复消费。
   - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），并提示 `!command` 可直接执行，
     避免用户猜当前会走哪条；输入以 `!` 开头时右下提示改为「直接执行、不打断本轮」，
     说明 `!command` 不进入 steer / follow-up。
-  - **输入框右下角的提示同样要随语义切换**：「生成中发送会立即引导本轮」/
-    「生成中发送会排队，等本轮结束再投递」。固定一句会让提示失真 ——
-    用户改的是「这条会不会立刻生效」，而提示还在说另一边（实测缺陷）。
+  - 发送提示（页脚左侧）随「空闲 / 生成中模式 / 系统平台」切换（见 §7.1 页脚三条）；不再单独显示常驻语义说明。
 - **工作指示**（`WorkIndicator`，输入框**外**的左上方，§7.1）：
   - 方形进度环：**与 Pi TUI 同款** —— 14px 圆角方框的**边框**上有一段高亮绕四边走
     （SVG `stroke-dasharray="8 42"` + `stroke-dashoffset` 动画，周长约 50，1.3s 一圈）；
@@ -690,7 +702,7 @@ Tab）不再重复消费。
   - 连着两轮不重复同一句；`prefers-reduced-motion` 下动画全关（文字退为静态弱色）。
   - 文案全部走 i18n 字典（`work.phrase1..28`），中英各一份（§18）。
 - 会话列表按 **机器分区 → Workspace → 会话** 三级（§7.7）；只有一台机器时机器分区整行不显示。
-- 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
+- 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开系统终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
   `⚙` 打开设置页（§7.6）。图标语义见 §7.5，不重复复用。
 - **状态卡**（左栏底部）承载连接态、吞吐、缓存命中率、上下文占用与扩展 `setStatus` 文本（§7.9）；主题 / 语言入口在主区顶行（§7.5）；
   原来的 36px 状态栏已整条移除，**压缩按钮不再存在**（压缩入口只剩 `/` 面板的应用动作）。
@@ -917,6 +929,8 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
+- `⌨` 是**系统终端入口**（§7.8：本机 / 远程 `ssh -t`）；内嵌终端的开关是输入框下方独立的「终端」按钮（§7.15），
+  面板头部也保留「在系统终端中打开」。
 - 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
   Git 分支显示在输入框右上方（§7.1）。
 - 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
@@ -983,7 +997,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
-| 交互 | 发送键：Enter / Cmd/Ctrl+Enter | Enter | 立即（Cmd/Ctrl+Enter 始终发送；生成中按当前引导/跟进路由） |
+| 交互 | 发送键：Enter / Cmd/Ctrl+Enter | Enter | 立即（仅影响空闲时 Enter；生成中 Enter 发当前语义、Cmd/Ctrl+Enter 发相反语义） |
 | 交互 | 生成中发送语义：引导（steer）/ 跟进（follow-up） | 引导 | 立即 |
 | 交互 | `Esc` 中止当前生成 | 开 | 立即 |
 | 交互 | 工具卡片默认展开 | 关 | 立即 |
@@ -1116,7 +1130,9 @@ interface WorkspaceGroup {
 
 | 操作 | 入口 | 行为 |
 |---|---|---|
-| 在当前 workspace 打开终端 | 主区顶行右侧的 `⌨` 图标 | 本机：用系统终端打开 workspace 目录；**远程**：用系统终端执行 `ssh -t <host> 'cd … && exec $SHELL -l'`（host 与远端 workspace 由主进程从活动运行时读取） |
+| 在当前 workspace 打开系统终端 | 主区顶行右侧的 `⌨` 图标 | 本机用系统终端打开 workspace；远程用系统终端执行 `ssh -t <host> 'cd … && exec $SHELL -l'`（host / workspace 由主进程从活动运行时读取） |
+| 开关内嵌终端 | 输入框下方页脚右侧的「终端」按钮（`data-embedded-terminal-toggle`） | 切换主区底部的内嵌终端面板（§7.15，本机 shell 或远程 `ssh -t`）；无活动运行时 / workspace 时禁用 |
+| 在系统终端中打开（面板内） | 内嵌终端面板头部的 `↗` 图标 | 与顶行 `⌨` 相同的 `system:open-terminal` 行为，方便在终端面板里直接切到系统终端 |
 | 在文件管理器中打开 | 主区顶行右侧的 `🗀` 图标 | 本机 `shell.openPath(workspace)`；**远程不渲染**（本机文件管理器打不开远端目录） |
 | 查看 System Prompt | 主区顶行右侧的 `{}` 图标 | 打开展开式弹窗，可分段查看、复制全文 |
 
@@ -1130,7 +1146,7 @@ interface WorkspaceGroup {
   同理 `health.cwd` 也必须是决议后的目录，否则渲染层拿它兜底会显示错的路径。
 - 动作是否可用由「当前是否有 workspace」决定：无 workspace 时整组不渲染，而不是渲染出禁用按钮。
 
-**打开终端的实现（main）**
+**打开系统终端的实现（main）**
 
 - **解析顺序**：设置页 `backend.terminal`（用户显式指定）→ `$TERMINAL` → 已知终端列表 → 平台默认（macOS `Terminal.app` / Windows `cmd`）。
   - 设置值支持「命令 + 参数」（`kitty -1`）与绝对路径；macOS 可填 `.app` 路径（走 `open -a`）。
@@ -1869,6 +1885,66 @@ busy = streaming                                   // 正在生成
 | **主进程解析不缓存 / 不设上限** | 每轮全量扫会话、`cat` 大文件进内存 | 首尾窗口 + TTL + 并发上限（§7.9 的性能表） |
 | **只修一处调用点** | 同一个 API 有多处调用（如「回到底部」），只改了一处 | 改完 `grep` 一遍该 API 的全部调用点 |
 
+### 7.15 内嵌终端（实验分支 `feat/embedded-terminal`，未合入 develop）
+
+**定位**：用 xterm.js + node-pty 在应用内提供交互式终端，避免切到外部终端窗口；标签为实验特性，
+独立开发分支验证稳定后再决定是否合入 `develop`。
+
+**入口与布局**
+- 入口是**输入框下方页脚右侧的独立「终端」按钮**（`data-embedded-terminal-toggle`，`aria-pressed`，tooltip/aria-label 为「打开/关闭内嵌终端」），切换主区底部终端面板；有活动运行时且存在 workspace 时才可用。主区顶行 `⌨` 仍只打开系统终端，不触发内嵌终端。
+- 面板固定高度 **240px**（`h-60`），与主区同宽，位于主区最底部（Composer 下方）；打开时对话区与输入区自动让出空间。
+  - 设置页打开时随 `<main>` 的 `hidden` 一起隐藏但**不卸载**，返回后 PTY 与 xterm 滚动内容保留。
+  - 欢迎页（无运行时）不渲染面板；`terminalOpen` 回到欢迎页时自动关闭并回收。
+  - 扩展提问抽屉打开（`dense`）时终端面板 `display:none` 让出高度（组件不卸载，PTY 保留），
+    抽屉关闭后恢复；Composer 视口上限与草稿高度上限在终端打开时扣除 240px（`100dvh-416px`），
+    保证 880×600 下输入框与页脚不被终端顶出窗口。
+- 面板头（32px）：`Terminal` 图标 +「终端」+ shell 徽标（本地 shell basename / 远程 `ssh`）+ workspace 路径
+  （本地 `~` 缩写、远程完整 POSIX 路径，tooltip 全路径）+ 退出状态（`终端已退出（{code}）` / 信号）；
+  右侧依次是「重启终端」「在系统终端中打开」「关闭终端」图标按钮（带 tooltip 与 `aria-label`，`data-embedded-terminal` 为语言无关锚点）。
+- 面板主体：xterm.js `Terminal` + `FitAddon`，`scrollback: 5000`、`macOptionIsMeta: true`；启动时 `fit()`，
+  `ResizeObserver` 跟随容器尺寸变化（窗口缩放、设置页返回、抽屉打开）并把 `onResize` 同步给 PTY。
+- 状态：`connecting`（「正在启动终端…」覆盖层）/ `ready` / `exited`（保留最后输出，头部显示退出码或信号，可重启）/
+  `error`（可选中错误原文 + 重试按钮，不重复拼接前缀）。
+
+**主进程后端（`src/main/embedded-terminal.ts`）**
+- `EmbeddedTerminalManager`：`create / write / resize / ack / dispose / disposeAll / killAllSync`，每终端一个 `node-pty` 进程（id `term-N`）。
+- 目标**只从主进程活动运行时解析** `(host, workspace)`；无活动运行时返回 null（报 `terminal.noWorkspace`），
+  **绝不回退 `process.cwd()`**。渲染层不传路径、shell、命令或主机（§10）。
+- 本机：校验 workspace 目录存在；`resolveLocalShell` 取 `$SHELL -l`（macOS 缺省 `/bin/zsh`，Linux `/bin/bash`，Windows `ComSpec`），
+  `cwd = workspace`，`TERM=xterm-256color`、`COLORTERM=truecolor`。
+- 远程：复用 `buildSshInvocation(host, remoteTerminalCommand(workspace), { tty: true, keepalive: true })`
+  （端口 / 用户 / 证书 / 密码 askpass / ProxyJump / 保活与 §4.2 完全一致），在 PTY 里跑 `ssh`；
+  远端命令执行 `cd '<workspace>' && exec "${SHELL:-/bin/sh}" -l`。
+- 尺寸 `normalizeTerminalSize` 夹紧到 `cols 20–400 / rows 5–200`（缺省 80×24）；单次 `write` 上限 1MB。
+- 生命周期：
+  - 渲染层关闭面板 / 切换 workspace（React `key = host|workspace`）/ 重启时 `dispose`；
+  - 窗口关闭、`webContents` 整页 reload（`did-start-navigation` 主帧）、`render-process-gone`、应用退出
+    （`before-quit`）由主进程 `disposeAll()` 统一回收（5s 硬兜底 `killAllSync()`），避免旧 shell 成为孤儿；
+  - `disposeAll` / `killAllSync` 递增 generation，`create()` 在 `await stat` 后若代际变化则放弃 spawn
+    （防止「点开瞬间关窗」留下无人管理的进程）；
+  - 输出按 16ms 合帧；单批 ≥64KB 时暂停 PTY，渲染层 `xterm.write` 回调后发 `ack` 再恢复（流控，防 `yes` 洪泛）；
+  - 主动 dispose 的 id 已被摘除，不向界面推送「退出」；进程自行退出 / `exit` 命令发送 exit 事件；
+  - POSIX 只用安全组信号（先 `kill(-pid, 0)` 探活避免 pid 复用误伤）；Windows `pty.kill()` 不带信号，
+    强制结束走 `taskkill /T /F`（§7.15 评审修复）。
+
+**渲染层交互与边界**
+- `window.terminalApi`：`create(options?)` / `write(id, data)` / `resize(id, cols, rows)` / `ack(id)` / `dispose(id)`
+  + `onData` / `onExit` 订阅；`WRITE` / `RESIZE` / `ACK` 走 `ipcRenderer.send`（不等回执），其余 invoke。
+- 创建响应前到达的输出 / 快速退出按 id 缓冲，`create` 成功后按顺序交付，避免首屏提示符或立即退出的 shell 丢失；
+  输出写入 callback 内发 ack（流控）。
+- 焦点：创建完成时只有焦点仍在原处（或面板内 / body）且不在其它输入框时才聚焦 xterm，
+  防止异步启动抢占用户在 Composer 正在输入的内容；重启按钮聚焦终端。
+- 主题：从 `--background` / `--foreground` 等 CSS 变量解析背景 / 前景 / 光标 / 选区（隐藏探针转 hex），
+  ANSI 16 色浅 / 深两套；`MutationObserver` 监听 `<html>` 的 class/style（主题、字号切换）并 `fit()`。
+- `prefers-reduced-motion: reduce` 时 `cursorBlink = false`，并监听媒体查询变化。
+- 快捷键：终端聚焦时 App 不抢 `Ctrl/Cmd+P`、`Shift+Tab`（目标位于 `[data-embedded-terminal]` 内直接 return）；
+  `Esc` 由 xterm 自身处理，不触发停止生成。
+
+**已知限制（实验分支）**
+- 固定高度（暂无拖拽调整 / 多标签 / 分屏 / 搜索）；无 shell / 终端程序设置项（使用系统 `$SHELL`）；
+- 远程真实主机与 Windows / Linux 打包尚未人工验收，已列入 `TODO.md` P0；
+- 文件链接识别、图片粘贴等 xterm 增强未接入。
+
 ## 8. 状态管理（Renderer）
 
 三个 hook，职责互不重叠：
@@ -1955,6 +2031,7 @@ busy = streaming                                   // 正在生成
   | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
   | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
   | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8）；终端按活动运行时自动走本机目录或远程 `ssh -t` |
+  | `window.terminalApi` | 内嵌终端桥：`create / write / resize / ack / dispose` + `onData / onExit`（§7.15）；目标由主进程从活动运行时解析，渲染层不能传路径 / shell / 主机 |
   | `window.workspaceApi` | 目录选择器与路径校验（§7.10）、当前 workspace 的 Git 分支只读查询（§7.5） |
   | `window.piSettingsApi` | Pi 运行时四开关读写（§19，不写 Pi 配置文件本体；由 Pi 经 RPC 自行落盘） |
   | `window.skillsApi` | 技能只读清单 + 安装/卸载（`pi install/remove`，§20.1） |
@@ -1964,6 +2041,8 @@ busy = streaming                                   // 正在生成
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
   - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释。
+  - 内嵌终端（§7.15）：`terminal:write` 只接受已创建的 id 与字符串（≤1MB），`resize` 尺寸夹紧；`create` 不接受路径 /
+    shell / 主机，只从活动运行时取目标；PTY 本身是用户显式打开的交互式 shell（可输入任意命令是终端语义，不是额外授权）。
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
 - 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
@@ -2019,6 +2098,12 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   `.vite/build/main.cjs`、`.vite/build/preload.cjs`、`.vite/renderer/main_window/index.html`；
   打包后的 app 里这些路径不变，因此主进程用相对 `__dirname` 定位 preload 与 index.html。
 - 要求 Node ≥ 20、`pi` 在 PATH 上（或 `PI_GUI_PI_PATH` 指定）。
+- **内嵌终端的原生依赖**（§7.15，实验分支）：`node-pty` 必须保持运行时 `require`，不能被打进主进程 bundle ——
+  `vite.main.config.ts` 把它加入 `rollupOptions.external`；Forge 的 Vite 插件默认只复制 `/.vite`，
+  `forge.config.ts` 的自定义 `ignore` 额外放行 `/node_modules` 与 `/node_modules/node-pty`（含 prebuilds 与 `spawn-helper`），
+  `rebuildConfig.ignoreModules = ["node-pty"]` 跳过 node-gyp 重编并使用 N-API prebuild。
+  `scripts/ensure-pty-helper.mjs` 在 `postinstall` / `prestart` / `predev` / `prepackage` / `premake` 修正 POSIX `spawn-helper` 可执行位；
+  Linux 没有 prebuild 时仍需安装阶段的 node-gyp 工具链编译 `build/Release`。
 - 首次运行前执行 `pi --version` 校验可用性。
 - 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
 

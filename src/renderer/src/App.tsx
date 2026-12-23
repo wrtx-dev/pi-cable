@@ -52,6 +52,11 @@ const SIDEBAR_COLLAPSED_KEY = "pi-gui-sidebar-collapsed";
 const SettingsView = lazy(() =>
   import("@renderer/components/SettingsView").then((m) => ({ default: m.SettingsView })),
 );
+const EmbeddedTerminal = lazy(() =>
+  import("@renderer/components/EmbeddedTerminal").then((m) => ({
+    default: m.EmbeddedTerminal,
+  })),
+);
 const ForkDialog = lazy(() =>
   import("@renderer/components/ForkDialog").then((m) => ({ default: m.ForkDialog })),
 );
@@ -186,6 +191,8 @@ export function App(): JSX.Element {
     (settings?.backend.cwd.trim() || undefined);
 
   const [view, setView] = useState<View>("chat");
+  /** 内嵌终端面板开关（§7.15，实验分支）；默认收起。 */
+  const [terminalOpen, setTerminalOpen] = useState(false);
 
   /**
    * 设置页选中的分类。
@@ -281,6 +288,12 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (runtimes.activeId !== null) setWelcomeError(null);
   }, [runtimes.activeId]);
+  // 回到欢迎页（没有任何运行时）时收起内嵌终端：没有可路由的 workspace，
+  // 同时让组件卸载回收 PTY。
+  useEffect(() => {
+    if (showWelcome) setTerminalOpen(false);
+  }, [showWelcome]);
+
   useEffect(() => {
     if (!showWelcome) return;
     let cancelled = false;
@@ -357,11 +370,19 @@ export function App(): JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null);
 
   /**
-   * 在 workspace 打开终端，失败时用错误横幅提示。
+   * 在系统终端打开当前 workspace（顶行终端按钮 / 内嵌终端面板头部共用），
+   * 失败时用错误横幅提示。
    */
   const openTerminal = useCallback(async () => {
     const error = await window.systemApi.openTerminal();
     setActionError(error);
+  }, []);
+
+  /**
+   * 输入框下方的内嵌终端按钮：切换主区底部终端面板（§7.15）。
+   */
+  const toggleEmbeddedTerminal = useCallback(() => {
+    setTerminalOpen((open) => !open);
   }, []);
 
   /**
@@ -637,6 +658,10 @@ export function App(): JSX.Element {
       const withModifier = event.ctrlKey || event.metaKey;
       const inComposer =
         event.target instanceof HTMLElement && Boolean(event.target.closest("[data-composer-input]"));
+      // 内嵌终端聚焦时不抢 Ctrl/Cmd+P / Shift+Tab：这些键属于 shell（例如 Ctrl+P 上一条命令）。
+      if (event.target instanceof HTMLElement && event.target.closest("[data-embedded-terminal]")) {
+        return;
+      }
 
       /** 把结果翻译成一条轻提示（出错已经由控制器写进错误横幅）。 */
       const notifyModel = (result: Awaited<ReturnType<typeof controller.cycleModel>>): void => {
@@ -1983,6 +2008,9 @@ export function App(): JSX.Element {
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
                 disabled={runtimes.activeId === null || switching}
+                terminalOpen={terminalOpen}
+                terminalAvailable={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
+                onToggleTerminal={toggleEmbeddedTerminal}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -2015,6 +2043,25 @@ export function App(): JSX.Element {
               />
             </div>
           )}
+
+          {/* 内嵌终端面板（§7.15）：位于主区底部；切到设置页时随 main 一起隐藏
+              （display:none，不卸载 PTY / xterm 状态），回到对话仍在。 */}
+          {terminalOpen && !showWelcome && workspace ? (
+            // 扩展提问抽屉打开时（dense）先让出终端高度：抽屉必须能完整显示，
+            // 但组件保持挂载（仅 display:none），PTY 与输出不丢，抽屉关闭后恢复。
+            <div className={cn("shrink-0", extUi.drawer && "hidden")}>
+              <Suspense fallback={<div className="h-60 shrink-0 border-t border-border" />}>
+                <EmbeddedTerminal
+                  key={`${activeRuntime?.host ?? ""}|${workspace}`}
+                  workspace={workspace}
+                  host={activeRuntime?.host}
+                  homeDir={health?.homeDir}
+                  onClose={() => setTerminalOpen(false)}
+                  onOpenExternal={() => void openTerminal()}
+                />
+              </Suspense>
+            </div>
+          ) : null}
         </main>
 
         {/* 设置页：整页覆盖右侧区域。 */}

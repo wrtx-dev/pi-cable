@@ -916,6 +916,80 @@ export interface RuntimeApi {
   onExtensionUi(listener: (request: ExtensionUiRequest, runtimeId: string) => void): () => void;
 }
 
+// ---------------------------------------------------------------------------
+// 内嵌终端（实验分支，xterm.js + node-pty）
+// ---------------------------------------------------------------------------
+
+/** 创建内嵌终端时的初始尺寸（字符列 / 行）。 */
+export interface EmbeddedTerminalCreateOptions {
+  /** 列数；主进程会夹到安全范围，缺省 80。 */
+  cols?: number;
+  /** 行数；主进程会夹到安全范围，缺省 24。 */
+  rows?: number;
+}
+
+/** 创建成功后返回的终端会话信息。 */
+export interface EmbeddedTerminalInfo {
+  /** 终端会话 id（PTY 交互的关联键）。 */
+  id: string;
+  /** 当前工作目录（本地绝对路径或远端 POSIX 路径，只供展示）。 */
+  workspace: string;
+  /** 远程主机别名 / 自定义主机名；本地终端省略。 */
+  host?: string;
+  /** 运行的 shell 名（本地为 basename，远程为 `ssh`）。 */
+  shell: string;
+}
+
+/** 终端输出推送给渲染层的载荷。 */
+export interface EmbeddedTerminalData {
+  /** 终端会话 id。 */
+  id: string;
+  /** UTF-8 文本块（已由 node-pty 按 UTF-8 解码）。 */
+  data: string;
+}
+
+/** 终端进程退出事件。 */
+export interface EmbeddedTerminalExit {
+  /** 终端会话 id。 */
+  id: string;
+  /** 退出码。 */
+  exitCode: number;
+  /** 退出信号（node-pty 数值；0 表示无信号）。 */
+  signal: number;
+}
+
+/**
+ * 内嵌终端桥（`window.terminalApi`）。
+ *
+ * 所有路径 / shell 由主进程从活动运行时解析，渲染层不传路径与可执行文件；
+ * 渲染层只能向已创建的 PTY 写输入、调整尺寸或关闭它（§10）。
+ */
+export interface TerminalApi {
+  /**
+   * 在当前 workspace 创建 PTY（本机登录 shell 或远程 `ssh -t`）。
+   *
+   * @param options 初始列 / 行数（可省略，主进程按缺省 80×24）。
+   */
+  create(options?: EmbeddedTerminalCreateOptions): Promise<EmbeddedTerminalInfo>;
+  /** 向 PTY 写入键盘输入（与 xterm 的 `onData` 对接）。 */
+  write(id: string, data: string): void;
+  /** 调整 PTY 尺寸（与 xterm `onResize` / FitAddon 对接）。 */
+  resize(id: string, cols: number, rows: number): void;
+  /**
+   * 确认已消费一批输出（xterm `write` 回调后调用）。
+   *
+   * 用于流控：主进程在输出超过高水位时暂停 PTY，收到 ack 才恢复，
+   * 避免 `yes` 这类命令把 IPC 队列和内存撑爆。
+   */
+  ack(id: string): void;
+  /** 结束并回收一个终端（幂等）。 */
+  dispose(id: string): Promise<void>;
+  /** 订阅终端输出。 */
+  onData(listener: (payload: EmbeddedTerminalData) => void): () => void;
+  /** 订阅终端进程退出。 */
+  onExit(listener: (payload: EmbeddedTerminalExit) => void): () => void;
+}
+
 /**
  * 应用与运行环境信息（设置 › 关于，§7.6）。
  *
