@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-22（M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -97,6 +97,7 @@
 | M99 压缩后完整历史 | 会话重开 / 切回不再用 `get_messages`（模型当前上下文），改由 `get_entries` 按 `leafId→parentId` 重建活动分支：保留压缩前原文、`compaction` 原位转摘要卡、多次压缩保留多张卡；图片缓存延迟拼 data URL / 超大不缓存（M100 审计移除活动运行时清空调用）；`get_entries` 仅缺 `entries` / 明确不支持时降级 | 已完成 |
 | M100 分支审计修复 | 审计整个 `feat/embedded-terminal` 未合并代码（终端后端/UI、Composer/发送、历史/导航），逐项修复并逐项独立复审通过：进程树 PID 复用、PTY ack 超时/定时器、1MiB 字节与分片、stat 诊断、stop 等待 abort + 轮次守卫、焦点安全恢复、终端目标保持、历史异常诊断、导航边界等 | 已完成 |
 | M101 取消实验限制并拆分合入 develop | 显式取消实验分支不得合入限制并更新文档；将原 12 个提交按功能拆成 7 个特性分支（终端/队列/导航/回底层级/顶栏/历史/审计修复）依次从 `develop` 切出、逐分支过 lint/test/package 门禁并 `--no-ff` 合入 develop；修正 M99/M100 记录 | 已完成 |
+| M102 @ 补全强制刷新 | 打开 `@` 面板时 force 绕过 5s 缓存/旧在途扫描（本地+远程），新增文件立即可见；请求序号防旧结果覆盖；补单测 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2958,6 +2959,20 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - Esc：调用 `clear_queue` 后调用 `abort`，草稿恢复为 `steer queued\n\nfollow up queued\n\n草稿文本`，不弹恢复轻提示，chips 清空；
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
+
+### M102 @ 补全刷新新文件（2026-12-22）
+
+- 问题：当前目录新加入的文件在 `@` 面板里看不到或延迟出现。原因：`listWorkspaceFilesCached` / `listRemoteWorkspaceFiles` 有 5s TTL，且渲染层只在会话切换 / 加载时刷新文件列表；`@` 面板打开本身不触发重扫。
+- 修复：
+  - 本地 `file-mentions.ts`：`listWorkspaceFilesCached(root, ttlMs, force)` 支持 `force` 绕过 TTL 与在途旧扫描；`invalidateWorkspaceFiles` 清理 inflight 并递增 generation，旧扫描晚到不写回缓存覆盖新结果；`fileListInflight` 清理只在仍指向自身时执行。
+  - 远程 `remote-files.ts`：`listRemoteWorkspaceFiles(host, workspace, { force })` force 走既有 `invalidateRemoteFileList(host)`（命中 hostGeneration 防旧结果写回），后续普通请求复用新缓存。
+  - IPC/类型：`runtime:list-files` 接受 `force` 布尔参数（只认严格 `true`），`preload` / `shared/types.ts` 透传可选 `force`。
+  - 渲染层：`usePiAgent` 增加 `filesRequestSeqRef` 与 `refreshFiles(force)`（请求序号只接受最新结果），`refreshPaletteSources` 复用；控制器暴露 `refreshFiles`；`App` 传 `onRefreshFiles={() => controller.refreshFiles(true)}`；`Composer` 在触发 kind 进入 `mention` 时调用（同一次打开不逐字符重扫，使用 ref 保持回调稳定）。
+  - 同步 `AGENTS.md` §7.1 / §7.9 性能表。
+- 验证：
+  - `npm run lint` 通过；`npm test`：file-mentions 11 例（新增 force 用例）、remote-files-cache 6 例（新增 force 用例）等全绿；`npm run package` 成功。
+  - 打包产物 + 假 pi + CDP：打开会话后在工作目录新增文件，随即在输入框输入 `@`，候选面板立即列出该新文件（不等待 5s），控制台零异常。
+  - 未验证项：无新增人工验收项。
 
 ### M101 取消实验限制、拆分功能分支并合入 develop（2026-12-22）
 

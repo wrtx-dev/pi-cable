@@ -81,6 +81,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
+ * @param props.onRefreshFiles 打开 `@` 补全时强制刷新文件列表（看到刚新增的文件）。
  * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调；
  *   第二个参数是键盘直输 `/compact <说明>`、`/name <名称>` 时的可选参数。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
@@ -106,6 +107,7 @@ export function Composer({
   toolbar,
   commands,
   files,
+  onRefreshFiles,
   onAppAction,
   dense = false,
   disabled = false,
@@ -130,6 +132,8 @@ export function Composer({
   toolbar?: React.ReactNode;
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
+  /** 打开 `@` 补全时触发强制刷新（省略则不刷新）。 */
+  onRefreshFiles?: () => void;
   onAppAction: (id: AppActionId, argument?: string) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
@@ -235,6 +239,18 @@ export function Composer({
     setTrigger(detectTrigger(value, at));
     setPaletteIndex(0);
   }, [caret, value]);
+
+  /** 打开 `@` 补全时刷新文件列表：只在新进入 mention 时触发，避免每个字符重扫。 */
+  const previousTriggerKindRef = useRef<TriggerMatch["kind"] | null>(null);
+  const onRefreshFilesRef = useRef(onRefreshFiles);
+  onRefreshFilesRef.current = onRefreshFiles;
+  const triggerKind = trigger?.kind ?? null;
+  useEffect(() => {
+    if (triggerKind === "mention" && previousTriggerKindRef.current !== "mention") {
+      onRefreshFilesRef.current?.();
+    }
+    previousTriggerKindRef.current = triggerKind;
+  }, [triggerKind]);
 
   /** 关闭面板并记住位置，直到文本或光标再次变化。 */
   const dismissPalette = useCallback(() => {

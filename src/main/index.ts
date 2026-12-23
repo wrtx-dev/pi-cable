@@ -1691,15 +1691,18 @@ function registerRuntimeHandlers(): void {
   });
   // `@` 补全的文件列表：走带 TTL 的缓存。多会话并行下用户在会话之间来回切时，
   // 每次载入都会拉一次，而这个列表只在「目录真的变了」时才需要重扫。
-  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string) => {
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string, force?: unknown) => {
     const entry = manager.get(runtimeId);
     if (!entry) return [];
+    const refresh = force === true;
     // 远程 workspace 走 ssh 列文件：本机 `fs` 对远端路径只会返回空（§4.2）。
     if (entry.host) {
-      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace);
+      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace, {
+        force: refresh,
+      });
       return files.map((path) => ({ path, isDirectory: false }));
     }
-    return listWorkspaceFilesCached(entry.workspace);
+    return listWorkspaceFilesCached(entry.workspace, undefined, refresh);
   });
   ipcMain.handle(
     IPC_RUNTIME.COMPACT,

@@ -885,7 +885,12 @@ export interface RuntimeApi {
   cycleThinkingLevel(runtimeId: string): Promise<string | null>;
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
-  listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
+  /**
+   * 列出当前 workspace 文件（`@` 补全数据源）。
+   *
+   * @param force 为 true 时跳过 5s 缓存强制重扫（打开 `@` 面板时保证看到新文件）。
+   */
+  listWorkspaceFiles(runtimeId: string, force?: boolean): Promise<WorkspaceFileEntry[]>;
   /**
    * 手动压缩上下文。
    *

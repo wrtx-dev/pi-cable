@@ -404,6 +404,11 @@ export function App(): JSX.Element {
     setTerminalOpen((open) => !open);
   }, []);
 
+  /** 打开 `@` 面板时强制重扫 workspace 文件（跳过 5s 缓存，立即看到新文件）。 */
+  const refreshComposerFiles = useCallback(() => {
+    void controller.refreshFiles(true);
+  }, [controller.refreshFiles]);
+
   /**
    * 在文件管理器打开 workspace。
    */
@@ -2024,6 +2029,7 @@ export function App(): JSX.Element {
                 prefill={composerPrefill}
                 commands={controller.commands}
                 files={controller.files}
+                onRefreshFiles={refreshComposerFiles}
                 onAppAction={runAppAction}
                 history={promptHistory}
                 dense={Boolean(extUi.drawer)}

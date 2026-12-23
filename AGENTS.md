@@ -675,6 +675,10 @@ Tab）不再重复消费。
   - `@` 在行首或空白之后触发文件面板：候选是主进程列举的 workspace 文件
     （跳过 `node_modules`/`.git`/`dist` 等与二进制扩展名），选中插入 `@相对路径`；
     含空格的路径用 `@"…"` 形式。
+    **打开 `@` 面板（进入 mention 触发）时强制刷新**：渲染层补全触发把 kind 切换为 mention
+    时调用主进程 `listWorkspaceFiles(runtimeId, force=true)`，绕过 5s 缓存和在途旧扫描重扫
+    （本地与远程同步支持）；同一次面板打开内不逐字符重扫，旧扫描晚到不覆盖新结果，
+    保证刚加入当前目录的文件立即可见。
   - **`@` 的展开在主进程完成**（`file-mentions.ts`）：发送前把 `@路径` 换成 Pi TUI 同款的
     `<file name="绝对路径">\n内容\n</file>`。RPC 模式不接受 `@file` 命令行参数，
     所以这一步只能自己做；并且只有主进程能安全地做越界校验与大小上限。
@@ -1430,7 +1434,7 @@ interface SystemPromptView {
 | 流式合帧 | `event-coalescer.ts` 把 33ms 内的增量合成一条再广播 | 2000 条文本增量：IPC 事件 2006→7，渲染层 dispatch 同量级下降，文本完整（20889 字符） |
 | 后台运行时不上 IPC | 见 §7.12：只有活动运行时的事件过 IPC，其余在主进程就丢弃（连合帧器都不进） | 多会话并行时 IPC 量与「一个会话」相当，而不是乘以会话数 |
 | 版本探测缓存 | `PiService.health()` 的 `pi --version` 结果按「可执行路径 + 会话目录」缓存 30s；`running` / `cwd` / `workspace` 每次现算；设置页「检测」（`probePath`）成功时顺手刷新缓存 | 切一次会话少 spawn 两次进程（每次数百毫秒）；实测连调两次只 spawn 一次；「检测」通过后不会继续显示安装引导页 |
-| 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次 |
+| 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace；打开 `@` 面板时 `force=true` 作废旧扫描/缓存并重扫（远程 `listRemoteWorkspaceFiles` 同步支持 force） | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次；刚新增文件在打开 `@` 时立即可见 |
 | 会话列表扫描合并 | 渲染层 `refreshSessions` 同时只跑一轮，期间的请求记「脏」标记、结束后补扫一次；主进程 `SessionIndex.list()` 并发请求共享同一个 in-flight Promise | 多处同时刷新会话目录只扫一次 |
 | 会话索引增量刷新 | watcher 原始事件立即标脏文件路径；`list()` 只重读脏文件，未标脏条目直接复用缓存摘要；目录列表按目录 mtime 缓存；无 watcher / 丢文件名时退回全量 stat | 大量会话下内容刷新避免全量 stat / readdir；流式写盘不重复解析 |
 | 渲染层分包 | `SettingsView`、8 个设置分类、新建工作区 / 分支 / 导出 / 提示等对话框与扩展抽屉/模态按需 `lazy()` 加载；markdown 栈与 react 独立 vendor chunk | 主 chunk 484KB → 402KB（约 −17%）；设置页与对话框 chunk ≤16KB（按需加载，已双通道实测） |
