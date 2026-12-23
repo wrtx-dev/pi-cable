@@ -138,7 +138,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
 - **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 默认展开（也可点击收起）。
-- **内嵌终端（实验分支 `feat/embedded-terminal`）**：主区底部用 `@xterm/xterm` + `node-pty`
+- **内嵌终端（§7.15）**：主区底部用 `@xterm/xterm` + `node-pty`
   内嵌一个交互式终端面板，输入框下方独立「终端」按钮开关；本机在当前 workspace 启动登录 shell，
   远程复用 `ssh -t`（§7.15）；顶行 `⌨` 仍是打开系统终端，面板头部也保留系统终端入口。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
@@ -167,7 +167,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 | Markdown | react-markdown + remark-gfm | 消息渲染 |
 | 代码高亮 | rehype-highlight（highlight.js） | 代码块 |
 | Diff | 不使用第三方 diff 库 | 直接消费 Pi `edit` 工具给出的 unified `patch`（§7.4） |
-| 内嵌终端（实验） | `@xterm/xterm` + `@xterm/addon-fit` + `node-pty` | 前端 xterm.js 渲染，主进程 PTY；`node-pty` 原生模块在 Vite 主进程构建中 external，打包随 app 复制（§7.15、§11） |
+| 内嵌终端 | `@xterm/xterm` + `@xterm/addon-fit` + `node-pty` | 前端 xterm.js 渲染，主进程 PTY；`node-pty` 原生模块在 Vite 主进程构建中 external，打包随 app 复制（§7.15、§11） |
 | 样式 | Tailwind CSS + shadcn/ui | shadcn/ui 组件（button/input/textarea/dialog/dropdown-menu/collapsible/switch/slider/select 等）+ CSS 变量做深浅色主题 |
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
@@ -1957,10 +1957,11 @@ busy = streaming                                   // 正在生成
 | **主进程解析不缓存 / 不设上限** | 每轮全量扫会话、`cat` 大文件进内存 | 首尾窗口 + TTL + 并发上限（§7.9 的性能表） |
 | **只修一处调用点** | 同一个 API 有多处调用（如「回到底部」），只改了一处 | 改完 `grep` 一遍该 API 的全部调用点 |
 
-### 7.15 内嵌终端（实验分支 `feat/embedded-terminal`，未合入 develop）
+### 7.15 内嵌终端
 
-**定位**：用 xterm.js + node-pty 在应用内提供交互式终端，避免切到外部终端窗口；标签为实验特性，
-独立开发分支验证稳定后再决定是否合入 `develop`。
+**定位**：用 xterm.js + node-pty 在应用内提供交互式终端，避免切到外部终端窗口。
+原为实验分支 `feat/embedded-terminal`；M101 已显式取消「实验分支不得合入 develop」的限制，
+按功能拆分为多个特性分支并合入 `develop`（人工验收清单仍见 `TODO.md` P0）。
 
 **入口与布局**
 - 入口是**输入框下方页脚右侧的独立「终端」按钮**（`data-embedded-terminal-toggle`，`aria-pressed`，tooltip/aria-label 为「打开/关闭内嵌终端」），切换主区底部终端面板；有活动运行时且存在 workspace 时才可用。主区顶行 `⌨` 仍只打开系统终端，不触发内嵌终端。
@@ -2018,7 +2019,7 @@ busy = streaming                                   // 正在生成
 - 快捷键：终端聚焦时 App 不抢 `Ctrl/Cmd+P`、`Shift+Tab`（目标位于 `[data-embedded-terminal]` 内直接 return）；
   `Esc` 由 xterm 自身处理，不触发停止生成。
 
-**已知限制（实验分支）**
+**已知限制**
 - 固定高度（暂无拖拽调整 / 多标签 / 分屏 / 搜索）；无 shell / 终端程序设置项（使用系统 `$SHELL`）；
 - 远程真实主机与 Windows / Linux 打包尚未人工验收，已列入 `TODO.md` P0；
 - 文件链接识别、图片粘贴等 xterm 增强未接入。
@@ -2176,7 +2177,7 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   `.vite/build/main.cjs`、`.vite/build/preload.cjs`、`.vite/renderer/main_window/index.html`；
   打包后的 app 里这些路径不变，因此主进程用相对 `__dirname` 定位 preload 与 index.html。
 - 要求 Node ≥ 20、`pi` 在 PATH 上（或 `PI_GUI_PI_PATH` 指定）。
-- **内嵌终端的原生依赖**（§7.15，实验分支）：`node-pty` 必须保持运行时 `require`，不能被打进主进程 bundle ——
+- **内嵌终端的原生依赖**（§7.15）：`node-pty` 必须保持运行时 `require`，不能被打进主进程 bundle ——
   `vite.main.config.ts` 把它加入 `rollupOptions.external`；Forge 的 Vite 插件默认只复制 `/.vite`，
   `forge.config.ts` 的自定义 `ignore` 额外放行 `/node_modules` 与 `/node_modules/node-pty`（含 prebuilds 与 `spawn-helper`），
   `rebuildConfig.ignoreModules = ["node-pty"]` 跳过 node-gyp 重编并使用 N-API prebuild。

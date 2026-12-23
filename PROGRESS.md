@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-22（M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端实验分支）
+最后更新：2026-12-22（M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -85,8 +85,8 @@
 | M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
 | M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
 | M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
-| M89 内嵌终端（实验） | 实验分支 `feat/embedded-terminal`：用 xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；**未合入 develop** | 已完成（待人工验收；仅分支） |
-| M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成（实验分支） |
+| M89 内嵌终端 | xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；M101 拆分合入 develop | 已完成（已合入 develop；待人工验收） |
+| M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成 |
 | M92 Alt+Up 召回排队消息 | 对齐 TUI `app.message.dequeue`：Alt+Up 调用 `clear_queue`，将 steering + followUp 按空行分隔恢复到当前草稿之前并置光标末尾；无排队/恢复轻提示；补全面板与历史 ↑ 前优先；清空队列按钮、Esc / 停止共用 TUI 规则；失败不误报空队列 | 已完成 |
 | M93 用户消息快速导航 | 参考 ChatGPT / DeepSeek harness：对话区右侧悬浮导航胶囊（≥2 条 user 消息显示固定宽 `当前/总数`，上一条/下一条 + 目录 DropdownMenu）；点击立即跳转到对应 user 消息，滚动/长回答中段/贴底/切会话激活项正确；880×600 不遮气泡与滚动条 | 已完成 |
 | M94 用户消息导航形态 | 少量提问（2–6 条）用纵向指示块（当前项拉长、逐条可点 + Tooltip 预览，无胶囊容器）；≥7 条才用胶囊（上一条/`当前/总数` 目录/下一条）；矮对话区内部滚动防裁切 | 已完成 |
@@ -94,8 +94,9 @@
 | M96 胶囊数字上下排列 | 胶囊宽度由约 44px 收窄到约 32px（`min-w-8`），当前第几个与总数上下排列、中间 1px 细分隔线；右侧预留最小 52px，4 位以上按位数加宽 | 已完成 |
 | M97 回到底部层级修复 | 「回到底部」按钮 `z-30` 高于吸顶过程折叠标题 `z-20`；矮对话区重叠时按钮不被遮挡且可点击 | 已完成 |
 | M98 顶栏 hover 背景统一 | 图标动作（侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 语言）统一 40×44 命中区 + 28×28 `rounded-md` hover/焦点视觉面（与语言按钮一致）；返回按钮高 28px；窗口按钮保持 44×44 | 已完成 |
-| M99 压缩后完整历史 | 会话重开 / 切回不再用 `get_messages`（模型当前上下文），改由 `get_entries` 按 `leafId→parentId` 重建活动分支：保留压缩前原文、`compaction` 原位转摘要卡、多次压缩保留多张卡；图片缓存延迟拼 data URL / 超大不缓存 / 活动运行时关闭清空；`get_entries` 仅缺 `entries` / 明确不支持时降级 | 已完成 |
+| M99 压缩后完整历史 | 会话重开 / 切回不再用 `get_messages`（模型当前上下文），改由 `get_entries` 按 `leafId→parentId` 重建活动分支：保留压缩前原文、`compaction` 原位转摘要卡、多次压缩保留多张卡；图片缓存延迟拼 data URL / 超大不缓存（M100 审计移除活动运行时清空调用）；`get_entries` 仅缺 `entries` / 明确不支持时降级 | 已完成 |
 | M100 分支审计修复 | 审计整个 `feat/embedded-terminal` 未合并代码（终端后端/UI、Composer/发送、历史/导航），逐项修复并逐项独立复审通过：进程树 PID 复用、PTY ack 超时/定时器、1MiB 字节与分片、stat 诊断、stop 等待 abort + 轮次守卫、焦点安全恢复、终端目标保持、历史异常诊断、导航边界等 | 已完成 |
+| M101 取消实验限制并拆分合入 develop | 显式取消实验分支不得合入限制并更新文档；将原 12 个提交按功能拆成 7 个特性分支（终端/队列/导航/回底层级/顶栏/历史/审计修复）依次从 `develop` 切出、逐分支过 lint/test/package 门禁并 `--no-ff` 合入 develop；修正 M99/M100 记录 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2893,10 +2894,10 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - `npm run lint` 通过；`npm test` **78 文件 / 564 例全绿**（新增 7 例）；`npm run package` 成功；`npm start` dev 启动无异常。
   - 打包产物（隔离 user-data-dir + 临时 git 仓库 `main` / `feature/agent-switch` + 假 pi，CDP）：初始胶囊 `main`，假 pi 在 `isStreaming:true` 状态下发出 `tool_execution_start(bash, git switch …)` → 真实 `git switch` → `tool_execution_end` 后胶囊立即变为 `feature/agent-switch`（`title` 同步），此时 streaming 指示仍为 true（确认不是靠回合结束刷新），实际仓库分支一致，控制台零异常。
   - 未验证项：真实远程主机 / 脚本间接切分支的即时刷新（已记 TODO P1；回合结束 / 聚焦仍兜底）。
-### M89 内嵌终端实验分支 `feat/embedded-terminal`（2026-12-22，未合入 develop）
+### M89 内嵌终端（2026-12-22）
 
 - 需求：从当前 `develop` 切一个实验分支，尝试在应用内嵌终端（xterm.js），用于在当前 workspace 直接交互，不影响 `develop`。
-- 分支：`feat/embedded-terminal`（从 `develop` `44a4105` 切出；仅提交并推送该分支，**不合并 develop / master**）。
+- 分支沿革：最初从 `develop` `44a4105` 切出实验分支 `feat/embedded-terminal`（当时约定不合并 `develop` / `master`）；M101 已显式取消该实验限制，拆分为功能分支并全部合入 `develop`。
   - 同步：已 `rebase` 到包含 M90（agent 切 Git 分支即时刷新）的 `develop` `7b1ce7b`，集成后 `npm run lint` 通过、`npm test` **79 文件 / 571 例全绿**。
 - 实现：
   - 依赖：`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0、`node-pty` 1.1.0；renderer 懒加载 `EmbeddedTerminal.tsx`（xterm CSS 随主样式加载）。
@@ -2914,7 +2915,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 错误路径：`SHELL=/nonexistent/shell` 时面板不卡死，头部显示 `shell` 与「终端已退出（1）」；单测覆盖无 workspace / 目录不存在 / create 期间 disposeAll 取消。
   - 未验证项（已记 TODO P0）：真实远程主机 SSH 内嵌终端（含 askpass 密码/口令与跳板机）、Windows/Linux 打包与 Linux node-pty 编译、dmg 安装后的真实交互、固定高度之外的交互手感与可访问性人工验收。
 
-### M91 内嵌终端入口与发送提示调整（2026-12-22，实验分支）
+### M91 内嵌终端入口与发送提示调整（2026-12-22）
 
 - 需求：顶行 `⌨` 仍直接打开系统终端（此前要先开内嵌终端面板再点面板头部，需两次）；内嵌终端改由输入框下方独立按钮开关。输入框下方发送提示按场景固定：
   - 空闲：`Enter 发送 · Shift+Enter 换行`；
@@ -2958,6 +2959,25 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M101 取消实验限制、拆分功能分支并合入 develop（2026-12-22）
+
+- 决策：用户明确要求将内嵌终端合入 `develop`，并显式取消此前「实验分支 `feat/embedded-terminal` 不得合入 develop / master」的限制；同时要求拆分功能分支风险并修正 M99/M100 记录。
+- 文档更新：
+  - `AGENTS.md`：§2.2/§3 移除内嵌终端「实验分支」标签；§7.15 标题与定位改为正式功能并记录 M101 取消限制；§11 移除「实验分支」；保留真实远程主机 / Windows / Linux 打包 / dmg 安装 / 手感无障碍等 TODO P0 人工验收项。
+  - `README.md`：内嵌终端特性与依赖说明去掉实验分支 / 未合入描述；`TODO.md` 标题改为「内嵌终端（M89，已合入 develop）」；相关源码注释同步。
+  - 记录修正：`PROGRESS.md` M99 去掉「活动运行时关闭清空」并注明 M100 已移除；M99 评审行同口径；M100 删除「Composer 重复 focus 冗余（若有）」不实表述，改为实际只同步注释/AGENTS。
+- 拆分与合并（从 `develop` 最新提交逐个切出特性分支，保留原提交内容；每个分支 push 后切回 develop `--no-ff` 合并、push 并删除本地/远端分支）：
+  1. `feat/terminal-panel`：`53a7f77` + `d5482df` + `80ac836`（内嵌终端面板与入口 / 发送提示）→ tests 577，merge `c2d998e`；
+  2. `feat/composer-queue`：`769f447`（Alt+Up 召回排队消息）→ tests 578，merge `1b01275`；
+  3. `feat/user-message-nav`：`c69c262` + `fde17a5` + `6bf2e4f` + `9f7122a`（用户消息快速导航）→ tests 586，merge `0401969`；
+  4. `fix/back-to-bottom-layer`：`5f03a85`（回到底部层级）→ tests 586，merge `fb089da`；
+  5. `fix/topbar-hover`：`229c332`（顶栏 hover 统一）→ tests 586，merge `4b979a8`；
+  6. `fix/session-history`：`63b4966`（压缩后重开保留完整历史）→ tests 598，merge `3fac692`；
+  7. `fix/branch-audit`：`f5fe349`（分支审计修复）→ tests 606，merge `ecb29c4`。
+  每个分支合入前均通过 `npm run lint`、`npm test`、`npm run package`；`develop` 合并后工作树等价于原分支内容（另有本 M101 文档/记录提交）。
+- 验证：最终 `npm run lint` 通过；`npm test` **85 文件 / 606 例全绿**；`npm run package` 成功；`npm start` dev 冒烟无渲染层异常。`develop` 与 `origin/develop` 同步；原 `feat/embedded-terminal` 分支已删除，合入的是拆分后的 7 个分支（均已合并后删除）。
+- 未验证项：TODO P0 内嵌终端人工验收项（真实远程主机、Windows/Linux、dmg 安装、手感/无障碍）与其它既有 P0 项仍在；不因合入 develop 而宣称已验证。
+
 ### M100 分支未合并代码审计与逐项修复（2026-12-22）
 
 - 范围：`feat/embedded-terminal` 相对 `develop` 的全部未合并代码（约 4200 行：内嵌终端后端/渲染层、Composer/发送提示/Alt+Up、历史重建、用户消息导航、顶栏 hover、文档/测试）。
@@ -2983,7 +3003,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   18. **导航边界越界/NaN**：`steppingUserOrdinal` 对未越界/越界/NaN 对称处理（上一条钳到末条、下一条 null），补 6 条断言。
   19. **导航跳转定时器跨会话**：保留既有卸载/切会话清理，并在 320ms 回调加 `sessionKeyRef` 守卫（复审确认清理与守卫均生效）。
   20. **导航禁用按钮 Tooltip**：边界按钮去掉 `pointer-events-none`，改 `cursor-not-allowed` + 抑制 hover 色，保留 `aria-disabled` / 点击守卫，悬停 Tooltip 仍显示。
-- 附带修复：清理 `get_messages` 旧注释、Composer 重复 focus 冗余（若有）、AGENTS §7.1/§7.9/§7.15 同步。
+- 附带修复：同步 `get_messages` 相关旧注释与 AGENTS §7.1/§7.9/§7.15；审计中核对 Composer 无重复 focus 问题（此前为重叠读取误判），未做无关改动。
 - 验证：
   - `npm run lint` 通过；`npm test` **85 文件 / 606 例全绿**（新增 terminal-input 3 例、embedded-terminal 4 例、pi-service.history +3 例、queue/session-history/user-message-nav 扩展断言）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
   - 打包产物 + 假 pi + CDP 冒烟：105 条会话导航计数按钮 Tooltip 显示「跳转到用户消息（当前 105/105）」；点击页脚「终端」按钮创建成功，面板显示 `zsh` / `/private/tmp/pi-usernav-ws` / 提示符与 `.xterm`，点击关闭后面板消失；控制台零异常。
@@ -2997,8 +3017,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 新增 `src/main/session-history.ts`（纯函数）：`activeBranchEntries(entries, leafId)` 按 `leafId → parentId` 回溯活动分支（`leafId: null` 为空；缺失 / 找不到回退最后一条，符合 Pi `buildSessionPath`；无 id 旧数据线性回退；visited 防循环）；`buildDisplayMessagesFromEntries` 顺序映射活动分支：`message` 保留非 `system` 的 `user/assistant/toolResult/bashExecution`（缺 content 补 `[]`），`compaction` 在原位转 `compactionSummary`（summary / tokensBefore / timestamp 毫秒），未知 / `custom` / `branch_summary` / `system` 跳过（界面本来不渲染）；多次压缩各留摘要卡，压缩前原文全保留。
   - `PiService.getMessages()` 改以 `get_entries` 为主路径 → `buildDisplayMessagesFromEntries` → `truncateForDisplay`（仍只裁展示载荷）；仅在响应缺少 `entries` 或 Pi 明确拒绝不支持 `get_entries` 时退回 `get_messages` 并写 stderr 诊断。request 超时改用 `RequestTimeoutError`，`success:false` 响应标记 `rejectedCommand`；超时 / `TransportGoneError` / 普通协议拒绝原样上抛，不再二次等待 120s 或吞错误。
   - 所有快照入口（启动、切换会话、分叉 / 克隆后重载、切回后台运行时）自动复用新的 `getMessages()`，无需改 IPC；实时压缩仍由 `compaction_end` 归并器插入摘要卡，与重建结果同构。
-  - 评审顺带修复：`image-store.ts` 只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存；`releaseCoalescer` 在活动运行时关闭时 `imageStore.clear()`（切走旧运行时不会误清新会话图片）。同步 `AGENTS.md` §5/§6.3/§7.1/§7.9（含性能表）/§7.12/§8、`README.md`、`docs/pi-embedded-changes.md` 与相关注释。
-- 独立评审（§16.4，subagent 只读）：4 条 —— ①中：`get_entries` 全量原历史带来传输 / 解析 / 内存线性增长（尤其压缩过的远程大会话）；已在 §7.9 性能表记录代价与无体积上限，并做合成 30MB raw 基准；②低-中：`imageStore.put` 立即拼 data URL 且 `clear()` 无调用方；已改懒拼 / 超大不缓存 / 活动运行时关闭清空并补单测；③低：`catch {}` 过宽把超时 / 传输失败降级并二次等待；已按错误类型收窄并补普通拒绝 / 传输消失单测 + stderr 诊断；④低：AGENTS §7.1 与 `docs/pi-embedded-changes.md` 仍写 `get_messages`；已改。无未修项；残余代价（raw `get_entries` 全量、无体积上限）明确记入 §7.9 性能表。
+  - 评审顺带修复：`image-store.ts` 只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存（M99 曾加入的 `releaseCoalescer` 清空调用已在 M100 审计中移除，避免清掉仍显示图片的 refs，常规仅靠 LRU 淘汰）。同步 `AGENTS.md` §5/§6.3/§7.1/§7.9（含性能表）/§7.12/§8、`README.md`、`docs/pi-embedded-changes.md` 与相关注释。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ①中：`get_entries` 全量原历史带来传输 / 解析 / 内存线性增长（尤其压缩过的远程大会话）；已在 §7.9 性能表记录代价与无体积上限，并做合成 30MB raw 基准；②低-中：`imageStore.put` 立即拼 data URL 且 `clear()` 无调用方；已改懒拼 / 超大不缓存并补单测（当时接入的活动运行时清空已在 M100 复审移除）；③低：`catch {}` 过宽把超时 / 传输失败降级并二次等待；已按错误类型收窄并补普通拒绝 / 传输消失单测 + stderr 诊断；④低：AGENTS §7.1 与 `docs/pi-embedded-changes.md` 仍写 `get_messages`；已改。无未修项；残余代价（raw `get_entries` 全量、无体积上限）明确记入 §7.9 性能表。
 - 验证：
   - `npm run lint` 通过；`npm test` **84 文件 / 598 例全绿**（新增 `session-history.test.ts` 5 例、`pi-service.history.test.ts` 5 例、`image-store.test.ts` 1 例、真实 Pi 冒烟 1 例）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
   - 真实 Pi 子进程冒烟（新增）：手写 v3 会话（u1 → a1 → compaction c1 `firstKeptEntryId=c1` / tokensBefore 4321 → u2 → a2）并 `switch_session`；`getMessages()` 角色序 `[user, assistant, compactionSummary, user, assistant]`，摘要正文 / tokensBefore 4321 正确；`get_entries` 原始帧成功且含 compaction 原文与 `leafId`。
@@ -3168,8 +3188,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
-| 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
-| 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 / 活动运行时关闭清空 + 单测；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
+| 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M97，独立 subagent 只读评审） | 1 条：缺 M97 进度与审查记录 | 已补 M97 里程碑、验收与审查记录；评审确认 `z-30` 层级正确、无其他上下文冲突、不触碰 §0；lint/test 586/package/打包 CDP（56px 矮对话区重叠 20px 时按钮命中与点击）与 dev 启动通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M96，独立 subagent 只读评审） | 3 条：PROGRESS 缺 M96；AGENTS 旧类名 `w-11` 错误与 34px 预留/实际宽度混淆；多处注释仍描述单行「当前/总数」 | 全部修复：补 M96 验收与审查记录；文档改 `min-w-11` 并注明 34px 为预留、实际约 32–33px；注释改为上下排列描述；lint/test 586/package/打包 CDP（105 条 32×87、分隔线、预留 52、880 无重叠；8 条菜单重置）与 dev 启动通过 |
@@ -3180,7 +3200,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 | 2026-12-22 | `feat/embedded-terminal`（M92，独立 subagent 只读评审） | 4 条：Esc / 停止仍丢弃排队消息未按 TUI 恢复、Windows/WSL `Alt+Q` 未支持、`clear_queue` 失败被误报为无排队、M92 验收记录不完整且换行损坏 | 修复 3 条：stop 返回 clear_queue 文本且不阻塞 abort，Composer 复用恢复逻辑；clearQueue 失败返回 null 不弹空队列提示；重写 M92 并补 dev/打包向量与失败路径记录；`Alt+Up` 与 Windows `Alt+Q` 差异在 §7.1 明确记录（Electron 无终端键位保留）；lint/test 578/package 与打包 CDP 全路径实测通过 |
 | 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |
 | 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
-| 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过；未合入 develop |
+| 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过（后于 M101 拆分合入 develop） |
 | 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |
 | 2026-12-22 | `fix/palette-arrow-scroll`（M87，独立 subagent 只读评审） | 3 条：内层 `max-h-56` 被外层 `max-h-[200px]/[130px]` 裁剪、`useLayoutEffect` 未响应 `dense`/尺寸变化、验收记录只断言内层 rect | 全部修复：列表改 `min-h-0 flex-1 overflow-y-auto` 并让外层/卡片纵向 flex 约束真实可见区；`ResizeObserver` 监听列表尺寸变化重新滚入；按外层 + 列表实际交集重验（29 项 / 31 步 / dense 130px 模拟）并更新记录；lint/test 554/package 通过 |
 | 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |

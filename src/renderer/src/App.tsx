@@ -191,7 +191,7 @@ export function App(): JSX.Element {
     (settings?.backend.cwd.trim() || undefined);
 
   const [view, setView] = useState<View>("chat");
-  /** 内嵌终端面板开关（§7.15，实验分支）；默认收起。 */
+  /** 内嵌终端面板开关（§7.15）；默认收起。 */
   const [terminalOpen, setTerminalOpen] = useState(false);
   /**
    * 内嵌终端最近一次有效目标（host + workspace）。
