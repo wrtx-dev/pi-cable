@@ -13,7 +13,7 @@
 import { constants, statSync } from "node:fs";
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, normalize, resolve as resolvePath, sep } from "node:path";
+import { isAbsolute, join, normalize, parse as parsePath, resolve as resolvePath, sep } from "node:path";
 import type { AppSettings, WorkspaceResolution } from "../shared/types";
 import { tm } from "./i18n";
 import { checkWritableTargetReal } from "./pi-agent-config";
@@ -31,8 +31,16 @@ export function isNotAWorkspace(path: string): boolean {
   const home = homedir();
   const normalized = normalize(resolvePath(path));
 
-  // 根目录与家目录本身。
-  if (normalized === sep || normalized === normalize(home)) return true;
+  // 根目录（POSIX 是 `/`，Windows 是 `C:\\`）与家目录本身。
+  // 不能用 `normalized === sep`：Windows 上 `sep` 是 `\\`，而根目录是 `C:\\`。
+  if (normalized === parsePath(normalized).root || normalized === normalize(home)) return true;
+
+  // Windows 系统目录（桌面/开始菜单启动时进程 cwd 可能是 System32 等）。
+  const windir = process.platform === "win32" ? process.env.windir?.trim() : undefined;
+  if (windir) {
+    const candidate = normalize(resolvePath(windir));
+    if (normalized === candidate || normalized.startsWith(candidate + sep)) return true;
+  }
 
   // 临时目录及其子目录（例如 /tmp/xyz）。
   const tmp = normalize(tmpdir());
@@ -136,7 +144,8 @@ export async function prepareWorkspace(
 
   // 支持 `~/…`：侧边栏处处用 `~` 缩写路径，用户手输时自然会照抄。
   if (raw === "~" ) raw = homedir();
-  else if (raw.startsWith("~/")) raw = join(homedir(), raw.slice(2));
+  // Windows 用户会写 `~\project`，两种分隔符都展开。
+  else if (raw.startsWith("~/") || raw.startsWith("~\\")) raw = join(homedir(), raw.slice(2));
 
   if (!isAbsolute(raw)) {
     return { ok: false, error: tm("main.wsNotAbsolute") };

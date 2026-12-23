@@ -7,7 +7,7 @@
  * 单会话时几乎看不出来（只在启动时问一次）。
  */
 
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { defaultSettings } from "./config-store";
@@ -17,15 +17,33 @@ import type { SessionIndex } from "./session-index";
 
 /** 临时目录：放假 `pi` 可执行文件与它的调用日志。 */
 const workDir = mkdtempSync(join(process.cwd(), "node_modules/.vitest-health-"));
-/** 假 `pi` 的路径。 */
-const fakePi = join(workDir, "fake-pi");
+/** 一个标记文件：存在时假 pi 以失败退出（跨平台的「暂时不可用」模拟）。 */
+const failFlag = join(workDir, "fail.flag");
+/** 假 `pi` 的路径。Windows 必须是 `.cmd`（Node 22 不能直接 spawn `.sh`）。 */
+const fakePi = join(workDir, process.platform === "win32" ? "fake-pi.cmd" : "fake-pi");
 /** 每次被调用就往里追加一行。 */
 const callLog = join(workDir, "calls.log");
 
 beforeAll(() => {
-  // 一个最小的可执行脚本：只用 /bin/sh，避免依赖具体环境。
-  writeFileSync(fakePi, `#!/bin/sh\necho call >> "${callLog}"\necho "9.9.9"\n`);
-  chmodSync(fakePi, 0o755);
+  if (process.platform === "win32") {
+    // Windows 批处理：追加调用日志；fail.flag 存在时以非零退出。
+    writeFileSync(
+      fakePi,
+      [
+        "@echo off",
+        `echo call>>"${callLog}"`,
+        `if exist "${failFlag}" exit /b 1`,
+        "echo 9.9.9",
+      ].join("\r\n"),
+    );
+  } else {
+    // POSIX：最小可执行 sh 脚本。
+    writeFileSync(
+      fakePi,
+      `#!/bin/sh\necho call >> "${callLog}"\nif [ -f "${failFlag}" ]; then exit 1; fi\necho "9.9.9"\n`,
+      { mode: 0o755 },
+    );
+  }
 });
 
 afterAll(() => rmSync(workDir, { recursive: true, force: true }));
@@ -75,12 +93,12 @@ describe("PiService.health", () => {
     const sessionDir = join(workDir, "sessions-c");
     const service = createService(fakePi, sessionDir);
 
-    // 让第一次 health() 记住一次失败：临时去掉可执行位（等价于「pi 还跑不起来」）。
-    chmodSync(fakePi, 0o644);
+    // 让第一次 health() 记住一次失败：放上 fail.flag（跨平台；chmod 在 Windows 上无效）。
+    writeFileSync(failFlag, "1");
     try {
       expect((await service.health()).ok).toBe(false);
     } finally {
-      chmodSync(fakePi, 0o755);
+      rmSync(failFlag, { force: true });
     }
 
     // 用户修好之后点「检测」：成功结果要顺手写进缓存，

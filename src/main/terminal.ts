@@ -9,9 +9,9 @@
  * 它只读目录、为设置页提供候选，不参与启动命令的解析。
  */
 
-import { existsSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix, win32 } from "node:path";
 import {
   buildInteractivePowerShellCommand,
   isWindowsRemotePath,
@@ -94,7 +94,7 @@ const KNOWN_COMMAND_ARGS: Record<string, (argv: string[]) => string[]> = {
 export function knownTerminalCommandArgs(
   bin: string,
 ): ((argv: string[]) => string[]) | undefined {
-  return KNOWN_COMMAND_ARGS[baseName(bin).toLowerCase()];
+  return KNOWN_COMMAND_ARGS[normalizeBinName(bin)];
 }
 
 /**
@@ -171,13 +171,27 @@ export function baseName(bin: string): string {
 }
 
 /**
+ * 归一化终端可执行文件名用于查表：小写并去掉 Windows 的 `.exe` / `.cmd` / `.bat`。
+ *
+ * 否则 `C:\\…\\wt.exe` 查不到 `wt` 那一条映射（Windows 探测返回的是带扩展名的真实路径）。
+ *
+ * @param bin 可执行文件名或路径。
+ * @returns 查表键。
+ */
+function normalizeBinName(bin: string): string {
+  return baseName(bin)
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/u, "");
+}
+
+/**
  * 按可执行文件名查找已知终端的参数构造器。
  *
  * @param bin 可执行文件名或路径。
  * @returns 参数构造器；未知终端返回 undefined。
  */
 export function knownTerminalArgs(bin: string): ((dir: string) => string[]) | undefined {
-  return KNOWN_TERMINALS[baseName(bin).toLowerCase()];
+  return KNOWN_TERMINALS[normalizeBinName(bin)];
 }
 
 /**
@@ -267,6 +281,7 @@ export function defaultTerminalLaunch(
 ): TerminalLaunch | null {
   if (platform === "darwin") return { file: "open", args: ["-a", "Terminal", dir] };
   if (platform === "win32") {
+    // `cmd /c start cmd /K cd /d <dir>` 会打开一个新的控制台窗口（§7.8）。
     return { file: "cmd", args: ["/c", "start", "cmd", "/K", "cd", "/d", dir] };
   }
   return null;
@@ -325,12 +340,14 @@ export function pickTerminalCandidates(
   options: { appDirs?: string[]; pathDirs?: string[] } = {},
 ): TerminalCandidate[] {
   const result: TerminalCandidate[] = [];
+  // 按目标平台选路径规则：这个纯函数会以各平台参数被单测，不能依赖宿主机的 path 实现。
+  const pathApi = platform === "win32" ? win32 : posix;
 
   if (platform === "darwin") {
-    const appDirs = options.appDirs ?? ["/Applications", join(homedir(), "Applications")];
+    const appDirs = options.appDirs ?? ["/Applications", pathApi.join(homedir(), "Applications")];
     for (const app of MAC_TERMINAL_APPS) {
       for (const dir of appDirs) {
-        const full = join(dir, app.file);
+        const full = pathApi.join(dir, app.file);
         if (!exists(full)) continue;
         result.push({ id: app.id, name: app.id, value: full });
         break;
@@ -338,10 +355,30 @@ export function pickTerminalCandidates(
     }
   }
 
-  const pathDirs = options.pathDirs ?? (process.env.PATH ?? "").split(":").filter(Boolean);
+  const pathDirs =
+    options.pathDirs ??
+    (process.env.PATH ?? "")
+      .split(platform === "win32" ? ";" : ":")
+      .filter(Boolean);
+
+  if (platform === "win32") {
+    // Windows 只列真正值得选的终端（Windows Terminal）；控制台宿主 cmd / PowerShell
+    // 由平台默认启动（cmd）承担，不当作「已安装终端」候选。
+    for (const dir of pathDirs) {
+      for (const file of ["wt.exe", "wt.cmd"]) {
+        const full = pathApi.join(dir, file);
+        if (!exists(full)) continue;
+        result.push({ id: "wt", name: "Windows Terminal", value: full });
+        break;
+      }
+      if (result.some((item) => item.id === "wt")) break;
+    }
+    return result;
+  }
+
   for (const bin of PATH_TERMINALS) {
     for (const dir of pathDirs) {
-      const full = join(dir, bin);
+      const full = pathApi.join(dir, bin);
       if (!exists(full)) continue;
       // 同一程序可能在多个 PATH 目录里：只保留第一个。
       if (!result.some((item) => item.id === bin)) {
@@ -364,9 +401,12 @@ export async function detectTerminals(
   platform: NodeJS.Platform = process.platform,
 ): Promise<TerminalCandidate[]> {
   // 同步判断就够：候选只有十几项，开销可忽略（且这是**只读**检查，不写文件）。
+  // 用 access 而不是 existsSync：Windows 上的 Store 应用执行别名（wt.exe）
+  // 是重解析点，existsSync / stat 会报 EACCES，但系统可以启动它。
   const exists = (path: string): boolean => {
     try {
-      return existsSync(path);
+      accessSync(path, constants.F_OK);
+      return true;
     } catch {
       return false;
     }

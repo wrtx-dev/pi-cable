@@ -6,6 +6,7 @@
  */
 
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildSshInvocation,
@@ -46,7 +47,7 @@ describe("resolveSshTargetFrom", () => {
       "-l",
       "deploy",
       "-i",
-      `${homedir()}/.ssh/prod_key`,
+      join(homedir(), ".ssh", "prod_key"),
       "-o",
       "IdentitiesOnly=yes",
       "-o",
