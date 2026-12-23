@@ -4,7 +4,7 @@
 > `PROGRESS.md` 记录「已经做到什么、怎么验证的」，本文件记录「接下来要做什么」。
 > 完成一项就把它移到 `PROGRESS.md` 的验收记录里，并从这里删除。
 >
-> 最后更新：2026-12-23（M104：Windows 本地运行已实测，更新 P0 的 Windows 条目并登记 askpass 未验证项；M101：取消实验分支限制并拆分合入 develop）
+> 最后更新：2026-12-23（M105：Windows 本地运行已实测，更新 P0 的 Windows 条目并登记 askpass 未验证项；M101：取消实验分支限制并拆分合入 develop）
 
 ## P0 — 人工验收未覆盖（代码已实现，自动化无法替代）
 
@@ -34,7 +34,7 @@
 | 项 | 说明 | 验证方式 |
 |---|---|---|
 | 真实远程主机内嵌终端 | 仅单测验证 `ssh -t` 参数与假 PTY；真实主机的远端 shell、askpass 密码 / 私钥口令 / ProxyJump 未验证 | 在远程会话点输入框下方页脚「终端」按钮：应显示远端 workspace 提示符，可交互执行命令；密码/口令主机走 askpass 不卡住；关闭后 ssh 退出且无残留 |
-| Linux 打包运行 | Windows x64 的打包产物、ConPTY 内嵌终端、本地 Pi RPC prompt、系统终端与退出清理已在本机实测（PROGRESS M104）；Linux 的 node-pty 编译与打包未实跑 | Linux 上 `npm run package` 后打开内嵌终端，验证可执行命令、调整窗口尺寸、退出应用无孤儿进程 |
+| Linux 打包运行 | Windows x64 的打包产物、ConPTY 内嵌终端、本地 Pi RPC prompt、系统终端与退出清理已在本机实测（PROGRESS M105）；Linux 的 node-pty 编译与打包未实跑 | Linux 上 `npm run package` 后打开内嵌终端，验证可执行命令、调整窗口尺寸、退出应用无孤儿进程 |
 | dmg / 安装后体验 | 打包目录的 `.app` 已验证；dmg 与首次安装的 node-pty 原生模块加载未单独验证 | 重建 dmg → 安装 → 打开终端执行 `pwd` / `ls`，切换深浅主题与最小窗口 880×600 |
 | 内嵌终端人工手感 / 无障碍 | 固定 240px 高度、无多标签/搜索；选中复制、粘贴、`Ctrl+C`、输入法、reduced-motion 关闭光标闪烁需人工过 | 在 zsh 中测试复制粘贴、快捷键、中文输入；系统开启减弱动态效果后光标不闪烁；浅/深色 ANSI 色可读 |
 
@@ -45,8 +45,8 @@
 | 真实远程会话端到端 | 假 ssh/pi 已覆盖 UI；真机完整走一轮（开历史会话 → prompt → 工具卡 / diff / 状态卡） | `thinkpad` 等真机操作 + 截图 |
 | Windows 远端真实模型对话（M103） | 已用真机 Windows 10 OpenSSH 验证连接测试 / probe / `sshSessions` / `ensure` 启动 Pi RPC / 文件列表 / workspace / `@` 批量 / 导出复制 / 交互 PowerShell；真实模型流式 prompt 与工具卡未实跑 | 在 Windows 远程会话发一条 prompt，确认流式输出、工具卡、会话写回与侧栏预览 |
 | dmg 版 SSH 连通性 | macOS 本地网络权限 / 重签后的 TCC 授权 | 安装新 dmg → 首次连接允许「本地网络」→ 导入主机能列会话；失败时重启应用重授权 |
-| 远程终端真实窗口（M66） | 自动化只到 `open -a`/假 kitty 的 argv 与脚本；真实 GUI 终端未点开（Windows 上走 `wt`，M104 未实点远程窗口） | 远程会话点 `⌨`：macOS Terminal/已配置 `.app`、Windows Terminal（`wt`）打开新窗口并停在远端 workspace；Linux 已知终端同理 |
-| Windows 本机自定义 SSH 密码 / 口令（M104） | askpass 辅助脚本是 POSIX `ssh-askpass.sh`；Windows 上 `chmod` 不映射权限位，Win32-OpenSSH/Git ssh 是否执行 `.sh` 与支持 `SSH_ASKPASS_REQUIRE=force` 未实测（证书 / ssh-agent 路径不受影响） | 「设置 › SSH › 添加自定义主机」分别用密码与带口令私钥在 Windows 本机各连一次并点「测试连接」；若不可用，改为 Windows 兼容的 askpass 或明确提示限制 |
+| 远程终端真实窗口（M66） | 自动化只到 `open -a`/假 kitty 的 argv 与脚本；真实 GUI 终端未点开（Windows 上走 `wt`，M105 未实点远程窗口） | 远程会话点 `⌨`：macOS Terminal/已配置 `.app`、Windows Terminal（`wt`）打开新窗口并停在远端 workspace；Linux 已知终端同理 |
+| Windows 本机自定义 SSH 密码 / 口令（M105） | askpass 辅助脚本是 POSIX `ssh-askpass.sh`；Windows 上 `chmod` 不映射权限位，Win32-OpenSSH/Git ssh 是否执行 `.sh` 与支持 `SSH_ASKPASS_REQUIRE=force` 未实测（证书 / ssh-agent 路径不受影响） | 「设置 › SSH › 添加自定义主机」分别用密码与带口令私钥在 Windows 本机各连一次并点「测试连接」；若不可用，改为 Windows 兼容的 askpass 或明确提示限制 |
 | 自定义 SSH 主机真实连接（M68/M69） | 假 ssh 验证了选项 / askpass 环境 / 密码与口令加密落盘 / ProxyJump / 主机键策略 / 测试连接；真实密码认证、加密私钥口令与跳板机未对真机验证 | 「设置 › SSH › 添加自定义主机」分别用密码、私钥（含口令）与跳板机各连一次并点「测试连接」：应显示会话、可开会话与终端；重启后凭据仍可解密连接；删除后不可用 |
 | `accept-new` 写 `known_hosts` | 自定义主机首次连接由 ssh 自己写 `known_hosts`（不改 `~/.ssh/config`） | 首次连接新主机成功；之后修改 known_hosts 键应报主机键不匹配 |
 | 远端列表/轮询/重命名/导出/reload | M63 自动化与假 ssh 已过，但真实主机上的 30s 轮询、重命名刷新、`.jsonl` 导出、`/reload` 需人工过一遍 | 按 PROGRESS M63 验收表逐项操作 |

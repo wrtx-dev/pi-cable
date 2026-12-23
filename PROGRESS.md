@@ -2997,9 +2997,9 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - `workspace.ts`：根目录改按 `parse(path).root` 判断；Windows 排除 `%windir%`（含大小写不敏感比较）；支持 `~\` 展开。
   - 新增 `.gitattributes`（`* text=auto eol=lf` + 二进制白名单）并归一当前工作树行尾；`package-lock.json` 补 optional peer 条目（`npm ci --dry-run` 通过）。
   - 单测适配跨平台（`delimiter` / `resolve` / `join`、假 pi 在 Windows 用 `.cmd` + fail.flag、权限位断言仅 POSIX、`child-registry` 迟到子进程立即登记），并新增 `windows-spawn.test.ts`（PATH/PATHEXT 解析、批处理参数含空格/引号/`&`/`%` 原样送达）。
-  - 独立评审后的补修（见下方评审记录）：`workspace.ts` 的 Windows 比较改为大小写不敏感；Windows 默认终端改为安全引用目录 + `windowsVerbatimArguments`（修复目录含 `&` 时的 cmd 注入）；`isExistingFile` 的 access 兵底仅用于 `.exe/.com`；导出 `buildBatchCommandLine` / `quoteCmdArgument` 并补跨平台单测；两个真实 `pi` 冒烟套件的 `hasPi()` 改用 `runPiVersion`（Windows 上不再静默跳过）；终端 PATH 拆分时剔除外层引号。
+  - 独立评审后的补修（见下方评审记录）：`workspace.ts` 的 Windows 比较改为大小写不敏感；Windows 默认终端改为安全引用目录 + `windowsVerbatimArguments`（修复目录含 `&` 时的 cmd 注入）；`isExistingFile` 的 access 兜底仅用于 `.exe/.com`；导出 `buildBatchCommandLine` / `quoteCmdArgument` 并补跨平台单测；两个真实 `pi` 冒烟套件的 `hasPi()` 改用 `runPiVersion`（Windows 上不再静默跳过）；终端 PATH 拆分时剔除外层引号。
   - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10 / §7.10。
-- 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兵底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
+- 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兜底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
 - 验证：
   - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 636 例全绿**（88 文件通过，630 passed + 6 skipped；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
   - dev（`npm start` + CDP）：欢迎页显示 `pi 1.11.0` 与历史会话；点「继续上次会话」成功加载（Pi RPC 子进程存活）；设置 › 后端「检测」显示 `pi 1.11.0 · pi`；打开内嵌终端显示 `cmd.exe` 提示符并可交互；打开会话后关闭窗口无残留子进程。
@@ -3269,6 +3269,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-23 | M105 Windows 本地运行 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；7 条非阻断（工作区大小写比较、Windows 默认终端 cmd 注入、Store 执行别名判定、批处理转义缺跨平台单测、Windows 冒烟静默跳过、AGENTS §7.10 未同步、缺评审记录） | 全部修复并补测试：workspace 大小写不敏感 + 测试、defaultTerminalLaunch 安全引用 + verbatim + 测试、access 兜底限制 .exe/.com、导出 buildBatchCommandLine/quoteCmdArgument 跨平台测试、hasPi 改用 runPiVersion（Windows 真实 RPC 冒烟 11 例运行通过）、AGENTS §7.10 与 PROGRESS 评审记录同步；lint/test 636 例/package 通过，CI validate + Windows/Linux package 通过 |
 | 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
 | 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
 | 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
