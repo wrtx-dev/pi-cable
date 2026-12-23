@@ -59,6 +59,9 @@ function isExistingFile(path: string): boolean {
   } catch {
     // Microsoft Store 的应用执行别名（如 WindowsApps\\wt.exe）是重解析点：
     // stat 会报 EACCES，但 access(F_OK) 能通过（实际 CreateProcess 也能启动）。
+    // 只对直接可执行扩展名（.exe / .com）使用这个兜底：F_OK 不区分文件与目录，
+    // 若对 .cmd 也放行，同名的目录会被误当作可执行文件返回。
+    if (!EXECUTABLE_EXT.test(path)) return false;
     try {
       accessSync(path, constants.F_OK);
       return true;
@@ -239,6 +242,37 @@ function escapeBatchArgument(arg: string): string {
 }
 
 /**
+ * 构造 cmd.exe 命令行尾部的批处理调用片段（纯函数，可跳平台单测）。
+ *
+ * @param command 已解析的 `.cmd` / `.bat` 路径。
+ * @param args 参数数组。
+ * @returns 未经外层引号包裹的命令行片段。
+ */
+export function buildBatchCommandLine(
+  command: string,
+  args: readonly string[],
+): string {
+  return [
+    escapeBatchCommand(command),
+    ...args.map((arg) => escapeBatchArgument(String(arg))),
+  ].join(" ");
+}
+
+/**
+ * 给 cmd.exe `/c` 命令串里的路径类参数加双引号（单次解析场景，例如 `cd /d`）。
+ *
+ * 元字符（`& | < > ^ ( )`）在双引号内按字面量处理；`%` 阻断展开；换行拒绝。
+ * Windows 路径本身不能包含双引号，所以不需要处理内嵌引号。
+ *
+ * @param arg 路径参数。
+ * @returns 双引号包裹且阻断 `%` 展开的片段。
+ */
+export function quoteCmdArgument(arg: string): string {
+  assertNoLineBreaks(arg);
+  return `"${escapePercent(arg)}"`;
+}
+
+/**
  * 启动一个可执行文件（Windows 批处理自动改走 cmd.exe）。
  *
  * @param executable 可执行文件（裸名或路径）。
@@ -260,10 +294,7 @@ export function spawnExecutable(
     return spawn(resolved, [...args], { windowsHide: true, ...options });
   }
 
-  const shellCommand = [
-    escapeBatchCommand(resolved),
-    ...args.map((arg) => escapeBatchArgument(String(arg))),
-  ].join(" ");
+  const shellCommand = buildBatchCommandLine(resolved, args);
   const comspec =
     getEnv(env, "COMSPEC") || process.env.ComSpec || "cmd.exe";
   // 与 cross-spawn 相同的开关：关闭自动运行、确保命令扩展开启以支持 `%cd:~,%` 技巧、

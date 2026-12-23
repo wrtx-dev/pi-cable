@@ -138,6 +138,7 @@ function launchDetached(
   args: string[],
   cwd?: string,
   env?: NodeJS.ProcessEnv,
+  windowsVerbatimArguments = false,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -160,6 +161,8 @@ function launchDetached(
         env: env ?? process.env,
         // 终端窗口是用户要看的东西，不能隐藏控制台窗口。
         windowsHide: false,
+        // 默认 Windows 终端已自带完整命令行引号，需要原样交给 cmd.exe /c。
+        ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
 
       // 子进程启动失败（例如探测通过但执行时被拒绝）会异步触发 error。
@@ -234,7 +237,13 @@ async function runLaunch(launch: TerminalLaunch): Promise<string | null> {
   if (!hasPath && launch.file !== "open") {
     if (!(await isExecutable(launch.file))) return tm("main.termNotFound");
   }
-  return launchDetached(launch.file, launch.args, launch.cwd, launch.env);
+  return launchDetached(
+    launch.file,
+    launch.args,
+    launch.cwd,
+    launch.env,
+    launch.windowsVerbatimArguments === true,
+  );
 }
 
 /**

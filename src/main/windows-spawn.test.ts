@@ -9,9 +9,36 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveExecutablePath, spawnExecutable } from "./windows-spawn";
+import {
+  buildBatchCommandLine,
+  quoteCmdArgument,
+  resolveExecutablePath,
+  spawnExecutable,
+} from "./windows-spawn";
 
 const isWindows = process.platform === "win32";
+
+describe("buildBatchCommandLine / quoteCmdArgument（纯函数，跨平台可测）", () => {
+  it("批处理命令与参数按二次解析规则引用：空格 / 元字符 / % / 内嵌引号 / 尾部反斜杠", () => {
+    const line = buildBatchCommandLine("C:\\Program Files\\pi.cmd", [
+      "--mode",
+      "rpc",
+      "50%PATH%",
+      "a&b|c",
+      'say "hi"',
+      "C:\\dir with space\\",
+    ]);
+    expect(line).toBe(
+      '"C:\\Program Files\\pi.cmd" "--mode" "rpc" "50%%cd:~,%PATH%%cd:~,%" "a&b|c" "say ""hi""" "C:\\dir with space\\\\"',
+    );
+  });
+
+  it("cmd /c 单参数引用：双引号包裹、阻断 %、拒绝换行", () => {
+    expect(quoteCmdArgument("C:\\w\\p&echo pwned")).toBe('"C:\\w\\p&echo pwned"');
+    expect(quoteCmdArgument("C:\\100%\\x")).toBe('"C:\\100%%cd:~,%\\x"');
+    expect(() => quoteCmdArgument("a\nb")).toThrow();
+  });
+});
 
 describe("resolveExecutablePath", () => {
   it("非 Windows 平台原样返回（不引入任何解析）", () => {

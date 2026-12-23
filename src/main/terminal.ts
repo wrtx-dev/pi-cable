@@ -17,6 +17,7 @@ import {
   isWindowsRemotePath,
   psUtf8Expression,
 } from "./remote-platform";
+import { quoteCmdArgument } from "./windows-spawn";
 
 /** 一次启动所需的命令与参数。 */
 export interface TerminalLaunch {
@@ -28,6 +29,8 @@ export interface TerminalLaunch {
   cwd?: string;
   /** 自定义子进程环境（远程终端带 askpass 时传入；省略沿用 process.env）。 */
   env?: NodeJS.ProcessEnv;
+  /** Windows：args 已包含完整命令行引号，要求 spawn 原样拼接（`/c` 命令串）。 */
+  windowsVerbatimArguments?: boolean;
 }
 
 /** 已知终端的「指定工作目录」参数。 */
@@ -281,8 +284,16 @@ export function defaultTerminalLaunch(
 ): TerminalLaunch | null {
   if (platform === "darwin") return { file: "open", args: ["-a", "Terminal", dir] };
   if (platform === "win32") {
-    // `cmd /c start cmd /K cd /d <dir>` 会打开一个新的控制台窗口（§7.8）。
-    return { file: "cmd", args: ["/c", "start", "cmd", "/K", "cd", "/d", dir] };
+    // `start "" cmd /K cd /d "<dir>"` 会打开一个新的控制台窗口（§7.8）。
+    // 目录必须经 cmd 规则引用后再整条命令 verbatim 交给 cmd.exe /c：
+    // 直接作为独立 argv 传 `dir` 时，含 `&` 的不带空格路径会被 libuv 不加引号，
+    // 变成 `cd /d C:\w\p&echo pwned` 的命令注入（评审发现）。
+    const command = `start "" cmd /K cd /d ${quoteCmdArgument(dir)}`;
+    return {
+      file: "cmd.exe",
+      args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${command}"`],
+      windowsVerbatimArguments: true,
+    };
   }
   return null;
 }
@@ -359,6 +370,7 @@ export function pickTerminalCandidates(
     options.pathDirs ??
     (process.env.PATH ?? "")
       .split(platform === "win32" ? ";" : ":")
+      .map((dir) => dir.trim().replace(/^"(.*)"$/u, "$1"))
       .filter(Boolean);
 
   if (platform === "win32") {

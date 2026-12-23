@@ -2994,12 +2994,14 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 新增 `src/main/windows-spawn.ts`：`resolveExecutablePath` 按 PATH + PATHEXT 解析真实可执行文件（无扩展名的路径补 `.cmd`/`.exe`；Store 应用执行别名用 `access(F_OK)` 兜底）；`.cmd`/`.bat` 经 `cmd.exe /d /e:on /v:off /s /c` 启动，参数按批处理二次解析规则转义（双引号包裹 + 内嵌引号翻倍 + `%` 阻断展开；拒绝换行），并默认 `windowsHide: true`。
   - `probe.ts` / `pi-transport.ts` / `pi-cli.ts` 统一改用 `spawnExecutable`（同步抛错也转成可读错误）；`path-env.ts` 改用平台分隔符 `;`，Windows 跳过 POSIX 登录 shell，候选目录补 `%APPDATA%\npm` 与 `%LOCALAPPDATA%\pi-node\current`。
   - `terminal.ts` / `system-actions.ts`：纯函数按目标平台选择 `posix`/`win32` 路径规则；PATH 按平台分隔符拆分；Windows 检测 `wt.exe`（access 判存在）并在查表时剥离 `.exe/.cmd/.bat`；`launchDetached` 改走 `spawnExecutable`；`planMacCommandScript` 修正在非 macOS 跑单测时路径被拼成反斜杠。
-  - `workspace.ts`：根目录改按 `parse(path).root` 判断；Windows 排除 `%windir%`；支持 `~\` 展开。
+  - `workspace.ts`：根目录改按 `parse(path).root` 判断；Windows 排除 `%windir%`（含大小写不敏感比较）；支持 `~\` 展开。
   - 新增 `.gitattributes`（`* text=auto eol=lf` + 二进制白名单）并归一当前工作树行尾；`package-lock.json` 补 optional peer 条目（`npm ci --dry-run` 通过）。
   - 单测适配跨平台（`delimiter` / `resolve` / `join`、假 pi 在 Windows 用 `.cmd` + fail.flag、权限位断言仅 POSIX、`child-registry` 迟到子进程立即登记），并新增 `windows-spawn.test.ts`（PATH/PATHEXT 解析、批处理参数含空格/引号/`&`/`%` 原样送达）。
-  - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10。
+  - 独立评审后的补修（见下方评审记录）：`workspace.ts` 的 Windows 比较改为大小写不敏感；Windows 默认终端改为安全引用目录 + `windowsVerbatimArguments`（修复目录含 `&` 时的 cmd 注入）；`isExistingFile` 的 access 兵底仅用于 `.exe/.com`；导出 `buildBatchCommandLine` / `quoteCmdArgument` 并补跨平台单测；两个真实 `pi` 冒烟套件的 `hasPi()` 改用 `runPiVersion`（Windows 上不再静默跳过）；终端 PATH 拆分时剔除外层引号。
+  - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10 / §7.10。
+- 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兵底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
 - 验证：
-  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 632 例全绿**（86 通过 + 2 skipped，615 passed + 17 skipped）；`npm ci --dry-run` 通过；`npm run package` 成功。
+  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 636 例全绿**（88 文件通过，630 passed + 6 skipped；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
   - dev（`npm start` + CDP）：欢迎页显示 `pi 1.11.0` 与历史会话；点「继续上次会话」成功加载（Pi RPC 子进程存活）；设置 › 后端「检测」显示 `pi 1.11.0 · pi`；打开内嵌终端显示 `cmd.exe` 提示符并可交互；打开会话后关闭窗口无残留子进程。
   - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP）：欢迎页/继续会话/设置/内嵌终端（node-pty prebuild 加载）全部正常；`systemApi.detectTerminals()` 返回 Windows Terminal；`systemApi.openTerminal()` 在目标目录打开 cmd 窗口；`windowApi.close()` 后确认应用派生的 cmd / node（pi-launcher）进程已全部退出。
   - 隔离会话目录端到端（`PI_GUI_SESSION_DIR=<temp>\\sessions`，不污染真实 Pi 会话）：`runtimeApi.ensure` 创建临时 workspace 与 `.jsonl`；`prompt` 发「只回复中文『好的』…」得到助手文本「好的」与 usage（input 1402 / output 21 / cacheRead 256）；`runBash("echo hello-from-windows")` 返回 exit 0 + 输出；`listSessions` 正确解析 Windows cwd / 预览；`listWorkspaceFiles` 列出中文文件名；测试会话与临时文件已清理。
