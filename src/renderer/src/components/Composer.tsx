@@ -81,7 +81,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onRefreshFiles 打开 `@` 补全时强制刷新文件列表（看到刚新增的文件）。
+ * @param props.onRefreshFiles 刷新 `@` 补全的文件列表（可返回 Promise；打开面板 / 查询变化 / 面板保持打开时调用）。
  * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调；
  *   第二个参数是键盘直输 `/compact <说明>`、`/name <名称>` 时的可选参数。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
@@ -135,7 +135,7 @@ export function Composer({
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
   /** 打开 `@` 补全时触发强制刷新（省略则不刷新）。 */
-  onRefreshFiles?: () => void;
+  onRefreshFiles?: () => void | Promise<void>;
   onAppAction: (id: AppActionId, argument?: string) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
@@ -244,17 +244,60 @@ export function Composer({
     setPaletteIndex(0);
   }, [caret, value]);
 
-  /** 打开 `@` 补全时刷新文件列表：只在新进入 mention 时触发，避免每个字符重扫。 */
+  /**
+   * `@` 文件列表刷新（M112）：
+   * - 进入 mention 触发时立即强制重扫（刚新增的文件马上可见）；
+   * - 同一次打开中查询变化后 250ms 防抖重扫（新文件按名字搜索时也能出现）；
+   * - 面板保持打开时每 2s 重扫一次，解决「@ 打开期间目录里又出现新文件」看不到的问题
+   *   （远程没有 inotify，本地/远程统一走 force 重扫）。
+   * 2s 轮询在已有在途刷新时跳过；显式触发总是发起，由请求序号与主进程 generation 丢弃旧结果。
+   */
   const previousTriggerKindRef = useRef<TriggerMatch["kind"] | null>(null);
   const onRefreshFilesRef = useRef(onRefreshFiles);
   onRefreshFilesRef.current = onRefreshFiles;
+  const refreshFilesActiveRef = useRef(0);
+  /**
+   * 触发一次文件列表刷新。
+   *
+   * @param onlyIfIdle true 用于 2s 轮询：已有在途刷新时跳过，避免远程慢扫描叠加；
+   *   false 用于打开面板 / 查询变化等显式触发：即使旧扫描仍在飞也立即发起，
+   *   由 usePiAgent 的请求序号与主进程 force 让旧结果作废（评审修复）。
+   */
+  const refreshFilesNow = useCallback((onlyIfIdle = false) => {
+    if (onlyIfIdle && refreshFilesActiveRef.current > 0) return;
+    const task = onRefreshFilesRef.current?.();
+    if (task === undefined) return;
+    refreshFilesActiveRef.current += 1;
+    Promise.resolve(task)
+      .catch(() => undefined)
+      .finally(() => {
+        refreshFilesActiveRef.current = Math.max(0, refreshFilesActiveRef.current - 1);
+      });
+  }, []);
   const triggerKind = trigger?.kind ?? null;
+  const mentionQuery = trigger?.kind === "mention" ? trigger.query : null;
   useEffect(() => {
-    if (triggerKind === "mention" && previousTriggerKindRef.current !== "mention") {
-      onRefreshFilesRef.current?.();
+    if (triggerKind !== "mention" || mentionQuery === null) {
+      previousTriggerKindRef.current = null;
+      return;
     }
-    previousTriggerKindRef.current = triggerKind;
-  }, [triggerKind]);
+    const isNewMention = previousTriggerKindRef.current !== "mention";
+    previousTriggerKindRef.current = "mention";
+    if (isNewMention) {
+      refreshFilesNow(false);
+    } else {
+      // 同一次面板打开内查询变化：防抖重扫（不逐字符重扫，暂停 250ms 后扫一次）。
+      const debounce = window.setTimeout(() => refreshFilesNow(false), 250);
+      // 面板保持打开时定期重扫，目录里新出现的文件不输入也能在 2s 内显示（在途时跳过）。
+      const poll = window.setInterval(() => refreshFilesNow(true), 2000);
+      return () => {
+        window.clearTimeout(debounce);
+        window.clearInterval(poll);
+      };
+    }
+    const poll = window.setInterval(() => refreshFilesNow(true), 2000);
+    return () => window.clearInterval(poll);
+  }, [mentionQuery, refreshFilesNow, triggerKind]);
 
   /** 关闭面板并记住位置，直到文本或光标再次变化。 */
   const dismissPalette = useCallback(() => {

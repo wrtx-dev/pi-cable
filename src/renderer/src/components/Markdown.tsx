@@ -14,6 +14,7 @@ import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { normalizeGfmAutolinks } from "@renderer/lib/markdown-autolink-fix";
 import { cn } from "@renderer/lib/utils";
 
 /**
@@ -170,7 +171,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
           },
         }}
       >
-        {parsedContent}
+        {normalizeGfmAutolinks(parsedContent)}
       </Markdown>
     </div>
   );

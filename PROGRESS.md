@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-31（M111：发布 0.3.0——版本号 0.2.2→0.3.0、重写发布说明、合入 master、tag v0.3.0、GitHub Actions Run 52997530408 全绿、GitHub Release v0.3.0 上线 11 资产；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-31（M113：Markdown GFM 自动链接吞中文标点/星号修复；M112：@ 文件补全打开期间自动刷新最新文件；M111：发布 0.3.0——版本号 0.2.2→0.3.0、重写发布说明、合入 master、tag v0.3.0、GitHub Actions Run 52997530408 全绿、GitHub Release v0.3.0 上线 11 资产；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -107,6 +107,8 @@
 | M109 扩展 UI 抽屉改版 | 抽屉卡片/头部/底部与 Composer 统一视觉；长题干预设折叠 4 行 + 展开/收起；选项/输入交互区固定在题干滚动区外（常规不滚动，超上限或极矮窗口被压缩时兜底内部滚动，底栏固定）；选项无边框圆角行 + 单选/多选标记 + 高亮 Check；输入题包边框容器；头部队列提示；widget compact + 空会话贴底；补纯函数与单测 | 已完成 |
 | M110 流式中扩展命令路由 | 生成中扩展 `/命令` 不再误走 steer/follow-up（Pi 拒绝排队）；按扩展命令列表路由到 `prompt` 立即执行 + 异常回退；补纯函数单测与提示文案 | 已完成 |
 | M111 发布 0.3.0 | 0.2.1 之后的增量含新功能（内嵌终端 / 会话 tab 栏 / 用户消息导航 / Windows 支持等），版本号由预置的 0.2.2 改为 0.3.0；重写 `docs/release-0.3.0.md`（补齐 M85–M110 变更与验证口径）；合并 `develop` → `master`（`4272df7`），打 tag `v0.3.0`，推送 `release/0.3.0` 触发 GitHub Actions Run 52997530408（validate + macOS / Windows+MSIX / Linux + publish-release 全 success），GitHub Release `v0.3.0` 自动上线（11 个资产） | 已完成 |
+| M112 @ 补全打开期间刷新 | `@` 面板打开立即 force 重扫；保持打开时查询变化 250ms 防抖重扫 + 每 2s 轮询重扫（显式触发覆盖旧在途、轮询在途跳过、旧结果序号守卫）；补文档 | 已完成 |
+| M113 Markdown 自动链接修复 | remark-gfm 自动链接吞掉 URL 后的中文标点与 `**`/`*` 闭合符；新增解析前扫描 `normalizeGfmAutolinks`（http→`<url>`、www→显式链接、强调闭合还原、跳过代码/链接等）+ 8 例单测 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2994,7 +2996,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     新纯函数）时自动用 `runtimeApi.prompt`（无 `streamingBehavior`）重试，覆盖命令列表过期漏判。
   - 单测：`bash-input.test.ts` 新增 5 例（命令名解析、集合匹配、扩展命令 send、未知/模板/技能/前导空白仍走 steer/follow-up、
     空闲 send）；`pi-errors.test.ts` 新增 2 例。同步 `AGENTS.md` §7.1。
-  - 独立评审修复：① `send` / `steer` / `followUp` 只以 `trim()` 判空、发送原文给 Pi（原来 trim 后发送会让
+- 独立评审修复：① `send` / `steer` / `followUp` 只以 `trim()` 判空、发送原文给 Pi（原来 trim 后发送会让
     `" /goal-status"` / `"/goal-status\n"` 在回退时被误判为扩展命令）；② `sendSteer` / `sendFollowUp` 发送前
     记入输入历史（覆盖回退 prompt 的扩展命令，保持 ↑ 历史一致）；③ `recordHistory` 只以 `trim()` 判空、
     保存发送原文并按原文去重（`↑` 重放与发给 Pi 的文本一致，不丢前后空白/换行）。
@@ -3014,6 +3016,64 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
       流式状态保持、无 `[role=alert]`。
   - 独立评审（§16.4，subagent `reviewer` 只读，2 轮）：第二轮指出发送链 trim 与原文识别不一致 + 回退未记历史（已改为原文发送/回退 + sendSteer/sendFollowUp 记历史）；第三轮指出 `recordHistory` 仍 trim 导致 ↑ 重放丢空白（已改为存原文/按原文去重）；最终 `No issues found`。
   - 未验证项：真实扩展（`/goal-status` 实际 handler）的运行时行为沿用现有扩展环境；未新增人工验收项。
+- 状态：已完成。
+
+### M112 @ 补全打开期间刷新最新文件（2026-12-31）
+
+- 现象：`@` 文件面板打开期间目录里新增的文件不显示（必须先关闭再重新输入 `@` 才能看到）；
+  用户要求加 inotify 监控目录或运行 `@` 时重新遍历目录。
+- 原因：M102 只在 `@` 面板**首次进入 mention** 时 force 重扫一次；面板保持打开期间目录变化
+  不会触发刷新，查询过滤用的是旧 `files` 快照。
+- 修复：
+  - `Composer` 的文件刷新 effect 扩展：进入 mention 立即 `onRefreshFiles()`（force 重扫）；
+    面板保持打开时，`mention` 查询变化后 250ms 防抖重扫一次；每 2s 轮询重扫。在途计数
+    `refreshFilesActiveRef`：打开面板 / 查询防抖等显式触发总是发起（允许旧扫描作废，由
+    `filesRequestSeqRef` 与主进程 generation 丢弃旧结果）；仅 2s 轮询在已有在途刷新时跳过；
+    面板关闭/查询变化时清理定时器。
+  - `App.refreshComposerFiles` 返回 `controller.refreshFiles(true)` 的 Promise（供渲染层在途计数判断轮询是否跳过）。
+  - 同步 `AGENTS.md` §7.1；旧结果仍由 `filesRequestSeqRef` / 主进程 generation 守卫丢弃。
+- 验收标准：
+  1. 打开 `@` 面板后，在 workspace 新增文件：不输入也能在 2s 内出现在候选列表；输入新文件名查询
+     在 250ms 防抖重扫后出现。
+  2. 本地与远程走同一通路（force 重扫 `listWorkspaceFiles` / `listRemoteWorkspaceFiles`）；
+     2s 轮询在已有在途刷新时跳过；显式触发可作废旧在途，旧结果由 `filesRequestSeqRef` 与
+     主进程 generation 丢弃、不覆盖新结果。
+  3. `npm run lint` / `npm test` / `npm run package` 通过；dev + 打包 CDP 实测。
+- 验证：
+  - `npm run lint` 通过；`npm test` **93 文件 / 675 passed + 4 skipped（679 例）全绿**；`npm run package` 成功。
+  - dev + 打包产物 CDP（假 pi + 隔离 workspace）：打开 `@` 列出 `existing.txt`；面板保持打开时新增
+    `poll-new-a.txt`（打包 `pkg-poll-zzz.txt`）后 2.5s 内自动出现在候选列表；再新增 `query-new-b.ts`
+    （打包 `pkg-query-zzz.ts`）并输入查询 `query` / `pkg-query` 后 800ms 内筛选命中；无 `[role=alert]`、控制台无异常。
+  - 独立评审修复：① 显式触发（打开面板/查询防抖）不再被旧在途布尔锁丢弃，改为在途计数 + 仅轮询跳过；② PROGRESS 字段名与语义同步；③ 复审确认代码无缺陷（最终记录见审查记录表）。
+  - 未验证项：无新增人工验收项；远程真实主机轮询只在单测/force 路径覆盖（沿用既有 TODO P0 远程项）。
+- 状态：已完成。
+
+### M113 Markdown 自动链接修复（2026-12-31）
+
+- 现象（`markdown-render-bug.1.png`）：`部署已完成，线上地址是 **https://pi.xwrt.dev**。` 渲染成字面
+  `**` + 链接 `https://pi.xwrt.dev**。`，加粗失效且中文句号进入链接。
+- 原因：`remark-gfm`（micromark-extension-gfm-autolink-literal）对 URL 尾部的 trail 只认 ASCII 空白，
+  遇到非 ASCII 标点（`。，`）不会停止；`**` 闭合符也被当作 URL 字符吞掉，导致强调无法闭合。
+- 修复：
+  - 新增 `lib/markdown-autolink-fix.ts`（纯函数 `normalizeGfmAutolinks`，解析前预处理）：
+    裸 http(s) 改写为 `<url>`、www 改写为 `[www…](http://www…)`；维护 `*`/`**` 未闭合栈（CommonMark
+    左右定界），还原被吞掉的闭合符；闭合符后紧跟字母/数字时插入零宽 `\uFEFF` 让强调闭合；ASCII 句读 /
+    不配对括号剥离后放回链接之后（闭合符前）；在非 ASCII 标点处截断 URL。扫描器跳过围栏代码块（关闭
+    围栏只认后接空白）、缩进代码块（4 空格 / Tab）、行内代码、引用定义行、链接标签与目标；仅跳过合法
+    HTML 标签 / 注释 / `<scheme:…>` 自动链接，普通比较文本 `a < b ... >` 中的 URL 仍正常改写。
+  - `Markdown.tsx` 改为把 `normalizeGfmAutolinks(parsedContent)` 交给 `<Markdown remarkPlugins={[remarkGfm]}>`。
+  - 新增 `markdown-autolink-fix.test.ts` 8 例：中文标点、加粗带前置文本、嵌套斜体/行内代码、
+    斜体/`www.`、普通/转义/URL 内星号与 `**url**v2`、闭合符前句读与括号、缩进代码块 / 比较文本 /
+    围栏 info 行、正常加粗与显式链接不误伤。
+- 验证：
+  - `npm run lint` 通过；`npm test` **93 文件 / 675 passed + 4 skipped（679 例）全绿**（含新增 8 例）；
+    `npm run package` 成功。
+  - dev + 打包产物 CDP（假 pi 历史含 `部署已完成，线上地址是 **https://pi.xwrt.dev**。` 与
+    `地址是 https://pi.xwrt.dev。然后继续`）：`.message-prose` 输出
+    `<strong><a href="https://pi.xwrt.dev">https://pi.xwrt.dev</a></strong>。` 与裸 URL 链接后独立 `。然后继续`，
+    无字面 `**`、无 URL 含中文标点，控制台零异常；最终预扫描方案已用 dev + 打包产物 CDP 复测通过。
+  - 独立评审修复：旧 mdast 启发式方案被多轮评审指出星号误判 / URL 内部字符 / 闭合符前句读与括号 / 缩进代码 / `<...>` 误跳过 / 围栏关闭条件 / AGENTS 漂移等问题，已整体改为解析前扫描 `normalizeGfmAutolinks` 并逐项修复（跳过围栏与缩进代码、行内代码、链接标签与目标、仅合法 HTML/自动链接；闭合符前剥离字符回放；缩进代码与围栏 info 行用例），测试增至 8 例；最终代码复审无缺陷。
+  - 未验证项：无新增人工验收项。
 - 状态：已完成。
 
 ### M111 发布 0.3.0 准备（2026-12-31）
@@ -3453,6 +3513,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-31 | M112 @ 补全刷新 + M113 Markdown 自动链接（subagent `reviewer` 只读，多轮） | M112：显式刷新被布尔在途锁丢弃；M113：mdast 启发式方案误判正文/转义/URL 内星号、闭合符前句读/括号、缩进代码、`<...>` 误跳过、围栏 info 行提前关闭、文档漂移 | 全部修复：显式触发可作废旧在途（仅轮询跳过）；Markdown 改为解析前扫描 `normalizeGfmAutolinks` + 8 例单测；AGENTS/PROGRESS 同步；lint/test 93 文件 675 passed + 4 skipped（679 例）/package/dev+打包 CDP 通过；最终代码复审无缺陷 |
 | 2026-12-24 | M110 流式中扩展命令路由（subagent `reviewer` 只读，2 轮复审） | ① 发送链 trim 与原文识别不一致（前导空格/尾随换行会被误执行扩展命令）；② steer/followUp 回退未记历史；③ recordHistory trim 导致 ↑ 重放丢原文空白 | 全部修复：send/steer/followUp 只以 trim 判空、发送原文；回退 prompt 传原文；sendSteer/sendFollowUp 记历史；recordHistory 存原文/按原文去重；dev+打包 CDP 复测通过；最终 No issues found |
 | 2026-12-24 | M109 扩展 UI 抽屉改版（subagent `reviewer` 只读，5 轮） | 第二轮：`min-h-fit` 撑破视口 / Esc 冒泡重复取消 / 文档漂移；第三轮：兜底滚动高亮不可见 / 极矮窗口压缩裁切 / 编号选择汇总条在滚动区 / 文档矛盾；第四轮：3 处 Low 文案不一致 | 全部修复并复审通过（第 5 轮 No issues found）；lint/test 92 文件 660 passed + 4 skipped / package / dev+打包 CDP 全部通过 |
 | 2026-12-23 | M108 切换 tab 性能优化 | 独立评审（subagent `reviewer` 只读）：可合入 develop；3 条 P2（缓存恢复误用旧 streaming、stats 新旧会话混淆、未落盘 new:runtimeId 无效缓存占槽） | 全部修复：streaming 取 runtimeInfo.streaming；setStats(cached.stats) 无条件；缓存写入移到 refreshStats() 之后并返回新值；sessionSnapshotKey 未落盘返回 null 不读写；lint/test 660 例/package 通过 |
