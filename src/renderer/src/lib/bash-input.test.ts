@@ -7,7 +7,12 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { parseComposerInput, routeComposerInput } from "./bash-input";
+import {
+  isExtensionCommandInput,
+  parseComposerInput,
+  parseSlashCommandName,
+  routeComposerInput,
+} from "./bash-input";
 
 describe("parseComposerInput", () => {
   it("普通文本走 prompt，原文一字不改", () => {
@@ -67,6 +72,47 @@ describe("routeComposerInput（生成中分流）", () => {
     expect(routeComposerInput("!git status", true, "steer")).toBe("send");
     expect(routeComposerInput("!git status", true, "followUp")).toBe("send");
     expect(routeComposerInput("!   ", true, "steer")).toBe("send");
+  });
+});
+
+describe("扩展命令识别与流式路由（M110）", () => {
+  const ext = new Set(["goal-status", "review"]);
+
+  it("parseSlashCommandName 与 Pi 规则一致：第 0 列、第一个空格前、区分大小写", () => {
+    expect(parseSlashCommandName("/goal-status")).toBe("goal-status");
+    expect(parseSlashCommandName("/goal-status now")).toBe("goal-status");
+    expect(parseSlashCommandName("/Goal-Status")).toBe("Goal-Status");
+    expect(parseSlashCommandName(" /goal-status")).toBeNull();
+    expect(parseSlashCommandName("/")).toBeNull();
+    expect(parseSlashCommandName("goal-status")).toBeNull();
+  });
+
+  it("仅当命令名精确在当前扩展命令集合中才算扩展命令", () => {
+    expect(isExtensionCommandInput("/goal-status", ext)).toBe(true);
+    expect(isExtensionCommandInput("/goal-status arg", ext)).toBe(true);
+    expect(isExtensionCommandInput("/goal-status ", ext)).toBe(true);
+    expect(isExtensionCommandInput("/unknown", ext)).toBe(false);
+    expect(isExtensionCommandInput("/Goal-Status", ext)).toBe(false);
+    expect(isExtensionCommandInput(" /goal-status", ext)).toBe(false);
+    expect(isExtensionCommandInput("/goal-status", undefined)).toBe(false);
+    expect(isExtensionCommandInput("/goal-status", new Set())).toBe(false);
+  });
+
+  it("生成中扩展命令走 send（prompt 立即执行），不被 steer / followUp 排队", () => {
+    expect(routeComposerInput("/goal-status", true, "steer", ext)).toBe("send");
+    expect(routeComposerInput("/goal-status", true, "followUp", ext)).toBe("send");
+    expect(routeComposerInput("/goal-status --verbose", true, "steer", ext)).toBe("send");
+  });
+
+  it("生成中未知斜杠 / 模板 / 技能 / 前导空白仍按设置走 steer / followUp", () => {
+    expect(routeComposerInput("/unknown", true, "steer", ext)).toBe("steer");
+    expect(routeComposerInput("/unknown", true, "followUp", ext)).toBe("followUp");
+    expect(routeComposerInput("/skill:foo", true, "steer", ext)).toBe("steer");
+    expect(routeComposerInput(" /goal-status", true, "steer", ext)).toBe("steer");
+  });
+
+  it("空闲时一律走 send", () => {
+    expect(routeComposerInput("/goal-status", false, "steer", ext)).toBe("send");
   });
 });
 

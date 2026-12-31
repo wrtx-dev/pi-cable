@@ -834,10 +834,12 @@ export function App(): JSX.Element {
    * @param text 用户提交的原文。
    */
   const recordHistory = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (trimmed === "") return;
+    // 只以 trim 判空，但存原文：发送给 Pi 的文本保留前后空白/换行（§7.1），
+    // 历史重放必须与当时实际发送的文本完全一致，否则 `" /goal-status"` 取回后
+    // 会被 trim 成扩展命令（M110 评审修复）。
+    if (text.trim() === "") return;
     setPromptHistory((previous) =>
-      previous[previous.length - 1] === trimmed ? previous : [...previous.slice(-99), trimmed],
+      previous[previous.length - 1] === text ? previous : [...previous.slice(-99), text],
     );
   }, []);
 
@@ -905,16 +907,19 @@ export function App(): JSX.Element {
    */
   const sendSteer = useCallback(
     async (text: string) => {
+      // 与 sendMessage 一致：发送前记历史（含命令列表过期回退到 prompt 的扩展命令）。
+      recordHistory(text);
       await controller.steer(text);
     },
-    [controller],
+    [controller, recordHistory],
   );
 
   const sendFollowUp = useCallback(
     async (text: string) => {
+      recordHistory(text);
       await controller.followUp(text);
     },
-    [controller],
+    [controller, recordHistory],
   );
 
   /**

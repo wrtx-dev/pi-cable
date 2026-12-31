@@ -29,7 +29,7 @@ import {
 } from "@renderer/lib/composer-send-key";
 import { composerSendHint } from "@renderer/lib/composer-hints";
 import { useWindowState } from "@renderer/hooks/useWindowState";
-import { routeComposerInput } from "@renderer/lib/bash-input";
+import { isExtensionCommandInput, routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
   type PaletteItem,
@@ -367,6 +367,20 @@ export function Composer({
   }, [value, resize]);
 
   /**
+   * 当前可用的扩展斜杠命令名（`get_commands` 的 `source: "extension"`）。
+   *
+   * 生成中扩展命令不能进 steer / follow-up 队列（Pi 会拒绝），必须走 `prompt` 立即执行；
+   * 判定收在纯函数 `routeComposerInput` 里，这里只维护集合。
+   */
+  const extensionCommands = useMemo(
+    () =>
+      new Set(
+        commands.filter((command) => command.source === "extension").map((command) => command.name),
+      ),
+    [commands],
+  );
+
+  /**
    * 提交当前输入。
    *
    * 空内容不发送；发送期间禁用重复提交，避免同一条消息被提交两次。
@@ -395,7 +409,12 @@ export function Composer({
       }
       // 生成中必须显式声明语义，否则 Pi 会直接拒绝普通 prompt；
       // 但 `!command` 例外：它走 onSend（RPC `bash`），可以在本轮运行中直接执行。
-      const route = routeComposerInput(raw, streaming, modeOverride ?? streamingMode);
+      const route = routeComposerInput(
+        raw,
+        streaming,
+        modeOverride ?? streamingMode,
+        extensionCommands,
+      );
       if (route === "steer") await onSteer(raw);
       else if (route === "followUp") await onFollowUp(raw);
       else await onSend(raw);
@@ -409,7 +428,17 @@ export function Composer({
       // 提交后重新聚焦，保持连续输入的节奏。
       textareaRef.current?.focus();
     }
-  }, [busy, onAppAction, onFollowUp, onSend, onSteer, streaming, streamingMode, value]);
+  }, [
+    busy,
+    extensionCommands,
+    onAppAction,
+    onFollowUp,
+    onSend,
+    onSteer,
+    streaming,
+    streamingMode,
+    value,
+  ]);
 
   /**
    * 把 `clear_queue` 取回的排队消息写入输入框（TUI 同逻辑）。
@@ -843,6 +872,8 @@ export function Composer({
           <div className="flex shrink-0 items-center gap-2">
             {streaming && value.startsWith("!") ? (
               <span>{t("composer.hintBashStreaming")}</span>
+            ) : streaming && isExtensionCommandInput(value, extensionCommands) ? (
+              <span>{t("composer.hintExtensionStreaming")}</span>
             ) : !streaming && hasQueued(queue) ? (
               <span>{t("composer.hintQueued")}</span>
             ) : null}
