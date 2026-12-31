@@ -419,8 +419,10 @@ export function App(): JSX.Element {
     // 回到欢迎页（且非重启 Pi 的切换中）清空 tabs。
     clearWhen: showWelcome && !switching,
   });
-  /** tab 栏显示条件：chat 态且打开 tab ≥ 2（§7.16）。 */
+  /** tab 栏高度补偿条件（Composer 视口上限）：非欢迎页且打开 tab ≥ 2（§7.16）。 */
   const tabsVisible = !showWelcome && sessionTabs.tabs.length >= 2;
+  /** tab 栏实际渲染条件：仅 chat 视图（设置页隐藏，状态保留）。 */
+  const showTabs = view === "chat" && tabsVisible;
   /** 正在等待用户确认关闭的 busy tab id（复用结束运行确认框）。 */
   const [closingTabId, setClosingTabId] = useState<string | null>(null);
 
@@ -1899,6 +1901,7 @@ export function App(): JSX.Element {
             <MainHeader
             remote={Boolean(runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host)}
             view={view}
+            borderless={showTabs}
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
@@ -1911,25 +1914,27 @@ export function App(): JSX.Element {
           />
           )}
 
+        {/* 会话 tab 栏（§7.16）：仅 chat 态且打开 tab ≥ 2 时显示，位于顶行与 main 之间，
+            与顶行共用一条底部分割线（MainHeader borderless + SessionTabs 底部线）；
+            设置页打开时随下方 main 一起隐藏（不渲染）但状态保留。 */}
+        {showTabs ? (
+          <SessionTabs
+            tabs={sessionTabs.tabs}
+            activeTabId={sessionTabs.activeTabId}
+            openingTabId={sessionTabs.openingTabId}
+            runtimes={runtimes.runtimes}
+            localSessions={controller.sessions}
+            remoteHosts={remoteSummaries}
+            homeDir={health?.homeDir}
+            multiMachine={remoteSummaries.length > 0}
+            onActivate={(tabId) => void sessionTabs.activateTab(tabId)}
+            onClose={handleCloseTab}
+          />
+        ) : null}
+
         <main
           className={cn("relative flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
         >
-          {/* 会话 tab 栏（§7.16）：仅 chat 态且打开 tab ≥ 2 时显示；
-              不随消息滚动，设置页隐藏 main 时一同隐藏但状态保留。 */}
-          {tabsVisible ? (
-            <SessionTabs
-              tabs={sessionTabs.tabs}
-              activeTabId={sessionTabs.activeTabId}
-              openingTabId={sessionTabs.openingTabId}
-              runtimes={runtimes.runtimes}
-              localSessions={controller.sessions}
-              remoteHosts={remoteSummaries}
-              homeDir={health?.homeDir}
-              multiMachine={remoteSummaries.length > 0}
-              onActivate={(tabId) => void sessionTabs.activateTab(tabId)}
-              onClose={handleCloseTab}
-            />
-          ) : null}
           <ConnectionToast toast={connToast} />
           {errorBanner ? (
             <div

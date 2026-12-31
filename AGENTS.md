@@ -568,9 +568,11 @@ pi --mode rpc
 - **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端`（系统终端，§7.8） /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
-  该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
+  无 tab 栏时该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**；
+  会话 tab 栏可见（§7.16）时该线移到 tab 栏底部（顶行隐藏自身底线、tab 栏底部画线），
+  顶行与 tab 栏合为同一 top chrome，整块下方仍只有这一条结构线。
   顶行**不显示会话名、workspace 名与 Git 分支**（workspace 只体现在侧栏分组标题）。
-- **会话 tab 栏（§7.16，`SessionTabs.tsx`）**：位于顶行下方、对话内容最上方，仅在 chat 视图且打开 tab ≥ 2 时显示，高 36px；横向滚动 pill tab，不新增额外分割线；激活与侧栏定位联动；单会话时不显示、不占高度。
+- **会话 tab 栏（§7.16，`SessionTabs.tsx`）**：位于顶行下方、对话内容最上方，仅在 chat 视图且打开 tab ≥ 2 时显示，高 36px；横向滚动 pill tab；可见时与顶行共用底部分割线（不产生第二条线）；激活与侧栏定位联动；单会话时不显示、不占高度。
 - **当前 Git 分支胶囊（输入框右上方，`GitBranchBadge.tsx`）**：与工作指示同一行、右边缘与 Composer 卡片
   右边缘对齐（`data-git-branch`；`GitBranch` 图标 + 等宽分支名，游离 HEAD 用 `GitCommitHorizontal`
   图标 + 7 位短 commit、带 `data-git-detached`；空会话里随输入框一起居中移动）。无仓库 / 探测失败 /
@@ -1014,7 +1016,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   面板头部也保留「在系统终端中打开」。
 - 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
   Git 分支显示在输入框右上方（§7.1）。
-- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
+- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**；会话 tab 栏可见时改画在 tab 栏底部（`MainHeader borderless` + `SessionTabs` 的 `after` 底线，不占高度），顶行与 tab 栏形成同一 top chrome。
 
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
   因为「只有图标的按钮」无法自解释；tooltip 文本必须与 `aria-label` 同源，避免两处文案漂移。
@@ -2077,7 +2079,7 @@ busy = streaming                                   // 正在生成
 
 - 位置：`MainHeader` 下方、chat 区（含错误横幅/对话/输入区）上方；设置页隐藏 `<main>` 时随之一同隐藏但保留状态；欢迎页不渲染。
 - 显示条件：**打开的 tab ≥ 2 时显示**；只剩 1 个 tab 时收起 tab 栏（单会话保持极简与高度）。
-- 高度 **36px**（`py-1` + tab `h-7`）；不画额外 1px 分割线（§7.2 只允许顶行下方那条结构线），用浅色底/圆角 pill 区分。
+- 高度 **36px**（`py-1` + tab `h-7`）；与顶行合为同一 top chrome：tab 栏可见时 `MainHeader` 隐藏自身底线（`borderless`），由 tab 栏底部 `after` 绝对定位 1px 线（完整 `--border`，不占高度）画整条唯一结构线；不可见时顶行保持原底线。仍不新增第二条分割线。
 - 行内容：状态点（运行中 `emerald-500`、当前空闲弱化前景色、切换/载入中旋转图标）、多机时主机徽标（等宽小字、超长截断）、会话名（单行截断）、workspace 短名（弱化小字）、关闭按钮 `×`（独立按钮，不嵌套在 tab button 里；命中区 24×24）。
 - tab：`h-7`、`min-w-[120px] max-w-[200px]`、`shrink-0`、`rounded-md`；当前 tab 用 `bg-accent` + 底部 2px 强调条 + `aria-selected="true"`；非当前 hover `bg-accent/60`。
 - tab 栏 `overflow-x-auto`（隐藏滚动条，支持滚轮横向滚动）；活动 tab 变化时 `scrollIntoView({ inline: "nearest", block: "nearest" })`。

@@ -2984,6 +2984,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP，隔离临时目录）：同样两 tab、work1 运行中 + work2 当前，点击 work1 tab 激活并保持两 tab，侧栏活动行存在，无错误；临时目录与进程已清理。
   - 880×600（CDP device metrics）：tab 栏高 36px，Composer 底部 555 ≤ 600；打开内嵌终端时 Composer 底部 328 ≤ 终端顶 360，无重叠。
   - 独立评审（§16.4，subagent `reviewer` 只读）：结论可合入 develop；报告 1 条 P1（fork/clone RPC handler 缺失，已恢复）+ 4 条 P2（关闭 opening tab 残留、并发点击丢弃、pending reveal 未按目标匹配/失败清理、关闭后焦点落 body/缺 tabpanel aria）——全部修复并补对应逻辑/aria；未验证项保留 TODO P0。
+  - 视觉优化（用户反馈顶栏分隔条在 tab 上方、tab 与消息列表无分割导致割裂）：tab 栏可见时 `MainHeader` 隐藏自身底线（新增 `borderless` prop），`SessionTabs` 通过 `after` 绝对定位在底部画唯一 1px `--border` 结构线（不占 36px 高度，不影响 §7.11/§7.15 上限公式）；顶行与 tab 栏合为同一 top chrome，消息列表从这条线下方开始；不可见/设置页时顶行保持原底线。同步 `AGENTS.md` §7.1/§7.5/§7.16。
   - 说明：tab 栏 ≥ 2 才显示，因此只剩 1 个 tab 时关闭入口随 tab 栏收起；最后一个会话的结束走侧边栏「结束运行」回欢迎页并清空 tabs（AGENTS §7.16 已同步）。
   - 未验证项（记 `TODO.md` P0）：多台真实远程主机同时 busy 时的 tab/侧栏定位交互；读屏器与焦点行为的逐项人工验收。
 

@@ -147,7 +147,13 @@ function SessionTabsInner({
       role="tablist"
       aria-label={t("tabs.region")}
       data-session-tabs=""
-      className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto px-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className={cn(
+        // 与顶行共用同一个 top chrome：MainHeader 隐藏自身底线，这里在底部画整条唯一结构线
+        // （用绝对定位的伪元素画线，不占 36px 高度，避免影响 §7.11/§7.15 的高度上限公式）。
+        "relative flex h-9 shrink-0 items-center gap-1 overflow-x-auto px-2 py-1",
+        "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border",
+      )}
       onWheel={(event) => {
         // 鼠标纵向滚轮横向滚动 tab 栏（避免在主区竖向滚动时卡住）。
         if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && event.deltaY !== 0) {
