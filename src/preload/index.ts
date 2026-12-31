@@ -128,6 +128,8 @@ const runtimeApi: RuntimeApi = {
     ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId, options),
   setActive: (runtimeId: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
+  setPinned: (runtimeIds: string[]): Promise<void> =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_PINNED, runtimeIds),
 
   getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
   getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),

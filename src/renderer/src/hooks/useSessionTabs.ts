@@ -99,6 +99,8 @@ export function useSessionTabs({
   const queuedOpenRef = useRef<string | null>(null);
   /** 已关闭的 tab id：防止在途 ensure 回来后把已关闭的 tab 重新绑定/残留运行时。 */
   const closedTabIdsRef = useRef<Set<string>>(new Set());
+  /** 上一次发送给主进程的 tab 保活列表签名（避免 runtimes 每次 busy 变化都重复发 IPC）。 */
+  const pinnedSignatureRef = useRef("");
 
   // 运行时列表变化时同步 tab：新建 / 落盘 / 切换会话 / 解绑。
   useEffect(() => {
@@ -113,6 +115,19 @@ export function useSessionTabs({
     for (const tab of tabsRef.current) closedTabIdsRef.current.add(tab.id);
     setTabs([]);
   }, [clearWhen]);
+
+  // 让主进程保活当前打开 tab 绑定的运行时（§7.16）：空闲切走不回收，切回 tab 无需重启
+  // pi 进程（大会话的启动+重读历史是切换卡顿的主因）；关闭 tab / 结束运行时释放。
+  useEffect(() => {
+    const liveIds = new Set(runtimes.map((runtime) => runtime.id));
+    const ids = tabs
+      .map((tab) => tab.runtimeId)
+      .filter((id): id is string => id !== undefined && liveIds.has(id));
+    const signature = ids.join(",");
+    if (signature === pinnedSignatureRef.current) return;
+    pinnedSignatureRef.current = signature;
+    void window.runtimeApi.setPinned(ids).catch(() => undefined);
+  }, [runtimes, tabs]);
 
   const activeTabId = useMemo(
     () =>

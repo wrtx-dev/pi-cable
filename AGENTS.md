@@ -416,7 +416,7 @@ pi-agent-gui/
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
-│     │  ├─ lib/            # chat-state / session-groups / sidebar-activity / session-tabs / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
+│     │  ├─ lib/            # chat-state / session-groups / sidebar-activity / session-tabs / pi-snapshot-cache / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
 └─ README.md
 ```
@@ -1848,7 +1848,7 @@ busy = streaming                                   // 正在生成
 | 情况 | 处理 |
 |---|---|
 | 会话有任务在跑（`agent_start` 之后、`agent_settled` 之前，正在等扩展 UI 回答，或 `!command` 正在执行） | 保持子进程；侧边栏打圆点；`⋯` 里可出现「结束运行」 |
-| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢） |
+| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢）；**例外**：被打开 tab 保活的运行时（`runtime:set-pinned` 列表内，§7.16）不回收 |
 | 后台会话跑完（`agent_settled`）且不是当前活动 | 立即回收 |
 | 当前活动会话空闲 | 保留（用户随时可能继续发消息） |
 
@@ -1858,8 +1858,9 @@ busy = streaming                                   // 正在生成
     界面拿到的 `runtimeId` 立刻失效（实测：连点两个会话必现）。
   - 保护窗口（`PIN_MS = 5s`）覆盖「`ensure` 返回 → 渲染层 `set_active` 到达」这段 IPC 间隙；
     渲染层一 `set_active` 就解除，之后由「活动运行时」这层身份保护它。
-- 好处：不会攒一堆空闲的 `pi` 进程占内存；代价：切回一个空闲会话会有一次启动延迟
-  （通常几百毫秒，界面会显示「正在载入会话…」）。
+- 好处：不会攒一堆未打开的空闲 `pi` 进程占内存；代价：切回一个未保活的空闲会话会有一次启动延迟
+  （通常几百毫秒，界面会显示「正在载入会话…」）。打开的会话 tab 通过 `runtime:set-pinned`
+  保活其绑定运行时（§7.16），切 tab 不重启进程；内存随打开 tab 数增长，关闭 tab / 结束运行释放。
 - 回收后侧边栏条目仍在（会话已落盘），只是没有圆点。
 - **附属资源在所有摘除路径上释放**：流式合帧器（含它的 33ms 定时器）由
   `RuntimeManager` 的 `onDispose` 回调统一清理。显式关闭、空闲回收、进程退出、
@@ -1872,7 +1873,8 @@ busy = streaming                                   // 正在生成
 **界面**
 
 - 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目或顶部会话 tab（§7.16）。
-  切过去时 `usePiAgent` 会重新拉一次快照，因此后台期间生成的内容「切回即见」。
+  切过去时 `usePiAgent` 先用会话快照缓存同步上屏，再向主进程校验：缓存干净且
+  `sessionFile`/`messageCount` 未变时跳过 `getMessages`；否则重新拉取，后台期间生成的内容「切回即见」。
 - 「结束运行」掉**当前显示的**会话时，若还有别的运行时就直接切过去（后台可能正有任务在跑）；
   一个都不剩才回到「没有运行中的会话」。
 - 没有任何运行中的会话时（例如刚「结束运行」了最后一个），**输入框禁用**并说明原因：
@@ -1903,8 +1905,8 @@ busy = streaming                                   // 正在生成
 
 **已知边界**
 
-- 并发数取决于「有多少会话真的有任务在跑」，与打开过多少会话无关（空闲即回收）。
-- 没有任务却想保留子进程（例如为了更快切回）目前不支持 —— 这是有意的取舍。
+- 并发进程数 = 有任务的会话 + 被打开 tab 保活的会话（§7.16）；未绑定 tab 的历史会话空闲即回收，点开时才重新起进程。
+- 为更快切回而保活仅对「打开的 tab」生效（`runtime:set-pinned`）；关闭 tab / 「结束运行」后回到普通空闲回收策略。
 - 后端类配置（pi 路径 / 会话目录 / 附加指令）是进程级参数：设置页的「保存并重启」
   会**先关掉全部运行时再重建一个**，重建目标是渲染层认为的活动运行时所在 workspace
   （不是列表第一个）；若重启后 `health().cwd` 与它不同，则**不恢复原会话**，开新会话
@@ -2069,7 +2071,8 @@ busy = streaming                                   // 正在生成
 
 - 一个 tab = 一个已打开的会话：`host? + workspace + sessionFile?` + 当前绑定的 `runtimeId?`。
 - tab 是**渲染层内存状态**（`useSessionTabs` + `lib/session-tabs.ts` 纯函数），**不写 localStorage**；应用重启回到欢迎页；渲染层重载（dev HMR / preload 重建）时根据主进程仍存活的运行时重建 tab。
-- **不为 tab 保活 pi 进程**：空闲后台运行时仍按 §7.12 回收；点击运行时已回收（detached）的 tab 时重新 `ensure`（与侧边栏点历史会话同一路径，显示「正在载入会话…」）。
+- **打开的 tab 保活其绑定运行时**：`useSessionTabs` 在 tabs/runtime 绑定变化时调用 `runtime:set-pinned`（完整存活运行时 id 列表），主进程 `RuntimeManager` 对列表内的运行时不做空闲回收；切 tab 直接 `activate`，不重启 pi 进程。关闭 tab / 侧边栏「结束运行」/ 运行时退出后解除保活并回收。
+- **不为 detached tab 保活**：运行时被手动结束时 tab 变 detached（元数据保留），点击时重新 `ensure`（与侧边栏点历史会话同一路径，显示「正在载入会话…」）；tab 元数据不持久化，不写 localStorage。
 - 去重：同一 `host + sessionFile`（符号链接差异用文件名 basename 兜底）只对应一个 tab；未落盘新会话用当前 `runtimeId` 绑定，首次生成落盘后更新同一个 tab 的 `sessionFile`。
 - 从已有 sessionFile 切换到另一个 session（fork / clone / `/new` / `switch_session`）时：旧 tab 保留为 detached（可点击重新 ensure），新会话建新 tab。
 - 运行时被回收 / 结束 / 崩溃：已落盘 tab 保留为 detached；未落盘新会话无法恢复，移除 tab；没有任何运行时且回到欢迎页（非重启 Pi 的过渡态）时清空 tabs。
@@ -2117,8 +2120,9 @@ busy = streaming                                   // 正在生成
 
 **性能约束**
 
-- 不新增 pi/ssh 子进程；不新增 IPC；**不转发后台运行时事件**，保持 §7.9/§7.12「只有活动运行时过 IPC」的优化；只渲染活动运行时的一份 `usePiAgent`/ChatView，不挂载隐藏的其它会话视图。
-- 切换 tab 的加载成本与原有侧边栏切换相同（`get_state` + 历史快照）；detached tab 重新 `ensure`。
+- 不新增 pi/ssh 子进程（保活的打开 tab 沿用其已有进程，关闭 tab 释放）；只新增低频 `runtime:set-pinned` IPC（tabs/runtime 绑定变化时且签名变化才发），**不转发后台运行时事件**，保持 §7.9/§7.12「只有活动运行时过 IPC」的优化；只渲染活动运行时的一份 `usePiAgent`/ChatView，不挂载隐藏的其它会话视图。
+- **会话快照缓存（`lib/pi-snapshot-cache.ts`）**：切走时在 layout cleanup 同步写入当前会话快照（messages/state/streaming/compacting/dirty/status/models/levels/stats）；切回时 `useLayoutEffect` 在绘制前提交缓存，后台再向主进程确认。缓存干净（离开时无任务、非流式/压缩）且 `get_state` 的 `sessionFile` / `messageCount` 未变、非流式时**跳过 `getMessages`**（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿主因）；否则重新拉取并 reset。缓存仅内存 LRU 6 个会话，不写 localStorage/Pi 配置。
+- 切换 tab 的加载成本：保活运行时为 `get_state`/`getModels`/`getThinkingLevels` 轻量校验（命中干净缓存时无 `getMessages`）；detached tab 重新 `ensure`。
 - 联动只发生在激活时：O(1) 查询 + 一次 rAF 滚动，不监听 scroll 事件、不做持续 DOM 查询。
 
 **实现文件**
@@ -2160,7 +2164,7 @@ busy = streaming                                   // 正在生成
 
 - 状态：`tabs`（打开会话的有序元数据：id / host / workspace / sessionFile / runtimeId / title）、`activeTabId`、`openingTabId`（detached tab 重新 ensure 期间的加载态）。
 - 同步：`runtimes` 变化时根据 `runtimeId` / `host+sessionFile` 去重并绑定/解绑，未落盘新会话首条消息落盘后原地更新 tab；从已落盘会话切到新会话（fork/clone/`new`/`switch_session`）时旧 tab detached、新会话建新 tab；没有运行时且回到欢迎页时清空 tabs。
-- 动作：`openTarget`（打开/激活会话并建/绑定 tab）、`activateTab`（存活运行时 activate，detached 则 ensure）、`closeTab`（busy 走确认，idle 切相邻或回欢迎页）；不持久化、不保活进程、不转发后台事件。
+- 动作：`openTarget`（打开/激活会话并建/绑定 tab）、`activateTab`（存活运行时 activate，detached 则 ensure）、`closeTab`（busy 走确认，idle 切相邻或回欢迎页）；`tabs`/`runtimes` 变化时把存活绑定 id 列表经 `runtimeApi.setPinned` 发给主进程保活（§7.16）；不持久化、不转发后台事件。
 
 **`usePiAgent(runtimeId)`（单个运行时的会话与流式）**
 

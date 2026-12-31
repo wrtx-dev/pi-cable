@@ -11,10 +11,15 @@
  * 这样 IPC 细节与事件时序都收敛在一处。
  */
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
 import { shouldRefreshGitBranchAfterTool } from "@renderer/lib/git-branch-refresh";
 import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
+import {
+  getSessionSnapshot,
+  sessionSnapshotKey,
+  setSessionSnapshot,
+} from "@renderer/lib/pi-snapshot-cache";
 import type {
   BashResult,
   ExportResult,
@@ -266,9 +271,14 @@ export interface PiAgentController {
  *
  * @param runtimeId 运行时 id（由 `runtimeApi.ensure` 创建）。
  * @param remote 当前运行时是否远程（用于控制 Git 分支刷新的远程过滤）。
+ * @param runtimeInfo 活动运行时描述（取 host / sessionFile 做快照缓存键，busy 判定离开时是否脏）。
  * @returns 控制器对象；组件通过它读取状态与触发操作。
  */
-export function usePiAgent(runtimeId: string, remote = false): PiAgentController {
+export function usePiAgent(
+  runtimeId: string,
+  remote = false,
+  runtimeInfo?: { host?: string; sessionFile?: string; busy?: boolean },
+): PiAgentController {
   const [chat, dispatch] = useReducer(chatReducer, initialChatState);
   const [status, setStatus] = useState<TransportStatus>({ phase: "idle" });
   const [health, setHealth] = useState<HealthReport | null>(null);
@@ -335,6 +345,24 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
   const sessionRef = useRef<SessionState | null>(null);
   sessionRef.current = session;
+  /** 最新界面状态镜像：运行时切换 cleanup 用它写会话快照缓存。 */
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
+  const thinkingLevelsRef = useRef(thinkingLevels);
+  thinkingLevelsRef.current = thinkingLevels;
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  /** 已成功载入快照的运行时 id：layout cleanup 据此决定是否写缓存（防止半启动状态覆盖）。 */
+  const loadedRuntimeRef = useRef<string | null>(null);
+  /** 当前运行时是否 busy（用 effect 更新：runtimeId 变化时 cleanup 仍看到旧值）。 */
+  const runtimeBusyRef = useRef(false);
+  useEffect(() => {
+    runtimeBusyRef.current = runtimeInfo?.busy === true;
+  }, [runtimeId, runtimeInfo?.busy]);
   /** 当前 runtimeId 的镜像：丢弃跨运行时切换的迟到异步收尾。 */
   const runtimeIdRef = useRef(runtimeId);
   runtimeIdRef.current = runtimeId;
@@ -451,8 +479,65 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     return next;
   }, [runtimeId]);
 
-  // ---- 载入：运行时已由 App 确保存在，这里只拉一次完整快照 ----
+  // ---- 离开运行时前同步写入快照缓存（layout cleanup 在新 runtime 绘制前执行，§7.16）----
+  useLayoutEffect(() => {
+    const leaveRuntimeId = runtimeId;
+    const leaveHost = runtimeInfo?.host;
+    const leaveSessionFile = runtimeInfo?.sessionFile;
+    return () => {
+      if (leaveRuntimeId === "" || loadedRuntimeRef.current !== leaveRuntimeId) return;
+      loadedRuntimeRef.current = null;
+      const latestSession = sessionRef.current;
+      if (!latestSession) return;
+      const file = latestSession.sessionFile ?? leaveSessionFile;
+      const key = sessionSnapshotKey(leaveHost, file, leaveRuntimeId);
+      setSessionSnapshot(key, {
+        messages: chatRef.current.entries.map((entry) => entry.message),
+        state: latestSession,
+        streaming: chatRef.current.streaming,
+        compacting: chatRef.current.compacting,
+        // 离开时仍有任务（生成 / 等扩展提问 / !command）或界面仍在流式：后台可能继续写，
+        // 下次回来先用缓存上屏，但必须重新拉取消息。
+        dirty: runtimeBusyRef.current || chatRef.current.streaming || chatRef.current.compacting,
+        status: statusRef.current,
+        models: modelsRef.current,
+        thinkingLevels: thinkingLevelsRef.current,
+        stats: statsRef.current,
+      });
+    };
+    // 只在 runtimeId 变化时保存/切换；具体数据从 ref 读最新值。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runtimeId]);
+
+  // ---- 快照缓存：切换运行时先用缓存同步渲染，避免大会话切 tab 卡顿（§7.16）----
+  useLayoutEffect(() => {
+    if (runtimeId === "") return;
+    const key = sessionSnapshotKey(runtimeInfo?.host, runtimeInfo?.sessionFile, runtimeId);
+    const cached = getSessionSnapshot(key);
+    if (!cached) return;
+    // 在绘制前提交，避免先闪一帧上一个会话的消息。
+    dispatch({
+      type: "reset",
+      entries: cached.messages,
+      streaming: cached.streaming,
+      compacting: cached.compacting,
+    });
+    setStatus(cached.status);
+    setSession(cached.state);
+    setModels(cached.models);
+    setThinkingLevels(cached.thinkingLevels);
+    if (cached.stats !== null) setStats(cached.stats);
+    setThroughput(idleThroughput);
+    turnStartedAtRef.current = null;
+    // 仅在 runtimeId 变化时应用；缓存键变化（新会话落盘）由后续加载/清理处理。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runtimeId]);
+
+  // ---- 载入：运行时已由 App 确保存在，这里拉快照并校验缓存 ----
   useEffect(() => {
+    const loadRuntimeId = runtimeId;
+    const loadHost = runtimeInfo?.host;
+    const initialSessionFile = runtimeInfo?.sessionFile;
     // 还没有活动运行时（启动瞬间 / 刚结束）：不请求任何会话级接口，
     // 同时把上一个运行时的残留状态清掉 —— 否则它的「生成中 / tok/s」会挂在状态栏上，
     // 明明进程已经没了（实测：杀掉最后一个 pi 进程后状态栏仍显示「生成中」）。
@@ -475,45 +560,77 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     let cancelled = false;
     loadInFlightRef.current = true;
     pendingBashResultsRef.current = [];
+    const loadKey = sessionSnapshotKey(loadHost, initialSessionFile, loadRuntimeId);
 
     /**
      * 拉取该运行时的完整快照。
      *
      * 切换运行时（多会话并行时切回某个会话）也会走这条路径 ——
      * 期间后台可能已经生成了一大段内容，重新拉取就能「切回即见」。
+     * 如果已有干净的快照缓存且主进程确认 `sessionFile` / `messageCount` 未变，
+     * 则跳过 `getMessages`（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿的主要来源）。
      */
     const load = async (): Promise<void> => {
-      // 先清掉上一个运行时的统计：否则切换运行时的那一刻，界面会把
-      // 「新会话的身份」与「旧会话的数字」摆在一起，看起来像数据错位（§7.12）。
-      setStats(null);
+      const cachedAtStart = getSessionSnapshot(loadKey);
+      // 没有缓存才先清旧统计；有缓存时保留缓存里的统计直到刷新完成，避免状态卡闪空。
+      if (!cachedAtStart) setStats(null);
       try {
         const report = await window.piApi.health();
         if (cancelled) return;
         setHealth(report);
 
-        const [currentStatus, state, messages, nextModels, levels] = await Promise.all([
-          window.runtimeApi.getStatus(runtimeId).catch(() => ({ phase: "idle" }) as TransportStatus),
-          window.runtimeApi.getState(runtimeId),
-          window.runtimeApi.getMessages(runtimeId),
-          window.runtimeApi.getModels(runtimeId),
-          window.runtimeApi.getThinkingLevels(runtimeId),
+        const [currentStatus, state, nextModels, levels] = await Promise.all([
+          window.runtimeApi.getStatus(loadRuntimeId).catch(() => ({ phase: "idle" }) as TransportStatus),
+          window.runtimeApi.getState(loadRuntimeId),
+          window.runtimeApi.getModels(loadRuntimeId),
+          window.runtimeApi.getThinkingLevels(loadRuntimeId),
         ]);
         if (cancelled) return;
 
-        // 会话可能在后台还在跑（切回一个正在生成的会话）：运行态必须取自 get_state，
-        // 否则 composer 会以为空闲、发送走 prompt，被 Pi 拒掉（§7.12）。
-        dispatch({
-          type: "reset",
-          entries: messages,
-          streaming: state.isStreaming,
-          compacting: state.isCompacting === true,
-        });
+        const cached = getSessionSnapshot(loadKey);
+        // 只有「离开时无任务、界面未在流式/压缩、状态未变」的干净缓存才能跳过
+        // getMessages；其余（后台跑过 / 正在生成 / 刚 fork 等）必须重新拉取。
+        const canReuseCached =
+          cached !== undefined &&
+          cached.dirty === false &&
+          cached.streaming === false &&
+          cached.compacting === false &&
+          state.isStreaming !== true &&
+          state.isCompacting !== true &&
+          cached.state.sessionFile === state.sessionFile &&
+          cached.state.messageCount === state.messageCount;
+        let messages = canReuseCached ? cached.messages : null;
+        if (!canReuseCached) {
+          messages = await window.runtimeApi.getMessages(loadRuntimeId);
+          if (cancelled) return;
+          // 会话可能在后台还在跑（切回一个正在生成的会话）：运行态必须取自 get_state，
+          // 否则 composer 会以为空闲、发送走 prompt，被 Pi 拒掉（§7.12）。
+          dispatch({
+            type: "reset",
+            entries: messages,
+            streaming: state.isStreaming,
+            compacting: state.isCompacting === true,
+          });
+        }
         setStatus(currentStatus);
         setSession(state);
         setModels(nextModels);
         setThinkingLevels(levels);
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
+        loadedRuntimeRef.current = loadRuntimeId;
+        // 写入/刷新缓存（切回时即使缓存是旧的也可先上屏；可以复用则省去 getMessages）。
+        setSessionSnapshot(loadKey, {
+          messages: messages ?? cached?.messages ?? [],
+          state,
+          streaming: state.isStreaming,
+          compacting: state.isCompacting === true,
+          dirty: false,
+          status: currentStatus,
+          models: nextModels,
+          thinkingLevels: levels,
+          stats: statsRef.current,
+        });
 
         // 加载期间完成的 `!command` 在 `reset` 之后按顺序补进新列表。
         const pendingBash = pendingBashResultsRef.current.splice(0);
@@ -548,11 +665,11 @@ export function usePiAgent(runtimeId: string, remote = false): PiAgentController
     void load();
 
     /*
-     * 切换运行时 / 卸载时把旧的一轮结果丢弃：快速点 A 再点 B 时，
-     * A 的 5 个 IPC 可能晚于 B 落地，若照收会把消息、会话与状态全部覆盖成 A 的
-     * （界面 activeId 是 B、内容却是 A）。
+     * 切换运行时 / 卸载时：
+     * 1. 把旧的一轮异步结果丢弃（避免快速切 A→B 时 A 的响应覆盖 B）；
+     * 2. 把离开时的界面快照写入缓存，供下次切回同步上屏。
      *
-     * 只作废**渲染层状态**，不碰子进程：后台会话要继续跑（§7.12）。
+     * 只作废**渲染层状态**，不碰子进程：后台会话继续跑（§7.12）。
      */
     return () => {
       cancelled = true;

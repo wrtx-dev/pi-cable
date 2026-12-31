@@ -172,7 +172,11 @@ export function App(): JSX.Element {
   const runtimes = useRuntimes();
   const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 界面只显示当前运行时；其他运行时的进程继续在主进程里跑。
-  const controller = usePiAgent(runtimes.activeId ?? "", Boolean(activeRuntime?.host));
+  const controller = usePiAgent(
+    runtimes.activeId ?? "",
+    Boolean(activeRuntime?.host),
+    activeRuntime,
+  );
   const extUi = useExtensionUi(runtimes.activeId ?? "");
   const { settings, update, error: settingsError, clearError: clearSettingsError, t } = useSettings();
   const { chat, session, status, booting } = controller;

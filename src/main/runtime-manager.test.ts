@@ -214,6 +214,21 @@ describe("RuntimeManager.ensure", () => {
     }
   });
 
+  it("tab 保活的运行时不会被空闲回收；取消保活后恢复可回收", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    manager.acknowledge(info.id);
+    expect(manager.canRecycle(info.id)).toBe(true);
+
+    manager.setPinnedRuntimeIds([info.id, "rt-unknown", 123 as unknown as string]);
+    expect(manager.isPinned(info.id)).toBe(true);
+    expect(manager.canRecycle(info.id)).toBe(false);
+
+    manager.setPinnedRuntimeIds([]);
+    expect(manager.isPinned(info.id)).toBe(false);
+    expect(manager.canRecycle(info.id)).toBe(true);
+  });
+
   it("有 `!command` 在跑时不能按空闲回收", async () => {
     const { manager, created, start } = setup();
     const { info } = await manager.ensure({ workspace: "/w" }, start);

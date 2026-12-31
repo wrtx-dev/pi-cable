@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-23（M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-23（M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -102,7 +102,8 @@
 | M104 远程工作区串入本机列表 | 活动运行时在远程主机时，不再把远端 workspace / sessionFile 传给本机分组，避免本机分区补出远端 workspace 空组或错高亮 | 已完成 |
 | M105 Windows 本地运行 | `windows-spawn.ts`（`pi.cmd` 解析 + 批处理 cmd.exe 转义）；修复 PATH 拼接、终端探测/打开的 Windows 路径与执行别名（wt.exe）；补充 `.gitattributes` LF 归位与 package-lock；Windows 下单测全绿 | 已完成（dev + 打包产物 CDP/隔离会话实测；Linux 打包与 Windows askpass 见 TODO P0） |
 | M106 侧边栏活动会话定位 | 固定「活动会话」快捷面板（跨机器列运行中/当前会话，点击直接 activate）；机器与工作区标题运行中徽标（折叠可见）；活动机器切换自动展开；纯函数 sidebar-activity + 6 例单测 | 已被 M107 取代（删除侧栏活动面板，保留运行中徽标与活动机器自动展开） |
-| M107 会话 tab 栏与侧栏定位联动 | 消息区上方会话 tab 栏（打开会话元数据，与进程生命周期解耦；≥2 tab 显示；不保活进程/不转发后台事件）；激活 tab 自动展开机器/工作区并滚动侧栏活动会话；关闭确认/相邻切换；删侧栏活动面板；纯函数与 CDP 双通道验收 | 已完成（dev + 打包产物 CDP 实测；真实多远程主机视觉见 TODO P0） |
+| M107 会话 tab 栏与侧栏定位联动 | 消息区上方会话 tab 栏（打开会话元数据；≥2 tab 显示；不转发后台事件）；激活 tab 自动展开机器/工作区并滚动侧栏活动会话；关闭确认/相邻切换；删侧栏活动面板；纯函数与 CDP 双通道验收 | 已完成（dev + 打包产物 CDP 实测；真实多远程主机视觉见 TODO P0） |
+| M108 切换 tab 性能优化 | 打开 tab 绑定的运行时常驻保活（`runtime:set-pinned`），切 tab 不重启 pi 进程；会话快照缓存（LRU 6）layout 阶段先上屏，干净缓存 + messageCount/sessionFile 未变时跳过 `getMessages`；修复大会话切 tab 卡顿（实测 1035 条消息：live 切换 ~617ms→~116ms / 小会话 ~43ms；detached 原 ~2.1s） | 已完成（lint/test/package、dev CDP 实测；多机真实远程见 TODO P0） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2964,6 +2965,22 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - Esc：调用 `clear_queue` 后调用 `abort`，草稿恢复为 `steer queued\n\nfollow up queued\n\n草稿文本`，不弹恢复轻提示，chips 清空；
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
+
+### M108 切换 tab 性能优化（2026-12-23）
+
+- 问题：session 消息多（如本机 5.9MB / 1035 条展示消息）时切换 tab 明显卡顿：
+  - 空闲 tab 的运行时会被主进程空闲回收，切 tab 先 `ensure` 重启 pi 进程（约 1.2–1.3s），再重读整份历史；
+  - 切回存活运行时仍每次 `getMessages`（`get_entries` 重建 3.3MB 展示载荷）+ `dispatch reset` 重建 1000+ 条 ChatView，实测约 617ms。
+- 修复：
+  - **打开 tab 保活绑定运行时**：`RuntimeManager` 新增 `pinnedIds`（`setPinnedRuntimeIds/isPinned`），`canRecycle` 跳过保活运行时，dispose/disposeAll 清理；新增 `IPC_RUNTIME.SET_PINNED` / `runtimeApi.setPinned`；`useSessionTabs` 在 tabs/runtimes 绑定变化时发送完整存活绑定 id 列表（签名不变不重复发）。切 tab 直接 `activate`，不重启 pi 进程；关闭 tab / 侧栏结束运行时解除并回收。
+  - **会话快照缓存（`lib/pi-snapshot-cache.ts`，LRU 6，不持久化）**：离开运行时在 layout cleanup 同步写入 messages/state/streaming/compacting/dirty/status/models/levels/stats；切回时 `useLayoutEffect` 在绘制前提交缓存；`usePiAgent` 加载先取 `get_state/getStatus/getModels/getThinkingLevels`，若缓存干净（离开时无任务、非流式/压缩）且 `sessionFile`/`messageCount` 未变则跳过 `getMessages`；否则拉取并 reset。离开时 busy/流式标记 dirty，下次必刷新。
+  - `usePiAgent(runtimeId, remote, runtimeInfo)` 接收活动运行时描述用于缓存键（host + 文件名 / 新会话 runtimeId）与离开时 busy 判定；同步 `AGENTS.md` §7.12/§7.16/§5/§8。
+- 验证：
+  - `npm run lint` 通过；`npm test` **91 文件 / 660 例**（654 passed + 6 skipped）全绿（新增 pi-snapshot-cache 4 例、runtime-manager 保活 1 例）；`npm run package` 成功。
+  - dev CDP 测量（同一大会话 5.9MB / 1035 条消息 + 小会话）：
+    - 优化前：live 存活运行时切换约 617ms；空闲 tab（被回收）重新 ensure 约 2.06s；
+    - 优化后：两个 tab 绑定运行时均保活（`runtimeApi.list()` 保持两个）；切大会话约 116ms（含 8ms CDP 轮询）、切小会话约 43ms；无 `[role=alert]` 错误；关闭非活动 tab 后对应运行时被回收（列表只剩另一个）且无报错。
+  - 未验证项：多台真实远程主机下的保活/快照切换表现（沿用 `TODO.md` P0 多机项）；未做 React Profiler 级别的逐组件耗时记录。
 
 ### M107 会话 tab 栏与侧栏定位联动（2026-12-23）
 

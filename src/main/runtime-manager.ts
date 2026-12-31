@@ -131,6 +131,13 @@ export class RuntimeManager {
    */
   private readonly inflight = new Map<string, Promise<EnsureRuntimeResult>>();
 
+  /**
+   * 需要保活的运行时 id（打开的会话 tab，§7.16）。
+   *
+   * 列表内的运行时即使空闲也不回收；tab 关闭 / 结束运行时后由渲染层更新列表。
+   */
+  private readonly pinnedIds = new Set<string>();
+
   private nextId = 1;
 
   /**
@@ -391,6 +398,30 @@ export class RuntimeManager {
   }
 
   /**
+   * 设置需要保活的运行时 id 集合（打开的会话 tab）。
+   *
+   * 只接受当前真实存在的 id（渲染层不可信）；不存在 / 非字符串被忽略。
+   *
+   * @param runtimeIds 完整保活列表。
+   */
+  setPinnedRuntimeIds(runtimeIds: readonly string[]): void {
+    this.pinnedIds.clear();
+    for (const id of runtimeIds) {
+      if (typeof id === "string" && this.entries.has(id)) this.pinnedIds.add(id);
+    }
+  }
+
+  /**
+   * 某个运行时是否被 tab 保活。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 在保活集合中时 true。
+   */
+  isPinned(runtimeId: string): boolean {
+    return this.pinnedIds.has(runtimeId);
+  }
+
+  /**
    * 现在可以把这个运行时按「空闲」回收吗？
    *
    * 三个条件缺一不可（§7.12）：没有任务、不在启动中、不在被认领后的保护窗口里。
@@ -401,6 +432,8 @@ export class RuntimeManager {
   canRecycle(runtimeId: string): boolean {
     const entry = this.entries.get(runtimeId);
     if (!entry) return false;
+    // 打开的 tab 绑定运行时保活：切走不回收（§7.16），关闭 tab / 结束运行才释放。
+    if (this.pinnedIds.has(runtimeId)) return false;
     if (entry.starting) return false;
     if (entry.streaming || entry.busy) return false;
     // `!command` 正在执行也算有任务（空闲会话切走时不能把它的 shell 一起回收杀）。
@@ -499,6 +532,7 @@ export class RuntimeManager {
   async dispose(runtimeId: string): Promise<boolean> {
     const entry = this.find(runtimeId);
     if (!entry) return false;
+    this.pinnedIds.delete(entry.id);
     this.entries.delete(entry.id);
     for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
     // 附属资源（合帧器及其定时器）必须在这里一次清干净：所有摘除路径都经过本方法。
@@ -523,6 +557,7 @@ export class RuntimeManager {
     this.entries.clear();
     this.byKey.clear();
     this.inflight.clear();
+    this.pinnedIds.clear();
     await Promise.all(
       entries.map((entry) => {
         this.onDispose?.(entry.id);

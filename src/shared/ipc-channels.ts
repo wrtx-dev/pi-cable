@@ -59,6 +59,8 @@ export const IPC_RUNTIME = {
   RELOAD: "runtime:reload",
   /** 标记当前活动运行时。 */
   SET_ACTIVE: "runtime:set-active",
+  /** 标记哪些运行时应保活（打开的会话 tab），空闲时也不回收，§7.16。 */
+  SET_PINNED: "runtime:set-pinned",
   /** 读取某个运行时的当前传输状态（首次订阅时补齐）。 */
   GET_STATUS: "runtime:get-status",
   /** 按运行时发送消息。 */

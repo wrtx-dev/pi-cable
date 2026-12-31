@@ -838,6 +838,14 @@ function registerRuntimeHandlers(): void {
     await Promise.all(targets.map((info) => recycleIfIdle(info.id)));
   };
 
+  ipcMain.handle(IPC_RUNTIME.SET_PINNED, (_event, runtimeIds: unknown) => {
+    // 渲染层传来的列表不可信：只接受字符串数组，且 manager 内只保留真实存在的 id。
+    if (!Array.isArray(runtimeIds)) return;
+    manager.setPinnedRuntimeIds(
+      runtimeIds.slice(0, 1000).filter((id): id is string => typeof id === "string"),
+    );
+  });
+
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
     // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
     // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
