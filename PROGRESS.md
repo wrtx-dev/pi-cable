@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-23（M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-24（M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -104,6 +104,7 @@
 | M106 侧边栏活动会话定位 | 固定「活动会话」快捷面板（跨机器列运行中/当前会话，点击直接 activate）；机器与工作区标题运行中徽标（折叠可见）；活动机器切换自动展开；纯函数 sidebar-activity + 6 例单测 | 已被 M107 取代（删除侧栏活动面板，保留运行中徽标与活动机器自动展开） |
 | M107 会话 tab 栏与侧栏定位联动 | 消息区上方会话 tab 栏（打开会话元数据；≥2 tab 显示；不转发后台事件）；激活 tab 自动展开机器/工作区并滚动侧栏活动会话；关闭确认/相邻切换；删侧栏活动面板；纯函数与 CDP 双通道验收 | 已完成（dev + 打包产物 CDP 实测；真实多远程主机视觉见 TODO P0） |
 | M108 切换 tab 性能优化 | 打开 tab 绑定的运行时常驻保活（`runtime:set-pinned`），切 tab 不重启 pi 进程；会话快照缓存（LRU 6）layout 阶段先上屏，干净缓存 + messageCount/sessionFile 未变时跳过 `getMessages`；修复大会话切 tab 卡顿（实测 1035 条消息：live 切换 ~617ms→~116ms / 小会话 ~43ms；detached 原 ~2.1s） | 已完成（lint/test/package、dev CDP 实测；多机真实远程见 TODO P0） |
+| M109 扩展 UI 抽屉改版 | 抽屉卡片/头部/底部与 Composer 统一视觉；长题干预设折叠 4 行 + 展开/收起；选项/输入交互区固定在题干滚动区外（常规不滚动，超上限或极矮窗口被压缩时兜底内部滚动，底栏固定）；选项无边框圆角行 + 单选/多选标记 + 高亮 Check；输入题包边框容器；头部队列提示；widget compact + 空会话贴底；补纯函数与单测 | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2966,6 +2967,56 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
   - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
 
+### M109 扩展 UI 抽屉改版（2026-12-24）
+
+- 现象：扩展提问抽屉（`ext_ui.1.png`）在长题干时变成一大堵密排加粗文字，占满对话区且选项被挤到下方；
+  选项是满边框表格行、缺少单选/多选视觉与选中提示，头部/底部信息层级弱，输入题文本框无边框，按钮偏小；
+  长题干时选项在滚动正文里容易被滚走 / 隐藏（用户明确要求：选项交互部分不滚动、不被隐藏）。
+- 修复：
+  - 新增 `lib/ext-ui-prompt.ts` 的 `isLongPrompt`（>4 行或 >320 字符，带 4 例单测）；题干默认 `line-clamp-4`，
+    下方「展开全部 / 收起」（`aria-expanded`），换题重置展开态。
+  - 抽屉卡片改为 Composer 同款浮起白卡（`rounded-[14px] border bg-card` + 轻阴影 + ring），头部加图标 /
+    `t-label` 来源 / 队列提示（`total>1` 渲染 `extUi.queued`）/ 进度 + 翻页 / `t-meta` 快捷键提示；
+    题干置于 `bg-muted/40` 圆角块，正文 12.5px `leading-relaxed`；底部改用 shadcn `Button size="sm"`
+    （取消 `ghost`、提交 `default`，禁用态用 `disabled`）。
+  - 选项改无边框圆角行（默认 `bg-muted/45`、hover `bg-accent`，高亮项 `bg-accent + ring + shadow`），
+    `select` 带 `Circle/CircleDot`，编号多选沿用 `Square/CheckSquare` + 编号 chip，高亮项右侧 `Check`；
+    输入题 Textarea 包圆角边框容器（聚焦 ring 光晕，最小高 34/96px）。
+  - **交互区固定**：抽屉分三层——题干滚动区（`flex-1 min-h-0 max-h-[min(30vh,180px)] overflow-y-auto`）/
+    交互区（选项列表或输入框，`min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`，常态不滚动，超上限或极矮窗口被压缩时兜底内部滚动）/
+    底栏（`shrink-0`，左侧放编号选择「已选 / 手动输入」汇总，不随选项滚动）；抽屉 `max-h-[min(60vh,420px)]`；
+    键盘高亮变化时只调整交互区 `scrollTop` 保持当前项可见；抽屉打开时 `setWidget` 两块 `compact` 压到 `max-h-12`
+    让位；空会话有抽屉 / widget 时标题块 `flex-1 + justify-end`，抽屉仍贴底、不留底部空洞。
+  - i18n 新增 `extUi.expandPrompt` / `extUi.collapsePrompt`（中英）；保留既有 ARIA / 键盘 / IME 逻辑与
+    `data-ext-ui` / `data-modal` / `data-option-index` 锚点；高亮项滚动跟随改为只调整交互区 `scrollTop`（不用 `scrollIntoView` 带动外层）。
+  - 同步 `AGENTS.md` §7.11（视觉层次、长题干折叠、交互区固定、widget compact、空会话贴底、验收数值）、
+    `TODO.md`（删除已实现的「扩展 UI 队列提示」人工验收项）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **92 文件 / 660 passed + 4 skipped（664 例）全绿**（新增 `ext-ui-prompt.test.ts` 4 例）；
+    `npm run package` 成功。
+  - dev 通道（`npm start` + 隔离 userData + 假 pi 推送长题干 select + 排队第二题 + 两块 widget + 编号多选/输入/editor，CDP）：
+    - 长题干 `line-clamp-4`（clientH 81 / scrollH 366），点展开后仅题干滚动，三项选项全部可见且交互区无溢出；
+    - 队列头显示「还有 1 个请求排队 | 1/2」+ 翻页；选选项后下一题、编号多选勾选（aria-selected 1,2 / 已选：1,2 / 提交回 `1,2`）、
+      input Enter 提交、editor Cmd+Enter 提交均正确，`pi.log` 响应值逐项一致；无 `[role=alert]`、无控制台异常。
+    - 空会话 + 抽屉屏幕：标题块吃掉上方空间、抽屉与输入框贴底（drawer top 287 / composer input top 678）。
+  - 打包产物（`npm run package` + 隔离 userData + 假 pi，CDP）：
+    - 1180×820：长题干折叠时抽屉高 345、展开 380，选项与底栏均完整落在抽屉内、交互区无溢出；
+      桌面展开时题干 clientH 177 / scrollH 223（仅题干滚动），选项矩形保持 434–543 不变。
+    - 880×600 + 两块 widget（compact 各 36px）+ 10 行草稿 + 长题干抽屉：抽屉高 225、底 335 ≤ 输入框顶 366；
+      选项 176–285 全部在抽屉内、底栏底 334 ≤ 335、草稿高度 96 `overflow-y:auto`、`document.scrollWidth = 880`。
+    - 完整流程：点选项 q1 → q2 → 编号多选 q3 勾选后提交，`pi.log` 收到 `q1/q2/q3` 对应响应，抽屉关闭无告警。
+    - 选项较多与极矮窗口（独立评审三轮修复）：题干区 `max-h-[min(30vh,180px)] overflow-y-auto`，交互区
+      `min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`（常态 ≤6 项不滚动，超上限或被 flex 压缩时兜底滚动），
+      底栏 `shrink-0` 固定；编号选择「已选 / 手动输入」汇总移到 底栏左侧不随选项滚动；键盘 ↑↓/j/k 只调整交互区
+      `scrollTop` 保持高亮可见；修复输入框 Esc 冒泡重复取消（`stopPropagation`）。
+    - 实测：880×600 + 6 选项（+ widget）：抽屉 312、交互区 204/204 无滚动、底栏完整、输入框 458；
+      12 长选项：交互区 222/418 滚动、底栏完整；
+      880×600 + 两块 widget + 补全面板打开 + 12 选项：抽屉 186、交互区 98/398 滚动、底栏 240–281 在视口内、
+      输入框 430–476 可见、键盘 11 次 ↓ 后高亮 index 11 且交互区 scrollTop 293 保持可见、`document.scrollWidth=880`。
+  - 独立评审（§16.4，subagent `reviewer` 只读，共 5 轮）：首轮无问题；第二轮发现 `min-h-fit` 让长题干/多选项撑破视口、Esc 冒泡重复取消、文档漂移（已改为题干区独立 max-h + 交互区兜底滚动 + `stopPropagation`）；第三轮发现高亮项兜底滚动不可见、极矮窗口（2 widget + 补全面板 + 12 选项）压缩抽屉裁掉底栏、编号选择汇总条在滚动区内、文档矛盾（已加交互区 `scrollTop` 跟随、`min-h-0 shrink` 让交互区先让位、汇总移到底栏左侧、更新文档并补实测）；第四轮发现 3 处 Low 文案不一致（已修）；第五轮确认 `No issues found`。
+  - 未验证项：无新增人工验收项；真实扩展（如 `ask_user_question`）的视觉手感沿用现有真实会话待人工体验。
+- 状态：已完成。
+
 ### M108 切换 tab 性能优化（2026-12-23）
 
 - 问题：session 消息多（如本机 5.9MB / 1035 条展示消息）时切换 tab 明显卡顿：
@@ -3333,6 +3384,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-24 | M109 扩展 UI 抽屉改版（subagent `reviewer` 只读，5 轮） | 第二轮：`min-h-fit` 撑破视口 / Esc 冒泡重复取消 / 文档漂移；第三轮：兜底滚动高亮不可见 / 极矮窗口压缩裁切 / 编号选择汇总条在滚动区 / 文档矛盾；第四轮：3 处 Low 文案不一致 | 全部修复并复审通过（第 5 轮 No issues found）；lint/test 92 文件 660 passed + 4 skipped / package / dev+打包 CDP 全部通过 |
 | 2026-12-23 | M108 切换 tab 性能优化 | 独立评审（subagent `reviewer` 只读）：可合入 develop；3 条 P2（缓存恢复误用旧 streaming、stats 新旧会话混淆、未落盘 new:runtimeId 无效缓存占槽） | 全部修复：streaming 取 runtimeInfo.streaming；setStats(cached.stats) 无条件；缓存写入移到 refreshStats() 之后并返回新值；sessionSnapshotKey 未落盘返回 null 不读写；lint/test 660 例/package 通过 |
 | 2026-12-23 | M107 会话 tab 栏与侧栏定位联动 | 独立评审（subagent `reviewer` 只读）：可合入 develop；1 条 P1（`IPC_RUNTIME.FORK/CLONE` handler 缺失，pre-existing）+ 4 条 P2（关闭 opening tab 残留/鬼影、并发点击被丢弃、pending reveal 未按目标行匹配与远程失败清除、关闭后焦点落 body 与缺 tabpanel ARIA） | P1：恢复 fork/clone handler 并同步 sessionFile/title + 广播；P2：opening/close 守卫 + closedTabIds 检查 + dispose 返回运行时、queuedOpenRef 排队激活、reveal 按 host/workspace/sessionPath 精确匹配并在远程 ok:false 清 pending、关闭按钮 loading 禁用 + 焦点归还 + `aria-controls`/`role=tabpanel`；lint/test 655 例/package/dev+打包 CDP/880×600 通过 |
 | 2026-12-23 | M106 侧边栏活动会话快捷定位 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；2 条 P2（保存并重启后活动机器误弹开、快捷面板 activate 不同步 lastWorkspace）+ 小项（无 `role="region"`、JSDoc/AGENTS 文案歧义） | 全部修复：`nextAutoExpandMachine` 纯函数 + 3 例测试；`runtime:set-active` 本机同步 `setLastWorkspace`；面板 `role="region"`；注释与 §7.7 文案校正；lint/test 647 例（641 passed + 6 skipped）/package/dev+打包 CDP 通过 |

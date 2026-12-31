@@ -78,15 +78,18 @@ export function ExtensionUiToasts({
  * @param props.lines 文本行。
  * @param props.placement 相对输入框的位置。
  * @param props.label 可访问性标签（说明这是扩展提供的块）。
+ * @param props.compact 抽屉打开时进一步压低高度（max-h-12），把空间让给题干与选项（M109）。
  */
 export function ExtensionUiWidget({
   lines,
   placement,
   label,
+  compact = false,
 }: {
   lines: string[];
   placement: "above" | "below";
   label: string;
+  compact?: boolean;
 }): JSX.Element | null {
   if (lines.length === 0) return null;
 
@@ -100,7 +103,12 @@ export function ExtensionUiWidget({
       aria-label={label}
       title={label}
     >
-      <pre className="max-h-32 min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-2xs leading-relaxed text-muted-foreground">
+      <pre
+        className={cn(
+          "min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-2xs leading-relaxed text-muted-foreground",
+          compact ? "max-h-12" : "max-h-32",
+        )}
+      >
         {lines.join("\n")}
       </pre>
     </div>
