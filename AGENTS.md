@@ -149,7 +149,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
-- 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
+- 多窗口：仍不开第二个窗口；同一窗口内的多会话并行由顶部会话 tab 栏 + 侧边栏树承载（§7.16），不引入浏览器式独立窗口。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
 - **发行级分发**（代码签名 / 公证 / 自动更新 / 商店上架）——本轮以 `npm start` 可运行、
@@ -359,10 +359,12 @@ pi-agent-gui/
 │     │  ├─ hooks/
 │     │  │  ├─ usePiAgent.ts      # 单个运行时的会话与流式
 │     │  │  ├─ useRuntimes.ts     # 多运行时列表与切换（§7.12）
+│     │  │  ├─ useSessionTabs.ts  # 打开会话 tab 的状态与运行时同步（§7.16）
 │     │  │  ├─ useExtensionUi.ts  # 扩展 UI 子协议（§7.11）
 │     │  │  └─ useSettings.tsx     # 应用配置
 │     │  ├─ components/
 │     │  │  ├─ ui/           # shadcn/ui 生成的组件
+│     │  │  ├─ SessionTabs.tsx   # 消息区上方会话 tab 栏（§7.16）
 │     │  │  ├─ BrandBar.tsx      # 左栏顶部：图标 + 产品名 + 拖拽区（§7.5）
 │     │  │  ├─ MainHeader.tsx     # 主区 44px 顶行：收起侧栏 + 工具图标 + 窗口控制（§7.5）
 │     │  │  ├─ GitBranchBadge.tsx # 输入框右上方当前 Git 分支胶囊（§7.1、§7.5）
@@ -414,7 +416,7 @@ pi-agent-gui/
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
-│     │  ├─ lib/            # chat-state / session-groups / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
+│     │  ├─ lib/            # chat-state / session-groups / sidebar-activity / session-tabs / pi-snapshot-cache / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
 └─ README.md
 ```
@@ -566,8 +568,11 @@ pi --mode rpc
 - **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端`（系统终端，§7.8） /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
-  该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
+  无 tab 栏时该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**；
+  会话 tab 栏可见（§7.16）时该线移到 tab 栏底部（顶行隐藏自身底线、tab 栏底部画线），
+  顶行与 tab 栏合为同一 top chrome，整块下方仍只有这一条结构线。
   顶行**不显示会话名、workspace 名与 Git 分支**（workspace 只体现在侧栏分组标题）。
+- **会话 tab 栏（§7.16，`SessionTabs.tsx`）**：位于顶行下方、对话内容最上方，仅在 chat 视图且打开 tab ≥ 2 时显示，高 36px；横向滚动 pill tab；可见时与顶行共用底部分割线（不产生第二条线）；激活与侧栏定位联动；单会话时不显示、不占高度。
 - **当前 Git 分支胶囊（输入框右上方，`GitBranchBadge.tsx`）**：与工作指示同一行、右边缘与 Composer 卡片
   右边缘对齐（`data-git-branch`；`GitBranch` 图标 + 等宽分支名，游离 HEAD 用 `GitCommitHorizontal`
   图标 + 7 位短 commit、带 `data-git-detached`；空会话里随输入框一起居中移动）。无仓库 / 探测失败 /
@@ -1011,7 +1016,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   面板头部也保留「在系统终端中打开」。
 - 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
   Git 分支显示在输入框右上方（§7.1）。
-- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
+- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**；会话 tab 栏可见时改画在 tab 栏底部（`MainHeader borderless` + `SessionTabs` 的 `after` 底线，不占高度），顶行与 tab 栏形成同一 top chrome。
 
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
   因为「只有图标的按钮」无法自解释；tooltip 文本必须与 `aria-label` 同源，避免两处文案漂移。
@@ -1124,11 +1129,13 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 数据来源：本机一台 + 已导入的 `~/.ssh/config` Host 别名（只读解析）+ 应用内自定义主机（§4.2、§7.6）。
   `~/.ssh/config` 本身仍只读、不改写；自定义主机资料存应用 `config.json`，密码加密存 `userData/ssh-credentials.json`。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
-- 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
+- 分区行可折叠（chevron + 主机名 + 会话总数 + 运行中徽标），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
 - 远程主机连接失败时，分区内显示错误原因与就地「重试」按钮（重发 `sshSessions`，不等 30s 轮询）。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
 - 分区排序：本机置顶，其余按最近活动时间倒序。
 - 折叠状态持久化到 `localStorage`，键 `pi-gui-machine-expanded`（存「已展开」集合，同工作区规则）。
+- **运行中徽标**：机器分区与 workspace 分组标题右侧显示绿色圆点 + 运行中数量（`data-machine-running` / `data-workspace-running`，tooltip 为「N 个会话运行中」）；**折叠时也可见**，统计来自全部 `busy` 运行时（含尚未落盘的新会话），按机器键（本机 `local` / 远程主机名）与 `workspaceScopeKey(host, workspace)` 匹配。
+- **活动机器自动展开**：活动运行时换到另一台机器时（包括首次载入），自动把该机器分区加入展开集合；用户在同一次会话中手动收起当前机器不会被重新弹开（仅当再次切到别的机器再切回，或通过 tab 激活显式 reveal 时重新展开）。
 
 **三层之间的视觉区分**（240px 宽下不靠缩进、靠字号与结构）：
 
@@ -1140,6 +1147,15 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 - **远程工作区行额外带主机名徽标**（10px 等宽、`dim`，位于计数左侧）：即使分区标题因滚动离开视野，
   每行也能自己说明在哪台机器上。本地行不带任何徽标。
+
+**与顶部会话 tab 栏的联动（§7.16）**
+
+- 顶部 tab 栏是并行会话的主要切换入口（替代此前侧边活动会话面板）；侧边栏不再重复列出活动会话，只保留完整历史导航与机器/工作区运行中徽标。
+- **Tab → 侧边栏定位**：激活 tab（含重复点击当前 tab、关闭后自动切相邻 tab）时，App 发出递增 `seq` 的 `SidebarRevealRequest`；侧边栏据此展开目标机器分区、展开目标 workspace 分组，并把活动会话行（`data-current-session`）滚入可视区。
+- **侧边栏 → Tab**：侧边栏点击打开/切换会话时，对应 tab 激活，tab 栏自动横向滚动使活动 tab 可见。
+- 侧边栏折叠时**不自动展开**；仍更新机器/分组展开状态，用户再次展开侧边栏时自动滚到活动会话。
+- 目标会话行尚未渲染（远程会话列表加载中）时保留 pending；列表更新出现活动行后自动补滚；加载失败则保持分区展开并显示错误/重试，重试成功后继续定位。
+- 用户手动收起当前机器/分组后不会被同机重复弹开；下一次显式 tab 激活的 reveal 会重新展开（详见 §7.16）。
 
 **数据结构（renderer 纯函数，`lib/session-groups.ts`）**
 
@@ -1742,7 +1758,8 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 - 抽屉外层容器是 `flex`（行方向），让抽屉被拉伸到「压缩后的高度」；
   只写 `min-h-0` 的话抽屉仍按内容撑高，会溢出父容器并盖住输入框。
 - **输入区整体有视口上限**：`max-h = 100dvh − 176`（主区顶行 44 + 对话区最小 96 + 呼吸位 36）；
-  抽屉开着（`dense`）时是 `100dvh − 322`（再让出抽屉下限 150 − 4 的余量）。
+  会话 tab 栏可见（会话 tab ≥ 2 个，§7.16）时再扣 36px 为 `100dvh − 212`；
+  抽屉开着（`dense`）时是 `100dvh − 322`（tab 可见时 `100dvh − 358`，再让出抽屉下限 150 − 4 的余量）。
   触到上限时**先收缩补全面板**（它有内部滚动），绝不让整个输入区滚动 ——
   那样发送按钮会被滚出可视区（实测）。
 - 补全面板自身也限高：常规 200px、抽屉开着 130px；列表内部滚动。
@@ -1831,7 +1848,7 @@ busy = streaming                                   // 正在生成
 | 情况 | 处理 |
 |---|---|
 | 会话有任务在跑（`agent_start` 之后、`agent_settled` 之前，正在等扩展 UI 回答，或 `!command` 正在执行） | 保持子进程；侧边栏打圆点；`⋯` 里可出现「结束运行」 |
-| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢） |
+| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢）；**例外**：被打开 tab 保活的运行时（`runtime:set-pinned` 列表内，§7.16）不回收 |
 | 后台会话跑完（`agent_settled`）且不是当前活动 | 立即回收 |
 | 当前活动会话空闲 | 保留（用户随时可能继续发消息） |
 
@@ -1841,8 +1858,9 @@ busy = streaming                                   // 正在生成
     界面拿到的 `runtimeId` 立刻失效（实测：连点两个会话必现）。
   - 保护窗口（`PIN_MS = 5s`）覆盖「`ensure` 返回 → 渲染层 `set_active` 到达」这段 IPC 间隙；
     渲染层一 `set_active` 就解除，之后由「活动运行时」这层身份保护它。
-- 好处：不会攒一堆空闲的 `pi` 进程占内存；代价：切回一个空闲会话会有一次启动延迟
-  （通常几百毫秒，界面会显示「正在载入会话…」）。
+- 好处：不会攒一堆未打开的空闲 `pi` 进程占内存；代价：切回一个未保活的空闲会话会有一次启动延迟
+  （通常几百毫秒，界面会显示「正在载入会话…」）。打开的会话 tab 通过 `runtime:set-pinned`
+  保活其绑定运行时（§7.16），切 tab 不重启进程；内存随打开 tab 数增长，关闭 tab / 结束运行释放。
 - 回收后侧边栏条目仍在（会话已落盘），只是没有圆点。
 - **附属资源在所有摘除路径上释放**：流式合帧器（含它的 33ms 定时器）由
   `RuntimeManager` 的 `onDispose` 回调统一清理。显式关闭、空闲回收、进程退出、
@@ -1854,8 +1872,9 @@ busy = streaming                                   // 正在生成
 
 **界面**
 
-- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目（**不加标签栏**，用户选择的形态）。
-  切过去时 `usePiAgent` 会重新拉一次快照，因此后台期间生成的内容「切回即见」。
+- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目或顶部会话 tab（§7.16）。
+  切过去时 `usePiAgent` 先用会话快照缓存同步上屏，再向主进程校验：缓存干净且
+  `sessionFile`/`messageCount` 未变时跳过 `getMessages`；否则重新拉取，后台期间生成的内容「切回即见」。
 - 「结束运行」掉**当前显示的**会话时，若还有别的运行时就直接切过去（后台可能正有任务在跑）；
   一个都不剩才回到「没有运行中的会话」。
 - 没有任何运行中的会话时（例如刚「结束运行」了最后一个），**输入框禁用**并说明原因：
@@ -1886,8 +1905,8 @@ busy = streaming                                   // 正在生成
 
 **已知边界**
 
-- 并发数取决于「有多少会话真的有任务在跑」，与打开过多少会话无关（空闲即回收）。
-- 没有任务却想保留子进程（例如为了更快切回）目前不支持 —— 这是有意的取舍。
+- 并发进程数 = 有任务的会话 + 被打开 tab 保活的会话（§7.16）；未绑定 tab 的历史会话空闲即回收，点开时才重新起进程。
+- 为更快切回而保活仅对「打开的 tab」生效（`runtime:set-pinned`）；关闭 tab / 「结束运行」后回到普通空闲回收策略。
 - 后端类配置（pi 路径 / 会话目录 / 附加指令）是进程级参数：设置页的「保存并重启」
   会**先关掉全部运行时再重建一个**，重建目标是渲染层认为的活动运行时所在 workspace
   （不是列表第一个）；若重启后 `health().cwd` 与它不同，则**不恢复原会话**，开新会话
@@ -1988,8 +2007,8 @@ busy = streaming                                   // 正在生成
   - 设置页打开时随 `<main>` 的 `hidden` 一起隐藏但**不卸载**，返回后 PTY 与 xterm 滚动内容保留。
   - 欢迎页（无运行时）不渲染面板；`terminalOpen` 回到欢迎页时自动关闭并回收。
   - 扩展提问抽屉打开（`dense`）时终端面板 `display:none` 让出高度（组件不卸载，PTY 保留），
-    抽屉关闭后恢复；Composer 视口上限与草稿高度上限在终端打开时扣除 240px（`100dvh-416px`），
-    保证 880×600 下输入框与页脚不被终端顶出窗口。
+    抽屉关闭后恢复；Composer 视口上限与草稿高度上限在终端打开时扣除 240px（`100dvh-416px`；
+    会话 tab 栏可见时再扣 36px 为 `100dvh-452px`），保证 880×600 下输入框与页脚不被终端顶出窗口。
 - 面板头（32px）：`Terminal` 图标 +「终端」+ shell 徽标（本地 shell basename / 远程 `ssh`）+ workspace 路径
   （本地 `~` 缩写、远程完整 POSIX 路径，tooltip 全路径）+ 退出状态（`终端已退出（{code}）` / 信号）；
   右侧依次是「重启终端」「在系统终端中打开」「关闭终端」图标按钮（带 tooltip 与 `aria-label`，`data-embedded-terminal` 为语言无关锚点）。
@@ -2044,6 +2063,89 @@ busy = streaming                                   // 正在生成
 - 远程真实主机与 Windows / Linux 打包尚未人工验收，已列入 `TODO.md` P0；
 - 文件链接识别、图片粘贴等 xterm 增强未接入。
 
+### 7.16 会话 tab 栏（多运行时并行与侧栏联动）
+
+**定位**：消息区上方的会话 tab 栏是并行会话的主要切换入口；侧边栏保留历史导航与机器/工作区运行中徽标，不再重复列活动会话面板（原 `ActiveSessionsPanel` 已移除）。目标是本机 + 多台远程主机同时运行时，一眼看到并一键切到活动会话，且侧边栏自动定位到对应 session。
+
+**Tab 语义（生命周期与运行时解耦）**
+
+- 一个 tab = 一个已打开的会话：`host? + workspace + sessionFile?` + 当前绑定的 `runtimeId?`。
+- tab 是**渲染层内存状态**（`useSessionTabs` + `lib/session-tabs.ts` 纯函数），**不写 localStorage**；应用重启回到欢迎页；渲染层重载（dev HMR / preload 重建）时根据主进程仍存活的运行时重建 tab。
+- **打开的 tab 保活其绑定运行时**：`useSessionTabs` 在 tabs/runtime 绑定变化时调用 `runtime:set-pinned`（完整存活运行时 id 列表），主进程 `RuntimeManager` 对列表内的运行时不做空闲回收；切 tab 直接 `activate`，不重启 pi 进程。关闭 tab / 侧边栏「结束运行」/ 运行时退出后解除保活并回收。
+- **不为 detached tab 保活**：运行时被手动结束时 tab 变 detached（元数据保留），点击时重新 `ensure`（与侧边栏点历史会话同一路径，显示「正在载入会话…」）；tab 元数据不持久化，不写 localStorage。
+- 去重：同一 `host + sessionFile`（符号链接差异用文件名 basename 兜底）只对应一个 tab；未落盘新会话用当前 `runtimeId` 绑定，首次生成落盘后更新同一个 tab 的 `sessionFile`。
+- 从已有 sessionFile 切换到另一个 session（fork / clone / `/new` / `switch_session`）时：旧 tab 保留为 detached（可点击重新 ensure），新会话建新 tab。
+- 运行时被回收 / 结束 / 崩溃：已落盘 tab 保留为 detached；未落盘新会话无法恢复，移除 tab；没有任何运行时且回到欢迎页（非重启 Pi 的过渡态）时清空 tabs。
+- tab 标题/主机徽标从本地与远程会话摘要取（`sessionLabel` 等），回退 `runtime.title` →「新会话」；重命名后随会话列表刷新自动更新。
+
+**布局与视觉**
+
+- 位置：`MainHeader` 下方、chat 区（含错误横幅/对话/输入区）上方；设置页隐藏 `<main>` 时随之一同隐藏但保留状态；欢迎页不渲染。
+- 显示条件：**打开的 tab ≥ 2 时显示**；只剩 1 个 tab 时收起 tab 栏（单会话保持极简与高度）。
+- 高度 **36px**（`py-1` + tab `h-7`）；与顶行合为同一 top chrome：tab 栏可见时 `MainHeader` 隐藏自身底线（`borderless`），由 tab 栏底部 `after` 绝对定位 1px 线（完整 `--border`，不占高度）画整条唯一结构线；不可见时顶行保持原底线。仍不新增第二条分割线。
+- 行内容：状态点（运行中 `emerald-500`、当前空闲弱化前景色、切换/载入中旋转图标）、多机时主机徽标（等宽小字、超长截断）、会话名（单行截断）、workspace 短名（弱化小字）、关闭按钮 `×`（独立按钮，不嵌套在 tab button 里；命中区 24×24）。
+- tab：`h-7`、`min-w-[120px] max-w-[200px]`、`shrink-0`、`rounded-md`；当前 tab 用 `bg-accent` + 底部 2px 强调条 + `aria-selected="true"`；非当前 hover `bg-accent/60`。
+- tab 栏 `overflow-x-auto`（隐藏滚动条，支持滚轮横向滚动）；活动 tab 变化时 `scrollIntoView({ inline: "nearest", block: "nearest" })`。
+- tooltip：完整 `host · workspace` 与会话文件路径。
+- **高度约束**：tab 栏可见时 Composer 视口上限与草稿上限按 §7.11/§7.15 再扣 36px（常规 `100dvh-212`、抽屉 `100dvh-358`、终端 `100dvh-452`）；不可见时不扣。
+
+**打开 / 激活 / 关闭**
+
+- 所有会话打开入口（侧边栏会话、欢迎页继续/最近工作区、新建工作区、组标题 `+`、`/new`、fork、clone、ensure 返回）统一同步为 tab；不重复创建。
+- 点击 tab：绑定运行时存活则 `runtimes.activate(runtimeId)`；detached 则用 `{host, workspace, sessionFile, createDirectory:false}` 重新 `ensure`（进行中 tab 显示 loading 并去重连点）；失败走错误横幅并保留 tab。
+- **关闭 tab（`×`）**：
+  - 运行中（busy）的绑定运行时：弹与侧边栏「结束运行」相同的确认框，确认后 abort + dispose + 移除 tab；取消不改状态。
+  - active 且空闲，且关闭后还有其他 tab：优先选右侧相邻 tab，否则左侧；切换/ensure 相邻 tab 后停止旧运行时并移除旧 tab。
+  - 关闭到只剩 1 个 tab 时 tab 栏自动收起（单会话保持极简）；最后一个会话的结束/回收走侧边栏「结束运行」，回到欢迎页时清空 tabs。
+  - 非 active 且空闲（或 detached）：先停止绑定空闲运行时再移除 tab；detached 直接移除 tab。
+- 侧边栏「结束运行」不清除已落盘 tab（变 detached，可点击重开）；未落盘新会话则移除 tab。
+
+**侧栏定位联动（Tab ↔ Sidebar）**
+
+- App 维护 `SidebarRevealRequest = { seq, host?, workspace, sessionFile? }`；每次 tab 激活（含重复点击当前 tab、关闭后自动切相邻 tab、ensure 成功切过去）递增 `seq` 发出请求。
+- Sidebar 收到请求：
+  1. 机器键 `host ?? "local"` 无条件加入 `expandedMachines`（显式定位覆盖手动收起；用户之后再次手动收起仍生效，直到下次定位/切机器）。
+  2. workspace 作用域键 `workspaceScopeKey(host, workspace)` 从 `collapsedCurrent` 移除并加入 `expanded`（`revealWorkspaceGroupState` 纯函数；兼容远程列表尚未加载完/暂非 current 的兜底）。
+  3. 在状态提交后的 `requestAnimationFrame` 中滚动 `listRef` 内的活动会话行（`SessionItem` 当前行与未落盘「新会话」占位行都带 `data-current-session=""`），使用 `scrollIntoView({ block: "nearest", inline: "nearest" })`；连续请求取消上一个 rAF 只执行最后一次。
+- 目标行尚未出现在 DOM（远程会话列表 loading）时保留 pending；`sessions` / `remoteHosts` 更新出现活动行后自动补滚；列表加载失败则保持分区展开并显示错误/重试，不报错；目标始终不存在时静默结束。
+- Sidebar 接收 `sidebarCollapsed`：折叠时不滚动，但照常更新展开集合；当 `true → false` 展开时自动滚动到活动会话。
+- 反向联动：侧边栏点击会话 → tab 激活 + tab 栏把活动 tab 滚入可视区；同一份 active 状态不两边不同步。
+- 保留现有 `nextAutoExpandMachine` 作为普通活动机器切换的兜底；显式 reveal 优先级更高，可强制展开同机/同分组。
+
+**无障碍与键盘**
+
+- 容器 `role="tablist"` + `aria-label`（走 i18n）；每个 tab `role="tab"` + `aria-selected`；关闭按钮 `aria-label` 含会话名；焦点环 `focus-visible:ring-1`。
+- `←` / `→` 在 tab 间移动并激活，`Home` / `End` 跳首尾（roving tabindex / 焦点跟随）；不劫持 `Ctrl+W`；`Ctrl+Tab` 后续可选。
+- tab 栏不接收流式 `entries` / token 数据，只依赖 `runtimes`、tabs 元数据与会话摘要；`memo` 比较忽略回调引用，确保流式 33ms 重渲染不重绘 tab 栏。
+
+**性能约束**
+
+- 不新增 pi/ssh 子进程（保活的打开 tab 沿用其已有进程，关闭 tab 释放）；只新增低频 `runtime:set-pinned` IPC（tabs/runtime 绑定变化时且签名变化才发），**不转发后台运行时事件**，保持 §7.9/§7.12「只有活动运行时过 IPC」的优化；只渲染活动运行时的一份 `usePiAgent`/ChatView，不挂载隐藏的其它会话视图。
+- **会话快照缓存（`lib/pi-snapshot-cache.ts`）**：切走时在 layout cleanup 同步写入当前会话快照（messages/state/streaming/compacting/dirty/status/models/levels/stats）；切回时 `useLayoutEffect` 在绘制前提交缓存，后台再向主进程确认。缓存键统一按 `host + 文件名`（未落盘新会话无稳定键，不写缓存）；恢复时流式态取活动运行时的权威 `streaming`，`stats` 无条件随缓存恢复（缓存为 null 也清旧值）。缓存干净（离开时无任务、非流式/压缩）且 `get_state` 的 `sessionFile` / `messageCount` 未变、非流式时**跳过 `getMessages`**（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿主因）；否则重新拉取并 reset；缓存写入放在 `refreshStats()` 之后避免把上一会话统计写进新快照。缓存仅内存 LRU 6 个会话，不写 localStorage/Pi 配置。
+- 切换 tab 的加载成本：保活运行时为 `get_state`/`getModels`/`getThinkingLevels` 轻量校验（命中干净缓存时无 `getMessages`）；detached tab 重新 `ensure`。
+- 联动只发生在激活时：O(1) 查询 + 一次 rAF 滚动，不监听 scroll 事件、不做持续 DOM 查询。
+
+**实现文件**
+
+- `src/renderer/src/lib/session-tabs.ts`（+ `.test.ts`）：tab 模型、与运行时同步/合并/去重、detached 处理、关闭后选相邻 tab、reveal 状态辅助
+- `src/renderer/src/hooks/useSessionTabs.ts`：tab 状态、与 `runtimes`/会话摘要同步、`openTab` / `activateTab` / `closeTab`
+- `src/renderer/src/components/SessionTabs.tsx`：tablist UI、横向滚动、键盘与 ARIA
+- `App.tsx`：接入 tab 栏、统一所有打开会话入口绑定 tab、关闭/确认协调、`SidebarRevealRequest`、Composer `tabsVisible` 高度补偿
+- `Sidebar.tsx` / `SessionItem.tsx` / `WorkspaceGroup.tsx`：移除活动会话面板；reveal 请求展开机器/分组并滚动 `data-current-session`；保留运行中徽标与 `nextAutoExpandMachine`
+- `lib/workspace-prefs.ts`：新增 `revealWorkspaceGroupState` 纯函数
+- `lib/sidebar-activity.ts`：保留 `countRunningRuntimes` / `nextAutoExpandMachine`；删除活动面板专用的 `selectActiveRuntimes`
+- `src/shared/i18n.ts`：新增 `tabs.*`（区域名、关闭、运行中/载入中等）中英成对文案
+
+**验收要点**
+
+1. 本机 + 多台远程机器多个打开/运行中会话时，tab 栏显示全部已打开会话及运行状态点/主机徽标，点击 tab 立即切换（存活运行时 activate、detached 重新 ensure）。
+2. 点击 tab 后侧边栏自动展开对应机器与 workspace 分组并滚动到活动会话，活动行高亮；重复点击当前 tab 也能重新定位。
+3. 侧边栏折叠时点 tab 不自动展开侧栏；展开侧边栏后自动定位到活动会话。
+4. 关闭 idle tab 切相邻 tab；关闭 busy tab 先确认；关闭到只剩 1 个 tab 时 tab 栏收起；侧边栏结束最后一个运行时回到欢迎页并清空 tabs；关闭后无残留进程。
+5. 远程会话列表加载中/失败后重试，出现目标行后自动完成侧栏定位；未落盘新会话可定位到占位行。
+6. tab 栏只在 ≥2 tab 显示；单会话无额外高度；880×600 + 终端/抽屉/补全面板/多行草稿不把输入框顶出窗口。
+7. 流式输出期间 tab 栏不随 token 重渲染；不产生后台事件 IPC；不改动空闲回收。
+
 ## 8. 状态管理（Renderer）
 
 三个 hook，职责互不重叠：
@@ -2057,6 +2159,12 @@ busy = streaming                                   // 正在生成
   没有运行时 → 欢迎页（§7.10.1）；已有运行时（渲染层重载 / dev HMR）→ 直接接上。
 - `health` 是首屏唯一必拉的数据（欢迎页也要用它判断 `pi` 是否可用与家目录）；
   `App` 因此优先读这一份，`usePiAgent` 在 `runtimeId === ""` 时不再重复拉。
+
+**`useSessionTabs`（会话 tab 状态，§7.16）**
+
+- 状态：`tabs`（打开会话的有序元数据：id / host / workspace / sessionFile / runtimeId / title）、`activeTabId`、`openingTabId`（detached tab 重新 ensure 期间的加载态）。
+- 同步：`runtimes` 变化时根据 `runtimeId` / `host+sessionFile` 去重并绑定/解绑，未落盘新会话首条消息落盘后原地更新 tab；从已落盘会话切到新会话（fork/clone/`new`/`switch_session`）时旧 tab detached、新会话建新 tab；没有运行时且回到欢迎页时清空 tabs。
+- 动作：`openTarget`（打开/激活会话并建/绑定 tab）、`activateTab`（存活运行时 activate，detached 则 ensure）、`closeTab`（busy 走确认，idle 切相邻或回欢迎页）；`tabs`/`runtimes` 变化时把存活绑定 id 列表经 `runtimeApi.setPinned` 发给主进程保活（§7.16）；不持久化、不转发后台事件。
 
 **`usePiAgent(runtimeId)`（单个运行时的会话与流式）**
 

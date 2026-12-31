@@ -206,6 +206,7 @@ function IconAction({
  * 主区顶行。
  *
  * @param props.minimal 欢迎页形态：不画分割线，只保留设置入口与窗口按钮。
+ * @param props.borderless 隐藏自身的底部结构线（由紧随其后的会话 tab 栏在底部画线，§7.16）。
  * @param props.view 当前视图，决定左侧按钮是「折叠侧栏」还是「返回对话」。
  * @param props.sidebarCollapsed 侧栏是否已折叠（决定折叠按钮图标与 tooltip 文案）。
  * @param props.hasLeftColumn 左侧是否存在栏内容；macOS 无左栏时要给红绿灯让位。
@@ -219,6 +220,7 @@ function IconAction({
  */
 export function MainHeader({
   minimal = false,
+  borderless = false,
   view,
   sidebarCollapsed,
   hasLeftColumn,
@@ -233,6 +235,8 @@ export function MainHeader({
 }: {
   /** 欢迎页形态：无分割线，只留设置入口与窗口按钮。 */
   minimal?: boolean;
+  /** 会话 tab 栏可见时隐藏顶行自身底线（整条唯一结构线改画在 tab 栏底部）。 */
+  borderless?: boolean;
   view: "chat" | "settings";
   sidebarCollapsed: boolean;
   /** 左侧是否有栏内容（侧栏或设置导航）。macOS 折叠后需要给红绿灯留位。 */
@@ -287,8 +291,9 @@ export function MainHeader({
         "drag-region relative z-20 flex h-11 shrink-0 select-none items-center bg-background px-2",
         // 让位量也走过渡：否则侧栏收起时按钮会瞬移到 0，点击目标在动画期间跑掉。
         "transition-[padding] duration-200 ease-out",
-        // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线。
-        !minimal && "border-b border-border",
+        // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线；
+        // 会话 tab 栏可见时把结构线让到 tab 栏底部（borderless），顶行与 tab 栏合为同一 top chrome。
+        !minimal && !borderless && "border-b border-border",
         // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
         // 第一个按钮正好压在系统红绿灯上 —— 这里让出 92px（灯组右缘 ≈ 67px）。
         isMac && !hasLeftColumn && "pl-[92px]",

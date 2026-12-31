@@ -818,6 +818,13 @@ export interface RuntimeApi {
   ): Promise<{ info: RuntimeInfo; state: SessionState }>;
   /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
   setActive(runtimeId: string | null): Promise<void>;
+  /**
+   * 标记需要保活的运行时（打开的会话 tab）。
+   *
+   * 主进程对列表内的运行时不做空闲回收（§7.16）；关闭 tab / 结束运行时释放。
+   * 渲染层每次 tabs 绑定变化时发送完整列表，主进程只接受当前真实存在的 id。
+   */
+  setPinned(runtimeIds: string[]): Promise<void>;
 
   /** 读取传输状态（首次绑定运行时补齐，避免界面显示「未连接」）。 */
   getStatus(runtimeId: string): Promise<TransportStatus>;

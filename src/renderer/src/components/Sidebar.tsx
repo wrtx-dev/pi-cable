@@ -23,15 +23,22 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
+import { sameSessionFile } from "@renderer/lib/session-tabs";
 import { groupByWorkspace, localMachineScope } from "@renderer/lib/session-groups";
+import {
+  countRunningRuntimes,
+  nextAutoExpandMachine,
+  type SidebarRevealRequest,
+} from "@renderer/lib/sidebar-activity";
 import {
   expandWorkspaceGroupState,
   isWorkspaceGroupOpen,
+  revealWorkspaceGroupState,
   toggleWorkspaceGroupState,
   workspaceScopeKey,
   type WorkspaceGroupPrefs,
 } from "@renderer/lib/workspace-prefs";
-import type { RemoteHostSummary } from "@shared/types";
+import type { RemoteHostSummary, RuntimeInfo } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -91,6 +98,9 @@ function SidebarInner({
   onNewInWorkspace,
   running,
   onCloseRuntime,
+  runtimes,
+  sidebarCollapsed,
+  revealRequest,
   busy,
   platform,
 }: {
@@ -154,6 +164,12 @@ function SidebarInner({
   running: Set<string>;
   /** 结束某个会话的运行（先确认再中止）。 */
   onCloseRuntime: (path: string) => void;
+  /** 全部运行时（含本机与远程），用于分区运行中徽标（§7.7）。 */
+  runtimes: RuntimeInfo[];
+  /** 侧边栏是否折叠（折叠时 tab 激活不滚动，展开后补定位，§7.16）。 */
+  sidebarCollapsed: boolean;
+  /** tab 激活发出的侧栏定位请求（§7.16）。 */
+  revealRequest?: SidebarRevealRequest | null;
   busy: boolean;
   platform: string | undefined;
 }): JSX.Element {
@@ -168,6 +184,9 @@ function SidebarInner({
     expanded: readExpanded(),
     collapsedCurrent: new Set(),
   }));
+
+  /** 运行中会话按机器 / 工作区的计数，用于分区标题徽标。 */
+  const runtimeCounts = useMemo(() => countRunningRuntimes(runtimes), [runtimes]);
 
   // 非当前分组的展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
   useEffect(() => {
@@ -278,6 +297,8 @@ function SidebarInner({
       loading?: boolean;
       /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
       currentFile?: string;
+      /** 该机器下正在运行的会话数（折叠时也能在标题看到）。 */
+      runningCount: number;
     }> = [
       {
         key: "local",
@@ -287,6 +308,7 @@ function SidebarInner({
         // 本机分区的当前会话文件同样只取本机作用域：远程活动时传 undefined，
         // 否则多机渲染会拿远端 sessionFile 去比对本机会话条目。
         currentFile: localScope.currentSessionFile,
+        runningCount: runtimeCounts.byMachine.get("local") ?? 0,
       },
     ];
 
@@ -308,6 +330,7 @@ function SidebarInner({
         currentFile: isActiveHost ? activeRuntime?.sessionFile : undefined,
         error: remote.ok === false ? remote.error : undefined,
         loading: remote.loading === true,
+        runningCount: runtimeCounts.byMachine.get(remote.host) ?? 0,
       });
     }
 
@@ -320,15 +343,120 @@ function SidebarInner({
     homeDir,
     localScope.currentSessionFile,
     remoteHosts,
+    runtimeCounts,
     t,
   ]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
+  /** 上一次活动运行时所在的机器键：仅在真正换机器时自动展开，不干扰手动收起。 */
+  const lastActiveMachineRef = useRef<string | null>(null);
+  /** 待滚入视口的 reveal 目标（远程列表未到达时保留，后续更新补滚，§7.16）。 */
+  const revealTargetRef = useRef<SidebarRevealRequest | null>(null);
+  /** reveal 滚动的 rAF 句柄（连续请求只保留最后一次）。 */
+  const revealRafRef = useRef<number | null>(null);
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
     saveExpandedMachines(expandedMachines);
   }, [expandedMachines]);
+
+  // 活动运行时换到另一台机器时，自动展开那台机器的分区（§7.7）。
+  // 依赖只有 activeMachineKey：用户在同一次会话中手动收起当前机器区块时不会被重新弹开；
+  // 切到其它机器再切回来才重新展开。
+  const activeMachineKey = activeRuntime ? activeRuntime.host ?? "local" : null;
+  useEffect(() => {
+    const transition = nextAutoExpandMachine(lastActiveMachineRef.current, activeMachineKey);
+    lastActiveMachineRef.current = transition.nextKey;
+    if (!transition.expand || activeMachineKey === null) return;
+    setExpandedMachines((previous) =>
+      previous.has(activeMachineKey) ? previous : new Set(previous).add(activeMachineKey),
+    );
+  }, [activeMachineKey]);
+
+  /**
+   * 把侧栏滚动容器内的活动会话行滚入视口。
+   *
+   * 只查询 `listRef` 内部的 `[data-current-session]`（当前会话行或未落盘新会话占位），
+   * 不会触发主区滚动；返回是否找到并滚动。
+   *
+   * @returns 找到目标行并执行滚动时 true。
+   */
+  const scrollToCurrentSession = (): boolean => {
+    if (sidebarCollapsed) return false;
+    const pending = revealTargetRef.current;
+    if (pending === null) return false;
+    // 远程主机列表失败时目标行永远不会出现：清掉 pending，避免后续会话刷新时滚到别的行。
+    if (pending.host) {
+      const remote = remoteHosts?.find((item) => item.host === pending.host);
+      if (remote?.ok === false) {
+        revealTargetRef.current = null;
+        return false;
+      }
+    }
+    const container = listRef.current;
+    if (!container) return false;
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-current-session]")];
+    // 按 host/workspace/sessionFile 精确匹配目标行（不能用泛化的第一个 active 行：
+    // 远程列表晚到时可能已经切到别的会话）。
+    const row = rows.find((item) => {
+      if (pending.sessionFile === undefined) {
+        return (
+          (activeRuntime?.host ?? undefined) === (pending.host ?? undefined) &&
+          activeRuntime?.workspace === pending.workspace &&
+          item.dataset.sessionPath === undefined
+        );
+      }
+      return sameSessionFile(item.dataset.sessionPath, pending.sessionFile);
+    });
+    if (!row) return false;
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
+  };
+
+  /**
+   * 计划一次 reveal 滚动（双 rAF 等展开状态提交到 DOM）。
+   */
+  const scheduleRevealScroll = (): void => {
+    if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    revealRafRef.current = requestAnimationFrame(() => {
+      revealRafRef.current = requestAnimationFrame(() => {
+        revealRafRef.current = null;
+        if (revealTargetRef.current === null) return;
+        if (scrollToCurrentSession()) revealTargetRef.current = null;
+      });
+    });
+  };
+
+  // 显式定位请求（tab 激活 / 关闭后切相邻 tab，§7.16）：
+  // 展开目标机器分区与 workspace 分组，并滚动到活动会话行。
+  useEffect(() => {
+    if (!revealRequest) return;
+    revealTargetRef.current = revealRequest;
+    const machineKey = revealRequest.host ?? "local";
+    setExpandedMachines((previous) =>
+      previous.has(machineKey) ? previous : new Set(previous).add(machineKey),
+    );
+    const scopeKey = workspaceScopeKey(revealRequest.host, revealRequest.workspace);
+    setPrefs((previous) => revealWorkspaceGroupState(scopeKey, previous));
+    scheduleRevealScroll();
+    // scheduleRevealScroll 使用当次渲染的 sidebarCollapsed；仅在 seq 变化时触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest]);
+
+  // 目标行晚到（远程列表加载完成 / 会话刷新）或侧栏从折叠恢复时补滚。
+  useEffect(() => {
+    if (sidebarCollapsed || revealTargetRef.current === null) return;
+    scheduleRevealScroll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, remoteHosts, sidebarCollapsed]);
+
+  // 卸载时取一次 rAF。
+  useEffect(
+    () => () => {
+      if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    },
+    [],
+  );
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
@@ -352,6 +480,10 @@ function SidebarInner({
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
           open={isOpen(prefKey, group.isCurrent)}
+          runningCount={runtimeCounts.byWorkspace.get(prefKey) ?? 0}
+          runningLabel={t("sidebar.runningCount", {
+            count: String(runtimeCounts.byWorkspace.get(prefKey) ?? 0),
+          })}
           currentSessionFile={currentFile}
           // 当前组默认展开，也允许点击收起（切走后按普通分组的展开集合处理）。
           onToggle={() => toggleGroup(prefKey, group.isCurrent)}
@@ -433,6 +565,10 @@ function SidebarInner({
                 label={machine.label}
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
+                runningCount={machine.runningCount}
+                runningLabel={t("sidebar.runningCount", {
+                  count: String(machine.runningCount),
+                })}
                 open={expandedMachines.has(machine.key)}
                 onAdd={
                   machine.host && onNewRemoteWorkspace

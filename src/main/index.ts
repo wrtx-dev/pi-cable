@@ -838,11 +838,23 @@ function registerRuntimeHandlers(): void {
     await Promise.all(targets.map((info) => recycleIfIdle(info.id)));
   };
 
+  ipcMain.handle(IPC_RUNTIME.SET_PINNED, (_event, runtimeIds: unknown) => {
+    // 渲染层传来的列表不可信：只接受字符串数组，且 manager 内只保留真实存在的 id。
+    if (!Array.isArray(runtimeIds)) return;
+    manager.setPinnedRuntimeIds(
+      runtimeIds.slice(0, 1000).filter((id): id is string => typeof id === "string"),
+    );
+  });
+
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
     // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
     // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
-    if (runtimeId && !manager.get(runtimeId)) return;
+    const entry = runtimeId ? manager.get(runtimeId) : undefined;
+    if (runtimeId && !entry) return;
     activeRuntimeId = runtimeId;
+    // 活动会话面板直接 activate 已有运行时不经过 ensure；本机切 workspace 时
+    // 同步 lastWorkspace，否则下次启动仍回到旧 workspace（评审发现）。
+    if (entry && !entry.host) await store.setLastWorkspace(entry.workspace);
     // 认领即解除保护窗口：之后由「活动运行时」这层身份保护它（回收永远跳过活动项）。
     if (runtimeId) manager.acknowledge(runtimeId);
     await recycleIdleExcept(activeRuntimeId);
@@ -1678,6 +1690,35 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getForkMessages(),
   );
+  // 分叉 / 复制为新会话：Pi 切到新的 sessionFile，运行时描述必须同步并广播，
+  // 否则侧边栏会话键、运行中圆点与会话 tab 都会继续指着旧会话（§7.12、§7.16）。
+  ipcMain.handle(IPC_RUNTIME.FORK, async (_event, runtimeId: string, entryId: unknown) => {
+    // 渲染层不可信（§10）：entryId 必须是字符串，否则当作非法请求。
+    if (typeof entryId !== "string" || entryId === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.fork(entryId);
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      // fork 出来的是无名新会话：标题必须一起清掉，否则会挂着父会话名。
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null, title: null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
+  ipcMain.handle(IPC_RUNTIME.CLONE, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.clone();
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
   ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getTree(),
   );

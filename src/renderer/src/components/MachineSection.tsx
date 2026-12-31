@@ -18,6 +18,8 @@ import { cn } from "@renderer/lib/utils";
  * @param props.label 分区标题：本机显示「本机」，远程显示主机名。
  * @param props.remote 是否远程主机（决定是否带 `SSH` 标签）。
  * @param props.count 该机器下的会话总数（收起时也能看出有多少东西被藏起来）。
+ * @param props.runningCount 该机器下运行中的会话数（>0 时在标题上显示绿色徽标，折叠也可见）。
+ * @param props.runningLabel 运行中徽标的 tooltip。
  * @param props.open 是否展开。
  * @param props.onToggle 折叠 / 展开回调。
  * @param props.onRefresh 有值时显示刷新按钮（远程会话列表不会自己过期）。
@@ -31,6 +33,8 @@ export function MachineSection({
   label,
   remote,
   count,
+  runningCount = 0,
+  runningLabel,
   open,
   onToggle,
   onAdd,
@@ -43,6 +47,8 @@ export function MachineSection({
   label: string;
   remote: boolean;
   count: number;
+  runningCount?: number;
+  runningLabel?: string;
   open: boolean;
   onToggle: () => void;
   onAdd?: () => void;
@@ -96,8 +102,20 @@ export function MachineSection({
             SSH
           </span>
         ) : null}
-        <span className="ml-auto shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/60">
-          {count === 0 ? "" : count}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {runningCount > 0 ? (
+            <span
+              data-machine-running={runningCount}
+              title={runningLabel}
+              className="flex items-center gap-0.5 font-mono text-2xs tabular-nums leading-none text-emerald-600 dark:text-emerald-400"
+            >
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+              {runningCount}
+            </span>
+          ) : null}
+          <span className="font-mono text-2xs tabular-nums text-muted-foreground/60">
+            {count === 0 ? "" : count}
+          </span>
         </span>
       </button>
 

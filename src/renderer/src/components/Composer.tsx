@@ -88,6 +88,7 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
  * @param props.terminalOpen 内嵌终端面板是否打开（输入框下方的终端按钮）。
  * @param props.terminalAvailable 当前是否有可启动内嵌终端的活动运行时 / workspace。
+ * @param props.tabsVisible 顶部会话 tab 栏是否可见（可见时视口上限多扣 36px，§7.16）。
  * @param props.onToggleTerminal 切换内嵌终端面板。
  * @param props.onNotice 一次性轻提示（恢复排队消息 / 无排队可恢复）。
  */
@@ -114,6 +115,7 @@ export function Composer({
   history = [],
   terminalOpen = false,
   terminalAvailable = true,
+  tabsVisible = false,
   onToggleTerminal,
   onNotice,
 }: {
@@ -155,6 +157,8 @@ export function Composer({
   terminalOpen?: boolean;
   /** 当前是否可启动内嵌终端。 */
   terminalAvailable?: boolean;
+  /** 顶部会话 tab 栏是否可见（可见时输入区视口上限多扣 36px）。 */
+  tabsVisible?: boolean;
   /** 切换内嵌终端面板；省略时不显示按钮。 */
   onToggleTerminal?: () => void;
   /** 轻提示回调（与 App 顶部成功提示同一入口）。 */
@@ -345,7 +349,7 @@ export function Composer({
     // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方；
     // 内嵌终端打开时按剩余视口动态限制草稿高度，保证输入框不会被终端顶出窗口（§7.11 / §7.15）。
     const terminalLimit = terminalOpen
-      ? Math.max(46, Math.min(MAX_HEIGHT_PX, window.innerHeight - 416 - 140))
+      ? Math.max(46, Math.min(MAX_HEIGHT_PX, window.innerHeight - 416 - (tabsVisible ? 36 : 0) - 140))
       : MAX_HEIGHT_PX;
     const limit = dense ? DENSE_MAX_HEIGHT_PX : terminalLimit;
     element.style.height = "0px";
@@ -353,7 +357,7 @@ export function Composer({
     element.style.height = `${next}px`;
     // 内容超过上限时允许内部滚动。
     element.style.overflowY = element.scrollHeight > limit ? "auto" : "hidden";
-  }, [dense, terminalOpen]);
+  }, [dense, tabsVisible, terminalOpen]);
 
   // 内容变化 / 窗口高度变化后重算高度，保证粘贴大段文本时也能正确伸缩。
   useEffect(() => {
@@ -633,10 +637,16 @@ export function Composer({
         // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
         // 内嵌终端打开（且抽屉未开）时再扣掉 240px 终端高度，避免输入区被终端盖住。
         dense
-          ? "max-h-[calc(100dvh-322px)]"
+          ? tabsVisible
+            ? "max-h-[calc(100dvh-358px)]"
+            : "max-h-[calc(100dvh-322px)]"
           : terminalOpen
-            ? "max-h-[calc(100dvh-416px)]"
-            : "max-h-[calc(100dvh-176px)]",
+            ? tabsVisible
+              ? "max-h-[calc(100dvh-452px)]"
+              : "max-h-[calc(100dvh-416px)]"
+            : tabsVisible
+              ? "max-h-[calc(100dvh-212px)]"
+              : "max-h-[calc(100dvh-176px)]",
       )}
     >
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-col">
