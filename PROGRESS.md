@@ -2981,6 +2981,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
     - 优化前：live 存活运行时切换约 617ms；空闲 tab（被回收）重新 ensure 约 2.06s；
     - 优化后：两个 tab 绑定运行时均保活（`runtimeApi.list()` 保持两个）；切大会话约 116ms（含 8ms CDP 轮询）、切小会话约 43ms；无 `[role=alert]` 错误；关闭非活动 tab 后对应运行时被回收（列表只剩另一个）且无报错。
   - 独立评审（§16.4，subagent `reviewer` 只读）：可合入 develop；3 条 P2：① 恢复缓存误用旧 `streaming`（后台跑完后切回会误走 steer）② `stats` 混淆（缓存 null 未清旧值 / 写缓存误用旧 `statsRef`）③ 未落盘会话可能写入 `new:rt-N` 无效缓存占 LRU 槽位；已全部修复（streaming 取 `runtimeInfo.streaming`、`setStats(cached.stats)` 无条件、缓存写入改到 `refreshStats()` 之后并返回新鲜值、`sessionSnapshotKey` 未落盘返回 null 不写/不读）。
+  - CI（临时分支 `ci/develop-gate` 触发 Run 52924385497，`develop` @ `e8fc901`）：Validate / Package macOS（dmg+zip）/ Package Windows（Setup+zip+MSIX）/ Package Linux（deb+rpm+zip）全部 success；Publish GitHub Release 条件不满足按预期跳过。
   - 未验证项：多台真实远程主机下的保活/快照切换表现（沿用 `TODO.md` P0 多机项）；未做 React Profiler 级别的逐组件耗时记录。
 
 ### M107 会话 tab 栏与侧栏定位联动（2026-12-23）
