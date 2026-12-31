@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-31（M111：发布 0.3.0 准备——版本号 0.2.2→0.3.0 并重写发布说明；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-31（M111：发布 0.3.0——版本号 0.2.2→0.3.0、重写发布说明、合入 master、tag v0.3.0、GitHub Actions Run 52997530408 全绿、GitHub Release v0.3.0 上线 11 资产；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -106,7 +106,7 @@
 | M108 切换 tab 性能优化 | 打开 tab 绑定的运行时常驻保活（`runtime:set-pinned`），切 tab 不重启 pi 进程；会话快照缓存（LRU 6）layout 阶段先上屏，干净缓存 + messageCount/sessionFile 未变时跳过 `getMessages`；修复大会话切 tab 卡顿（实测 1035 条消息：live 切换 ~617ms→~116ms / 小会话 ~43ms；detached 原 ~2.1s） | 已完成（lint/test/package、dev CDP 实测；多机真实远程见 TODO P0） |
 | M109 扩展 UI 抽屉改版 | 抽屉卡片/头部/底部与 Composer 统一视觉；长题干预设折叠 4 行 + 展开/收起；选项/输入交互区固定在题干滚动区外（常规不滚动，超上限或极矮窗口被压缩时兜底内部滚动，底栏固定）；选项无边框圆角行 + 单选/多选标记 + 高亮 Check；输入题包边框容器；头部队列提示；widget compact + 空会话贴底；补纯函数与单测 | 已完成 |
 | M110 流式中扩展命令路由 | 生成中扩展 `/命令` 不再误走 steer/follow-up（Pi 拒绝排队）；按扩展命令列表路由到 `prompt` 立即执行 + 异常回退；补纯函数单测与提示文案 | 已完成 |
-| M111 发布 0.3.0 准备 | 0.2.1 之后的增量含新功能（内嵌终端 / 会话 tab 栏 / 用户消息导航 / Windows 支持等），版本号由预置的 0.2.2 改为 0.3.0；重写 `docs/release-0.3.0.md`（补齐 M85–M110 变更与验证口径）；HEAD `9e3a455` 复跑 lint / test / package 与打包产物启动验证 | 进行中（发布动作与 CI 结果待记录） |
+| M111 发布 0.3.0 | 0.2.1 之后的增量含新功能（内嵌终端 / 会话 tab 栏 / 用户消息导航 / Windows 支持等），版本号由预置的 0.2.2 改为 0.3.0；重写 `docs/release-0.3.0.md`（补齐 M85–M110 变更与验证口径）；合并 `develop` → `master`（`4272df7`），打 tag `v0.3.0`，推送 `release/0.3.0` 触发 GitHub Actions Run 52997530408（validate + macOS / Windows+MSIX / Linux + publish-release 全 success），GitHub Release `v0.3.0` 自动上线（11 个资产） | 已完成 |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -3028,7 +3028,13 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - `docs/release-0.2.2.md` 严重过期（日期 2026-12-22，只覆盖到 M84，验证数字仍为 74 文件 / 549 例，且写着未触发三平台流程）→ 重命名为 `docs/release-0.3.0.md` 并重写（补齐内嵌终端、tab 栏、切换性能、用户消息导航、扩展 UI 抽屉、流式扩展命令路由、Windows / 远程、退出清理等全部变更与验证口径）；
   - 版本号语义：0.2.2 原标为 patch 但增量属 minor → `package.json` / `package-lock.json` 版本改为 0.3.0（0.2.2 从未发布，无兼容成本）。
 - 验证：`npm run lint` 通过；`npm test` 92 文件 / 665 passed + 6 skipped 全绿；`npm run package` 成功。
-- 状态：发布动作（合并 master、tag `v0.3.0`、推送 `release/0.3.0`、CI 与 GitHub Release）待执行后回填。
+- 发布执行（2026-12-31）：
+  - 预验证：临时分支 `ci/pre-0.3.0` 触发 Run 52990815351（`develop` @ `4cb5af8`），Validate / macOS / Windows+MSIX / Linux 全 success，Publish 按预期跳过；
+  - 合并：`develop` → `master`（`--no-ff`，合并节点 `4272df7`），打注释 tag `v0.3.0` 并推送；核对 `master..develop` 为空、`develop..master` 仅合并节点；
+  - 发布 CI：推送 `release/0.3.0` 触发 Run **52994101349**，其中 Package macOS 因 GitHub hosted runner 容量被取消（注解 `The job was not acquired by Runner of type hosted even after multiple attempts`，基础设施问题，非代码失败）；删除并重建 `release/0.3.0`（仍指向 `4272df7`）重试 **Run 52997530408**：Validate / Package macOS / Package Windows / Package Linux / Publish GitHub Release 全部 success；
+  - GitHub Release `v0.3.0` 已上线（<https://github.com/wrtx-dev/pi-cable/releases/tag/v0.3.0>），11 个资产：`Pi.Cable-0.3.0-arm64.dmg`、`Pi.Cable-darwin-arm64-0.3.0.zip`、`PiCableSetup.exe`、`Pi.Cable-win32-x64-0.3.0.zip`、`PiCable-0.3.0-full.nupkg`、`RELEASES`、`Pi.Cable-0.3.0-x64.msix`、`pi-cable-msix-cert.cer`、`pi-cable_0.3.0_amd64.deb`、`pi-cable-0.3.0-1.x86_64.rpm`、`Pi.Cable-linux-x64-0.3.0.zip`；
+  - 发布后 `develop` 仍与 `origin/develop` 一致；**`master` 已包含到 `4cb5af8`**（发布合并节点 `4272df7`）。
+- 状态：已完成。
 
 ### M109 扩展 UI 抽屉改版（2026-12-24）
 
@@ -3601,6 +3607,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-31 | **发布 0.3.0（M111）**：`chore/release-0.3.0` 将版本号 0.2.2 改为 0.3.0 并重写发布说明，合入 `develop`（`4cb5af8`）；`develop` 合入 `master`（`--no-ff`，`4272df7`）；打 tag `v0.3.0`；推送 `release/0.3.0` 触发 Run **52994101349**（macOS 因 hosted runner 容量被取消，基础设施问题），删除重建 release 分支重试 **Run 52997530408**（validate + 三平台打包 + publish-release 全 success）；GitHub Release `v0.3.0` 自动上线（11 个资产）。**`master` 已包含到 `4cb5af8`**（发布合并节点 `4272df7`） | `develop` @ `4cb5af8` → `master` @ `4272df7`，tag `v0.3.0`，branch `release/0.3.0` |
 | 2026-12-18 | **发布 0.2.1（M78）**：`chore/release-v0.2.1` 版本号升到 0.2.1 并合入 `develop`（`79f1f50`），`develop` 合入 `master`（`ab46db6`）；打 tag `v0.2.1`；`release/0.2.1` 触发 **Run 50138919493**（validate + 三平台打包 + publish-release 全 success），GitHub Release `v0.2.1` 自动上线（11 个资产）。首次 run 50137926822 因 macOS arm64 runner 容量排队取消，重建 release 分支重试成功。 | `develop` @ `79f1f50` → `master` @ `ab46db6`，tag `v0.2.1`，branch `release/0.2.1` |
 | 2026-12-18 | **0.2.0 发布到 GitHub Releases（M75）**：新增 `publish-release` job 并合并到 `master`（`27bc3a5`）；重打 tag `v0.2.0`；`release/0.2.0` 重建触发 **Run 50126382413**，全部 job success；GitHub Release `v0.2.0` 上线（11 个资产），`publish-release` 自动创建 Release 并上传全部平台安装包与 MSIX 证书公钥。 | `develop` @ `4d93dd9` → `master` @ `27bc3a5`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-18 | **发布 0.2.0**：合并 `develop`（`c1fe4d2`）到 `master`（`--no-ff`，发布合并节点 `65a8b9c`）并推送；打 `v0.2.0` 标签；创建/推送 `release/0.2.0` 触发 GitHub Actions **Run 50119156647**（`validate` + `package-macos` + `package-windows` + `package-linux` 全 success），产出 artifacts：`pi-cable-macos`（236MB，sha256 `e363d10e…`）、`pi-cable-windows`（412MB，sha256 `7528415b…`）、`pi-cable-windows-msix`（145MB，sha256 `8a929a38…`）、`pi-cable-linux`（310MB，sha256 `13f7b6ce…`）。发布前修复：npm 10 lock 同步（`@types/react@19.3.4`）、Linux CI 错误注解捕获、RPM 4.18 `%mkbuilddir` spec 源路径（`resources/rpm/spec.ejs`）；`release/*` 触发条件统一。门禁：lint / test 67 文件 511 例 / package 通过，本地 mac `npm run make` + MSIX stage-only 通过；初版 tag 在失败 run 后于修复提交上重打（尚未对外分发）。 | `develop` @ `c1fe4d2` → `master` @ `65a8b9c`，tag `v0.2.0`，branch `release/0.2.0` |
