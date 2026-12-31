@@ -2308,7 +2308,9 @@ export function App(): JSX.Element {
         stats={controller.stats}
         workspace={workspace}
         homeDir={health?.homeDir}
-        onRefresh={controller.refreshStats}
+        onRefresh={async () => {
+          await controller.refreshStats();
+        }}
         onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
 

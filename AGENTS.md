@@ -2121,7 +2121,7 @@ busy = streaming                                   // 正在生成
 **性能约束**
 
 - 不新增 pi/ssh 子进程（保活的打开 tab 沿用其已有进程，关闭 tab 释放）；只新增低频 `runtime:set-pinned` IPC（tabs/runtime 绑定变化时且签名变化才发），**不转发后台运行时事件**，保持 §7.9/§7.12「只有活动运行时过 IPC」的优化；只渲染活动运行时的一份 `usePiAgent`/ChatView，不挂载隐藏的其它会话视图。
-- **会话快照缓存（`lib/pi-snapshot-cache.ts`）**：切走时在 layout cleanup 同步写入当前会话快照（messages/state/streaming/compacting/dirty/status/models/levels/stats）；切回时 `useLayoutEffect` 在绘制前提交缓存，后台再向主进程确认。缓存干净（离开时无任务、非流式/压缩）且 `get_state` 的 `sessionFile` / `messageCount` 未变、非流式时**跳过 `getMessages`**（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿主因）；否则重新拉取并 reset。缓存仅内存 LRU 6 个会话，不写 localStorage/Pi 配置。
+- **会话快照缓存（`lib/pi-snapshot-cache.ts`）**：切走时在 layout cleanup 同步写入当前会话快照（messages/state/streaming/compacting/dirty/status/models/levels/stats）；切回时 `useLayoutEffect` 在绘制前提交缓存，后台再向主进程确认。缓存键统一按 `host + 文件名`（未落盘新会话无稳定键，不写缓存）；恢复时流式态取活动运行时的权威 `streaming`，`stats` 无条件随缓存恢复（缓存为 null 也清旧值）。缓存干净（离开时无任务、非流式/压缩）且 `get_state` 的 `sessionFile` / `messageCount` 未变、非流式时**跳过 `getMessages`**（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿主因）；否则重新拉取并 reset；缓存写入放在 `refreshStats()` 之后避免把上一会话统计写进新快照。缓存仅内存 LRU 6 个会话，不写 localStorage/Pi 配置。
 - 切换 tab 的加载成本：保活运行时为 `get_state`/`getModels`/`getThinkingLevels` 轻量校验（命中干净缓存时无 `getMessages`）；detached tab 重新 `ensure`。
 - 联动只发生在激活时：O(1) 查询 + 一次 rAF 滚动，不监听 scroll 事件、不做持续 DOM 查询。
 

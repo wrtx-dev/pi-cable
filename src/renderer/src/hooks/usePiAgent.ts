@@ -255,8 +255,8 @@ export interface PiAgentController {
   cycleThinkingLevel: (direction: CycleDirection) => Promise<CycleLevelResult>;
   /** 重新扫描会话列表。 */
   refreshSessions: () => Promise<void>;
-  /** 重新读取会话统计（切换会话、压缩后）。 */
-  refreshStats: () => Promise<void>;
+  /** 重新读取会话统计（切换会话、压缩后）；返回最新值供缓存写入。 */
+  refreshStats: () => Promise<SessionStats | null>;
   /** 清除错误提示。 */
   clearError: () => void;
   /** 读取工具执行状态，供工具卡片使用。 */
@@ -277,7 +277,7 @@ export interface PiAgentController {
 export function usePiAgent(
   runtimeId: string,
   remote = false,
-  runtimeInfo?: { host?: string; sessionFile?: string; busy?: boolean },
+  runtimeInfo?: { host?: string; sessionFile?: string; busy?: boolean; streaming?: boolean },
 ): PiAgentController {
   const [chat, dispatch] = useReducer(chatReducer, initialChatState);
   const [status, setStatus] = useState<TransportStatus>({ phase: "idle" });
@@ -418,12 +418,15 @@ export function usePiAgent(
   /**
    * 读取并同步会话统计（§7.9）。
    */
-  const refreshStats = useCallback(async () => {
-    if (runtimeId === "") return;
+  const refreshStats = useCallback(async (): Promise<SessionStats | null> => {
+    if (runtimeId === "") return null;
     try {
-      setStats(await window.runtimeApi.getSessionStats(runtimeId));
+      const next = await window.runtimeApi.getSessionStats(runtimeId);
+      setStats(next);
+      return next;
     } catch {
       // 统计失败不影响主流程，保留上一次的值。
+      return null;
     }
     // `runtimeId` 必须进依赖：少了它，闭包停在挂载时那个 id（启动瞬间是空串），
     // 于是 `if (runtimeId === "") return` 永远命中 —— 状态栏的 ctx / 缓存 / 累计 token
@@ -490,7 +493,9 @@ export function usePiAgent(
       const latestSession = sessionRef.current;
       if (!latestSession) return;
       const file = latestSession.sessionFile ?? leaveSessionFile;
-      const key = sessionSnapshotKey(leaveHost, file, leaveRuntimeId);
+      const key = sessionSnapshotKey(leaveHost, file);
+      // 未落盘新会话没有稳定会话标识，不写缓存（避免永久占用 LRU 槽位）。
+      if (key === null) return;
       setSessionSnapshot(key, {
         messages: chatRef.current.entries.map((entry) => entry.message),
         state: latestSession,
@@ -512,21 +517,26 @@ export function usePiAgent(
   // ---- 快照缓存：切换运行时先用缓存同步渲染，避免大会话切 tab 卡顿（§7.16）----
   useLayoutEffect(() => {
     if (runtimeId === "") return;
-    const key = sessionSnapshotKey(runtimeInfo?.host, runtimeInfo?.sessionFile, runtimeId);
+    const key = sessionSnapshotKey(runtimeInfo?.host, runtimeInfo?.sessionFile);
+    if (key === null) return;
     const cached = getSessionSnapshot(key);
     if (!cached) return;
     // 在绘制前提交，避免先闪一帧上一个会话的消息。
+    // 流式态用活动运行时的权威 streaming（缓存里的值可能是离开时的旧态：
+    // 例如后台跑完后切回，若沿用旧 streaming=true，输入框会误走 steer）。
     dispatch({
       type: "reset",
       entries: cached.messages,
-      streaming: cached.streaming,
+      streaming: runtimeInfo?.streaming === true,
       compacting: cached.compacting,
     });
     setStatus(cached.status);
     setSession(cached.state);
     setModels(cached.models);
     setThinkingLevels(cached.thinkingLevels);
-    if (cached.stats !== null) setStats(cached.stats);
+    // 必须无条件设置：缓存 stats 为 null 时也要清掉上一个会话的统计，
+    // 否则快速切到首次载入的会话会短暂显示上一个会话的数据。
+    setStats(cached.stats);
     setThroughput(idleThroughput);
     turnStartedAtRef.current = null;
     // 仅在 runtimeId 变化时应用；缓存键变化（新会话落盘）由后续加载/清理处理。
@@ -560,7 +570,7 @@ export function usePiAgent(
     let cancelled = false;
     loadInFlightRef.current = true;
     pendingBashResultsRef.current = [];
-    const loadKey = sessionSnapshotKey(loadHost, initialSessionFile, loadRuntimeId);
+    const loadKey = sessionSnapshotKey(loadHost, initialSessionFile);
 
     /**
      * 拉取该运行时的完整快照。
@@ -571,7 +581,7 @@ export function usePiAgent(
      * 则跳过 `getMessages`（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿的主要来源）。
      */
     const load = async (): Promise<void> => {
-      const cachedAtStart = getSessionSnapshot(loadKey);
+      const cachedAtStart = loadKey === null ? undefined : getSessionSnapshot(loadKey);
       // 没有缓存才先清旧统计；有缓存时保留缓存里的统计直到刷新完成，避免状态卡闪空。
       if (!cachedAtStart) setStats(null);
       try {
@@ -587,7 +597,7 @@ export function usePiAgent(
         ]);
         if (cancelled) return;
 
-        const cached = getSessionSnapshot(loadKey);
+        const cached = loadKey === null ? undefined : getSessionSnapshot(loadKey);
         // 只有「离开时无任务、界面未在流式/压缩、状态未变」的干净缓存才能跳过
         // getMessages；其余（后台跑过 / 正在生成 / 刚 fork 等）必须重新拉取。
         const canReuseCached =
@@ -619,18 +629,6 @@ export function usePiAgent(
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
         loadedRuntimeRef.current = loadRuntimeId;
-        // 写入/刷新缓存（切回时即使缓存是旧的也可先上屏；可以复用则省去 getMessages）。
-        setSessionSnapshot(loadKey, {
-          messages: messages ?? cached?.messages ?? [],
-          state,
-          streaming: state.isStreaming,
-          compacting: state.isCompacting === true,
-          dirty: false,
-          status: currentStatus,
-          models: nextModels,
-          thinkingLevels: levels,
-          stats: statsRef.current,
-        });
 
         // 加载期间完成的 `!command` 在 `reset` 之后按顺序补进新列表。
         const pendingBash = pendingBashResultsRef.current.splice(0);
@@ -644,7 +642,23 @@ export function usePiAgent(
           });
         }
 
-        await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+        // 先刷统计再写缓存：避免把上一个会话的 statsRef 写进新会话的快照。
+        const freshStats = await refreshStats();
+        if (cancelled) return;
+        if (loadKey !== null && state.sessionFile !== undefined) {
+          setSessionSnapshot(loadKey, {
+            messages: messages ?? cached?.messages ?? [],
+            state,
+            streaming: state.isStreaming,
+            compacting: state.isCompacting === true,
+            dirty: false,
+            status: currentStatus,
+            models: nextModels,
+            thinkingLevels: levels,
+            stats: freshStats,
+          });
+        }
+        await Promise.all([refreshSessions(), refreshPaletteSources()]);
       } catch (error) {
         if (cancelled) return;
         setStatus({

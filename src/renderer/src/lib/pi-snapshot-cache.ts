@@ -51,19 +51,18 @@ const snapshots = new Map<string, SessionSnapshot>();
  * 构造会话快照缓存键。
  *
  * 已落盘会话用 `host + 文件名`：文件名含唯一 uuid，且能容忍 `/tmp` 与 `/private/tmp`
- * 这类符号链接造成的完整路径写法差异；未落盘新会话用 runtimeId（进程级唯一，不可跨重启复用）。
+ * 这类符号链接造成的完整路径写法差异。未落盘新会话无法稳定标识（runtimeId 重启后不复用），
+ * 不写缓存，返回 null。
  *
  * @param host 远程主机；本机为 undefined。
  * @param sessionFile 会话文件路径（未落盘时 undefined）。
- * @param runtimeId 当前运行时 id（仅未落盘新会话兜底）。
- * @returns 稳定缓存键。
+ * @returns 稳定缓存键；未落盘时 null。
  */
 export function sessionSnapshotKey(
   host: string | undefined,
   sessionFile: string | undefined,
-  runtimeId: string,
-): string {
-  if (!sessionFile) return `new:${runtimeId}`;
+): string | null {
+  if (!sessionFile) return null;
   const normalized = sessionFile.replace(/[\\/]+$/u, "");
   const parts = normalized.split(/[\\/]/u);
   const file = parts[parts.length - 1] ?? normalized;

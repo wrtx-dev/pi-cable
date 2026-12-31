@@ -43,14 +43,14 @@ beforeEach(() => clearSessionSnapshots());
 
 describe("sessionSnapshotKey", () => {
   it("已落盘会话按 host + 文件名作为键（容忍路径分隔符与符号链接目录差异）", () => {
-    expect(sessionSnapshotKey(undefined, "/tmp/a/s.jsonl", "rt-1")).toBe("\u0000s.jsonl");
-    expect(sessionSnapshotKey("box", "C:\\\\x\\\\s.jsonl", "rt-1")).toBe("box\u0000s.jsonl");
-    expect(sessionSnapshotKey(undefined, "/private/tmp/s.jsonl", "rt-9")).toBe("\u0000s.jsonl");
+    expect(sessionSnapshotKey(undefined, "/tmp/a/s.jsonl")).toBe("\u0000s.jsonl");
+    expect(sessionSnapshotKey("box", "C:\\\\x\\\\s.jsonl")).toBe("box\u0000s.jsonl");
+    expect(sessionSnapshotKey(undefined, "/private/tmp/s.jsonl")).toBe("\u0000s.jsonl");
   });
 
-  it("未落盘新会话按 runtimeId 区分", () => {
-    expect(sessionSnapshotKey(undefined, undefined, "rt-3")).toBe("new:rt-3");
-    expect(sessionSnapshotKey("box", undefined, "rt-4")).toBe("new:rt-4");
+  it("未落盘新会话没有稳定键，不写缓存", () => {
+    expect(sessionSnapshotKey(undefined, undefined)).toBeNull();
+    expect(sessionSnapshotKey("box", undefined)).toBeNull();
   });
 });
 
