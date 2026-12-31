@@ -19,6 +19,20 @@ export function isAlreadyProcessing(message: string): boolean {
 }
 
 /**
+ * 是否是 Pi 拒绝「把扩展命令放进 steer / follow_up 队列」的错误。
+ *
+ * Pi 原文：`Extension command "/goal-status" cannot be queued. Use prompt() or
+ * execute the command when not streaming.`（docs/rpc-commands.md#steer / #follow_up；
+ * 扩展命令只能经 `prompt` 执行）。
+ *
+ * @param message 错误文案。
+ * @returns 命中返回 true。
+ */
+export function isExtensionCommandCannotBeQueued(message: string): boolean {
+  return /extension command\s+.*cannot be queued/i.test(message);
+}
+
+/**
  * 剥掉 Electron IPC 包装前缀，留下真正的原因。
  *
  * 渲染层拿到的异常文案形如

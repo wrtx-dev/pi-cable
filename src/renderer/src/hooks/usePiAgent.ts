@@ -14,7 +14,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
 import { shouldRefreshGitBranchAfterTool } from "@renderer/lib/git-branch-refresh";
-import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
+import {
+  isAlreadyProcessing,
+  isExtensionCommandCannotBeQueued,
+  readableIpcError,
+} from "@renderer/lib/pi-errors";
 import {
   getSessionSnapshot,
   sessionSnapshotKey,
@@ -864,13 +868,16 @@ export function usePiAgent(
 
   const send = useCallback(
     async (text: string) => {
-      const trimmed = text.trim();
-      if (runtimeId === "" || !trimmed) return;
+      // 只以 trim 判空；发送给 Pi 的原文保留前后空白/换行 —— 扩展命令与
+      // prompt 模板的识别以第 0 列为准，trim 后再发给 Pi 会让 ` /goal-status`
+      // 这类普通文本被误认成扩展命令（M110 独立评审）。
+      if (runtimeId === "" || text.trim() === "") return;
 
       try {
         // 运行中必须显式声明排队语义（docs/rpc-commands.md#prompt），
         // 这里只处理「没在运行」的情况；生成中由 steer / followUp 负责。
-        await window.runtimeApi.prompt(runtimeId, trimmed);
+        // 扩展命令例外：Composer 路由到 send 后走 prompt（Pi 先执行扩展命令再判流式）。
+        await window.runtimeApi.prompt(runtimeId, text);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // 兜底：本地以为空闲、Pi 其实还在跑（后台生成 / 事件丢失 / 刚切回会话）。
@@ -878,7 +885,7 @@ export function usePiAgent(
         // 正常路径不该走到这里：运行态已由 `get_state` 同步（见 switchSession / load）。
         if (isAlreadyProcessing(message)) {
           try {
-            await window.runtimeApi.steer(runtimeId, trimmed);
+            await window.runtimeApi.steer(runtimeId, text);
             dispatch({ type: "setRunState", streaming: true });
             reportError(new Error("error.sentAsSteer"));
             return;
@@ -894,30 +901,54 @@ export function usePiAgent(
     [reportError, runtimeId],
   );
 
-  const steer = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      try {
-        await window.runtimeApi.steer(runtimeId, trimmed);
-      } catch (error) {
-        reportError(error);
+  /**
+   * 生成中排队发送（steer / follow-up）。
+   *
+   * 兜底：如果命令列表没赶上扩展命令注册（或扩展刚卸载），Pi 对扩展命令的
+   * 排队调用会返回 `Extension command ... cannot be queued`；此时改走无
+   * `streamingBehavior` 的 `prompt` 重试（扩展命令在 Pi 侧先于流式检查执行，见 M110）。
+   */
+  const queueOrExecuteExtension = useCallback(
+    async (text: string, error: unknown): Promise<void> => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isExtensionCommandCannotBeQueued(message)) {
+        try {
+          // 保留原文（不 trim）：只有原文确实以 `/命令` 开头时 Pi 才会执行扩展命令；
+          // 前导空白 / 尾随换行属于普通文本，不应因 trim 回退而被当成扩展命令。
+          await window.runtimeApi.prompt(runtimeId, text);
+          return;
+        } catch (retryError) {
+          reportError(retryError);
+          return;
+        }
       }
+      reportError(error);
     },
     [reportError, runtimeId],
   );
 
-  const followUp = useCallback(
+  const steer = useCallback(
     async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
+      if (text.trim() === "") return;
       try {
-        await window.runtimeApi.followUp(runtimeId, trimmed);
+        await window.runtimeApi.steer(runtimeId, text);
       } catch (error) {
-        reportError(error);
+        await queueOrExecuteExtension(text, error);
       }
     },
-    [reportError, runtimeId],
+    [queueOrExecuteExtension, runtimeId],
+  );
+
+  const followUp = useCallback(
+    async (text: string) => {
+      if (text.trim() === "") return;
+      try {
+        await window.runtimeApi.followUp(runtimeId, text);
+      } catch (error) {
+        await queueOrExecuteExtension(text, error);
+      }
+    },
+    [queueOrExecuteExtension, runtimeId],
   );
 
   const clearQueue = useCallback(async (): Promise<QueuedMessages | null> => {
