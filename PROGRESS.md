@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-24（M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
+最后更新：2026-12-31（M111：发布 0.3.0 准备——版本号 0.2.2→0.3.0 并重写发布说明；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -80,7 +80,7 @@
 | M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
 | M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
 | M84 折叠目录 hover 遮挡指示条 | 当前 workspace 目录收起后，鼠标悬停的 `hover:bg-accent` 背景块盖住左侧 3px 当前竖条：Tooltip 包裹层 `relative` 在 ::before 之后绘制；给竖条加 `before:z-10 before:pointer-events-none`（§7.7） | 已完成 |
-| M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
+| M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`（后续 M111 因增量含新功能改为 0.3.0，文档重命名为 `docs/release-0.3.0.md`）；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
 | M86 设置 › 关于页 | 设置页新增「关于」分类（Info 图标，排最后）：品牌块（图标 / 名称 / 版本 / MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本，全部由主进程 `app:info` 与 `health()` 提供）、项目主页地址与复制诊断信息；不打开外部链接、不写配置；`window.piApi.appInfo()` 新增（§7.6、§10） | 已完成 |
 | M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
 | M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
@@ -106,6 +106,7 @@
 | M108 切换 tab 性能优化 | 打开 tab 绑定的运行时常驻保活（`runtime:set-pinned`），切 tab 不重启 pi 进程；会话快照缓存（LRU 6）layout 阶段先上屏，干净缓存 + messageCount/sessionFile 未变时跳过 `getMessages`；修复大会话切 tab 卡顿（实测 1035 条消息：live 切换 ~617ms→~116ms / 小会话 ~43ms；detached 原 ~2.1s） | 已完成（lint/test/package、dev CDP 实测；多机真实远程见 TODO P0） |
 | M109 扩展 UI 抽屉改版 | 抽屉卡片/头部/底部与 Composer 统一视觉；长题干预设折叠 4 行 + 展开/收起；选项/输入交互区固定在题干滚动区外（常规不滚动，超上限或极矮窗口被压缩时兜底内部滚动，底栏固定）；选项无边框圆角行 + 单选/多选标记 + 高亮 Check；输入题包边框容器；头部队列提示；widget compact + 空会话贴底；补纯函数与单测 | 已完成 |
 | M110 流式中扩展命令路由 | 生成中扩展 `/命令` 不再误走 steer/follow-up（Pi 拒绝排队）；按扩展命令列表路由到 `prompt` 立即执行 + 异常回退；补纯函数单测与提示文案 | 已完成 |
+| M111 发布 0.3.0 准备 | 0.2.1 之后的增量含新功能（内嵌终端 / 会话 tab 栏 / 用户消息导航 / Windows 支持等），版本号由预置的 0.2.2 改为 0.3.0；重写 `docs/release-0.3.0.md`（补齐 M85–M110 变更与验证口径）；HEAD `9e3a455` 复跑 lint / test / package 与打包产物启动验证 | 进行中（发布动作与 CI 结果待记录） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -3014,6 +3015,20 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 独立评审（§16.4，subagent `reviewer` 只读，2 轮）：第二轮指出发送链 trim 与原文识别不一致 + 回退未记历史（已改为原文发送/回退 + sendSteer/sendFollowUp 记历史）；第三轮指出 `recordHistory` 仍 trim 导致 ↑ 重放丢空白（已改为存原文/按原文去重）；最终 `No issues found`。
   - 未验证项：真实扩展（`/goal-status` 实际 handler）的运行时行为沿用现有扩展环境；未新增人工验收项。
 - 状态：已完成。
+
+### M111 发布 0.3.0 准备（2026-12-31）
+
+- 评估结论（§15.5 提升 master 门禁逐条核对）：
+  1. 双通道自测：M105 / M107 / M108 / M109 / M110 均记录 dev + 打包产物 CDP 实测 → 通过（Linux / macOS 实跑仍列 TODO P0 人工项）；
+  2. 独立评审：M105 / M107 / M108 / M109 / M110 均有 subagent reviewer 记录且最终无阻断 → 通过；
+  3. lint / test / package 三绿 + 产物启动：HEAD `9e3a455` 复跑 `npm run lint` 通过、`npm test` 92 文件 / 665 passed + 6 skipped（671 例）全绿、`npm run package` 成功、打包 `Pi Cable.exe` 启动后 CDP 页面标题 `Pi Cable` 正常加载（临时进程与目录已清理）→ 通过；
+  4. PROGRESS 里程碑与 TODO 同步：M109 / M110 已入表，未验证项均在 `TODO.md` P0 → 通过；
+  5. 用户明确同意：2026-12-31 用户选择 0.3.0 版本号并指示「先补齐再发布」→ 通过。
+- 发现并处理的发布前阻塞项：
+  - `docs/release-0.2.2.md` 严重过期（日期 2026-12-22，只覆盖到 M84，验证数字仍为 74 文件 / 549 例，且写着未触发三平台流程）→ 重命名为 `docs/release-0.3.0.md` 并重写（补齐内嵌终端、tab 栏、切换性能、用户消息导航、扩展 UI 抽屉、流式扩展命令路由、Windows / 远程、退出清理等全部变更与验证口径）；
+  - 版本号语义：0.2.2 原标为 patch 但增量属 minor → `package.json` / `package-lock.json` 版本改为 0.3.0（0.2.2 从未发布，无兼容成本）。
+- 验证：`npm run lint` 通过；`npm test` 92 文件 / 665 passed + 6 skipped 全绿；`npm run package` 成功。
+- 状态：发布动作（合并 master、tag `v0.3.0`、推送 `release/0.3.0`、CI 与 GitHub Release）待执行后回填。
 
 ### M109 扩展 UI 抽屉改版（2026-12-24）
 
