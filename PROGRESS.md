@@ -4,7 +4,7 @@
 > `AGENTS.md` 说「应该做到什么」，这里说「已经做到什么、验证到哪一步、还差什么」。
 > 结果只写「通过 / 失败 / 未验证」，不写「基本完成」。
 
-最后更新：2026-12-18（M77：过程展开时冻结贴底跟随，保持 scrollTop）
+最后更新：2026-12-31（M111：发布 0.3.0 准备——版本号 0.2.2→0.3.0 并重写发布说明；M110：流式中扩展命令误走 steer/follow-up 修复；M109：扩展 UI 抽屉视觉与长题干预设折叠；M108：切换 tab 性能优化——打开 tab 保活绑定运行时 + 会话快照缓存；M107：顶部会话 tab 栏与侧栏定位联动（取代 M106 侧栏活动面板），已完成；M106：侧边栏「活动会话」快捷面板 + 机器/工作区运行中徽标 + 活动机器自动展开；M105：Windows 本地运行验证与修复（`pi.cmd` 启动 / PATH 分隔符 / 行尾门禁 / 单测跨平台）；M104：修复远程工作区出现在本机列表；M103：支持 Windows OpenSSH 服务器；M102：修复 @ 补全看不到新文件；M101：取消实验限制、拆分特性分支合入 develop；M100：分支未合并代码独立审计与逐项修复；M99：重开会话保留压缩前完整历史；M98：顶栏按钮 hover 背景统一 28×28；M97：修复吸顶过程标题遮挡「回到底部」按钮；M96：胶囊收窄至约 32px、数字上下排列 + 分隔线；M95：用户导航按对话区高度动态切形态 + 纵向窄胶囊；M94：用户消息导航少量用纵向指示块；M93：用户消息快速导航；M92：Alt+Up 召回排队消息；M91：内嵌终端入口与发送提示调整；M90：agent 切分支即时刷新；M89：内嵌终端）
 
 ---
 
@@ -73,6 +73,40 @@
 | M68 设置 › SSH + 自定义主机 | 独立 SSH 设置页；自定义 SSH 主机（名称/主机地址/端口/用户/密码/私钥证书）新增/编辑/删除；密码 safeStorage 加密存 userData/ssh-credentials.json；所有 ssh 调用统一走 ssh-targets（端口/用户/-i/askpass/accept-new）；`npm run dev` 别名（§4.2、§7.6） | 已完成（真实主机密码/证书连接见 TODO P0 人工项） |
 | M67 图标改版 v6 | 原图标 π 缩在左下角看不清：改为粗缆线自己走成占满画面的 π（圆角拐角 + 末端小钩），左下插头格放大到 296 并在格内放加粗 π 呼应（§17.2、§17.4） | 已完成 |
 | M73 GitHub Actions 发行打包 | `.github/workflows/release-package.yml`：`release/*` 分支触发，三平台打包（macOS dmg+zip / Windows Squirrel Setup+zip+MSIX / Linux deb+rpm+zip），Windows 额外产出 MSIX（MakeAppx + signtool，自签或 secrets 正式证书）；本地 `npm run make` 验证 mac 产物与 `package-msix --stage-only` 清单 | 已完成（2026-12-18 release/0.2.0 首次三平台 + MSIX 全量构建通过） |
+| M78 0.2.1 发布 | 版本号 0.2.0 → 0.2.1（patch），新增 `docs/release-0.2.1.md`；合并 M76/M77 到 `master`（`ab46db6`），打 tag `v0.2.1`，推送 `release/0.2.1` 触发 GitHub Actions Run 50138919493 全绿；GitHub Release `v0.2.1` 自动上线（11 个资产） | 已完成 |
+| M79 退出清理残留子进程 | 单次 Cmd+Q 后仍有 `ssh` 探测 / `pi` CLI / `pi --version` 或 Pi 启动竞态产生的子进程存活（PPID=1），触发 macOS 26/27「应用仍在后台运行」提示：新增统一子进程登记表（SIGTERM→SIGKILL、整组 kill、退出清理等待）、`RuntimeManager.disposed`、`PiService.startGeneration`、before-quit 清理状态机（§16.4 独立评审修复 7 条） | 已完成 |
+| M80 生成中 `!command` + 英文斜杠命令 | 回合运行中可直接执行 `!command`（绕过 steer/follow-up 走 RPC `bash`，不打断当前生成；占位/提示同步切换）；`/` 面板应用动作标签统一为英文斜杠命令名（`/compact` `/copy` `/export` `/fork` `/clone` `/tree` `/reload` `/trust` `/session` `/new` `/name`），说明保留本地化（§7.1、§7.13） | 已完成 |
+| M81 `!command` 完成卡片进入消息流 | 修复 `!command` 完成后临时 `BashCard` 一直钉在输入框上方、新消息只能插在其前面且界面闪烁：正常结束后追加为 `bashExecution` 消息条目（与历史重载同构），按时间顺序留在消息流；空态 / 非空不再因残留卡片切换渲染树（§7.1、§7.13） | 已完成 |
+| M82 顶行显示当前 Git 分支 | 主区顶行中间新增只读 Git 分支胶囊（分支图标 + 分支名；游离 HEAD 用 commit 图标 + 7 位短 commit），无仓库时隐藏；主进程只读解析 `.git/HEAD`（向上找根、worktree `.git` 指针、bare、detached），远程经 `runSsh` 只读 `git symbolic-ref` / `rev-parse`；切 workspace / 窗口聚焦 / 生成结束刷新（§7.5、§7.10、§10） | 已完成 |
+| M83 UI 优化：分支位置 / 侧边栏品牌 / 当前目录收起 | Git 分支胶囊从主区顶行移到**输入框右上方**（与工作指示同一行、右缘对齐 Composer；空态随输入框居中）；BrandBar 图标 28→32、名称 18→20 并在侧栏剩余宽度横向居中；当前 workspace 分组支持点击收起（默认展开，本次运行内记忆），其它分组仍默认折叠；同步 AGENTS、README、TODO（§7.1、§7.2、§7.5、§7.7） | 已完成 |
+| M84 折叠目录 hover 遮挡指示条 | 当前 workspace 目录收起后，鼠标悬停的 `hover:bg-accent` 背景块盖住左侧 3px 当前竖条：Tooltip 包裹层 `relative` 在 ::before 之后绘制；给竖条加 `before:z-10 before:pointer-events-none`（§7.7） | 已完成 |
+| M85 0.2.2 版本号与本地 dmg | `package.json` / `package-lock.json` 版本 0.2.1 → 0.2.2（patch），新增 `docs/release-0.2.2.md`（后续 M111 因增量含新功能改为 0.3.0，文档重命名为 `docs/release-0.3.0.md`）；`npm run make:dmg` 产出 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef1…`，hdiutil VALID，Info.plist 0.2.2）；仅本地测试包，未触发三平台 GitHub Release | 已完成 |
+| M86 设置 › 关于页 | 设置页新增「关于」分类（Info 图标，排最后）：品牌块（图标 / 名称 / 版本 / MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本，全部由主进程 `app:info` 与 `health()` 提供）、项目主页地址与复制诊断信息；不打开外部链接、不写配置；`window.piApi.appInfo()` 新增（§7.6、§10） | 已完成 |
+| M87 补全面板方向键滚动 | 斜杠 / `@` 补全面板按方向键移动高亮时，高亮项进入不可见区域后滚动条不跟随（列表容器未随 index 调整 scrollTop）；改为 `useLayoutEffect` 按高亮项与容器矩形调整列表 `scrollTop`，只滚列表自身；补纯函数单测 | 已完成 |
+| M88 Cmd/Ctrl+Enter 按引导/跟进发送 | 输入框选择引导/跟进时，Cmd/Ctrl+Enter 两种发送键配置下都按当前选择路由到 steer / follow_up（空闲时普通发送）；面板打开时不抢组合键、Shift+Enter 仍换行、Alt 组合不发送；提示文案同步 | 已完成 |
+| M90 agent 切分支后即时刷新 | agent 的 `bash` 工具执行 `git switch/checkout` 后，Git 分支胶囊在 `tool_execution_end` 即时刷新（本地每次 bash；远程 git/gh 命令过滤）；主进程 force 绕过旧 in-flight 且旧结果不写缓存；`!command` 远程过滤、streaming 仅结束时兜底 | 已完成 |
+| M89 内嵌终端 | xterm.js + node-pty 在主区底部内嵌终端面板（本机 shell / 远程 ssh），经白名单 IPC 与主进程 PTY 交互；主题/尺寸/流控/回收完整；独立评审 11 项全部修复；M101 拆分合入 develop | 已完成（已合入 develop；待人工验收） |
+| M91 内嵌终端入口与发送提示 | 顶行 `⌨` 恢复系统终端；内嵌终端改由输入框下方页脚独立「终端」按钮开关；发送提示按空闲 / 生成中模式 / 系统显示（macOS Cmd，其它 Ctrl），生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；终端打开时为输入区预留空间，抽屉打开时终端暂时隐藏；M89 旧记录同步校正 | 已完成 |
+| M92 Alt+Up 召回排队消息 | 对齐 TUI `app.message.dequeue`：Alt+Up 调用 `clear_queue`，将 steering + followUp 按空行分隔恢复到当前草稿之前并置光标末尾；无排队/恢复轻提示；补全面板与历史 ↑ 前优先；清空队列按钮、Esc / 停止共用 TUI 规则；失败不误报空队列 | 已完成 |
+| M93 用户消息快速导航 | 参考 ChatGPT / DeepSeek harness：对话区右侧悬浮导航胶囊（≥2 条 user 消息显示固定宽 `当前/总数`，上一条/下一条 + 目录 DropdownMenu）；点击立即跳转到对应 user 消息，滚动/长回答中段/贴底/切会话激活项正确；880×600 不遮气泡与滚动条 | 已完成 |
+| M94 用户消息导航形态 | 少量提问（2–6 条）用纵向指示块（当前项拉长、逐条可点 + Tooltip 预览，无胶囊容器）；≥7 条才用胶囊（上一条/`当前/总数` 目录/下一条）；矮对话区内部滚动防裁切 | 已完成 |
+| M95 用户导航动态形态 | 阈值不再固定 6 条：按当前对话区高度计算指示块容量（600px 约 22 条；880×600 约 14 条），放不下才切胶囊；胶囊保持纵向但宽度收窄（`min-w-11` 约 44px，计数变长自然增宽），右侧预留随胶囊宽度动态加宽 | 已完成 |
+| M96 胶囊数字上下排列 | 胶囊宽度由约 44px 收窄到约 32px（`min-w-8`），当前第几个与总数上下排列、中间 1px 细分隔线；右侧预留最小 52px，4 位以上按位数加宽 | 已完成 |
+| M97 回到底部层级修复 | 「回到底部」按钮 `z-30` 高于吸顶过程折叠标题 `z-20`；矮对话区重叠时按钮不被遮挡且可点击 | 已完成 |
+| M98 顶栏 hover 背景统一 | 图标动作（侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 语言）统一 40×44 命中区 + 28×28 `rounded-md` hover/焦点视觉面（与语言按钮一致）；返回按钮高 28px；窗口按钮保持 44×44 | 已完成 |
+| M99 压缩后完整历史 | 会话重开 / 切回不再用 `get_messages`（模型当前上下文），改由 `get_entries` 按 `leafId→parentId` 重建活动分支：保留压缩前原文、`compaction` 原位转摘要卡、多次压缩保留多张卡；图片缓存延迟拼 data URL / 超大不缓存（M100 审计移除活动运行时清空调用）；`get_entries` 仅缺 `entries` / 明确不支持时降级 | 已完成 |
+| M100 分支审计修复 | 审计整个 `feat/embedded-terminal` 未合并代码（终端后端/UI、Composer/发送、历史/导航），逐项修复并逐项独立复审通过：进程树 PID 复用、PTY ack 超时/定时器、1MiB 字节与分片、stat 诊断、stop 等待 abort + 轮次守卫、焦点安全恢复、终端目标保持、历史异常诊断、导航边界等 | 已完成 |
+| M101 取消实验限制并拆分合入 develop | 显式取消实验分支不得合入限制并更新文档；将原 12 个提交按功能拆成 7 个特性分支（终端/队列/导航/回底层级/顶栏/历史/审计修复）依次从 `develop` 切出、逐分支过 lint/test/package 门禁并 `--no-ff` 合入 develop；修正 M99/M100 记录 | 已完成 |
+| M102 @ 补全强制刷新 | 打开 `@` 面板时 force 绕过 5s 缓存/旧在途扫描（本地+远程），新增文件立即可见；请求序号防旧结果覆盖；补单测 | 已完成 |
+| M103 Windows OpenSSH 服务器 | 连接测试/probe 回退 PowerShell；会话列表/workspace/文件/@/导出/Git/终端/Pi RPC 的 Windows 分支；GBK 错误解码；Windows 路径分组兼容 | 已完成 |
+| M104 远程工作区串入本机列表 | 活动运行时在远程主机时，不再把远端 workspace / sessionFile 传给本机分组，避免本机分区补出远端 workspace 空组或错高亮 | 已完成 |
+| M105 Windows 本地运行 | `windows-spawn.ts`（`pi.cmd` 解析 + 批处理 cmd.exe 转义）；修复 PATH 拼接、终端探测/打开的 Windows 路径与执行别名（wt.exe）；补充 `.gitattributes` LF 归位与 package-lock；Windows 下单测全绿 | 已完成（dev + 打包产物 CDP/隔离会话实测；Linux 打包与 Windows askpass 见 TODO P0） |
+| M106 侧边栏活动会话定位 | 固定「活动会话」快捷面板（跨机器列运行中/当前会话，点击直接 activate）；机器与工作区标题运行中徽标（折叠可见）；活动机器切换自动展开；纯函数 sidebar-activity + 6 例单测 | 已被 M107 取代（删除侧栏活动面板，保留运行中徽标与活动机器自动展开） |
+| M107 会话 tab 栏与侧栏定位联动 | 消息区上方会话 tab 栏（打开会话元数据；≥2 tab 显示；不转发后台事件）；激活 tab 自动展开机器/工作区并滚动侧栏活动会话；关闭确认/相邻切换；删侧栏活动面板；纯函数与 CDP 双通道验收 | 已完成（dev + 打包产物 CDP 实测；真实多远程主机视觉见 TODO P0） |
+| M108 切换 tab 性能优化 | 打开 tab 绑定的运行时常驻保活（`runtime:set-pinned`），切 tab 不重启 pi 进程；会话快照缓存（LRU 6）layout 阶段先上屏，干净缓存 + messageCount/sessionFile 未变时跳过 `getMessages`；修复大会话切 tab 卡顿（实测 1035 条消息：live 切换 ~617ms→~116ms / 小会话 ~43ms；detached 原 ~2.1s） | 已完成（lint/test/package、dev CDP 实测；多机真实远程见 TODO P0） |
+| M109 扩展 UI 抽屉改版 | 抽屉卡片/头部/底部与 Composer 统一视觉；长题干预设折叠 4 行 + 展开/收起；选项/输入交互区固定在题干滚动区外（常规不滚动，超上限或极矮窗口被压缩时兜底内部滚动，底栏固定）；选项无边框圆角行 + 单选/多选标记 + 高亮 Check；输入题包边框容器；头部队列提示；widget compact + 空会话贴底；补纯函数与单测 | 已完成 |
+| M110 流式中扩展命令路由 | 生成中扩展 `/命令` 不再误走 steer/follow-up（Pi 拒绝排队）；按扩展命令列表路由到 `prompt` 立即执行 + 异常回退；补纯函数单测与提示文案 | 已完成 |
+| M111 发布 0.3.0 准备 | 0.2.1 之后的增量含新功能（内嵌终端 / 会话 tab 栏 / 用户消息导航 / Windows 支持等），版本号由预置的 0.2.2 改为 0.3.0；重写 `docs/release-0.3.0.md`（补齐 M85–M110 变更与验证口径）；HEAD `9e3a455` 复跑 lint / test / package 与打包产物启动验证 | 进行中（发布动作与 CI 结果待记录） |
 | M77 过程展开保持 scrollTop | 切换过程分组展开态时冻结自动贴底（`freezeFollowRef`），展开后不再被 ResizeObserver 拉到最底部；双层 rAF 等布局/虚拟列表测量稳定后按真实距离恢复 `following`；`entries` 跟随 effect 同样受冻结保护 | 已完成（dev CDP 实测：展开保持 scrollTop/标题位置，稳定后正确显示「回到底部」；lint/test 通过） |
 | M76 过程折叠区吸顶与收起回位 | `CollapsedSection` 展开后标题条 `sticky top-0` 吸在聊天区顶部，带箭头与「收起」；虚拟列表行改用 `top` 而非 `transform` 以免破坏 sticky；收起后用 `revealCollapsedHeaderScrollTop` 把标题拉回视口顶部；新增 `lib/chat-scroll.ts` 单测 | 已完成（dev + 打包版实测 sticky/滚动回位） |
 | M75 GitHub Release 自动发布 | `.github/workflows/release-package.yml` 新增 `publish-release` job：下载三平台 artifacts 后用 `gh release create/upload` 自动发布/更新 GitHub Releases 页面，notes 取 `docs/release-<version>.md`，`contents: write` 权限，仅 `release/*` 分支触发；2026-12-18 Run 50126382413 四 job 全 success，上线 https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.0（11 个资产） | 已完成 |
@@ -2687,6 +2721,666 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
   - 短会话（折叠时 `scrollHeight 613 == clientHeight`，`following=true`）：展开后 rAF 采样 `scrollTop` 保持 `0`、标题条 `top=110` 不动；稳定后因内容超出视口显示「回到底部」；打包版（`--use-mock-keychain` 隔离测试）结果一致；
   - 长会话：标题在 `top=240` 时展开，`scrollTop` 保持 `366`；滚到 `700` 时标题吸顶 `top=44`；收起后 `scrollTop=562`、标题仍在 `top=44`，不再被 ResizeObserver 拉回底部；打包版复测一致；
   - `npm run lint` 通过；`npm test` 68 文件 / 514 例全绿；`npm run package` 通过。
+
+### M78 0.2.1 发布（2026-12-18）
+
+- 版本号：`package.json` / `package-lock.json` 从 `0.2.0` 升到 `0.2.1`（patch），新增 `docs/release-0.2.1.md`（过程折叠区吸顶 + 展开保持 scrollTop 两项优化，`npm run lint`、`npm test` 68 文件 / 514 例、`npm run package` 通过）。
+- 分支动作：`chore/release-v0.2.1` 合入 `develop`（`79f1f50`）；`develop` `--no-ff` 合入 `master`（`ab46db6`，发布合并节点）；打 annotated tag `v0.2.1`；创建并推送 `release/0.2.1` 触发工作流。
+- CI 发布：Run **50138919493**（`release/0.2.1` @ `ab46db6`）`validate` / `package-macos` / `package-windows` / `package-linux` / `publish-release` 全 success；GitHub Release <https://github.com/wrtx-dev/pi-cable/releases/tag/v0.2.1> 已上线（`draft=false`、`prerelease=false`、11 个资产）。
+  - 首次 Run 50137926822 的 `package-macos` 因 GitHub macOS arm64 runner 容量排队（其余 job 已完成），按 M75 记录的方式删除并重建 `release/0.2.1` 重新触发后成功。
+  - 资产：`Pi.Cable-0.2.1-arm64.dmg`（124,333,474 B，sha256 `06cf1a99…`）、`Pi.Cable-darwin-arm64-0.2.1.zip`（123,478,203 B）、`PiCableSetup.exe`（143,231,488 B）、`Pi.Cable-win32-x64-0.2.1.zip`（147,370,705 B）、`PiCable-0.2.1-full.nupkg`（142,309,473 B）、`RELEASES`（78 B）、`Pi.Cable-0.2.1-x64.msix`（152,552,479 B）、`pi-cable-msix-cert.cer`（762 B）、`pi-cable_0.2.1_amd64.deb`（93,095,560 B）、`pi-cable-0.2.1-1.x86_64.rpm`（103,332,226 B）、`Pi.Cable-linux-x64-0.2.1.zip`（128,671,301 B）；GitHub API 已核对全部 digest，Release 页面与 dmg 下载链接均返回 HTTP 200。
+- 已知限制沿用 0.2.0：macOS dmg/zip 为 ad-hoc 重签未公证；Windows Squirrel 未签名、MSIX 为 CI 自签证书；Microsoft Store 仍未满足上架条件；P0 人工验收项保留在 `TODO.md`。
+### M79 退出时清理全部外部子进程（2026-12-19）
+
+- 现象：macOS 上按一次 Cmd+Q 退出后，系统有时提示「Pi Cable 仍在后台运行」。macOS 26/27 会在应用退出后仍有它派生的进程存活时给出该提示。
+- 根因（实测复现）：
+  1. `before-quit` 只调 `RuntimeManager.disposeAll()`，而 `ssh` 探测 / 会话扫描（最长 30s）、`pi` CLI（`pi mcp login` 最长 300s）、`pi --version`（5s）等一次性子进程不在管理器中；退出后留下 PPID=1 的孤儿。打包产物实测：退出时在途的 `ssh ... 10.255.255.1` 在 app 退出后仍存活。
+  2. `RuntimeManager.disposeAll()` 先清空表再停进程且没有「已退出」标志：在途 `ensure` 的 `reuse()` 遇到 `getState()` 被 `stop()` 拒绝时走「复用失败就重建」，会在退出清理后重新 spawn。
+  3. `PiService.start()` 在 spawn 前有多个 await；退出清理在这段窗口调 `stop()` 时看到 `transport === null` 直接返回，随后 `start()` 仍 spawn。
+- 修复：
+  - 新增 `src/main/child-registry.ts`：登记所有一次性子进程（ssh-exec / pi-cli / probe / remote-files / path-env / pi-transport），`detached` 进程组跟踪（组长退出但孙进程仍在时保留条目并复查），退出时 SIGTERM → 2.3s → SIGKILL 并等待整组消失；`terminating` 后新登记的子进程立即强杀且清理会等其回收；超时/取消路径统一整组 kill；Windows 用 `taskkill /T /F`。
+  - `RuntimeManager` 增加 `disposed` 标志（`disposeAll` 置位后 `ensure` / `reuse` / `create` 一律拒绝），`reuse` 在条目已被摘除或正在退出时不再重建。
+  - `PiService` 增加 `startGeneration` 代际：`start()` 先取代际再停旧进程，`stop()` 递增代际；所有 await 之后及 spawn 前检查，失效即抛 `TransportGoneError`、绝不 spawn；`stopCurrent()` 与外部 `stop()` 分离。
+  - `src/main/index.ts` before-quit 改为清理状态机：首次 `preventDefault` 并行等待 `disposeAll` + `terminateTrackedChildren` + `cleanupRemoteTerminalTempDirs`，完成后 `app.quit()`；重复 Cmd+Q 继续拦住同一轮清理；5s 硬兜底先 `killTrackedChildrenSync()` 再 `app.exit(0)`；启动失败分支同样同步清理。
+  - 单测：`child-registry.test.ts`（组长/孙进程忽略 SIGTERM → 整组升级 SIGKILL、清理期间新登记子进程被回收）、`pi-service.start-race.test.ts`（await 窗口 / 旧 transport 停止窗口 / transport.start 期间被 stop 均不 spawn）、`runtime-manager.test.ts`（`disposeAll` 期间 `getState` 失败 / `create` 启动中 / 清理后再 ensure 均不重建）。
+- 验证：
+  - `npm run lint` 通过；`npm test` 70 文件 / 521 例全绿；`npm run package` 通过。
+  - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 `--user-data-dir` + 自定义不可达主机 `slowhost` 触发在途 ssh 轮询，并建立真实 Pi 运行时 + 正在执行的 `sleep 30` 工具）：退出前确认存在 `ssh ... 10.255.255.1`、`pi`、`/bin/bash -c sleep 30`、`sleep 30`；单次 `app.quit()`（与 Cmd+Q 的 `role: quit` 同一路径）后应用 ~300ms 退出，`ps` 检查以上进程全部消失、无 PPID=1 残留。
+  - dev 通道（`npm start` + 隔离 `--user-data-dir`，真实 Pi 运行时 + `sleep 30`）：退出后应用退出、`ps` 无 `pi` / `sleep 30` / `ssh` 残留；窗口标题与 `window.runtimeApi` 正常、无未捕获异常。
+  - 独立评审（§16.4）：首轮 7 条（进程组孙进程漏杀、Windows 先杀组长导致 `/T` 失效、超时路径只杀组长、清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理删除远程终端脚本竞态、测试覆盖不足）——除「退出清理删除远程终端临时目录」保留既有 §4.2/§7.8 约定外全部修复并补测试；详见审查记录。
+  - 第二轮独立评审（合入 `develop` 后，提交 `c65b07a` 的完整 diff）：4 条已修 ——
+    ① 远程终端启动与退出清理竞态（`mkdtemp` / 写密码文件落在清理快照之后）：`system-actions.ts` 增加退出标志，清理后 `launchMacCommandScript` 在每个 await 后检查并自删半成品目录，`cleanupRemoteTerminalTempDirs` 多轮快照；新增 `main.appQuitting` 中英文案。
+    ② `path-env` 三个 spawn 与 `probe` 的 `pi --version` 未按进程组跟踪：全部改 `detached` + `trackChild(..., { group: true })`，`probe.ts` 由 `execFile` 改为 `spawn` 以便整组强杀与超时/退出清理一致。
+    ③ `probe` / `path-env` 未在 spawn 前检查 `isTerminating()`：补短路，`terminateTrackedChildren` 末尾等待 `pendingKills`，杜绝退出清理完成后又拉起探测进程。
+    ④ 回归测试补齐：新增 `child-registry-retained.test.ts`（组长先退出、孙进程仍存活 → 退出清理仍杀整组）、`child-registry-sync.test.ts`（`killTrackedChildrenSync` 与退出后新登记子进程立即退出）。
+    - 未修 1 条并记为已知限制：Windows 无进程组 / Job Object 支持，父进程先退出时的后代无法用 `taskkill /T` 重新定位（见 §3 平台限制与 `TODO.md` P4）；POSIX 路径完整覆盖。
+  - 第二轮验证：`npm run lint` 通过；`npm test` 72 文件 / 523 例全绿；`npm run package` 通过；打包产物（隔离 user-data-dir + `--use-mock-keychain`）验证 `piApi.health()`（新 spawn 探针）返回 `1.8.0`，建立真实 Pi 运行时 + `sleep 30` + 在途 ssh 后单次 `app.quit()` 无任何残留；dev 通道同样验证 `health()` 正常、退出无残留。
+- 无需求变更（纯缺陷修复）；沿用 `AGENTS.md` §0 / §7.12 / §16。
+
+### M80 生成中执行 `!command` 与英文斜杠命令（2026-12-20）
+
+- 需求：
+  1. 输入框 `!command` 在本轮（turn）生成过程中也能直接执行；
+  2. 斜杠命令全英文，方便键盘操作。
+- 实现：
+  - `lib/bash-input.ts` 新增纯函数 `routeComposerInput(raw, streaming, mode)`：空闲 / 非 prompt 一律 `send`；生成中普通文本按设置走 `steer` / `followUp`，**`!command`（含空 `!`）始终走 `send`**（直接 RPC `bash` / 报缺少命令），不会被当普通文本发给模型；
+  - `Composer` 用该函数分流提交（保留原始文本再判第 0 列 `!`，防止先 trim 绕过保护）；生成中空输入占位符提示 `!command` 可直接执行，输入 `!` 时右下提示切换为「直接执行、不打断本轮」（`composer.hintBashStreaming`）；
+  - `App` 移除「生成中拒绝 `!command`」的 `rejectBashWhileStreaming` 与 `bash.blockedWhileStreaming` 文案；`sendSteer` / `sendFollowUp` 只负责普通文本，`sendMessage` 的 bash 分支在生成中同样可用（同一运行时同时只跑一条）；`!command` 状态按 `runtimeId` 保存，切换会话不会把结果/中止串到别的运行时；
+  - `composer-palette.ts` 的 `APP_ACTIONS` 增加英文 `command` 字段（对齐 TUI：`compact/copy/export/fork/clone/tree/reload/trust/session/new/name`），标签一律渲染为 `/${command}`；右侧说明改为「当前语言描述 · 应用动作（本机执行）」；过滤同时匹配英文命令名、动作 id（如 `rename`、`sessionInfo`）与本地化说明；与 Pi 命令同名时精确输入让应用动作排前；新增 `parseAppActionInput` 支持键盘直输 `/compact <说明>`（预填压缩确认框）与 `/name <名称>`（预填重命名框）；
+  - 同步 `AGENTS.md` §7.1（生成中 `!command`、英文斜杠命令标签/过滤/键盘直输、第 0 列规则、按运行时卡片）与 §7.13（英文命令名约定、`!command` 状态）。
+- 验证：
+  - `npm run lint` 通过；`npm test` 72 文件 / **532 例全绿**（新增 `routeComposerInput` 6 例、`buildSlashItems` 英文标签/过滤/说明/同名优先 4 例、`parseAppActionInput` 2 例）；`npm run package` 通过。
+  - 独立评审（§16.4）：发现 5 条（跨运行时 `!command` 卡片串会话高、`!` 占位符分支不可见、前导空白规则不一致、`/compact <说明>` / `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分）均已在同一分支修复并补测；修复后双通道复验见下。
+  - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi，CDP 驱动）：中文界面输入 `/` 显示 `/compact`、`/copy`…`/name` 英文标签与中文说明；`/compact dev focus` 回车打开压缩确认框并预填 `dev focus`；发起 6s 流式回合期间空输入框占位符含「!命令可直接执行」，输入 `!echo dev-hi` 后右下提示切为「不影响当前生成」，回车出现 BashCard「执行成功 / hi from bash」且回合仍在生成中，假 pi 日志为 `prompt` → `bash:echo dev-hi`（无 steer / follow-up）。
+  - 打包产物（`out/Pi Cable-darwin-arm64`，隔离 user-data-dir + 同一假 pi）：`/compact focus on errors` 预填压缩框、`/name prefilled-name` 预填重命名框；流式回合中前导空白 `   !echo nope` 按普通文本走 steer（假 pi 日志 `steer:!echo nope`，未被当 bash），随后第 0 列 `!echo packaged2` 直接执行并显示「执行成功」，回合仍在生成；退出后无残留进程。
+
+### M81 `!command` 完成卡片进入消息流（2026-12-20）
+
+- 现象：`!command` 结束后临时 `BashCard` 一直留在页尾（空会话时贴在输入框上方，有消息时仍排在所有消息之后）；有新消息时 ChatView 还要从空态分支切到虚拟列表分支，卡片被重挂、界面闪烁。
+- 修复：
+  - `chat-state.ts` 新增 `appendBashExecution` action：正常结束的 `!command` 结果追加为与 Pi 历史同构的 `bashExecution` 消息条目（`timestamp`、`nextKey` 递增；IPC 失败结果忽略，不伪造无退出码历史消息）；
+  - `usePiAgent` 暴露 `appendBashExecution`；`App` 在结果返回时按 `activeRuntimeRef` 判断：前台正常结果追加条目并清除临时卡片状态；后台完成 / IPC 失败仍保留可关闭卡片兜底；切回加载历史时若 `get_messages` 已带回同一条结果，`bashExecutionMatchesResult` 去重并清除临时卡片；加载快照期间到达的本地结果排队到 `reset` 之后追加，避免被旧快照覆盖；
+  - `BashCard` 支持 `historical` 与可选 `onAbort` / `onDismiss`；`MessageItem` 的 `BashBubble` 改为复用同一 `BashCard`（无关闭按钮、保留截断路径），完成前后外观一致；`runBash` 归一化补 `fullOutputPath`；
+  - 独立评审（§16.4）发现并补修：`!command` 未计入运行时 busy（空闲会话切走会被回收杀掉，已加 `service.isBashRunning()` 到 `canRecycle` / `busy` / `refreshBusy`）、后台完成切回后临时卡片与历史重复（去重）、加载快照覆盖本地结果（排队）、`/clone` / `/fork` 未拦 bash 运行（对齐 `error.branchWhileStreaming`）；
+  - 单测：`chat-state.test.ts` 覆盖完成追加、后续消息排序、IPC 失败忽略、历史去重匹配；`pi-service.bash.test.ts` 覆盖 `fullOutputPath` 与 `isBashRunning`（含 stop 后复位）；`runtime-manager.test.ts` 覆盖 bash 运行中不可回收；同步 `AGENTS.md` §7.1、§7.12、§7.13。
+- 验证：
+  - `npm run lint` 通过；`npm test` 72 文件 / **537 例全绿**；`npm run package` 通过。
+  - 打包产物（隔离 user-data-dir + 假 pi，CDP）：空会话执行 `!echo bug-test` 完成后 `[data-bash-card]` = 0、`[data-bash-history]` = 1，卡片位于消息流顶部（距输入框 539px）；再发送新消息后该卡片 DOM 节点仍 `isConnected`（未重挂），仍为 1 条历史卡片且位于后续消息之前；流式回合中执行 `!echo during-stream` 完成后同样转为历史条目（无 live card），回合继续生成。
+  - dev 通道（`npm start` + 隔离 user-data-dir + 假 pi）：`!echo dev-bug` 完成后 live card = 0、history card = 1，内容与成功状态正确。
+  - 已知限制：流式回合中完成的 `!command` 本地即时追加到当前消息末尾；Pi 在 `agent_end` 时才把同一条 `bashExecution` 补到本轮末尾，若本轮之后还有多段助手消息，切走/重载后该卡片位置可能后移（内容不丢）。
+
+### M82 顶行显示当前 Git 分支（2026-12-20）
+
+- 需求：切分支单独实现；优化 UI，在主区顶行增加当前 workspace 的 Git 分支显示。
+- 实现：
+  - 新增 `src/main/git-branch.ts`：本地只读解析 `.git/HEAD`（向上 64 层找仓库根；支持普通 `.git` 目录、
+    worktree / submodule 的 `.git` 文件 `gitdir:` 指针、bare 仓库、游离 HEAD 7 位短 commit；
+    `.git/HEAD` 读取上限 4KB，分支名去控制字符并限长）；远程 workspace 复用 `runSsh` 只读执行
+    `git symbolic-ref --short -q HEAD` / `git rev-parse --short HEAD`（4s 超时，失败静默）；
+  - 新 IPC `workspace:git-branch`（`window.workspaceApi.gitBranch(runtimeId?, force?)`，只查主进程已有运行时，
+    不接受任意路径；远程 5s TTL + in-flight 合并且只缓存成功结果，本地实时读不写缓存；`force` 跳过远程缓存）；
+  - `MainHeader` 中心区域改为只读分支胶囊（`data-git-branch`）：分支图标 + 等宽分支名，
+    `max-w-full` 截断，游离 HEAD 用 commit 图标与 `data-git-detached`，tooltip 给出完整说明
+    （`titlebar.gitBranch` / `titlebar.detachedHead` 中英）；非 git / 探测失败 / 欢迎页不渲染；
+  - `App` 在活动运行时 / workspace 变化、窗口 `focus`、生成态切换、本地 `!command` 完成（`!git switch` 不改
+    streaming 单独刷新）时强制刷新，结果按 `runtimeId + workspace` 绑定防止切会话时短暂显示旧仓库分支；
+  - 独立评审（§16.4）发现并修复：`!command` 切分支不刷新（加 nonce）、远程缓存吞掉显式刷新且缓存失败 / 本地结果挤占远程缓存（加 `force` 且只缓存远程成功）、`readSmallFile` 的 stat→readFile TOCTOU（改句柄 stat + 有界 read）、损坏 `.git` 指针会回退外层父仓库（三态解析并立即返回 null）；
+  - 同步 `AGENTS.md` §5、§7.1、§7.5、§10 与 README；新增 `src/main/git-branch.test.ts`（8 例，含 worktree 相对/绝对指针、bare、detached、损坏指针、HEAD 缺失/超限、远程输出解析）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **73 文件 / 545 例全绿**；`npm run package` 通过。
+  - dev 通道（隔离 user-data-dir + 假 pi + `/tmp` 假仓库，CDP）：顶行显示 `main` 胶囊，`title` 为
+    「当前 Git 分支：main」；修改 `.git/HEAD` 为 `feature/demo` 后触发窗口 `focus`，胶囊更新为
+    `feature/demo`；改成 commit hash 后更新为 `abcdef1` 且带 `data-git-detached`，title 为
+    「游离 HEAD（detached）：abcdef1」；窗口缩到 880×600 时胶囊居中不溢出（scrollWidth=880）。
+  - 打包产物（隔离 user-data-dir + 假 pi，CDP）：加载当前 `pi-cable` 仓库会话后顶行显示
+    `feat/ui-git-branch`，title 为「当前 Git 分支：feat/ui-git-branch」，无横向溢出（1180→1180）。
+  - 未验证项：远程 workspace 的 Git 分支真实主机探测（仅单测解析远程输出），已记入 `TODO.md` P0。
+
+### M83 Git 分支位置与侧边栏 UI 优化（2026-12-21）
+
+- 需求：分支胶囊放在输入框右上方（顶行中间不明显）；优化侧边栏：当前会话所在目录也可收起；侧边栏上方 logo 与软件名放大，且 Pi Cable 在剩余宽度内横向居中。
+- 实现：
+  - 新增 `GitBranchBadge.tsx`：分支胶囊从 `MainHeader` 移到 App 输入区上方一行（与 `WorkIndicator` 同行；右缘对齐 Composer 卡片右缘；空态输入框居中时随之移动）；tooltip 文案键改为 `composer.gitBranch` / `composer.detachedHead`；`MainHeader` 中部恢复留空；
+  - `BrandBar`：`AppMark` 32px + `Pi Cable` 20px（`t-display`/`text-xl`/600），`justify-center` 在侧栏剩余宽度内横向居中，底部留白略增；
+  - `Sidebar`：新增 `lib/workspace-prefs.ts`（`isWorkspaceGroupOpen` / `toggleWorkspaceGroupState` / `expandWorkspaceGroupState` / `workspaceScopeKey`）与合并状态 `{expanded, collapsedCurrent}` —— 当前 workspace 默认展开但点击标题可收起（再次点击恢复；本次运行内记忆），非当前分组仍默认折叠、持久化 `expanded`；切换时同步清理冲突集合，状态键按「主机 + 路径」隔离（本机纯路径兼容旧存储）；当前分组被收起时点击 `+` 或出现未落盘新会话会自动展开；`WorkspaceGroup` 当前组恢复 hover 底色；
+  - 独立评审（§16.4）发现并修复：两个折叠集合互相冲突、当前组收起时新建会话占位被折叠隐藏、AGENTS 当前组 hover 规则旧文案、多主机同路径键冲突、BrandBar/App/Sidebar 注释与 TODO 更新记录；
+  - 同步 `AGENTS.md` §2.2 / §5 / §7.1 / §7.2 / §7.5 / §7.7、README、TODO。
+- 验证：
+  - `npm run lint` 通过；`npm test` **74 文件 / 549 例全绿**（新增 `workspace-prefs.test.ts` 4 例，覆盖冲突集合序列、跨主机作用域与强制展开）；`npm run package` 通过。
+  - dev + 打包产物（隔离 user-data-dir + 假 pi + `/tmp` 会话，CDP）：分支胶囊位于输入框右上方且右缘 = Composer 右缘（1078=1078），与 Composer 间距正常；品牌行图标 32px、名称 20px，整组中心 = 侧栏中心（120=120）；点击当前目录组标题 `aria-expanded` true→false、`grid-template-rows: 0fr`，窗口 1180 无横向溢出。
+
+### M84 折叠目录 hover 遮挡左侧指示条（2026-12-22）
+
+- 现象：当前会话所在目录被收起后，鼠标移到目录行上时，`hover:bg-accent` 背景块盖住左侧 3px 当前 workspace 指示条。
+- 根因：当前竖条是容器 `::before`（绝对定位、默认层级），而组标题外层的 `Tooltip` 包裹层是 `relative` 且位于 DOM 后部，悬停底色绘制在其上。
+- 修复：当前竖条追加 `before:z-10 before:pointer-events-none`，压在 hover 底色之上且不拦截指针事件；同步 `AGENTS.md` §7.7 视觉规则。
+- 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run package` 通过；dev 通道（隔离 user-data-dir + 假 pi + CDP）收起当前目录后悬停目录行截图确认：hover 圆角底色保留，左侧竖条完整可见，tooltip 正常。
+
+### M85 版本 0.2.2 与本地测试 dmg（2026-12-22）
+
+- 版本号：`package.json` / `package-lock.json` 从 `0.2.1` 升到 `0.2.2`（patch）；新增 `docs/release-0.2.2.md`，汇总 0.2.1 之后的退出清理、流式 `!command`、英文斜杠命令、Git 分支显示、侧边栏折叠/品牌优化与 hover 指示条修复。
+- 分支：`chore/release-v0.2.2`（从 `develop` 切出）；未合并 `master`、未打 tag、未触发 GitHub Release 工作流。
+- 验证：`npm run lint` 通过；`npm test` 74 文件 / 549 例全绿；`npm run make:dmg` 成功；产物 `out/make/dmg/arm64/Pi Cable-0.2.2-arm64.dmg`（119M，sha256 `35f6eef13b35c939a6c3243faa6490dd3b15afcbcd5e47986c9cb63250c73acd`），`hdiutil verify` VALID；打包产物 Info.plist `CFBundleShortVersionString` = 0.2.2。
+
+### M86 设置 › 关于页（2026-12-22）
+
+- 需求：设置页新增「关于」分类，只读展示应用与运行环境信息、项目主页与诊断信息。
+- 实现：
+  - `SettingsPane` / `SETTINGS_SECTIONS` 末尾新增 `about`（`Info` 图标、`settings.nav.about`），`SettingsView` 按需（`lazy`）加载 `AboutSettings`；
+  - 新增 `AboutSettings.tsx`：品牌块（`AppMark` 56 + `Pi Cable` + 版本 + MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本）、项目主页与一键复制（主页 URL / 诊断信息）；不打开外部链接、不写配置、不依赖 Pi 运行；
+  - 新增 IPC `app:info` + `window.piApi.appInfo()`（`AppInfo` 类型）：主进程返回 `app.getVersion()` / `process.versions.*` / `process.platform` / `process.arch`（渲染层 sandbox 拿不到 `process` / `app`，§10、§13）；
+  - 失败路径：`appInfo()` 与 `health()` 分别落状态（`Promise.allSettled`），应用信息失败显示可选中错误原文 + 重试；Pi 不可用时显示「未安装或无法运行」或「读取失败」+ `health.message` / IPC 错误原因 + 就地重试；剪贴板失败显示可选中错误；
+  - i18n 补齐中英文 `settings.nav.about` / `about.*`；同步 `AGENTS.md` §2.2 / §5 / §7.6 / §10、README 与截图 `docs/screenshots/settings.png`（改为当前九类导航 + 关于页）。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① `health()` IPC 失败被 `.catch(() => null)` 吞掉且 `health.message` 未展示/无重试（已改为 `allSettled` + 原因 + 重试）；② PROGRESS 缺 M86 验收与审查记录、TODO 未同步（本条补齐）；③ 错误原文缺 `.selectable`（已补）；④ README 设置截图仍是七类旧图且含已移除的 `settings.json` 旧文案（已用当前打包产物重拍）。均处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **75 文件 / 551 例全绿**（新增 `settings-sections.test.ts` 2 例：关于页排在最后、分类键不重复且中英文标签齐全）；`npm run package` 通过。
+  - 打包产物正常路径（隔离 user-data-dir，CDP）：设置导航依次为外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP / 关于；关于页显示 v0.2.2 · MIT、Electron 43.3.0、Chromium 150.0.7871.212、Node.js 24.18.1、`macOS · arm64`、`pi 1.10.0`；复制诊断信息按钮变「已复制」，剪贴板内容含全部版本与平台 6 行；切英文后显示 About / Version details / Project / Copy diagnostics；控制台零异常；1180×820 无滚动溢出。
+  - 打包产物错误路径（`PI_GUI_PI_PATH=/nonexistent/pi` + 隔离 user-data-dir，CDP）：Pi 行显示「未安装或无法运行」+ 可选中原因「找不到 "pi" 可执行文件（"/nonexistent/pi"）。请安装 Pi，或设置 PI_GUI_PI_PATH。」+ 就地「重试」按钮；点击重试后页面保持可用、原因不丢；窗口缩至 880×600 后 `document.scrollWidth=880`，关于页 `582/582` 无横向溢出。
+  - dev 通道（`npm start`）：Vite / preload / main 构建成功、Electron 启动、日志无渲染层异常（关于页 UI 已在打包产物上完成 CDP 实测）。
+  - 未验证项：无新增人工验收项。
+
+### M87 补全面板方向键滚动（2026-12-22）
+
+- 现象：斜杠 `/`（以及共用面板的 `@` 文件补全）列表项超过面板高度后，按 `↓` / `↑` 移动高亮到不可见区域时滚动条不跟随，选中项被裁在下方/上方。
+- 根因：两层原因 —— ① `ComposerPalette` 只切换高亮样式，没有在 `index` / `items` 变化时调整列表 `scrollTop`；② 列表固定 `max-h-56`（224px）超出 `Composer` 外层 `max-h-[200px]/[130px]` 的裁剪区，滚动容器矩形不等于真实可见区（独立评审发现，约 50px / 120px 被外层裁掉）。
+- 修复：
+  - `lib/composer-palette.ts` 新增纯函数 `revealPaletteItemScrollTop`（按容器与高亮项的 `getBoundingClientRect()` 计算最小滚动量，越过上边界时结果不小于 0）；
+  - `ComposerPalette` 用 `useLayoutEffect` 在绘制前调用该函数调整列表 `scrollTop`，并用 `ResizeObserver` 监听列表尺寸（扩展抽屉 `dense` 切换、窗口缩放、字号变化时重新滚入）；
+  - 面板布局改为纵向 flex：外层 `flex min-h-0 shrink flex-col overflow-hidden`（保留 `max-h-[200px]/[130px]`），卡片 `flex min-h-0 flex-1 flex-col overflow-hidden`，列表 `min-h-0 flex-1 overflow-y-auto`，不再用固定 `max-h-56` 当实际可视区；只滚列表自身，不调用 `scrollIntoView` 带动外层；
+  - 新增 3 例纯函数单测；同步 `AGENTS.md` §7.1「高亮项滚动」规则。
+- 独立评审（§16.4，subagent 只读）：3 条 —— ① 内层 `max-h-56` 被外层 `max-h-200/130px` 裁剪，高亮项仍可能不可见（已改 flex 约束，使列表矩形 = 真实可见区）；② `useLayoutEffect` 只依赖 `[index, items]`，`dense` 切换/尺寸变化不重新滚入（已加 `ResizeObserver`）；③ 原验收只断言内层列表矩形、记录不实（本次按真实外层与列表交集重验并更新）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **75 文件 / 554 例全绿**（新增 3 例）；`npm run package` 通过。
+  - 打包产物（隔离 user-data-dir + `PI_GUI_SESSION_DIR` + 真实 pi，CDP）：`/` 面板 29 项，外层可见区 200px、列表实际可见高 168px（`card=wrap`、列表完全位于外层内）；连续按 `↓` 31 步（含末项回绕首项、再下移两项）每一步选中项同时位于列表与**外层裁剪区**内，`scrollTop` 最大 602（`max=606`）；从首项按 `↑` 回绕末项同样滚入底部；`dense` 模拟把外层收至 130px后，末项 `scrollTop` 602→672（`max=676`）、列表高 98px，选中项仍完整可见；恢复 200px 后仍可见；无控制台异常。
+  - 未验证项：无新增人工验收项。
+
+### M88 Cmd/Ctrl+Enter 按引导/跟进语义发送（2026-12-22）
+
+- 需求：输入框处于生成中并选择「引导」或「跟进」时，按 `Cmd/Ctrl+Enter` 自动按当前选择发送（引导 → `steer`，跟进 → `follow_up`）。
+- 实现：
+  - 新增纯函数 `lib/composer-send-key.ts` 的 `isComposerSubmitEnter`：`Cmd/Ctrl+Enter` 两种发送键配置下始终提交，空闲发送普通 `prompt`，生成中由 `routeComposerInput` 路由到 `steer` / `follow_up`；`Enter` 模式单独 Enter 也发送，`Cmd/Ctrl+Enter` 模式单独 Enter 换行；`Shift+Enter` 与任何含 `Alt` 的组合不发送；
+  - `Composer` 改用该判定，并在补全面板键盘拦截上只消费 `Tab` 与**无修饰键**的 `Enter`：面板打开时 `Cmd/Ctrl+Enter` 仍落到发送，`Shift+Enter` 仍落到换行；
+  - 提示文案：发送按钮 tooltip 改为不写死快捷键的「发送 / Send」；`composer.sendKeyCtrlEnter` 改为 `Cmd/Ctrl+Enter`，Enter 模式快捷键提示改为 `Enter / Cmd/Ctrl+Enter 发送`；交互设置说明改为「Cmd/Ctrl+Enter 始终发送；生成中切换语义会写回配置作为默认值」（修正原先「只影响这一次 / per message」的失实文案）；
+  - 新增 `composer-send-key.test.ts` 3 例；同步 `AGENTS.md` §7.1 / §7.6、`README.md`、`types.ts` 注释与 `TODO.md`。
+- 独立评审（§16.4，subagent 只读）：5 条 —— ① 面板打开时无修饰判断会抢走 `Cmd/Ctrl+Enter` / `Shift+Enter`（已限定只消费无修饰 Enter，组合键落到发送 / 换行并通过 CDP 实测）；② 含 `Alt` 的 Ctrl/Cmd 组合被误判发送（已先排除 `altKey` 并补单测）；③ 发送按钮 tooltip 写死 Enter 与 Ctrl+Enter 模式不符（已改通用「发送 / Send」）；④ 文案称语义切换「只影响一次 / per message」但实现写回配置（已全部改为写回默认值）；⑤ 验收与状态未更新（本段补齐）。均处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **76 文件 / 557 例全绿**（新增 3 例覆盖两种发送键模式、Shift / Alt / Ctrl+Alt / Cmd+Alt 边界）；`npm run package` 通过；`npm start` dev 通道构建启动、日志无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi 固定 `isStreaming=true` + `PI_GUI_SESSION_DIR`，CDP）：默认发送键 Enter、默认引导，按 `Cmd+Enter` 发出 `steer "first-steer"`，输入框清空；点胶囊切到跟进后按 `Ctrl+Enter` 发出 `follow_up "second-follow"`；`/` 面板打开（11 项）时按 `Cmd+Enter` 发出 `follow_up "/"` 且面板关闭（未被候选拦截），按 `Shift+Enter` 不发请求、不选中候选；`Alt+Enter` / `Ctrl+Alt+Enter` 不发请求；在设置 › 交互切到 `Cmd/Ctrl+Enter` 后提示变为 `Cmd/Ctrl+Enter 发送 · Shift+Enter 换行`，单独按 Enter 不发请求，按 `Cmd+Enter` 仍按当前跟进语义发出 `follow_up`；控制台零异常。
+  - 打包产物空闲态（假 pi `isStreaming=false`）：按 `Cmd+Enter` 发出普通 `prompt "idle-meta-enter"`（无引导/跟进），输入框清空，发送按钮 tooltip 为「发送」。
+  - 未验证项：无新增人工验收项。
+
+### M90 agent 切换 Git 分支后即时刷新（2026-12-22）
+
+- 现象：agent 通过 `bash` 工具执行 `git switch` / `git checkout` 后，输入框右上方的 Git 分支胶囊仍显示旧分支，要等整轮生成结束（`chat.streaming` 变化）或窗口重新聚焦才更新。
+- 根因：App 的分支探测 effect 只依赖 `branchKey / chat.streaming / gitBranchNonce / focus`；agent 的 bash 工具在回合中途完成时没有触发刷新信号。
+- 修复：
+  - `usePiAgent` 监听 `tool_execution_start` / `tool_execution_end`：记录 bash 命令原文，判定可以影响分支时递增 `gitBranchRevision`；App 分支 effect 依赖它，在工具完成时立即重读（streaming 仍为 true 也更新）；
+  - 新增 `lib/git-branch-refresh.ts`：本地 bash / `!command` 总是刷新（读 `.git/HEAD` 极廉价，覆盖脚本 / 别名）；远程仅当命令文本含 `git` / `gh` 时刷新，避免 `npm test` / `!ls` 每条都起 ssh（间接脚本切换留到回合结束 / 聚焦兜底，已写入 §7.1 已知限制）；
+  - 生成态刷新改为只在 `chat.streaming` 由 true→false 时兜底一次（开始生成不再无意义探测）；本地 `!command` 仍即时刷新；
+  - 主进程新增 `git-branch-request.ts` 协调器：`force` 同时绕过 TTL 与旧 in-flight，按 key 维护探测序号，旧请求晚到不覆盖新缓存；App effect 内也按请求序号丢弃旧响应；
+  - 新增单测 `git-branch-refresh.test.ts`（4 例）与 `git-branch-request.test.ts`（3 例）；更新 `AGENTS.md` §7.1 刷新时机与已知限制。
+- 独立评审（§16.4，subagent 只读）：6 条 —— ① 高：`force` 复用旧 in-flight 会拿到切分支前结果且旧任务覆盖缓存（已加协调器序号 + 测试；App 加请求序号）；② 中：远程脚本/别名不含 git/gh 会漏立即刷新（明确写入 §7.1 已知限制并留兜底）；③ 中：`!command` 无条件 force / streaming 开始也探测导致远程 ssh 抖动（已按命令过滤，仅 streaming 结束兜底）；④ 中：AGENTS §7.1 未同步（已补）；⑤ 低：PROGRESS 仍进行中（本段补齐）；⑥ 低：缺主进程缓存竞态测试（已补 3 例）。全部处理，无未修项；远程脚本限制保留并记入 `TODO.md` P1。
+- 验证：
+  - `npm run lint` 通过；`npm test` **78 文件 / 564 例全绿**（新增 7 例）；`npm run package` 成功；`npm start` dev 启动无异常。
+  - 打包产物（隔离 user-data-dir + 临时 git 仓库 `main` / `feature/agent-switch` + 假 pi，CDP）：初始胶囊 `main`，假 pi 在 `isStreaming:true` 状态下发出 `tool_execution_start(bash, git switch …)` → 真实 `git switch` → `tool_execution_end` 后胶囊立即变为 `feature/agent-switch`（`title` 同步），此时 streaming 指示仍为 true（确认不是靠回合结束刷新），实际仓库分支一致，控制台零异常。
+  - 未验证项：真实远程主机 / 脚本间接切分支的即时刷新（已记 TODO P1；回合结束 / 聚焦仍兜底）。
+### M89 内嵌终端（2026-12-22）
+
+- 需求：从当前 `develop` 切一个实验分支，尝试在应用内嵌终端（xterm.js），用于在当前 workspace 直接交互，不影响 `develop`。
+- 分支沿革：最初从 `develop` `44a4105` 切出实验分支 `feat/embedded-terminal`（当时约定不合并 `develop` / `master`）；M101 已显式取消该实验限制，拆分为功能分支并全部合入 `develop`。
+  - 同步：已 `rebase` 到包含 M90（agent 切 Git 分支即时刷新）的 `develop` `7b1ce7b`，集成后 `npm run lint` 通过、`npm test` **79 文件 / 571 例全绿**。
+- 实现：
+  - 依赖：`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0、`node-pty` 1.1.0；renderer 懒加载 `EmbeddedTerminal.tsx`（xterm CSS 随主样式加载）。
+  - 主进程 `src/main/embedded-terminal.ts`：`EmbeddedTerminalManager`（create / write / resize / ack / dispose / disposeAll / killAllSync）；本机 `$SHELL -l`（macOS 缺省 zsh / Linux bash / Windows ComSpec），cwd 为活动 workspace；远程走 `buildSshInvocation(host, remoteTerminalCommand(workspace), {tty:true, keepalive:true})` 启动 `ssh`；尺寸 clamp 20–400 × 5–200，写入上限 1MB。
+  - IPC/安全：新增 `IPC_TERMINAL`（create/write/resize/ack/dispose + data/exit 推送）与 `window.terminalApi` 白名单桥；目标只从主进程活动运行时解析，无活动运行时返回 null（不回退 `process.cwd()`）；渲染层不传路径 / shell / 主机。
+  - 生命周期：关闭 / 切换 workspace（React key 为 host|workspace）/ 重启时卸载并 dispose；窗口关闭、主帧整页 reload（`did-start-navigation`）、`render-process-gone`、应用退出（`before-quit` + 5s 硬兜底 `killAllSync`）由主进程回收；`disposeAll` 递增 generation 使在途 `create`（await stat）取消；POSIX 安全组信号（先 `kill(-pid, 0)` 探活），Windows `pty.kill()` 无参 + `taskkill /T /F` 强杀。
+  - UI：主区底部 `h-60`（240px）终端面板；**M91 起入口为输入框下方页脚独立「终端」按钮，顶行 `⌨` 恢复系统终端**（M89 初版曾用顶行 `⌨` 切换），面板头显示 shell、路径（本地 `~` 缩写 / 远程完整路径）、退出状态与重启 / 在系统终端打开 / 关闭按钮；主题跟随 CSS 变量（浅/深两套 ANSI 16 色，MutationObserver 同步 html class/style 与代码字号）；ResizeObserver + FitAddon 同步尺寸；`prefers-reduced-motion` 关闭光标闪烁并监听变化；创建前到达的输出/退出按 id 缓冲，创建后按序交付，焦点仅在用户未移去其他输入控件时落入终端；终端聚焦时 App 不抢 Ctrl/Cmd+P、Shift+Tab。
+  - 流控：输出按 16ms 合帧；单批 ≥64KB 暂停 PTY，xterm `write` 回调发 `ack` 后恢复（防 `yes` 洪泛）。
+  - 打包：`vite.main.config.ts` 将 `node-pty` 列为 external（原生 NAPI 不能被 Rollup 打包）；`forge.config.ts` 的 `ignore` 放行 `.vite`、`/node_modules`、`/node_modules/node-pty`，`rebuildConfig.ignoreModules=["node-pty"]` 跳过 node-gyp 重编；`scripts/ensure-pty-helper.mjs` 在 postinstall/prestart/predev/prepackage/premake 修正 POSIX `spawn-helper` 可执行位。
+  - 同步文档：`AGENTS.md` 新增 §7.15，更新 §2.2/§3/§5/§7.1/§7.5/§7.8/§10/§11；README 加实验特性与截图 `docs/screenshots/embedded-terminal.png`；TODO 加 P0 人工验收项。
+- 独立评审（§16.4，subagent 只读）：11 条全部修复 —— ① Windows 不可传信号 kill / 硬兜底无效（改平台分支 + taskkill 强杀）；② 渲染层 reload 孤儿 PTY（主进程监听导航/崩溃/销毁回收）；③ create 与 disposeAll 竞态（generation 取消 + 单测）；④ create 响应前输出/快速退出丢失（按 id 缓冲）；⑤ 异步 create 抢焦点（条件 focus）；⑥ 输出无合帧/流控（16ms 合帧 + 64KB 高水位 pause/ack）；⑦ 文档缺失（本轮补齐 §7.15 等）；⑧ 错误前缀重复（错误只展示一次）；⑨ 无运行时回退 process.cwd()（改为返回 null + 禁用按钮）；⑩ reduced-motion 光标仍闪（关闭并监听）；⑪ 测试假 pid 可能误发组信号（改用大 pid + 安全组信号探活）。无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **77 文件 / 564 例全绿**（新增 `embedded-terminal.test.ts` 7 例：尺寸夹紧、shell 解析、本机/远程 spawn 参数、输出/尺寸转发、退出事件、高水位 pause/ack 合帧、dispose 竞态取消）；`npm run package` 成功（app 内含 `node_modules/node-pty`，`spawn-helper` 为 0755，`main.cjs` 运行时 `require("node-pty")`）；`npm start` dev 构建启动无渲染层异常。
+  - 打包产物（隔离 `--user-data-dir` + 假 pi + `PI_GUI_SESSION_DIR`，CDP）：M89 当时由顶行 `⌨` 打开面板（M91 起改为页脚「终端」按钮）显示 zsh 提示符与 workspace；输入命令后 `pwd` 文件为 `/private/tmp/pi-term-ws`、marker 生成；`exit` 后头部显示「终端已退出（0）」；点重启后新 shell 可执行命令；关闭面板后记录 shell pid 已死；1180×820 → 880×600 时 FitAddon 将 `stty size` 从 `12 116` 更新为 `12 77`，`document.scrollWidth=880` 无横向溢出；浅→深色主题切换后终端背景同步变暗且输出保留；切设置页再返回面板隐藏但 PTY/内容保留；`yes | head -c 120000` 的 120KB 输出真实写入 xterm（约 267ms 完成，未卡死），随后命令仍可执行；整页 `location.reload()` 后旧 shell pid 已死；窗口关闭后 shell pid 已死；控制台零异常。
+  - 错误路径：`SHELL=/nonexistent/shell` 时面板不卡死，头部显示 `shell` 与「终端已退出（1）」；单测覆盖无 workspace / 目录不存在 / create 期间 disposeAll 取消。
+  - 未验证项（已记 TODO P0）：真实远程主机 SSH 内嵌终端（含 askpass 密码/口令与跳板机）、Windows/Linux 打包与 Linux node-pty 编译、dmg 安装后的真实交互、固定高度之外的交互手感与可访问性人工验收。
+
+### M91 内嵌终端入口与发送提示调整（2026-12-22）
+
+- 需求：顶行 `⌨` 仍直接打开系统终端（此前要先开内嵌终端面板再点面板头部，需两次）；内嵌终端改由输入框下方独立按钮开关。输入框下方发送提示按场景固定：
+  - 空闲：`Enter 发送 · Shift+Enter 换行`；
+  - 生成中、模式=跟进：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 引导`，非 macOS `… Ctrl+Enter 引导`；
+  - 生成中、模式=引导：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`，非 macOS `… Ctrl+Enter 跟进`。
+- 实现：
+  - `MainHeader` 顶行 `⌨` 恢复 `onOpenTerminal` 系统终端（`workspace.openTerminal` / `openRemoteTerminal`）；内嵌终端入口移到 `Composer` 页脚右侧独立「终端」按钮（`data-embedded-terminal-toggle`、`aria-pressed`、tooltip/aria-label 打开/关闭内嵌终端），`App` 仅在该按钮调用 `toggleEmbeddedTerminal`；
+  - 生成中快捷键：`streamingEnterMode`（`composer-send-key.ts`）—— Enter 发当前模式，Cmd/Ctrl+Enter 发相反模式（模式跟进 → 引导、模式引导 → 跟进）；`submit(modeOverride)` 路由 `routeComposerInput`；空闲仍由发送键设置决定 Enter/Cmd/Ctrl+Enter（`Cmd/Ctrl+Enter` 可发送）；`Shift+Enter` 换行、`Alt` 组合不发送、补全面板只消费无修饰 Enter；
+  - 提示：新增 `lib/composer-hints.ts` 纯函数按 `streaming / mode / sendKey / isMac` 选文案键；`Composer` 用 `useWindowState().platform`（首帧回退 `navigator.platform`）决定 Cmd/Ctrl；删除页脚常驻的 `Esc 停止` 与语义说明，仅保留 `!command` / 排队上下文提示及终端按钮；清理已无引用的 `composer.sendKeyBoth` / `hintStop` / `hintSteer` / `hintFollowUp` / `titlebar.terminal` / `titlebar.remoteTerminal` 文案键；
+  - 设置 › 交互说明同步：发送键只影响空闲 Enter；生成中 Enter 当前语义、Cmd/Ctrl+Enter 相反语义；生成中发送语义仍是 Enter 的默认模式；
+  - 空间分配：终端打开时 `Composer` 上限改为 `max-h-[calc(100dvh-416px)]`、草稿高度按剩余视口动态限制并监听窗口 resize；扩展抽屉打开（`dense`）时终端面板用 `hidden` 让出高度但不卸载 PTY，抽屉关闭恢复；
+  - 顶行 `hasWorkspace=false` 时文件夹 / 终端图标组合不渲染（修正 §7.8 此前显示禁用图标）；同步 `AGENTS.md` §2.2/§7.1/§7.5/§7.8/§7.15、README、TODO 与截图 `docs/screenshots/embedded-terminal.png`（重拍为最终页脚按钮 + 新提示）。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① 中：终端固定 240px 加上更长的页脚提示在 880×600 长草稿时可能遮挡输入区（已扣 240px、限制草稿高度 + resize、dense 隐藏终端）；② 中：TODO/PROGRESS 仍写顶行 `⌨` 且无本次记录（本段 + TODO + M89 校正）；③ 低：无 workspace 时顶行仍渲染禁用文件夹 / 终端图标（已条件不渲染）；④ 低：移除入口后 `titlebar.terminal` / `titlebar.remoteTerminal` 成死文案键（已连同其它废弃键清理）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **80 文件 / 577 例全绿**（`composer-send-key.test.ts` 增 2 例、新增 `composer-hints.test.ts` 4 例）；`npm run package` 成功；`npm start` dev 启动无异常。
+  - 打包产物（隔离 user-data-dir + 假 pi `isStreaming=true` + `TERMINAL=/tmp/fake-external-term.sh`，CDP）：顶行按钮 aria-label 为「在终端中打开」，点击后外部脚本记录 cwd `/private/tmp/pi-term-ws` 且未打开内嵌面板；输入框下方按钮 aria-label「打开内嵌终端」/文本「终端」，点击后面板打开、`aria-pressed=true`、按钮标签变为「关闭内嵌终端」，再点关闭；页脚提示在引导模式为 `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`，切到跟进后为 `… Cmd+Enter 引导`；生成中引导模式 Enter 发 `steer`、Cmd+Enter 发 `follow_up`，跟进模式 Enter 发 `follow_up`、Cmd+Enter 发 `steer`；空闲提示为 `Enter 发送 · Shift+Enter 换行`；控制台零异常。
+  - 880×600 + 12 行草稿 + 终端打开：Composer 根 `y 193–354`、终端顶 `360`（无重叠）、页脚 `321–342`、文档宽度 880、textarea 46px 且 `overflow-y:auto`、终端高 240px；非 macOS 的 `Ctrl+Enter` 文案由纯函数单测覆盖。
+  - 未验证项：无新增人工验收项；原有真实远程主机 / Windows / Linux / dmg 人工验收仍记 TODO P0。
+
+### M92 Alt+Up 召回排队消息（2026-12-22，对齐 TUI `app.message.dequeue`）
+
+- 需求：Alt+Up 与 Pi TUI 一致，把排队中的消息召回输入框编辑（此前 GUI 没有该功能，Alt+Up 还会误走普通 ↑ 历史浏览）。
+- TUI 行为依据（只读核对 Pi 1.10.0 `docs/keybindings.md` `app.message.dequeue` = `alt+up`、`docs/usage.md` 与 `dist/modes/interactive/interactive-mode.js`：
+  `restoreQueuedMessagesToEditor` / `handleDequeue`）：
+  - 清空全部队列（steering + followUp），无消息时提示 `No queued messages to restore`；
+  - 合并顺序 `[...steering, ...followUp]`，逐条以空行（`\n\n`）连接，放在当前编辑器文本**之前**（同样 `\n\n` 分隔，纯空白草稿不参与）；
+  - 恢复后提示恢复条数；不中止当前运行；Esc / 停止同样先清队列并恢复文本再 abort（不弹恢复条数提示）。
+- 实现：
+  - `lib/queue.ts`：`mergeClearedIntoDraft` 改为 `restoreQueuedToDraft`（TUI 顺序、空行分隔、草稿在后）；`queue.test.ts` 更新断言；
+  - `lib/composer-send-key.ts`：新增 `isQueueDequeueKey`（只认单独 Alt+Up，不带 Shift/Ctrl/Cmd）+ 单测；Windows 上照用 `Alt+Up`，不额外绑定 TUI 的 `Alt+Q`（Electron 窗口没有 Windows Terminal 的快捷键保留问题，已写入 AGENTS §7.1）；
+  - `Composer`：在 IME 检查后、补全面板与历史浏览之前拦截 Alt+Up；调用 `onClearQueue`（RPC `clear_queue`），恢复 `restoreQueuedToDraft`，写入 `pendingCaretRef` / 光标末尾并退出历史浏览；`restoringQueueRef` 防连点；`clear_queue` 失败返回 `null` 时不弹「没有可恢复」成功提示（错误由横幅展示）；空队列 / 恢复通过 `onNotice` 轻提示；重复按键忽略；排队 chips 旁新增「Alt+Up 召回编辑」提示；「清空队列」按钮复用同一恢复逻辑；
+  - Esc / 停止按钮：`usePiAgent.stop` 返回 `clear_queue` 文本且不等待 `abort` 响应（对齐 TUI `void abort()`），`Composer.stopAndRestoreQueued` 用同一 `applyRestoredQueue` 恢复草稿、不弹恢复数量轻提示；
+  - `App` 传 `onNotice={showNotice}`；i18n 新增 `composer.queueDequeueHint` / `queueRestored` / `queueEmpty`；同步 `AGENTS.md` §7.1 与 README。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ① 中：Esc / 停止仍丢弃排队消息（已按 TUI 先清队列并恢复到输入框，且不等待 abort 响应）；② 中低：Windows / WSL 未支持 TUI 的 `Alt+Q`（明确保留 `Alt+Up` 并在 §7.1 记录理由：Electron 窗口无终端快捷键保留问题）；③ 低：`clear_queue` 失败被误报成空队列（`clearQueue` 失败返回 `null`，不弹空队列提示）；④ 低：M92 验收不完整 / 记录格式损坏（已重写本段并补 Esc / 按钮 / 失败路径记录）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **80 文件 / 578 例全绿**（`composer-send-key.test.ts` 新增 `isQueueDequeueKey` 1 例，`queue.test.ts` 更新 TUI 恢复断言）；`npm run package` 成功；`npm start` dev 启动无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi `isStreaming:true`，假 pi 在 `get_state` 后发 `queue_update{steering:["steer queued"],followUp:["follow up queued"]}`，`clear_queue` 返回队列并补发空 `queue_update`，CDP）：
+    - Alt+Up：草稿 `current draft`、光标置中 → 输入框变为 `steer queued\n\nfollow up queued\n\ncurrent draft`、光标在末尾、轻提示「已恢复 2 条排队消息到输入框」、`clear_queue` 调用一次、queue chips 清空；再按 Alt+Up → 草稿不变、提示「没有可恢复的排队消息」；
+    - 清空队列按钮：同样恢复为排队文本在前 + 草稿在后并提示恢复 2 条；
+    - Esc：调用 `clear_queue` 后调用 `abort`，草稿恢复为 `steer queued\n\nfollow up queued\n\n草稿文本`，不弹恢复轻提示，chips 清空；
+    - `clear_queue` 失败（假 pi 返回 `success:false`）：输入框保持不变、保留排队 chips、错误横幅显示 `clear queue failed: boom`、不出现「没有可恢复」轻提示；控制台零异常。
+  - 未验证项：无（真实 TUI 键位映射已只读核对；dmg 未重打）。
+
+### M110 流式中扩展命令路由修复（2026-12-24）
+
+- 现象（`goal-status.bug.png`）：生成中在输入框提交扩展命令 `/goal-status`，界面出现 Pi 原文红条
+  `Extension command "/goal-status" cannot be queued. Use prompt() or execute the command when not streaming.`。
+- 结论：**是 Pi Cable 的 bug**。Pi `docs/rpc-commands.md` 明确：`prompt` 遇到扩展命令会立即执行
+  （即使正在流式），`steer` / `follow_up` 禁止扩展命令（`_throwIfExtensionCommand`）；Pi Cable 的
+  `routeComposerInput` 生成中把除 `!command` 外的所有输入都路由到 steer / follow-up，扩展命令因此被拒。
+- 验收标准：
+  1. 生成中输入 `/扩展命令`（第 0 列、精确匹配 `get_commands` 的 `source: "extension"` 命令名）走 `prompt`
+     （无 `streamingBehavior`），Pi 立即执行；前导空白 / 未知斜杠 / prompt 模板 / 技能仍走 steer / follow-up。
+  2. 命令列表过期导致 steer / follow_up 仍返回「Extension command ... cannot be queued」时自动回退 `prompt` 重试。
+  3. 输入扩展命令时右下提示说明立即执行；补 `bash-input` / `pi-errors` 单测。
+  4. 880 宽布局不受影响；`npm run lint` / `npm test` / `npm run package` 通过；dev + 打包 CDP 实测。
+- 修复：
+  - 确认依据：Pi 1.11.0 `docs/rpc-commands.md`「Extension commands：executes immediately even during streaming
+    via prompt()」；源码 `session.prompt` 在流式检查前先 `_tryExecuteExtensionCommand`，而 `steer` / `follow_up`
+    调用 `_throwIfExtensionCommand` 抛出 `Extension command "/xxx" cannot be queued. Use prompt() ...`。
+  - `lib/bash-input.ts`：新增 `parseSlashCommandName` / `isExtensionCommandInput`（第 0 列、第一个 ASCII 空格前、
+    区分大小写，与 Pi 识别一致）；`routeComposerInput` 增加第 4 参 `extensionCommands`，命中扩展命令返回 `send`。
+  - `Composer.tsx`：从 `commands` 中构建 `source === "extension"` 名称集合传给 `routeComposerInput`；
+    生成中输入命中扩展命令时右下提示 `composer.hintExtensionStreaming`；补 i18n 中英。
+  - `hooks/usePiAgent.ts`：`steer` / `followUp` 捕获 `isExtensionCommandCannotBeQueued`（`lib/pi-errors.ts`
+    新纯函数）时自动用 `runtimeApi.prompt`（无 `streamingBehavior`）重试，覆盖命令列表过期漏判。
+  - 单测：`bash-input.test.ts` 新增 5 例（命令名解析、集合匹配、扩展命令 send、未知/模板/技能/前导空白仍走 steer/follow-up、
+    空闲 send）；`pi-errors.test.ts` 新增 2 例。同步 `AGENTS.md` §7.1。
+  - 独立评审修复：① `send` / `steer` / `followUp` 只以 `trim()` 判空、发送原文给 Pi（原来 trim 后发送会让
+    `" /goal-status"` / `"/goal-status\n"` 在回退时被误判为扩展命令）；② `sendSteer` / `sendFollowUp` 发送前
+    记入输入历史（覆盖回退 prompt 的扩展命令，保持 ↑ 历史一致）；③ `recordHistory` 只以 `trim()` 判空、
+    保存发送原文并按原文去重（`↑` 重放与发给 Pi 的文本一致，不丢前后空白/换行）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **92 文件 / 667 passed + 4 skipped（671 例）全绿**；`npm run package` 成功。
+  - dev 通道（`npm start` + 隔离 userData + 假 pi：`get_commands` 返回 extension `goal-status` /
+    template `tmpl` / skill `skill:foo`，`prompt` 发 `agent_start` 保持流式）：输入 `/goal-status` 时右下提示显示
+    「扩展命令会在本轮运行中立即执行」；提交后 `pi.log` 为 `prompt:{"message":"/goal-status"}`（无 `streamingBehavior`、
+    无 steer/follow-up），无 `[role=alert]`；`/tmpl` 仍走 `steer`；未在命令列表的 `/hidden-cmd` 走 `steer` 被拒后
+    自动回退 `prompt`（日志 `steer:/hidden-cmd` → `prompt:/hidden-cmd`），无错误横幅。
+  - 独立评审复审后补充验证（打包产物 + dev 双通道 CDP，同一假 pi）：
+    - `/goal-status` → `prompt:{message:"/goal-status"}`（无 streamingBehavior）；
+    - `" /goal-status"`（前导空格）→ `steer:{message:" /goal-status"}`（原文保留、不触发扩展命令）；
+    - `"/goal-status\n"`（尾随换行）→ `steer:{message:"/goal-status\n"}`（原文保留、不触发扩展命令）；
+    - `/hidden-cmd`（未在命令列表）→ `steer` 报错 → 自动回退 `prompt:{message:"/hidden-cmd"}`；
+    - 回退命令后按 `↑` 取回 `/hidden-cmd`；发送 `" /goal-status"` 后按 `↑` 取回原文 `" /goal-status"`（保留前导空格、不会变扩展命令）；
+      流式状态保持、无 `[role=alert]`。
+  - 独立评审（§16.4，subagent `reviewer` 只读，2 轮）：第二轮指出发送链 trim 与原文识别不一致 + 回退未记历史（已改为原文发送/回退 + sendSteer/sendFollowUp 记历史）；第三轮指出 `recordHistory` 仍 trim 导致 ↑ 重放丢空白（已改为存原文/按原文去重）；最终 `No issues found`。
+  - 未验证项：真实扩展（`/goal-status` 实际 handler）的运行时行为沿用现有扩展环境；未新增人工验收项。
+- 状态：已完成。
+
+### M111 发布 0.3.0 准备（2026-12-31）
+
+- 评估结论（§15.5 提升 master 门禁逐条核对）：
+  1. 双通道自测：M105 / M107 / M108 / M109 / M110 均记录 dev + 打包产物 CDP 实测 → 通过（Linux / macOS 实跑仍列 TODO P0 人工项）；
+  2. 独立评审：M105 / M107 / M108 / M109 / M110 均有 subagent reviewer 记录且最终无阻断 → 通过；
+  3. lint / test / package 三绿 + 产物启动：HEAD `9e3a455` 复跑 `npm run lint` 通过、`npm test` 92 文件 / 665 passed + 6 skipped（671 例）全绿、`npm run package` 成功、打包 `Pi Cable.exe` 启动后 CDP 页面标题 `Pi Cable` 正常加载（临时进程与目录已清理）→ 通过；
+  4. PROGRESS 里程碑与 TODO 同步：M109 / M110 已入表，未验证项均在 `TODO.md` P0 → 通过；
+  5. 用户明确同意：2026-12-31 用户选择 0.3.0 版本号并指示「先补齐再发布」→ 通过。
+- 发现并处理的发布前阻塞项：
+  - `docs/release-0.2.2.md` 严重过期（日期 2026-12-22，只覆盖到 M84，验证数字仍为 74 文件 / 549 例，且写着未触发三平台流程）→ 重命名为 `docs/release-0.3.0.md` 并重写（补齐内嵌终端、tab 栏、切换性能、用户消息导航、扩展 UI 抽屉、流式扩展命令路由、Windows / 远程、退出清理等全部变更与验证口径）；
+  - 版本号语义：0.2.2 原标为 patch 但增量属 minor → `package.json` / `package-lock.json` 版本改为 0.3.0（0.2.2 从未发布，无兼容成本）。
+- 验证：`npm run lint` 通过；`npm test` 92 文件 / 665 passed + 6 skipped 全绿；`npm run package` 成功。
+- 状态：发布动作（合并 master、tag `v0.3.0`、推送 `release/0.3.0`、CI 与 GitHub Release）待执行后回填。
+
+### M109 扩展 UI 抽屉改版（2026-12-24）
+
+- 现象：扩展提问抽屉（`ext_ui.1.png`）在长题干时变成一大堵密排加粗文字，占满对话区且选项被挤到下方；
+  选项是满边框表格行、缺少单选/多选视觉与选中提示，头部/底部信息层级弱，输入题文本框无边框，按钮偏小；
+  长题干时选项在滚动正文里容易被滚走 / 隐藏（用户明确要求：选项交互部分不滚动、不被隐藏）。
+- 修复：
+  - 新增 `lib/ext-ui-prompt.ts` 的 `isLongPrompt`（>4 行或 >320 字符，带 4 例单测）；题干默认 `line-clamp-4`，
+    下方「展开全部 / 收起」（`aria-expanded`），换题重置展开态。
+  - 抽屉卡片改为 Composer 同款浮起白卡（`rounded-[14px] border bg-card` + 轻阴影 + ring），头部加图标 /
+    `t-label` 来源 / 队列提示（`total>1` 渲染 `extUi.queued`）/ 进度 + 翻页 / `t-meta` 快捷键提示；
+    题干置于 `bg-muted/40` 圆角块，正文 12.5px `leading-relaxed`；底部改用 shadcn `Button size="sm"`
+    （取消 `ghost`、提交 `default`，禁用态用 `disabled`）。
+  - 选项改无边框圆角行（默认 `bg-muted/45`、hover `bg-accent`，高亮项 `bg-accent + ring + shadow`），
+    `select` 带 `Circle/CircleDot`，编号多选沿用 `Square/CheckSquare` + 编号 chip，高亮项右侧 `Check`；
+    输入题 Textarea 包圆角边框容器（聚焦 ring 光晕，最小高 34/96px）。
+  - **交互区固定**：抽屉分三层——题干滚动区（`flex-1 min-h-0 max-h-[min(30vh,180px)] overflow-y-auto`）/
+    交互区（选项列表或输入框，`min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`，常态不滚动，超上限或极矮窗口被压缩时兜底内部滚动）/
+    底栏（`shrink-0`，左侧放编号选择「已选 / 手动输入」汇总，不随选项滚动）；抽屉 `max-h-[min(60vh,420px)]`；
+    键盘高亮变化时只调整交互区 `scrollTop` 保持当前项可见；抽屉打开时 `setWidget` 两块 `compact` 压到 `max-h-12`
+    让位；空会话有抽屉 / widget 时标题块 `flex-1 + justify-end`，抽屉仍贴底、不留底部空洞。
+  - i18n 新增 `extUi.expandPrompt` / `extUi.collapsePrompt`（中英）；保留既有 ARIA / 键盘 / IME 逻辑与
+    `data-ext-ui` / `data-modal` / `data-option-index` 锚点；高亮项滚动跟随改为只调整交互区 `scrollTop`（不用 `scrollIntoView` 带动外层）。
+  - 同步 `AGENTS.md` §7.11（视觉层次、长题干折叠、交互区固定、widget compact、空会话贴底、验收数值）、
+    `TODO.md`（删除已实现的「扩展 UI 队列提示」人工验收项）。
+- 验证：
+  - `npm run lint` 通过；`npm test` **92 文件 / 660 passed + 4 skipped（664 例）全绿**（新增 `ext-ui-prompt.test.ts` 4 例）；
+    `npm run package` 成功。
+  - dev 通道（`npm start` + 隔离 userData + 假 pi 推送长题干 select + 排队第二题 + 两块 widget + 编号多选/输入/editor，CDP）：
+    - 长题干 `line-clamp-4`（clientH 81 / scrollH 366），点展开后仅题干滚动，三项选项全部可见且交互区无溢出；
+    - 队列头显示「还有 1 个请求排队 | 1/2」+ 翻页；选选项后下一题、编号多选勾选（aria-selected 1,2 / 已选：1,2 / 提交回 `1,2`）、
+      input Enter 提交、editor Cmd+Enter 提交均正确，`pi.log` 响应值逐项一致；无 `[role=alert]`、无控制台异常。
+    - 空会话 + 抽屉屏幕：标题块吃掉上方空间、抽屉与输入框贴底（drawer top 287 / composer input top 678）。
+  - 打包产物（`npm run package` + 隔离 userData + 假 pi，CDP）：
+    - 1180×820：长题干折叠时抽屉高 345、展开 380，选项与底栏均完整落在抽屉内、交互区无溢出；
+      桌面展开时题干 clientH 177 / scrollH 223（仅题干滚动），选项矩形保持 434–543 不变。
+    - 880×600 + 两块 widget（compact 各 36px）+ 10 行草稿 + 长题干抽屉：抽屉高 225、底 335 ≤ 输入框顶 366；
+      选项 176–285 全部在抽屉内、底栏底 334 ≤ 335、草稿高度 96 `overflow-y:auto`、`document.scrollWidth = 880`。
+    - 完整流程：点选项 q1 → q2 → 编号多选 q3 勾选后提交，`pi.log` 收到 `q1/q2/q3` 对应响应，抽屉关闭无告警。
+    - 选项较多与极矮窗口（独立评审三轮修复）：题干区 `max-h-[min(30vh,180px)] overflow-y-auto`，交互区
+      `min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`（常态 ≤6 项不滚动，超上限或被 flex 压缩时兜底滚动），
+      底栏 `shrink-0` 固定；编号选择「已选 / 手动输入」汇总移到 底栏左侧不随选项滚动；键盘 ↑↓/j/k 只调整交互区
+      `scrollTop` 保持高亮可见；修复输入框 Esc 冒泡重复取消（`stopPropagation`）。
+    - 实测：880×600 + 6 选项（+ widget）：抽屉 312、交互区 204/204 无滚动、底栏完整、输入框 458；
+      12 长选项：交互区 222/418 滚动、底栏完整；
+      880×600 + 两块 widget + 补全面板打开 + 12 选项：抽屉 186、交互区 98/398 滚动、底栏 240–281 在视口内、
+      输入框 430–476 可见、键盘 11 次 ↓ 后高亮 index 11 且交互区 scrollTop 293 保持可见、`document.scrollWidth=880`。
+  - 独立评审（§16.4，subagent `reviewer` 只读，共 5 轮）：首轮无问题；第二轮发现 `min-h-fit` 让长题干/多选项撑破视口、Esc 冒泡重复取消、文档漂移（已改为题干区独立 max-h + 交互区兜底滚动 + `stopPropagation`）；第三轮发现高亮项兜底滚动不可见、极矮窗口（2 widget + 补全面板 + 12 选项）压缩抽屉裁掉底栏、编号选择汇总条在滚动区内、文档矛盾（已加交互区 `scrollTop` 跟随、`min-h-0 shrink` 让交互区先让位、汇总移到底栏左侧、更新文档并补实测）；第四轮发现 3 处 Low 文案不一致（已修）；第五轮确认 `No issues found`。
+  - 未验证项：无新增人工验收项；真实扩展（如 `ask_user_question`）的视觉手感沿用现有真实会话待人工体验。
+- 状态：已完成。
+
+### M108 切换 tab 性能优化（2026-12-23）
+
+- 问题：session 消息多（如本机 5.9MB / 1035 条展示消息）时切换 tab 明显卡顿：
+  - 空闲 tab 的运行时会被主进程空闲回收，切 tab 先 `ensure` 重启 pi 进程（约 1.2–1.3s），再重读整份历史；
+  - 切回存活运行时仍每次 `getMessages`（`get_entries` 重建 3.3MB 展示载荷）+ `dispatch reset` 重建 1000+ 条 ChatView，实测约 617ms。
+- 修复：
+  - **打开 tab 保活绑定运行时**：`RuntimeManager` 新增 `pinnedIds`（`setPinnedRuntimeIds/isPinned`），`canRecycle` 跳过保活运行时，dispose/disposeAll 清理；新增 `IPC_RUNTIME.SET_PINNED` / `runtimeApi.setPinned`；`useSessionTabs` 在 tabs/runtimes 绑定变化时发送完整存活绑定 id 列表（签名不变不重复发）。切 tab 直接 `activate`，不重启 pi 进程；关闭 tab / 侧栏结束运行时解除并回收。
+  - **会话快照缓存（`lib/pi-snapshot-cache.ts`，LRU 6，不持久化）**：离开运行时在 layout cleanup 同步写入 messages/state/streaming/compacting/dirty/status/models/levels/stats；切回时 `useLayoutEffect` 在绘制前提交缓存；`usePiAgent` 加载先取 `get_state/getStatus/getModels/getThinkingLevels`，若缓存干净（离开时无任务、非流式/压缩）且 `sessionFile`/`messageCount` 未变则跳过 `getMessages`；否则拉取并 reset。离开时 busy/流式标记 dirty，下次必刷新。
+  - `usePiAgent(runtimeId, remote, runtimeInfo)` 接收活动运行时描述用于缓存键（host + 文件名 / 新会话 runtimeId）与离开时 busy 判定；同步 `AGENTS.md` §7.12/§7.16/§5/§8。
+- 验证：
+  - `npm run lint` 通过；`npm test` **91 文件 / 660 例**（654 passed + 6 skipped）全绿（新增 pi-snapshot-cache 4 例、runtime-manager 保活 1 例）；`npm run package` 成功。
+  - dev CDP 测量（同一大会话 5.9MB / 1035 条消息 + 小会话）：
+    - 优化前：live 存活运行时切换约 617ms；空闲 tab（被回收）重新 ensure 约 2.06s；
+    - 优化后：两个 tab 绑定运行时均保活（`runtimeApi.list()` 保持两个）；切大会话约 116ms（含 8ms CDP 轮询）、切小会话约 43ms；无 `[role=alert]` 错误；关闭非活动 tab 后对应运行时被回收（列表只剩另一个）且无报错。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：可合入 develop；3 条 P2：① 恢复缓存误用旧 `streaming`（后台跑完后切回会误走 steer）② `stats` 混淆（缓存 null 未清旧值 / 写缓存误用旧 `statsRef`）③ 未落盘会话可能写入 `new:rt-N` 无效缓存占 LRU 槽位；已全部修复（streaming 取 `runtimeInfo.streaming`、`setStats(cached.stats)` 无条件、缓存写入改到 `refreshStats()` 之后并返回新鲜值、`sessionSnapshotKey` 未落盘返回 null 不写/不读）。
+  - CI（临时分支 `ci/develop-gate` 触发 Run 52924385497，`develop` @ `e8fc901`）：Validate / Package macOS（dmg+zip）/ Package Windows（Setup+zip+MSIX）/ Package Linux（deb+rpm+zip）全部 success；Publish GitHub Release 条件不满足按预期跳过。
+  - 未验证项：多台真实远程主机下的保活/快照切换表现（沿用 `TODO.md` P0 多机项）；未做 React Profiler 级别的逐组件耗时记录。
+
+### M107 会话 tab 栏与侧栏定位联动（2026-12-23）
+
+- 目标（取代 M106 侧边栏活动面板，依据 AGENTS §7.16）：消息区顶部会话 tab 栏 + 侧栏定位联动，解决本机/多远程主机并行时找活动会话难的问题。
+- 实现：
+  - 新增 `src/renderer/src/lib/session-tabs.ts`（+ 11 例单测）：`syncTabsWithRuntimes`（按 runtimeId / host+sessionFile 去重绑定；未落盘新会话原地更新；fork/clone/new 切换会话旧 tab detached + 新 tab；`sessionFile` 清空建新 tab；运行时回收 detached/移除未落盘）、`sameSessionFile`、`tabTarget`、`nextTabAfterClose`。
+  - 新增 `src/renderer/src/hooks/useSessionTabs.ts`：tabs 内存状态（不 localStorage、不保活进程）、与运行时同步、`activateTab`（存活 activate + reveal；detached ensure + loading；并发点击排队不丢失；在途被关闭则 dispose 返回运行时）、`closeTab`（busy 先返回 needsConfirm；先切相邻 tab 再 dispose 旧运行时最后移 tab，避免同步 effect 建出鬼影 tab；关闭正在 loading 的 tab 拒绝）。
+  - 新增 `src/renderer/src/components/SessionTabs.tsx`：36px 高 tab 栏（role=tablist/tab/tabpanel、aria-controls/aria-selected、←/→/Home/End 键盘、roving tabindex、关闭按钮 24×24 独立且 loading 禁用）；状态点/主机徽标/会话名/workspace 短名；横向滚动只调自身 scrollLeft；`memo` 比较忽略回调；不接收流式 entries/token。
+  - `App.tsx`：接入 tab 栏（仅 chat 且打开 tab ≥ 2 显示）；统一所有会话打开路径自动建 tab；`SidebarRevealRequest`（seq 递增，重复点击当前 tab 也可定位）；关闭 busy tab 复用结束运行确认框；关闭后焦点归还活动 tab/输入框；Composer `tabsVisible` 高度补偿（212/358/452）；chat 内容加 `role=tabpanel`。
+  - `Sidebar.tsx`：删除 `ActiveSessionsPanel` 与 `selectActiveRuntimes`；新增 `sidebarCollapsed`/`revealRequest`，按 host/workspace/sessionFile 精确匹配 `data-current-session` 行并滚动（先展开目标机器与分组，双 rAF；侧栏折叠不自动展开、展开后补滚；远程加载失败清 pending）；保留机器/工作区运行中徽标、`countRunningRuntimes`、`nextAutoExpandMachine`。
+  - `SessionItem.tsx`/`WorkspaceGroup.tsx`：活动会话行与未落盘占位加 `data-current-session`，`SessionItem` 加 `data-session-path`。
+  - `workspace-prefs.ts`：新增 `revealWorkspaceGroupState`（清 collapsedCurrent + 加 expanded，不变返回原对象）+ 单测。
+  - `src/main/index.ts`：评审发现并修复 pre-existing 缺失的 `IPC_RUNTIME.FORK` / `IPC_RUNTIME.CLONE` handler（同步 sessionFile/title 并广播 runtime:info），fork/clone 切换会话能正确生成新 tab。
+  - 同步 `AGENTS.md` §2.3/§5/§7.1/§7.7/§7.11/§7.12/§7.15/§7.16/§8、`PROGRESS.md`/`TODO.md`。
+- 验证：
+  - `npm run lint` 通过；`npm test` **90 文件 / 655 例**（649 passed + 6 skipped）全绿；`npm run package` 成功。
+  - dev（隔离 `PI_GUI_SESSION_DIR` + CDP）：work1/work2 各一轮 prompt 落盘 + work1 `!sleep 60` 运行中与 work2 当前 → tab 栏显示两项（work1 绿点运行中、work2 active + 底部指示）；点击 work1 tab 激活并保留 work2 detached tab（不因空闲回收消失），主区显示运行中 bash 卡片；点击 work2 detached tab 重新 ensure 并保持 work1 busy；手动收起 work1 workspace 分组后再点 work1 tab → 分组自动展开且活动行 `data-current-session` 在侧栏可视区内；折叠侧栏时点 tab 不自动展开侧栏（分组状态已展开），手动展开侧栏后活动行在视口内；关闭 busy tab 先弹确认、取消保留、确认后移除并切相邻 tab、无鬼影 tab 与残留运行时；控制台无 `[role=alert]` 错误。
+  - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP，隔离临时目录）：同样两 tab、work1 运行中 + work2 当前，点击 work1 tab 激活并保持两 tab，侧栏活动行存在，无错误；临时目录与进程已清理。
+  - 880×600（CDP device metrics）：tab 栏高 36px，Composer 底部 555 ≤ 600；打开内嵌终端时 Composer 底部 328 ≤ 终端顶 360，无重叠。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：结论可合入 develop；报告 1 条 P1（fork/clone RPC handler 缺失，已恢复）+ 4 条 P2（关闭 opening tab 残留、并发点击丢弃、pending reveal 未按目标匹配/失败清理、关闭后焦点落 body/缺 tabpanel aria）——全部修复并补对应逻辑/aria；未验证项保留 TODO P0。
+  - 视觉优化（用户反馈顶栏分隔条在 tab 上方、tab 与消息列表无分割导致割裂）：tab 栏可见时 `MainHeader` 隐藏自身底线（新增 `borderless` prop），`SessionTabs` 通过 `after` 绝对定位在底部画唯一 1px `--border` 结构线（不占 36px 高度，不影响 §7.11/§7.15 上限公式）；顶行与 tab 栏合为同一 top chrome，消息列表从这条线下方开始；不可见/设置页时顶行保持原底线。同步 `AGENTS.md` §7.1/§7.5/§7.16。
+  - 说明：tab 栏 ≥ 2 才显示，因此只剩 1 个 tab 时关闭入口随 tab 栏收起；最后一个会话的结束走侧边栏「结束运行」回欢迎页并清空 tabs（AGENTS §7.16 已同步）。
+  - 未验证项（记 `TODO.md` P0）：多台真实远程主机同时 busy 时的 tab/侧栏定位交互；读屏器与焦点行为的逐项人工验收。
+
+### M106 侧边栏活动会话快捷定位（2026-12-23）
+
+> 后续：按 M107 方案改为顶部会话 tab 栏 + 侧栏定位联动，删除本节的侧栏活动面板；机器/工作区运行中徽标与活动机器自动展开保留。
+
+- 痛点：本机与多台远程主机同时有会话运行或存在多个运行时，侧边栏是「机器 → 工作区 → 会话」折叠层级，活动会话可能藏在折叠的机器分区或工作区分组里，要逐个展开找圆点。
+- 修复：
+  - 新增 `src/renderer/src/lib/sidebar-activity.ts`：`selectActiveRuntimes`（只保留 busy 或当前活动，运行中优先、当前活动其次、保持创建顺序）、`countRunningRuntimes`（按机器键 `local`/主机名与 `workspaceScopeKey(host, workspace)` 统计 busy，未落盘新会话也计入）与 `nextAutoExpandMachine`（自动展开活动机器的纯状态转移）；新增 9 例单测。
+  - 新增 `src/renderer/src/components/ActiveSessionsPanel.tsx`：位于「新建工作区」操作行下方、可滚动列表上方（固定不随列表滚动），≥2 条活动会话时显示；每行状态圆点（运行中绿色 / 当前空闲弱化）、会话显示名、workspace 短名、运行中文字，多机时带主机徽标（超长截断，`max-w-20`）；当前项左侧 2px 竖条 + `bg-accent` + `aria-current="page"`；面板 `max-h-36` 内部滚动；点击直接 `runtimes.activate(runtimeId)`（不依赖远程会话列表是否加载）。
+  - `Sidebar.tsx`：新增 `runtimes` / `activeRuntimeId` / `onActivateRuntime` props；传入机器与工作区的 `runningCount` + `runningLabel`；活动机器键变化时经 `nextAutoExpandMachine` 自动展开该机器分区（仅在真正换机器时；手动收起同机不会被重新弹开；保存并重启导致活跃运行时短暂为空时保留上次机器键，同机重建也不会误弹开）；`activeRuntime` 直接传 `RuntimeInfo` 引用，避免 App 内联对象每帧击穿 memo。
+  - `src/main/index.ts`：`runtime:set-active` 收到本机运行时后同步 `store.setLastWorkspace(entry.workspace)`，修复从活动会话面板直接 activate 时不更新下次启动 workspace 的问题。`ActiveSessionsPanel` 容器补 `role="region"`。
+  - `MachineSection.tsx` / `WorkspaceGroup.tsx`：标题右侧新增绿色圆点 + 运行中数量徽标（`data-machine-running` / `data-workspace-running`，折叠时也可见，tooltip 为 `sidebar.runningCount`）。
+  - `i18n` 新增 `sidebar.activeSessions` / `sidebar.runningCount` 中英文案；同步 `AGENTS.md` §5 / §7.7。
+- 验证：
+  - `npm run lint` 通过；`npm test` **89 文件 / 647 例**（641 passed + 6 skipped）全绿；`npm run package` 成功。
+  - dev（`PI_GUI_SESSION_DIR` 隔离临时目录 + CDP）：新建 work1/work2 两个本地运行时，work1 执行 `!sleep 25` 运行中 + 当前 work2 → 顶部面板显示「活动会话 2」两项（work1 绿点运行中、work2 当前高亮）；work2 分组标题显示运行中徽标（`data-workspace-running="1"`）；点击 work1 行成功切回并显示运行中 bash 卡片；后台空闲运行时回收后只剩 1 条活动会话时面板自动隐藏；控制台无 `[role=alert]` 错误。
+  - 生产打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP，隔离临时目录）：同流程重现活动会话面板（两项）、点击运行中行切换成功、无错误；临时目录与进程已清理。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：无阻断缺陷；2 条 P2（活动运行时短暂为空时清空上次机器键会在保存并重启后误弹开、快捷面板 activate 不同步 lastWorkspace）+ 小项（面板 `role="region"`、JSDoc/AGENTS 文案与实现对齐）——已全部修复：新增 `nextAutoExpandMachine` 纯函数 + 3 例测试；`runtime:set-active` 本机同步 `setLastWorkspace`；其余同步修改。
+  - 未验证项（记 `TODO.md` P0）：多台真实远程主机同时 busy 时的面板主机徽标与机器分区徽标视觉/点击（纯函数已覆盖 host 分类与计数，本机用双本地运行时验证了布局与交互）。
+
+### M104 远程工作区串入本机列表（2026-12-23）
+
+- 现象：活动会话在远程 SSH 主机的 Windows 工作区时，本机分区列表里出现该远端 workspace 的空分组（截图为 `C:\Users\chenk\project\pi-projects\pi-cable`，因同名消歧显示为 `pi-projects/pi-cable`），与远程主机分区内的同名 workspace 重复。
+- 原因：`Sidebar` 把全局 `workspace` / `currentSessionFile`（活动运行时的值）无条件传给本机分组的 `groupByWorkspace`；`groupByWorkspace` 在会话列表找不到该路径时会补一个空组并标为当前，于是远端 workspace 被画进本机分区。多机渲染时 `renderGroups` 的 `currentFile` 默认参数也会把远端会话文件回退给本机条目。
+- 修复：
+  - `lib/session-groups.ts` 新增纯函数 `localMachineScope(activeHost, currentSessionFile, activeWorkspace)`：活动运行时在远程主机（`activeHost` 有值）时返回空作用域，本机活动时原样返回，统一收口本机分区作用域判定。
+  - `Sidebar` 本机 `groupByWorkspace` 改用 `localScope` 的 `currentSessionFile` / `activeWorkspace`；多机 `machines` 的本机条目写入 `currentFile: localScope.currentSessionFile`；`renderGroups` 去掉 `currentFile = currentSessionFile` 默认参数（改为显式传参），单机分支传 `localScope.currentSessionFile`，避免远端活动时远端会话文件漏给本机条目。
+  - 远程分区的 `isActiveHost` 判定保持原样：远端活动时只在对应主机分区补当前远端 workspace。
+  - `session-groups.test.ts` 新增 2 例：远程活动作用域不补远端空组且本机不高亮；本机活动作用域仍保留补组与当前高亮。
+- 验证：
+  - `npm run lint` 通过；`npm test` **87 文件 / 629 例全绿**（新增 2 例）；`npm run package` 成功。
+  - 生产构建（隔离 user-data-dir + 假 ssh/假 pi + 假自定义主机 `PC` 返回 Windows workspace `C:\Users\chenk\project\pi-projects\pi-cable` 与带 header 的会话；CDP）：欢迎页 2 张卡片（remote PC 与 local local-ws）；点击 PC 卡片进入远端运行时后，`本机` 分区仅显示 `local-ws`（1 条本机会话），`PC` 分区显示 `pi-cable`（1 条远端会话）且为当前；无远端路径串入本机分区，`[role=alert]` 为空，控制台无异常。
+  - dev 通道（`npm start` + 同一隔离数据/假 ssh/假 pi，CDP）：同样从欢迎页点击 PC 卡片，`本机` 仅 `local-ws`，`PC` 仅 `pi-cable` 当前，`runtimeApi.list()` 远端 workspace/sessionFile 正确，无异常。
+  - 测试产物与进程已清理（临时 userData / 假 ssh / 假 pi 全部删除）。
+  - 独立评审（§16.4，subagent `reviewer` 只读）：`No issues found`，逐项核对 `localMachineScope` 远程/本机分支、本机 `groupByWorkspace` 作用域、多机 `machines` 本机条目 `currentFile`、`renderGroups` 显式传参、远程分区 `isActiveHost`、`WorkspaceGroup` 高亮/新会话占位、未落盘会话自动展开作用域键、新增单测覆盖；无真实缺陷。
+  - 未验证项：无新增人工验收项；真实远程主机路径组合沿用既有 TODO P0 Windows 远端项。
+
+### M105 Windows 本地运行验证与修复（2026-12-23）
+
+- 环境：Windows 11 x64（MINGW64），Node v22.24.0，npm 10.9.9，Pi 1.11.0，分支 `fix/windows-runtime`（自 `develop` @ `5edff9d` 切出）。
+- 现象（均为实机实测，非推测）：
+  - **启动即显示「找不到可用的 Pi」**：Windows 版 `pi` 是 `~/.pi/agent/bin/pi.cmd`（裸名 `pi` 只是 POSIX shell 脚本）；`spawn("pi")` 报 `ENOENT`，直接 spawn `.cmd` 在 Node 22 上同步抛 `EINVAL`（CVE-2024-27980 修复后禁止无 shell 启动 `.cmd`/`.bat`）。健康探测、RPC 传输、CLI 三处都受影响。
+  - **PATH 被拼坏**：`ensureToolPath()` 把候选目录用 `:` 连接（Windows 分隔符是 `;`），且在 Windows 上尝试探测不存在的 POSIX 登录 shell。
+  - **`npm run lint` 在 Windows 必败**：仓库无 `.gitattributes`，`core.autocrlf=true` 检出为 CRLF，格式门禁报 287 处；`npm ci` 因 package-lock 缺 `@types/react@19.3.4`（optional peer）直接失败。
+  - **Windows 单测 19 例失败**：测试把 POSIX 路径/分隔符/`chmod`/`/bin/sh` 当通用事实，且 `child-registry` 用例在 Windows 上存在事件循环竞态假失败。
+  - **终端探测/打开**：`pickTerminalCandidates` / `isExecutable` / `resolveRealPath` 用 `:` 拆 PATH、无 `.exe` 归一，并因 Windows Terminal 的 `wt.exe` 是 Store 应用执行别名（`existsSync`/`stat` 报 EACCES）而检测为空；`knownTerminalArgs` 不识别带 `.exe` 的 `wt.exe`。
+  - **工作区校验**：`isNotAWorkspace` 用 `normalized === sep` 判根目录，在 Windows 上永远不成立（根目录是 `C:\`）；`~\` 形式无法展开；桌面启动的 cwd 可能是 `C:\Windows\System32`。
+- 修复：
+  - 新增 `src/main/windows-spawn.ts`：`resolveExecutablePath` 按 PATH + PATHEXT 解析真实可执行文件（无扩展名的路径补 `.cmd`/`.exe`；Store 应用执行别名用 `access(F_OK)` 兜底）；`.cmd`/`.bat` 经 `cmd.exe /d /e:on /v:off /s /c` 启动，参数按批处理二次解析规则转义（双引号包裹 + 内嵌引号翻倍 + `%` 阻断展开；拒绝换行），并默认 `windowsHide: true`。
+  - `probe.ts` / `pi-transport.ts` / `pi-cli.ts` 统一改用 `spawnExecutable`（同步抛错也转成可读错误）；`path-env.ts` 改用平台分隔符 `;`，Windows 跳过 POSIX 登录 shell，候选目录补 `%APPDATA%\npm` 与 `%LOCALAPPDATA%\pi-node\current`。
+  - `terminal.ts` / `system-actions.ts`：纯函数按目标平台选择 `posix`/`win32` 路径规则；PATH 按平台分隔符拆分；Windows 检测 `wt.exe`（access 判存在）并在查表时剥离 `.exe/.cmd/.bat`；`launchDetached` 改走 `spawnExecutable`；`planMacCommandScript` 修正在非 macOS 跑单测时路径被拼成反斜杠。
+  - `workspace.ts`：根目录改按 `parse(path).root` 判断；Windows 排除 `%windir%`（含大小写不敏感比较）；支持 `~\` 展开。
+  - 新增 `.gitattributes`（`* text=auto eol=lf` + 二进制白名单）并归一当前工作树行尾；`package-lock.json` 补 optional peer 条目（`npm ci --dry-run` 通过）。
+  - 单测适配跨平台（`delimiter` / `resolve` / `join`、假 pi 在 Windows 用 `.cmd` + fail.flag、权限位断言仅 POSIX、`child-registry` 迟到子进程立即登记），并新增 `windows-spawn.test.ts`（PATH/PATHEXT 解析、批处理参数含空格/引号/`&`/`%` 原样送达）。
+  - 独立评审后的补修（见下方评审记录）：`workspace.ts` 的 Windows 比较改为大小写不敏感；Windows 默认终端改为安全引用目录 + `windowsVerbatimArguments`（修复目录含 `&` 时的 cmd 注入）；`isExistingFile` 的 access 兜底仅用于 `.exe/.com`；导出 `buildBatchCommandLine` / `quoteCmdArgument` 并补跨平台单测；两个真实 `pi` 冒烟套件的 `hasPi()` 改用 `runPiVersion`（Windows 上不再静默跳过）；终端 PATH 拆分时剔除外层引号。
+  - 同步 `AGENTS.md` §5 / §6.1 / §7.8 / §10 / §7.10。
+- 独立评审（§16.4，2026-12-23）：按用户要求从 pi.dev 安装下载量最高的 subagent 扩展 `npm:pi-subagents`（0.91.0），用 reviewer 子代理只读评审 `develop...HEAD`（`cd7eff8`）。结论：**可合入 develop，无阻断缺陷**；提出 7 条非阻断问题（工作区比较大小写 / Windows 默认终端 cmd 注入 / 别名 access 兜底对目录 / 批处理转义缺跨平台单测 / 冒烟套件在 Windows 静默跳过 / `AGENTS.md §7.10` 未同步 / 缺评审记录）与少量 CI 仍需验证项，现已全部处理并补测试。
+- 验证：
+  - `npm run lint` 通过（格式门禁 + `tsc --noEmit`）；`npm test` **88 文件 / 638 例全绿**（88 文件通过，632 passed + 6 skipped；rebase 前为 636 / 630+6，新增 2 例来自 develop 的 session-groups 测试；其中 `runtime-manager.smoke` 1 例与 `pi-command-parity.smoke` 10 例真实 `pi` RPC 在 Windows 上实际运行并通过）；`npm ci --dry-run` 通过；`npm run package` 成功。
+  - CI（临时分支 `ci/windows-runtime` 触发 Run 51349564699）：Validate（ubuntu `npm ci` + lint + test）通过、Package Windows 通过、Package Linux 通过；Package macOS 因 runner 容量持续 queued（未失败）；Publish GitHub Release 条件不满足按预期跳过。
+  - dev（`npm start` + CDP）：欢迎页显示 `pi 1.11.0` 与历史会话；点「继续上次会话」成功加载（Pi RPC 子进程存活）；设置 › 后端「检测」显示 `pi 1.11.0 · pi`；打开内嵌终端显示 `cmd.exe` 提示符并可交互；打开会话后关闭窗口无残留子进程。
+  - 打包产物（`out/Pi Cable-win32-x64/Pi Cable.exe` + CDP）：欢迎页/继续会话/设置/内嵌终端（node-pty prebuild 加载）全部正常；`systemApi.detectTerminals()` 返回 Windows Terminal；`systemApi.openTerminal()` 在目标目录打开 cmd 窗口；`windowApi.close()` 后确认应用派生的 cmd / node（pi-launcher）进程已全部退出。
+  - 隔离会话目录端到端（`PI_GUI_SESSION_DIR=<temp>\\sessions`，不污染真实 Pi 会话）：`runtimeApi.ensure` 创建临时 workspace 与 `.jsonl`；`prompt` 发「只回复中文『好的』…」得到助手文本「好的」与 usage（input 1402 / output 21 / cacheRead 256）；`runBash("echo hello-from-windows")` 返回 exit 0 + 输出；`listSessions` 正确解析 Windows cwd / 预览；`listWorkspaceFiles` 列出中文文件名；测试会话与临时文件已清理。
+  - 未验证项（记 `TODO.md` P0）：Windows 自定义 SSH 主机密码 / 密钥口令的 askpass（产物是 POSIX `.sh`，Windows OpenSSH 未实跑）；Windows 远程终端真实窗口（`wt`）；Linux 打包与 Linux node-pty 编译。
+
+### M103 Windows OpenSSH 服务器支持（2026-12-22）
+
+- 现象：添加 Windows SSH 服务器（cmd 默认 shell）时「测试连接」失败，报 `SSH 测试连接失败` 且错误是 GBK 乱码（cmd 不识别 `uname` / `printf`）；后续连接也无法探测 Windows 上的 `pi.cmd`。
+- 修复：
+  - 新增 `src/main/remote-platform.ts`：`isWindowsRemoteOs` / `isWindowsRemotePath`、Base64 UTF-8 路径表达式、`buildPowerShellCommand`（`-EncodedCommand` UTF-16LE、关闭 Progress、UTF-8 输出）、交互式 `-NoLogo -NoExit` 包装与 cmd 双引号引用。
+  - `ssh-probe.ts`：POSIX 探测非 255 失败或 code 0 但 `os` 缺失（Windows cmd 对 `uname` 输出 unknown）时回退 PowerShell 探测，解析出 `Windows` / 架构 / `pi.cmd`；`ssh-exec` 输出解码默认 UTF-8，出现替换符时回退 GBK，修复 cmd 错误乱码。
+  - `index.ts` 连接测试：POSIX 测试非 255 失败时用 PowerShell 复测并返回 `info: "Windows"`；真实 Windows 主机无需手填密钥即可通过测试。
+  - 远程功能 Windows 分支：`remote-sessions.ts` PowerShell 列会话（同形 TSV，session_info / 首条 user 预览）；`remote-workspace.ts` 校验 `C:\`/UNC/`~\`/`$HOME\`、`.pi` 段与链接拦截、PowerShell 解析/创建目录；`remote-files.ts` PowerShell BFS 列文件（跳过依赖目录 / ReparsePoint）、批量 `@` 读取（边界 / 大小 / 符号链接守卫）与导出复制（原始字节）；`git-branch.ts` PowerShell 读取分支/游离 HEAD；`terminal.ts` 远程终端用交互 PowerShell；`pi-transport.ts` Windows 用 `cd /d` + `pi.cmd` 双引号参数启动 RPC。
+  - 渲染层 `session-groups.ts` / `utils.ts` 的 workspace 末段、`~` 缩写与同名消歧兼容 `/` 与 `\`。
+  - 单测：新增 `remote-platform.test.ts`、`ssh-probe-fallback.test.ts`，扩展 `remote-workspace` / `remote-sessions` / `remote-files` / `terminal` / `session-groups` 用例。
+- 验证：
+  - `npm run lint` 通过；`npm test` **87 文件 / 627 例全绿**；`npm run package` 成功。
+  - 真实 Windows 10 OpenSSH 主机（`192.168.0.224`，用户名 `chenk`，私钥 `~/.ssh/id_ed25519`，`pi.cmd` 位于 `C:\Users\chenk\.pi\agent\bin\pi.cmd`；仅临时验证，不写入交付代码）：
+    - 连接测试返回 `{ok:true, info:"Windows"}`；
+    - `runtimeApi.ensure({host, workspace:"C:\Users\chenk", createDirectory:false})` 成功启动远端 `pi --mode rpc`，`get_state` 返回模型 / Windows 会话文件 / `messageCount:0`；
+    - `listWorkspaceFiles(id, true)` 返回 4000 条相对路径；
+    - PowerShell 列会话脚本用临时 JSONL fixture 验证输出 6 段 TSV、解析出 cwd / session_info / 中文预览后清理；默认会话目录 fixture 经 `window.piApi.sshSessions("pc-win", true)` 返回 `ok:true / count:1 / name:"Win 会话" / cwd:"C:\\Users\\chenk" / preview:"Windows 远程预览"`；workspace 创建/已有目录/.pi 拦截（exit 6）、逐级 ReparsePoint 守卫、批量 `@` 读取（ok / missing / outside）与导出原始字节复制（115 字节 JSON 一致）均已实测；交互 PowerShell `Set-Location` 输出目录正确；临时文件已清理。
+  - 未验证项：Windows 远端真实模型对话（需调用模型 / token）未实跑；沿用既有 TODO P0 人工验收项。
+
+### M102 @ 补全刷新新文件（2026-12-22）
+
+- 问题：当前目录新加入的文件在 `@` 面板里看不到或延迟出现。原因：`listWorkspaceFilesCached` / `listRemoteWorkspaceFiles` 有 5s TTL，且渲染层只在会话切换 / 加载时刷新文件列表；`@` 面板打开本身不触发重扫。
+- 修复：
+  - 本地 `file-mentions.ts`：`listWorkspaceFilesCached(root, ttlMs, force)` 支持 `force` 绕过 TTL 与在途旧扫描；`invalidateWorkspaceFiles` 清理 inflight 并递增 generation，旧扫描晚到不写回缓存覆盖新结果；`fileListInflight` 清理只在仍指向自身时执行。
+  - 远程 `remote-files.ts`：`listRemoteWorkspaceFiles(host, workspace, { force })` force 走既有 `invalidateRemoteFileList(host)`（命中 hostGeneration 防旧结果写回），后续普通请求复用新缓存。
+  - IPC/类型：`runtime:list-files` 接受 `force` 布尔参数（只认严格 `true`），`preload` / `shared/types.ts` 透传可选 `force`。
+  - 渲染层：`usePiAgent` 增加 `filesRequestSeqRef` 与 `refreshFiles(force)`（请求序号只接受最新结果），`refreshPaletteSources` 复用；控制器暴露 `refreshFiles`；`App` 传 `onRefreshFiles={() => controller.refreshFiles(true)}`；`Composer` 在触发 kind 进入 `mention` 时调用（同一次打开不逐字符重扫，使用 ref 保持回调稳定）。
+  - 同步 `AGENTS.md` §7.1 / §7.9 性能表。
+- 验证：
+  - `npm run lint` 通过；`npm test`：file-mentions 11 例（新增 force 用例）、remote-files-cache 6 例（新增 force 用例）等全绿；`npm run package` 成功。
+  - 打包产物 + 假 pi + CDP：打开会话后在工作目录新增文件，随即在输入框输入 `@`，候选面板立即列出该新文件（不等待 5s），控制台零异常。
+  - 未验证项：无新增人工验收项。
+
+### M101 取消实验限制、拆分功能分支并合入 develop（2026-12-22）
+
+- 决策：用户明确要求将内嵌终端合入 `develop`，并显式取消此前「实验分支 `feat/embedded-terminal` 不得合入 develop / master」的限制；同时要求拆分功能分支风险并修正 M99/M100 记录。
+- 文档更新：
+  - `AGENTS.md`：§2.2/§3 移除内嵌终端「实验分支」标签；§7.15 标题与定位改为正式功能并记录 M101 取消限制；§11 移除「实验分支」；保留真实远程主机 / Windows / Linux 打包 / dmg 安装 / 手感无障碍等 TODO P0 人工验收项。
+  - `README.md`：内嵌终端特性与依赖说明去掉实验分支 / 未合入描述；`TODO.md` 标题改为「内嵌终端（M89，已合入 develop）」；相关源码注释同步。
+  - 记录修正：`PROGRESS.md` M99 去掉「活动运行时关闭清空」并注明 M100 已移除；M99 评审行同口径；M100 删除「Composer 重复 focus 冗余（若有）」不实表述，改为实际只同步注释/AGENTS。
+- 拆分与合并（从 `develop` 最新提交逐个切出特性分支，保留原提交内容；每个分支 push 后切回 develop `--no-ff` 合并、push 并删除本地/远端分支）：
+  1. `feat/terminal-panel`：`53a7f77` + `d5482df` + `80ac836`（内嵌终端面板与入口 / 发送提示）→ tests 577，merge `c2d998e`；
+  2. `feat/composer-queue`：`769f447`（Alt+Up 召回排队消息）→ tests 578，merge `1b01275`；
+  3. `feat/user-message-nav`：`c69c262` + `fde17a5` + `6bf2e4f` + `9f7122a`（用户消息快速导航）→ tests 586，merge `0401969`；
+  4. `fix/back-to-bottom-layer`：`5f03a85`（回到底部层级）→ tests 586，merge `fb089da`；
+  5. `fix/topbar-hover`：`229c332`（顶栏 hover 统一）→ tests 586，merge `4b979a8`；
+  6. `fix/session-history`：`63b4966`（压缩后重开保留完整历史）→ tests 598，merge `3fac692`；
+  7. `fix/branch-audit`：`f5fe349`（分支审计修复）→ tests 606，merge `ecb29c4`。
+  每个分支合入前均通过 `npm run lint`、`npm test`、`npm run package`；`develop` 合并后工作树等价于原分支内容（另有本 M101 文档/记录提交）。
+- 验证：最终 `npm run lint` 通过；`npm test` **85 文件 / 606 例全绿**；`npm run package` 成功；`npm start` dev 冒烟无渲染层异常。`develop` 与 `origin/develop` 同步；原 `feat/embedded-terminal` 分支已删除，合入的是拆分后的 7 个分支（均已合并后删除）。
+- 未验证项：TODO P0 内嵌终端人工验收项（真实远程主机、Windows/Linux、dmg 安装、手感/无障碍）与其它既有 P0 项仍在；不因合入 develop 而宣称已验证。
+
+### M100 分支未合并代码审计与逐项修复（2026-12-22）
+
+- 范围：`feat/embedded-terminal` 相对 `develop` 的全部未合并代码（约 4200 行：内嵌终端后端/渲染层、Composer/发送提示/Alt+Up、历史重建、用户消息导航、顶栏 hover、文档/测试）。
+- 独立审计（§16.4，subagent 只读，分终端后端 / 终端 UI+Composer+顶栏 / 历史+导航+文档三域）：发现真实缺陷 21 项（另有 2 项误报经代码与 CDP 验证不修：创建响应前 exit 已把 activeId 置 null 不会聚焦；自定义 Tooltip 包 DropdownMenu 根节点仍由外层 span 捕获悬停）。
+- 逐项修复并**每项用 subagent 复审**（含多轮往返直到通过）：
+  1. **PID 复用**：`forceKillProcessTreeByPid` 在进程组消失后仍补裸 pid SIGKILL → 组不存在时直接返回（复审通过，3 组 child-registry 测试通过）。
+  2. **PTY ack 卡死**：高水位暂停 5s 无 ack 自动恢复（定时器 unref / 退出清理 / 正常 ack 保留；1 条单测）。
+  3. **合帧定时器覆盖**：resume/ack 时已有 `flushTimer` 不覆盖，避免重复 flush / 泄漏（fake timers 断言定时器数 2→1；1 条单测）。
+  4. **超长粘贴静默丢弃**：渲染层新增 `splitTerminalInput` 按 64K 码元分片（不劈开 emoji 代理对 / CRLF），主进程仍校验 1MiB 并写 stderr 诊断（3 条单测）。
+  5. **terminate 定时器泄漏**：600ms / 1.5s 定时器均 unref + finally 清理（fake timers 断言快速 dispose 后 0 timer；1 条单测）。
+  6. **stat 错误误报**：区分目录不存在、非文件夹与权限/IO 错误，新增 `terminal.dirAccessFailed` / `terminal.dirNotDirectory` 中英 key（非目录单测）。
+  7. **写入上限口径**：`MAX_TERMINAL_WRITE_CHARS` → `MAX_TERMINAL_WRITE_BYTES = 1MiB`，按 UTF-8 字节校验（恰好 1MiB ASCII 通过、中文超限整条拒绝；同步 AGENTS §7.15/§10 与注释）。
+  8. **图片缓存被提前清空**：移除 `releaseCoalescer` 中活动运行时关闭即 `imageStore.clear()`（避免仍显示的 refs 立刻变「图片已省略」），保留 LRU 上限与懒拼 data URL。
+  9. **App IPC 未处理 rejection**：`openTerminal` / `openFolder` 加 try/catch 走 `readableIpcError` 错误横幅。
+  10. **终端过渡期被卸载**：App 以最近一次有效 `{host, workspace}` 保持挂载，短暂 workspace 空档不杀 PTY；真正新目标才按 key 重挂。
+  11. **队列恢复未处理 rejection**：Composer 两处 `restoreQueuedMessages()` 统一 `.catch(() => undefined)`。
+  12. **停止后焦点丢失**：停止按钮 / Esc 恢复队列后仅在焦点空闲（body / 输入框自身 / 停止按钮）时聚焦 textarea，不抢用户已移到其它控件；停止按钮加 `data-composer-stop`（复审 2 轮通过）。
+  13. **创建期间 resize 丢失**：完成时记录 `createdCols/createdRows`，fit 变化依赖 onResize，仅 fit 无变化但尺寸已过期时补一次显式 resize，避免漏发/重复 IPC（复审 2 轮通过）。
+  14. **usePiAgent.stop 竞态**：等待 abort（1.5s 上限）后再 `markStopped`；`runSeqRef` 在入口 / 清队列后 / abort 后守卫，`runtimeIdRef` 防跨运行时；被新轮/新运行时超越时返回 `emptyQueue` 不恢复旧文本（复审 5 轮通过）。
+  15. **纯空白草稿被吞**：`restoreQueuedToDraft` 无排队消息时原样返回草稿（含纯空白），补 2 条断言。
+  16. **历史降级判定过宽**：`isUnsupportedEntriesError` 只认 `get_entries` 且（`^Unknown command\b` 或响应缺 `error`），`settleResponse` 附 `rejectedCommand` / `rejectedErrorText`；其它 unsupported/普通错误上抛（新增 3 组用例）。
+  17. **session-history 静默异常**：非对象 entry、非法/重复 id、leafId 缺失/类型异常/null 但非空、parentId 缺失/类型异常/循环全部写 stderr 诊断并回退追加顺序全部 entry；补覆盖（复审 6 轮通过）。
+  18. **导航边界越界/NaN**：`steppingUserOrdinal` 对未越界/越界/NaN 对称处理（上一条钳到末条、下一条 null），补 6 条断言。
+  19. **导航跳转定时器跨会话**：保留既有卸载/切会话清理，并在 320ms 回调加 `sessionKeyRef` 守卫（复审确认清理与守卫均生效）。
+  20. **导航禁用按钮 Tooltip**：边界按钮去掉 `pointer-events-none`，改 `cursor-not-allowed` + 抑制 hover 色，保留 `aria-disabled` / 点击守卫，悬停 Tooltip 仍显示。
+- 附带修复：同步 `get_messages` 相关旧注释与 AGENTS §7.1/§7.9/§7.15；审计中核对 Composer 无重复 focus 问题（此前为重叠读取误判），未做无关改动。
+- 验证：
+  - `npm run lint` 通过；`npm test` **85 文件 / 606 例全绿**（新增 terminal-input 3 例、embedded-terminal 4 例、pi-service.history +3 例、queue/session-history/user-message-nav 扩展断言）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi + CDP 冒烟：105 条会话导航计数按钮 Tooltip 显示「跳转到用户消息（当前 105/105）」；点击页脚「终端」按钮创建成功，面板显示 `zsh` / `/private/tmp/pi-usernav-ws` / 提示符与 `.xterm`，点击关闭后面板消失；控制台零异常。
+  - 真实 Pi 压缩历史冒烟（M99 用例）随全量测试通过；30MB raw 合成基准保持记录。
+- 未验证项：无新增人工验收项；远程/Windows 真机内嵌终端仍见 TODO P0。
+
+### M99 会话重开保留压缩前完整历史（2026-12-22）
+
+- 现象 / 需求：会话有过压缩后重新打开（或切走再切回），历史消息只能看到压缩点之后（摘要 + 保留段）；压缩前原文丢失。根因：主进程 `getMessages()` 走 `get_messages`，Pi 文档明确它返回模型当前上下文（压缩前条目已被摘要替换）；完整原始历史在 `get_entries`。
+- 实现：
+  - 新增 `src/main/session-history.ts`（纯函数）：`activeBranchEntries(entries, leafId)` 按 `leafId → parentId` 回溯活动分支（`leafId: null` 为空；缺失 / 找不到回退最后一条，符合 Pi `buildSessionPath`；无 id 旧数据线性回退；visited 防循环）；`buildDisplayMessagesFromEntries` 顺序映射活动分支：`message` 保留非 `system` 的 `user/assistant/toolResult/bashExecution`（缺 content 补 `[]`），`compaction` 在原位转 `compactionSummary`（summary / tokensBefore / timestamp 毫秒），未知 / `custom` / `branch_summary` / `system` 跳过（界面本来不渲染）；多次压缩各留摘要卡，压缩前原文全保留。
+  - `PiService.getMessages()` 改以 `get_entries` 为主路径 → `buildDisplayMessagesFromEntries` → `truncateForDisplay`（仍只裁展示载荷）；仅在响应缺少 `entries` 或 Pi 明确拒绝不支持 `get_entries` 时退回 `get_messages` 并写 stderr 诊断。request 超时改用 `RequestTimeoutError`，`success:false` 响应标记 `rejectedCommand`；超时 / `TransportGoneError` / 普通协议拒绝原样上抛，不再二次等待 120s 或吞错误。
+  - 所有快照入口（启动、切换会话、分叉 / 克隆后重载、切回后台运行时）自动复用新的 `getMessages()`，无需改 IPC；实时压缩仍由 `compaction_end` 归并器插入摘要卡，与重建结果同构。
+  - 评审顺带修复：`image-store.ts` 只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存（M99 曾加入的 `releaseCoalescer` 清空调用已在 M100 审计中移除，避免清掉仍显示图片的 refs，常规仅靠 LRU 淘汰）。同步 `AGENTS.md` §5/§6.3/§7.1/§7.9（含性能表）/§7.12/§8、`README.md`、`docs/pi-embedded-changes.md` 与相关注释。
+- 独立评审（§16.4，subagent 只读）：4 条 —— ①中：`get_entries` 全量原历史带来传输 / 解析 / 内存线性增长（尤其压缩过的远程大会话）；已在 §7.9 性能表记录代价与无体积上限，并做合成 30MB raw 基准；②低-中：`imageStore.put` 立即拼 data URL 且 `clear()` 无调用方；已改懒拼 / 超大不缓存并补单测（当时接入的活动运行时清空已在 M100 复审移除）；③低：`catch {}` 过宽把超时 / 传输失败降级并二次等待；已按错误类型收窄并补普通拒绝 / 传输消失单测 + stderr 诊断；④低：AGENTS §7.1 与 `docs/pi-embedded-changes.md` 仍写 `get_messages`；已改。无未修项；残余代价（raw `get_entries` 全量、无体积上限）明确记入 §7.9 性能表。
+- 验证：
+  - `npm run lint` 通过；`npm test` **84 文件 / 598 例全绿**（新增 `session-history.test.ts` 5 例、`pi-service.history.test.ts` 5 例、`image-store.test.ts` 1 例、真实 Pi 冒烟 1 例）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 真实 Pi 子进程冒烟（新增）：手写 v3 会话（u1 → a1 → compaction c1 `firstKeptEntryId=c1` / tokensBefore 4321 → u2 → a2）并 `switch_session`；`getMessages()` 角色序 `[user, assistant, compactionSummary, user, assistant]`，摘要正文 / tokensBefore 4321 正确；`get_entries` 原始帧成功且含 compaction 原文与 `leafId`。
+  - 打包产物 + 假 pi（`get_messages` 故意只回 `[summary, u2, a2]`，`get_entries` 回完整原始路径）+ CDP：重开种子会话后 DOM 行依次显示「压缩前提问 / 压缩前回答 / 上下文已压缩（压缩前 4.3k tokens + 【早前对话摘要】）/ 压缩后提问 / 压缩后回答」，用户气泡 2 个，控制台零异常；命令日志含 `get_entries`、无 `get_messages`（证明未走兜底）。
+  - 合成 30MB raw 历史基准（vite-node，本机）：JSON parse 45ms、活动分支重建 <1ms、展示裁剪 <1ms、IPC 载荷 1.9MB、messages 32、rss 273MB / heapUsed 111MB；远程 / 80MB 级会话成本已在 §7.9 性能表注明。
+  - 未验证项：无新增人工验收项；远程超大会话重开耗时 / 内存未实测（已作为已知代价写入 §7.9 性能表）。
+
+### M98 顶栏按钮 hover 背景统一（2026-12-22）
+
+- 需求：顶栏按钮的 hover 背景大小不一致，统一成和切换语言按钮一样。
+- 实现：
+  - `MainHeader.tsx` 抽出 `headerIconButtonClass`（`no-drag group flex h-11 w-10`，40×44 命中区）与 `headerIconSurfaceClass`（`flex size-7 rounded-md`，28×28 视觉面，`group-hover:bg-accent group-hover:text-foreground`、`group-focus-visible:ring-2 group-focus-visible:ring-ring`）。
+  - `IconAction`（侧栏收起 / 文件夹 / 终端 / System Prompt / 设置）、主题按钮、语言按钮全部改用同一套：外层 40×44 可点，hover 背景 / 键盘焦点环都落在居中 28×28 视觉面上；禁用态 `opacity-40` 仍在外层。
+  - 设置页「返回」文字按钮改 `h-7`（28px 高）；Windows / Linux 窗口控制按钮保持 44×44 整格 hover。
+  - `AGENTS.md` §7.5 补「顶栏按钮 hover 背景统一」约定。
+- 独立评审（§16.4，subagent 只读）：无问题（核对命中区/视觉面、焦点环、禁用态、Radix 菜单触发、no-drag/双击、880px 布局、窗口控制、文档一致性与 §0 红线）；无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 586 例全绿**；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi + CDP：逐个 hover 顶栏 7 个按钮（折叠侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 界面语言），外层均为 40×44，唯一着色元素均为居中 `SPAN`，实测均 **28×28**、圆角约 7.6px、背景均为 `rgb(234,233,230)`（`--accent`）；Tab 聚焦时焦点环 2px 出现在该 28×28 视觉面（按钮本身无阴影）；设置页返回按钮 61×28；控制台零异常。
+  - 未验证项：无。
+
+### M97 修复吸顶过程标题遮挡「回到底部」按钮（2026-12-22）
+
+- 现象：展开过程折叠组后标题条 `sticky top-0 z-20` 吸顶；对话区被压矮（扩展抽屉 / 内嵌终端等）时，「回到底部」按钮（`absolute bottom-4`，原本无 `z-index`）与标题条重叠的部分被标题条盖住/抢走点击。
+- 修法：`ChatView.tsx`「回到底部」按钮增加 `z-30`（高于吸顶标题 `z-20`，低于 Dialog/Dropdown `z-50` 与 Tooltip `z-[60]`）；`AGENTS.md` §7.1 补一条层级约定。
+- 独立评审（§16.4，subagent 只读）：1 条（低 / 流程）——缺少本次 PROGRESS 记录（本条与审查记录已补）；复审确认按钮与吸顶标题之间无其他创建层叠上下文的祖先、`z-30` 生效，不遮挡导航 / 通知，未触碰 §0 红线，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 586 例全绿**；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi（4 轮、每轮 2 个工具调用的过程折叠组）+ CDP：展开视口内过程组 → 对话区压到 56px → `scrollTop=270`：标题条吸顶 `[361,44,660,30]`（`z-index=20`），「回到底部」按钮 `[663,54,94,30]`（`z-index=30`），两者重叠 20px；`elementFromPoint` 在按钮顶缘（y=56）与中心均命中「回到底部」而非标题条；点击按钮顶缘后 `scrollTop=827`（底部）且按钮隐藏；控制台零异常。
+  - 未验证项：无。
+
+### M96 胶囊收窄：数字上下排列 + 分隔线（2026-12-22）
+
+- 需求：胶囊宽度仍然偏宽；数字改为上下排列（上面当前第几个、下面总数），中间用分割线隔开。
+- 实现：
+  - `UserMessageNav.tsx`（`CapsuleNav`）：胶囊 `min-w-11` → `min-w-8`（约 32px），内边距 `p-1` → `px-0.5 py-1`；计数按钮（`w-full`、约 26×25）改为纵向：上 `<span>{current + 1}</span>`、中 1px 细分隔线（`aria-hidden`、`w-3 bg-border`）、下 `<span>{total}</span>`（`text-2xs leading-none tabular-nums`）；完整 `aria-label` 与 Tooltip 仍为「跳转到用户消息（当前 x/y）」；胶囊高度约 87px。
+  - `user-message-nav.ts`：`userNavCapsuleReservePx(total)` 改为按总数位数（不再按「当前/总数」两颗数 + 斜杠）计算：`max(32, 6 + 7×位数) + 20`（右侧偏移 8 + 间距 12）→ ≤999 条最小 52px、1000–9999 54px、100000 68px；同步相关注释。
+  - `ChatView.tsx` 注释同步动态预留（最小 52px）。
+  - 文档：同步 AGENTS.md §7.1（上下排列 / 分隔线 / `min-w-8` / 预留数值 / 高度与方法名）与 README。
+- 独立评审（§16.4，subagent 只读）：3 条（均为低/流程）—— ①中：PROGRESS 缺 M96 记录（本条补齐）；②低：AGENTS 把旧实现写成 `w-11` 且把预留值 34px 当成实际宽度（已改为 `min-w-11`，注明 34px 为预留、实际约 32–33px）；③低：若干注释仍写「`当前/总数` 胶囊 / 当前-总数目录」（已全部改为上下排列描述）。评审确认代码、预留公式、单测、`aria-label`/`aria-hidden`、Tailwind 刻度与 §0 / §10 边界无缺陷。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 586 例全绿**（动态预留单测更新）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi + CDP（控制台零异常）：
+    - 105 条（1180×820）：`variant=capsule`、胶囊 **32×87**、计数按钮 26×25，上「105」/ 中 12×1 细分隔线（`bg-border`）/ 下「105」；正文右侧预留 52px；窄至 880×600 后导航 `x830–862`、气泡右缘 818（间隙 12px），`scrollWidth=880`，无重叠。
+    - 8 条压到 150px：胶囊 32×87，数字上下为 8 / 8；目录打开 8 项；恢复高度回 ticks 后菜单卸载，再压回胶囊菜单条目为 0（不自动弹出）。
+  - 未验证项：无新增人工验收项。
+
+### M95 用户导航：按对话区高度动态阈值 + 纵向窄胶囊（2026-12-22）
+
+- 需求：固定 7 条就切胶囊太少，阈值应根据消息窗口（对话区）高度取值；胶囊保持纵向但宽度要更窄（不要横向扁平）。
+- 实现：
+  - `lib/user-message-nav.ts`：
+    - 移除固定 `USER_NAV_TICK_MAX = 6`；新增 `USER_NAV_TICK_SIZE=24` / `GAP=2` / `PADDING_Y=8` / `EDGE_MARGIN=16` 与 `userNavTickCapacity(viewportHeight)`（容量 `floor((height − 24 + 2) / 26)`；600px 高约 22 条，880×600 默认约 14 条）；
+    - `userNavVariant(count, viewportHeight)`：`<2` hidden；高度 `null`（尚未测量）先按 ticks，测量后立即按实际高度；容量不足（含测量高度就是 0）才 capsule；
+    - `userNavCapsuleReservePx(total)`：按总条数位数计算正文右侧预留（`max(44, 10 + 7×计数最大字符数) + 20`：最小 64px；100–999 条 79px；1000–9999 条 93px；更多位数继续增长）。
+  - `ChatView.tsx`：测量滚动区 `clientHeight`（`number | null`，初始 null；`useLayoutEffect` + `ResizeObserver`，首帧绘制前完成）作为 `chatViewportHeight`；`navVariant` 驱动内容右侧预留：指示块 / 0–1 条 `pr-12`，胶囊用动态 `paddingRight`；把 `viewportHeight` 传给导航。
+  - `UserMessageNav.tsx`：胶囊保持纵向三段（`ChevronUp` 上一条 + `当前/总数` 计数按钮 + `ChevronDown` 下一条），宽度改为 `min-w-11`（约 44px，比早先 `w-14` 的 56px 窄一档），3 字符计数收在 44px 内，4 位以上计数自然增宽（105/105 约 57px）；高度约 86px；计数按钮 `h-6 w-full`，24×24 命中区；移除胶囊内轨 `justify-center`，极矮对话区滚动时顶部按钮不会被裁到不可达一侧；胶囊抽成 `CapsuleNav` 子组件，`menuOpen` 随形态切换卸载重置。
+  - 文档：同步 AGENTS.md §7.1（动态容量公式、纵向窄胶囊、动态预留、恢复并保留激活跟踪 / 跳转落点 / 性能三条）与 README。
+- 独立评审（§16.4，subagent 只读，两轮）：
+  - 第 1 轮（动态阈值 + 中间横向胶囊版）5 条：①中：形态切换后 `menuOpen` 残留导致胶囊回来时目录自动弹出（抽 `CapsuleNav` 子组件随卸载重置）；②中：§7.1 重写误删激活跟踪 / 跳转落点 / 性能三条（已恢复）；③低：1000+ 条计数时预留可能压气泡（改动态 `userNavCapsuleReservePx` + 单测）；④低：文档计数宽度不实（已修正）；⑤低：缺本次进度（本条）。全部修复。
+  - 第 2 轮（最终纵向窄胶囊版）3 条：①中：胶囊内轨 `flex-col + justify-center + overflow-y-auto` 会把溢出的顶部按钮裁到滚动起点上方不可达（已移除内轨 `justify-center`，CDP 50px 高实测顶部按钮可见、滚到底下一条可见）；②中低：PROGRESS M95 仍记录旧横向胶囊数据（已按最终实现与验证重写）；③低：`viewportHeight=0` 同时表示未测量与真实高度 0，隐藏 / 压扁时会挂载全部指示块（已改为 `number | null`：null 未测量先 ticks，测量值 0 按容量 0 直接 capsule；单测覆盖）。全部修复，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 586 例全绿**（容量、形态、动态预留单测）；`npm run package` 成功；`npm start` dev 启动冒烟无渲染层异常。
+  - 打包产物 + 假 pi + CDP（全部用例控制台零异常）：
+    - 8 条提问（默认对话区高 609px，容量 22）：显示 **ticks 8 个**（不再 7 条就进胶囊）；把对话区压到 150px（容量 4）实时切为纵向 **capsule**（宽 44px、计数按钮 34×24）；压到 50px 时轨道 `clientHeight=48 / scrollHeight=84`，`scrollTop=0` 时顶部按钮完整可见、滚到底时下一条完整可见；恢复高度实时切回 ticks。
+    - 菜单状态：胶囊（150px）打开目录 8 项 → 恢复 ticks（菜单卸载）→ 再压回胶囊：菜单条目数保持 0，不会自动弹出。
+    - 105 条：纵向胶囊 57.1×86，正文动态预留计算 `79px`；880×600 下导航 `x805–862`、气泡右缘 791（间隙 14px），无重叠；`document.scrollWidth=880`。
+  - 未验证项：无新增人工验收项。
+
+### M94 用户消息导航：少量纵向指示块 / 大量胶囊（2026-12-22）
+
+- 需求：用户消息量不大时不要胶囊，改为纵向指示块；只有消息量多时才使用胶囊。
+- 实现：
+  - `lib/user-message-nav.ts` 新增 `USER_NAV_TICK_MAX = 6`、`UserNavVariant`、`userNavVariant(count)`：`<2` hidden、`2–6` ticks、`≥7` capsule；`user-message-nav.test.ts` 新增边界单测（7 例）。
+  - `UserMessageNav.tsx`：
+    - ticks：无卡片 / 边框 / 阴影 / 胶囊底色，纵向排列 24×24 命中区透明按钮，内部 4px 宽圆角竖块（当前项高 16px、`foreground/70`，其余高 6px、`muted-foreground/35`，hover 加深）；当前项 `aria-current="true"`；每项 Tooltip（`side="top" align="end" wrap`）与 `aria-label` 含「第 N 条 + 预览」（空文本兜底）；点击该项直接跳转；2–6 项含上下 4px 内边距总高 58–162px。
+    - capsule：保留原上一条 / `当前/总数` 菜单 / 下一条与目录；容器改为与 ticks 共用的 `inset-y-0 + flex items-center` 外层，且均加 `max-h-full overflow-y-auto` + 隐藏滚动条，扩展抽屉 / 内嵌终端压矮对话区时仍可滚动访问首尾按钮。
+    - 两种形态共用 `data-user-message-nav` 与 `data-user-message-nav-variant="ticks" | "capsule"`；i18n 新增 `chat.userNavTick`（中英）。
+  - 同步 `AGENTS.md` §7.1（两档形态、高度与矮对话区约束）与 `README.md` 功能条目。
+- 独立评审（§16.4，subagent 只读）：2 条 —— ①中：纵向指示块总高 154px，对话区被扩展抽屉 / 内嵌终端压到 96px 以下时会被 `overflow-hidden` 裁掉首尾按钮（已改为 `inset-y-0` 撑满 + 内轨 `max-h-full overflow-y-auto` 隐藏滚动条，80px 高实测可滚动并点击末项）；②低：AGENTS 高度记录与实现不符（已按实际内边距修正为 58–162px）。全部修复，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 585 例全绿**；`npm run package` 成功。
+  - 打包产物 + 假 pi + CDP：
+    - 5 条提问（ticks）：`variant=ticks`、无胶囊按钮、5 个 24×24 按钮、块尺寸 4×6（当前 4×16）、初始 `aria-current=4`；悬停第 1 项 Tooltip 显示「跳转到第 1 条用户消息：…」；点击第 1 项 `scrollTop=0` 激活 0；点击第 3 项 `scrollTop=612` 激活 2；手动滚到 250 激活回到 0；控制台零异常。
+    - 8 条提问（capsule）：`variant=capsule`、`8/8`、菜单 8 项且当前项 `aria-current=true`，点第 1 项后 `1/8`、`scrollTop=0`；控制台零异常。
+    - 80px 矮对话区（ticks，5 项）：导航外框与对话区同为 80px，轨道 `clientHeight=80 / scrollHeight=136`，滚到底后末项完整可见并可点击（激活 4）；50px 矮对话区（capsule）：导航在容器内、轨道可滚动（`48/93`），控制台零异常。
+  - 未验证项：无新增人工验收项。
+
+### M93 用户消息快速导航（2026-12-22）
+
+- 需求：参考 ChatGPT / DeepSeek harness，提供快速跳转到用户输入的历史信息位置的能力。
+- 实现：
+  - 新增 `lib/user-message-nav.ts`（纯函数）：`buildUserMessageTargets`（从 `splitIntoSections` 收集 visible user 行；预览折叠空白、逐 code point 截断到 120；entry 对象 WeakMap 缓存）、`activeUserOrdinalAtScroll`（按虚拟列表 `measurementsCache` 中最后一条 `start <= scrollTop` 的 user 行确定激活项）、`steppingUserOrdinal`（上一/下一条边界）；`user-message-nav.test.ts` 6 例；
+  - 新增 `components/UserMessageNav.tsx`（`React.memo`）：对话区右侧居中悬浮胶囊（`data-user-message-nav`，固定宽 `w-14`，`text-2xs` 等宽计数），上一条 / `当前/总数` / 下一条；上下按钮带 Tooltip + `aria-disabled` 保留焦点边界；计数按钮 aria-label / Tooltip 含当前与总数，打开 DropdownMenu 目录（`aria-current` + Check 当前项，序号 + 2 行预览，空文本显示「（无文本消息）」，仅打开时渲染条目），点击立即跳转；
+  - `ChatView`：≥2 条 user 消息时显示；右侧偏移取「经典滚动条宽度 + 8px」，非空对话内容固定 `pr-20` 预留空间（880×600 气泡右缘 790 < 胶囊左缘 806，无重叠）；跳转用 `virtualizer.scrollToIndex(..., behavior:"auto")`，320ms 落点结算（distance ≤ 4 才恢复贴底跟随并激活最新，否则按实际滚动位置推导激活项），保护期跳过中间 scroll 改写，wheel / touch / pointer / key 交互取消保护；`回到底部` 同步激活最新；切会话清理保护并按会话/新消息校正激活项；`handleScroll` 只用 `measurementsCache` + scrollTop 计算，无 DOM 查询；
+  - i18n 新增 `chat.userNavMenu`（含 current/total）、`userNavTitle`、`prevUser`、`nextUser`、`userNavEmpty`；同步 AGENTS.md §5/§7.1 与 README。
+- 独立评审（§16.4，subagent 只读）：10 条 —— ①高：跳转被 clamp / 短会话时跟随与激活项不一致（改为统一跳转保护 + 320ms 按实际滚动位置结算，`回到底部` 同步激活最新）；②高：视口无 user 行时激活项停在旧值（改为 `activeUserOrdinalAtScroll` 取最后一条位于滚动位置上方的提问）；③高：文档/进度缺失（本条 + AGENTS/README）；④中：保护窗口与 settle 竞态（统一 ref 由 settle / 用户交互清除，不再时间戳自清）；⑤中：滚动时逐帧查询 DOM / 强制布局（改用 `measurementsCache`，无 DOM 查询）；⑥中：880px 遮挡 / 滚动条 / 位数变化（固定宽胶囊 + 固定 `pr-20` + 动态滚动条偏移，实测无重叠）；⑦中：流式更新重复重建目标/菜单（WeakMap 预览缓存 + 逐 code point 截断 + 目标列表引用稳定 + memo + 菜单懒挂载）；⑧中：无障碍（aria-label 含计数、`aria-current`、`aria-disabled` 保留焦点、Tooltip）；⑨低：`text-[10px]` 改 `text-2xs`；⑩低：`steppingUserOrdinal` 未接线 / 测试不足（已接入上下按钮并补边界及长文本/缓存/非 user 行/上方空视口测试）。全部处理，无未修项。
+- 验证：
+  - `npm run lint` 通过；`npm test` **81 文件 / 584 例全绿**；`npm run package` 成功；`npm start` dev 启动无渲染层异常。
+  - 打包产物（隔离 user-data-dir + 假 pi 返回 5 轮 user/assistant 历史，CDP）：初始 `5/5`（贴底）、胶囊 aria-label「跳转到用户消息（当前 5/5）」；点上一条 → `4/5`、`scrollTop 953→918`、出现「回到底部」；点下一条 → `5/5`、回底并隐藏「回到底部」；打开目录（5 项，当前项 `aria-current=true`）点第 1 项 → `1/5`、`scrollTop=0`、`prev aria-disabled=true` 且点击无效；手动滚到 350 → `2/5`、滚到 750 → `3/5`（长回答中段仍对应当前轮提问）；点「回到底部」→ `5/5`、隐藏回底按钮；控制台零异常。
+  - 880×600 深色实测：`document.scrollWidth=880`，内容右缘 870、导航胶囊 `x 806–862`、用户气泡最右 790（无重叠，无滚动条遮挡）。
+  - 未验证项：无新增人工验收项。
+
 ## 3. 已知问题
 
 ### M62 界面重构（进行中）
@@ -2751,11 +3445,38 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 ### 审查记录（§16.4）
 
-| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
-
-
 | 日期 | 范围 | 发现 | 处理 |
 |---|---|---|---|
+| 2026-12-24 | M110 流式中扩展命令路由（subagent `reviewer` 只读，2 轮复审） | ① 发送链 trim 与原文识别不一致（前导空格/尾随换行会被误执行扩展命令）；② steer/followUp 回退未记历史；③ recordHistory trim 导致 ↑ 重放丢原文空白 | 全部修复：send/steer/followUp 只以 trim 判空、发送原文；回退 prompt 传原文；sendSteer/sendFollowUp 记历史；recordHistory 存原文/按原文去重；dev+打包 CDP 复测通过；最终 No issues found |
+| 2026-12-24 | M109 扩展 UI 抽屉改版（subagent `reviewer` 只读，5 轮） | 第二轮：`min-h-fit` 撑破视口 / Esc 冒泡重复取消 / 文档漂移；第三轮：兜底滚动高亮不可见 / 极矮窗口压缩裁切 / 编号选择汇总条在滚动区 / 文档矛盾；第四轮：3 处 Low 文案不一致 | 全部修复并复审通过（第 5 轮 No issues found）；lint/test 92 文件 660 passed + 4 skipped / package / dev+打包 CDP 全部通过 |
+| 2026-12-23 | M108 切换 tab 性能优化 | 独立评审（subagent `reviewer` 只读）：可合入 develop；3 条 P2（缓存恢复误用旧 streaming、stats 新旧会话混淆、未落盘 new:runtimeId 无效缓存占槽） | 全部修复：streaming 取 runtimeInfo.streaming；setStats(cached.stats) 无条件；缓存写入移到 refreshStats() 之后并返回新值；sessionSnapshotKey 未落盘返回 null 不读写；lint/test 660 例/package 通过 |
+| 2026-12-23 | M107 会话 tab 栏与侧栏定位联动 | 独立评审（subagent `reviewer` 只读）：可合入 develop；1 条 P1（`IPC_RUNTIME.FORK/CLONE` handler 缺失，pre-existing）+ 4 条 P2（关闭 opening tab 残留/鬼影、并发点击被丢弃、pending reveal 未按目标行匹配与远程失败清除、关闭后焦点落 body 与缺 tabpanel ARIA） | P1：恢复 fork/clone handler 并同步 sessionFile/title + 广播；P2：opening/close 守卫 + closedTabIds 检查 + dispose 返回运行时、queuedOpenRef 排队激活、reveal 按 host/workspace/sessionPath 精确匹配并在远程 ok:false 清 pending、关闭按钮 loading 禁用 + 焦点归还 + `aria-controls`/`role=tabpanel`；lint/test 655 例/package/dev+打包 CDP/880×600 通过 |
+| 2026-12-23 | M106 侧边栏活动会话快捷定位 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；2 条 P2（保存并重启后活动机器误弹开、快捷面板 activate 不同步 lastWorkspace）+ 小项（无 `role="region"`、JSDoc/AGENTS 文案歧义） | 全部修复：`nextAutoExpandMachine` 纯函数 + 3 例测试；`runtime:set-active` 本机同步 `setLastWorkspace`；面板 `role="region"`；注释与 §7.7 文案校正；lint/test 647 例（641 passed + 6 skipped）/package/dev+打包 CDP 通过 |
+| 2026-12-23 | M105 Windows 本地运行 | 独立评审（subagent `reviewer` 只读）：无阻断缺陷；7 条非阻断（工作区大小写比较、Windows 默认终端 cmd 注入、Store 执行别名判定、批处理转义缺跨平台单测、Windows 冒烟静默跳过、AGENTS §7.10 未同步、缺评审记录） | 全部修复并补测试：workspace 大小写不敏感 + 测试、defaultTerminalLaunch 安全引用 + verbatim + 测试、access 兜底限制 .exe/.com、导出 buildBatchCommandLine/quoteCmdArgument 跨平台测试、hasPi 改用 runPiVersion（Windows 真实 RPC 冒烟 11 例运行通过）、AGENTS §7.10 与 PROGRESS 评审记录同步；lint/test 636 例/package 通过，CI validate + Windows/Linux package 通过 |
+| 2026-12-23 | M104 远程工作区串入本机列表 | 独立评审（subagent `reviewer` 只读）：无发现；核对作用域分层、多机/单机渲染、`renderGroups` 显式传参、远程分区、高亮/新会话占位、单测覆盖 | 无问题，无需修复；双通道 CDP 已验证 |
+| 2026-12-22 | `feat/embedded-terminal` 未合并代码（M100，独立 subagent 三域审计 + 逐项复审） | 21 项真实缺陷：PID 复用裸杀、PTY ack 无超时/定时器覆盖/泄漏、超长粘贴丢弃、写入上限按码元、stat 错误误报、图片缓存误清（移除活动运行时 `clear`）、App IPC rejection、终端过渡卸载、Composer rejection/焦点、创建期 resize 丢/重复、stop abort 竞态（5 轮）、空白草稿、历史降级判定、session-history 静默异常（6 轮）、导航越界/定时器/禁用 Tooltip；2 项误报验证不修 | 全部真实缺陷逐项修复并经复审通过（含 2 轮/5 轮/6 轮多往复）；lint/test 85 文件 606 例/package/dev 启动/打包 CDP（导航 Tooltip、终端开闭）通过；无未修项 |
+| 2026-12-22 | `feat/embedded-terminal`（M99，独立 subagent 只读评审） | 4 条：全量 `get_entries` 性能/内存代价未记录；`imageStore.put` 立即拼 data URL、`clear()` 未接线；`getMessages` catch 过宽导致超时二次等待；AGENTS §7.1 / `docs/pi-embedded-changes.md` 仍写 `get_messages` | 全部处理：§7.9 性能表补代价与 30MB 合成基准；图片缓存懒拼 data URL / >24MB 不缓存 + 单测（活动运行时清空已在 M100 审计移除）；`RequestTimeoutError` + `rejectedCommand` 精确降级 + stderr + 单测；文档同步；lint/test 598/package/真实 Pi 冒烟 / 打包 CDP（完整压缩前历史 + 摘要 + 后续消息）与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M98，独立 subagent 只读评审） | 无问题：核对共用的 40×44 命中区 + 28×28 视觉面、焦点环、禁用态、菜单触发、no-drag/双击、880px 布局、窗口按钮与文档/§0 | 无需修复；lint/test 586/package/打包 CDP（7 个顶栏按钮 hover 背景均 28×28、Tab 焦点环在视觉面、返回按钮 28 高）与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M97，独立 subagent 只读评审） | 1 条：缺 M97 进度与审查记录 | 已补 M97 里程碑、验收与审查记录；评审确认 `z-30` 层级正确、无其他上下文冲突、不触碰 §0；lint/test 586/package/打包 CDP（56px 矮对话区重叠 20px 时按钮命中与点击）与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M96，独立 subagent 只读评审） | 3 条：PROGRESS 缺 M96；AGENTS 旧类名 `w-11` 错误与 34px 预留/实际宽度混淆；多处注释仍描述单行「当前/总数」 | 全部修复：补 M96 验收与审查记录；文档改 `min-w-11` 并注明 34px 为预留、实际约 32–33px；注释改为上下排列描述；lint/test 586/package/打包 CDP（105 条 32×87、分隔线、预留 52、880 无重叠；8 条菜单重置）与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M95 第 1 轮，独立 subagent 只读评审） | 5 条：形态切换菜单状态残留自动弹出；§7.1 重写误删激活/跳转/性能条款；1000+ 条时预留压气泡；文档计数宽度不实；缺 M95 进度 | 全部修复：`CapsuleNav` 子组件卸载重置；恢复三条规范；动态 `userNavCapsuleReservePx` + 单测；修正文档；补验收与记录 |
+| 2026-12-22 | `feat/embedded-terminal`（M95 第 2 轮，纵向窄胶囊最终版，独立 subagent 只读评审） | 3 条：胶囊内轨 `justify-center` 在极矮对话区裁掉顶部按钮不可达；PROGRESS 仍为旧横向胶囊数据；视口高度 0 与未测量混用导致隐藏时挂载大量指示块 | 全部修复：移除内轨 `justify-center`（50px 高实测顶部/底部按钮均可达）；重写 M95 为纵向窄胶囊（44px，动态预留 64/79/93）与最终验收；`chatViewportHeight` 改 `number \| null`（null 未测量、0 走胶囊）并补单测；lint/test 586/package/打包 CDP 与 dev 启动通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M94，独立 subagent 只读评审） | 2 条：矮对话区（扩展抽屉 / 内嵌终端）裁掉纵向指示块首尾项；AGENTS 高度记录与实现不符 | 全部修复：外框 `inset-y-0` 撑满 + 轨道 `max-h-full overflow-y-auto` 隐藏滚动条（80px/50px 矮对话区实测可滚动点击），高度记录修正为 58–162px；lint/test 585/package 与打包 CDP（ticks/capsule/矮对话区）通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M93，独立 subagent 只读评审） | 10 条：跳转 clamp / 短会话跟随与激活错位、无可见 user 行时激活项停滞、文档/进度缺失、跳转保护与 settle 竞态、滚动每帧 DOM 查询、880px 遮挡/滚动条/宽度跳变、流式重复重建目标与菜单、无障碍缺陷、任意字号、死 helper/测试不足 | 全部修复：统一跳转保护 + 320ms 实际位置结算、measurementsCache 跟踪激活、补文档/验收、取消保护交互、固定宽胶囊 + 固定内容预留 + 动态滚动条偏移、WeakMap 预览缓存 + 截断早停 + 引用稳定 + memo + 菜单懒挂载、aria-current/aria-disabled/Tooltip/含计数 aria-label、text-2xs、接入 stepping 并补测试；lint/test 584/package 与打包 CDP（跳转/菜单/手动滚动/回底/880 布局）通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M92，独立 subagent 只读评审） | 4 条：Esc / 停止仍丢弃排队消息未按 TUI 恢复、Windows/WSL `Alt+Q` 未支持、`clear_queue` 失败被误报为无排队、M92 验收记录不完整且换行损坏 | 修复 3 条：stop 返回 clear_queue 文本且不阻塞 abort，Composer 复用恢复逻辑；clearQueue 失败返回 null 不弹空队列提示；重写 M92 并补 dev/打包向量与失败路径记录；`Alt+Up` 与 Windows `Alt+Q` 差异在 §7.1 明确记录（Electron 无终端键位保留）；lint/test 578/package 与打包 CDP 全路径实测通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M91，独立 subagent 只读评审） | 4 条：终端+长提示在 880×600 可能遮挡输入区、PROGRESS/TODO 仍写旧顶行入口、无 workspace 仍渲染禁用顶行图标、入口迁移后死文案键 | 全部修复：Composer 扣除 240px + 动态草稿上限 + resize，dense 时终端隐藏不卸载；补 M91 验收并校正 M89/TODO；顶行无 workspace 不渲染文件夹/终端；清理 6 个无引用文案键；lint/test 577/package 与 880×600 + CDP 双通道验证通过 |
+| 2026-12-22 | `fix/agent-git-branch-refresh`（M90，独立 subagent 只读评审） | 6 条：force 复用旧 in-flight / 旧结果覆盖缓存（高）、远程脚本别名切分支漏立即刷新、远程 `!command` / streaming 开始无谓 ssh、§7.1 未同步、PROGRESS 未完成、缺缓存竞态测试 | 修复 5 条：新增 `git-branch-request` 序号协调器 + 3 例测试、App 请求序号、命令过滤 + streaming 仅结束刷新、更新 §7.1 已知限制、补 PROGRESS 与测试；远程脚本限制明确记入已知限制与 TODO P1；lint/test 564/package 与打包产物 CDP 实测通过 |
+| 2026-12-22 | `feat/embedded-terminal`（M89，独立 subagent 只读评审） | 11 条：Windows 信号 kill 无效/硬兜底无效、整页 reload 孤儿 PTY、create 与 disposeAll 竞态、create 响应前输出/退出丢失、异步抢焦点、无输出合帧/流控、文档缺失、错误前缀重复、无运行时回退 `process.cwd()`、reduced-motion 光标闪烁、测试假 pid 误伤 | 全部修复：平台分支 kill + taskkill、webContents 导航/崩溃/关闭回收、generation 取消 + 单测、按 id 缓冲事件、条件 focus、16ms 合帧 + 64KB pause/ack、补齐 §7.15/§7.5/§7.8/§10/§11/PROGRESS/TODO/README 与截图、错误只展示一次、目标只取活动运行时并禁用按钮、监听 reduced-motion、安全组信号 + 大 pid；lint/test/package 与打包产物 CDP 实测通过（后于 M101 拆分合入 develop） |
+| 2026-12-22 | `feat/composer-ctrl-enter-send`（M88，独立 subagent 只读评审） | 5 条：面板打开时抢走 Cmd/Ctrl+Enter 与 Shift+Enter、Alt+Ctrl/Cmd 组合误判发送、发送 tooltip 写死 Enter、语义切换「只影响一次」文案与写回配置不符、PROGRESS/TODO 未更新 | 全部修复：面板只消费无修饰 Enter/Tab；发送判定先排除 Alt 并补单测；tooltip 改通用「发送 / Send」；文案统一改为写回默认值；补齐验收与审查记录；lint/test 557/package 与打包产物 CDP 双态实测通过 |
+| 2026-12-22 | `fix/palette-arrow-scroll`（M87，独立 subagent 只读评审） | 3 条：内层 `max-h-56` 被外层 `max-h-[200px]/[130px]` 裁剪、`useLayoutEffect` 未响应 `dense`/尺寸变化、验收记录只断言内层 rect | 全部修复：列表改 `min-h-0 flex-1 overflow-y-auto` 并让外层/卡片纵向 flex 约束真实可见区；`ResizeObserver` 监听列表尺寸变化重新滚入；按外层 + 列表实际交集重验（29 项 / 31 步 / dense 130px 模拟）并更新记录；lint/test 554/package 通过 |
+| 2026-12-22 | `feat/settings-about`（M86，独立 subagent 只读评审） | 4 条：`health()` IPC 失败被吞且 `health.message` 未展示/无重试、PROGRESS/TODO 未同步、错误原文缺 `.selectable`、README 设置截图仍为七类旧图与旧文案 | 全部修复：`allSettled` 分别保存错误并展示原因 + 重试按钮；补齐 M86 验收与审查记录、同步 TODO；错误原文补 `.selectable`；重拍 `docs/screenshots/settings.png` 为当前九类导航关于页；lint/test 551/package 与错误路径实测通过 |
+| 2026-12-20 | `fix/bash-card-after-finish`（M81，独立 subagent 只读评审） | 8 条：空闲运行时 `!command` 不计 busy 导致切走被回收杀掉（高）、后台完成切回与历史 `bashExecution` 重复显示（高）、流式完成本地顺序与 Pi 落盘顺序不同、加载快照覆盖本地追加、`/clone`/`/fork` 未拦 bash 运行、本地结果绕过展示裁剪/缺 `fullOutputPath`、测试覆盖不足、文档口径（§7.1/§7.13/pi-embedded-changes）不一致 | 前 6 类可修项已修：`PiService.isBashRunning` 计入 `busy`/`canRecycle`/`refreshBusy`；`bashExecutionMatchesResult` 去重并清残留卡片；加载期间本地结果排队到 reset 后追加；fork/clone 与 TreeDialog 拦 bash 运行并统一文案；`runBash` 透传 `fullOutputPath` 并统一 BashCard 历史渲染；补单测。流式回合顺序差异记为已知限制（内容不丢，重载以 Pi 历史为准）；文档已同步 |
+| 2026-12-21 | `feat/ui-branch-composer-sidebar`（M83，独立 subagent 只读评审） | 5 条：当前分组收起与持久化展开集合互相冲突、收起当前组后新建会话占位被折叠隐藏、AGENTS 当前组 hover 旧文案、多主机同路径折叠键互相影响、注释/TODO 过期 | 全部修复：`workspace-prefs` 合并状态切换并同步清理两集合 + 4 例单测；新建/ `+` 时自动展开当前组；AGENTS hover 规则同步；折叠键带主机作用域（本机兼容旧键）；BrandBar/App/Sidebar 注释与 TODO 更新；lint/test 549/package 通过 |
+| 2026-12-20 | `feat/ui-git-branch`（M82，独立 subagent 只读评审） | 5 条：`!command` 执行 git 切分支不刷新、远程分支缓存吞掉 focus/回合结束刷新且失败/本地结果污染缓存、`readSmallFile` 存在 stat→readFile TOCTOU、损坏 `.git` 指针会回退到外层仓库、错误路径测试不足 | 全部修复：App 在 `!command` 完成递增刷新 nonce 并强制 `gitBranch(..., force)`；主进程仅缓存远程成功结果并支持 force 绕过；改为句柄 stat + 4KB 有界 read；`.git` 解析改三态（无效立即返回 null）；补 2 例边界测试（总 8 例）；lint/test 545/package 通过 |
+| 2026-12-20 | `feat/bash-during-turn-english-slash`（M80，独立 subagent 只读评审） | 5 条：跨运行时 `!command` 卡片串会话（高）、`!` 占位符分支不可见、前导空白规则在解析/Composer/测试间矛盾、`/compact <说明>` 与 `/name <名称>` 带参数未识别、应用动作与同名 Pi 命令无法区分 | 全部修复：`!command` 按 runtimeId 保存卡片与结果/中止隔离；生成中占位符直接说明 `!command` 可执行，`!` 时改右下提示；Composer 保留原文再判第 0 列 `!`；`parseAppActionInput` 支持 `/compact`、`/name` 参数并预填对话框；同名冲突精确匹配时应用动作排前；补单测并双通道复测通过 |
+| 2026-12-19 | `fix/quit-lingering-processes`（M79 首轮，独立 subagent 只读评审） | 7 条：孙进程组长退出后漏 SIGKILL、Windows SIGTERM 先杀组长导致 taskkill /T 失效、pi-cli/ssh-exec/remote-files/path-env 超时路径只杀组长、退出清理期间新登记子进程未等待、已有 transport 时 start/stop 代际覆盖、退出清理与远程终端 `.command` 脚本竞态、回归测试覆盖不足 | 除「远程终端临时目录清理时机」保留既有 §4.2/§7.8 退出兜底约定（低风险、不改）外全部修复；补孙进程组杀/迟到子进程等待、`create` 启动竞态、多 await 与已有 transport 的 start/stop 用例；lint/test/package 与双通道实测通过 |
+| 2026-12-19 | `fix/quit-review-findings`（M79 第二轮，独立 subagent 复审 `c65b07a`） | 4 条可修：远程终端临时目录创建与退出清理竞态、`path-env`/`probe` 未按进程组跟踪、`probe`/`path-env` 退出期间仍会 spawn 且 `pendingKills` 未等待、回归测试缺组长先退出/同步强杀；1 条平台限制：Windows 无 Job Object 时父进程先退出后无法定位孙进程 | 4 条全部修复并补测试（`system-actions` 退出标志 + 多轮快照、`path-env`/`probe` 改 detached+group+`isTerminating` 短路、`terminateTrackedChildren` 等 `pendingKills`、新增 `child-registry-retained` / `child-registry-sync` 测试）；Windows 限制记入 §3 与 `TODO.md` P4；lint/test/package 与双通道复验通过 |
+| 2026-12-06 | `feat/ssh-remote` 全量（三轮 `pi -p` 临时 subagent，按主进程 / 渲染层 / 共享层分片） | 主进程 8 条：stdin 无 error 监听（EPIPE 崩主进程）、config .tmp 并发互踩、`.pi` 守卫在建目录之后、probe 无并发合并/不失效、ENSURE「最后完成者胜」、session-index O(n²) 分行、copyRemoteFile 全量入内存、远程 @ 展开串行无上限；渲染层 8 条：load effect 的 cancelled 死判断、useExtensionUi 闭包拿首帧 runtimeId、设置页 Esc 与对话框冲突、抽屉缺 isComposing、dialogsRef 不同步、ChatView 窗口漂移、Composer 提交后不退出历史态、StatusCard 每帧复制数组；共享层 6 条：PATH 分隔符硬编码 `:`、`~user` 路径被当字面量、readlink 失败静默降级、死 IPC 常量、signal 文案带无用 code、状态卡漏「压缩中」 | 除「死 IPC 常量」外全部修复（commit `9e73116`）。未删理由：已确认无调用方，删除属于纯清理，风险大于收益，留待下次整理 |
 | 2026-12-04 | `feat/ssh-remote` 全部新增代码（`pi -p` 临时 subagent，独立上下文） | 11 条：ssh 请求循环、ENSURE 未校验 host（选项注入）、远程 `@file` 未展开、主路径写远端 `lastWorkspace`、侧栏远程组 `+` 走本机、`${host}:${path}` 字符串切分、`.pi` 可被相对路径绕过、pi-service 对远端 override 做本机 resolve、remote-files 失败不缓存/缓存无上限/死代码、错误文案混用、对话框缺 catch | 全部修复；第一轮修完后又跑第二轮，指出 4 条「其实没修好/新发现」：ENSURE 漏写 guard、别名允许 `-` 开头、runSsh 按块解码损坏多字节字符、force 被缓存吞掉 → 修复 |
 | 2026-12-04 | 第二轮修复的 diff（第三轮评审） | 4 条：force 被在飞守卫吞掉、远程 `/reload` 丢 `remotePiPath`、`.pi` 守卫只看输入串（符号链接绕过）且 ENSURE 不过 prepare、`pi-cli.ts` 同类多字节解码缺陷 | 全部修复：pending-force 补跑、`RuntimeEntry.remotePiPath` 持久化并在 reload 复用、ENSURE 走 `prepareRemoteWorkspace`（`pwd -P` 后再判 `.pi`）、`pi-cli` 改 Buffer 收集 |
 
@@ -2856,6 +3577,8 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 项 | 现状 | 影响 |
 |---|---|---|
+| Windows 进程树清理 | Windows 无进程组，`taskkill /T /F` 只能从仍存活的父进程枚举后代；若父包装进程先退出，剩余孙进程无法再定位（POSIX 由进程组轮询覆盖）。彻底解决需原生 Job Object（`KILL_ON_JOB_CLOSE`）或原生依赖 | 记入 `TODO.md` P4；Windows 上退出时仍会强杀所有存活父进程及其当前后代 |
+| Windows 自定义 SSH 密码 / 口令 askpass | askpass 辅助脚本仍是 POSIX `ssh-askpass.sh`（Windows 上 `chmod` 不映射权限位；Win32-OpenSSH 9.5 / Git ssh 是否执行 `.sh` 且支持 `SSH_ASKPASS_REQUIRE=force` 未实测）。证书 / ssh-agent 认证路径不受影响 | 记入 `TODO.md` P0；实机验证后再决定补 Windows askpass 还是明确限制 |
 | Forge 8 dev 不自动重启主进程 | `@electron-forge/plugin-vite` 在 dev 把 main/preload 构建放进子进程，`hotRestart` 在子进程里调 `requestAppRestart()` 找不到 handler（实测 PID 不变，TTY 与非 TTY 都一样） | 改完主进程需在 Forge 交互界面按 `r` 或重跑 `npm start`；electron-vite 时代的自动重启已不可用 |
 | `tool_call` 修改后的参数不可见 | 扩展就地改 `event.input` 会生效，但 `tool_execution_start` 早于 `tool_call`，`bash` 的 `toolResult.details` 为 `null`，会话与事件里都没有最终参数 | 「修改后执行」时工具卡片仍显示模型原始命令，输出却来自新命令，看起来对不上；缓解：扩展自行 `notify` 新命令 |
 
@@ -2878,6 +3601,7 @@ App 级键盘绑定，对话框与设置页不抢键；结果用一次性提示 
 
 | 日期 | 动作 | 提交 |
 |---|---|---|
+| 2026-12-18 | **发布 0.2.1（M78）**：`chore/release-v0.2.1` 版本号升到 0.2.1 并合入 `develop`（`79f1f50`），`develop` 合入 `master`（`ab46db6`）；打 tag `v0.2.1`；`release/0.2.1` 触发 **Run 50138919493**（validate + 三平台打包 + publish-release 全 success），GitHub Release `v0.2.1` 自动上线（11 个资产）。首次 run 50137926822 因 macOS arm64 runner 容量排队取消，重建 release 分支重试成功。 | `develop` @ `79f1f50` → `master` @ `ab46db6`，tag `v0.2.1`，branch `release/0.2.1` |
 | 2026-12-18 | **0.2.0 发布到 GitHub Releases（M75）**：新增 `publish-release` job 并合并到 `master`（`27bc3a5`）；重打 tag `v0.2.0`；`release/0.2.0` 重建触发 **Run 50126382413**，全部 job success；GitHub Release `v0.2.0` 上线（11 个资产），`publish-release` 自动创建 Release 并上传全部平台安装包与 MSIX 证书公钥。 | `develop` @ `4d93dd9` → `master` @ `27bc3a5`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-18 | **发布 0.2.0**：合并 `develop`（`c1fe4d2`）到 `master`（`--no-ff`，发布合并节点 `65a8b9c`）并推送；打 `v0.2.0` 标签；创建/推送 `release/0.2.0` 触发 GitHub Actions **Run 50119156647**（`validate` + `package-macos` + `package-windows` + `package-linux` 全 success），产出 artifacts：`pi-cable-macos`（236MB，sha256 `e363d10e…`）、`pi-cable-windows`（412MB，sha256 `7528415b…`）、`pi-cable-windows-msix`（145MB，sha256 `8a929a38…`）、`pi-cable-linux`（310MB，sha256 `13f7b6ce…`）。发布前修复：npm 10 lock 同步（`@types/react@19.3.4`）、Linux CI 错误注解捕获、RPM 4.18 `%mkbuilddir` spec 源路径（`resources/rpm/spec.ejs`）；`release/*` 触发条件统一。门禁：lint / test 67 文件 511 例 / package 通过，本地 mac `npm run make` + MSIX stage-only 通过；初版 tag 在失败 run 后于修复提交上重打（尚未对外分发）。 | `develop` @ `c1fe4d2` → `master` @ `65a8b9c`，tag `v0.2.0`，branch `release/0.2.0` |
 | 2026-12-17 | **第三次提升**：将 `develop` 的 M46–M68 全部改动 `--no-ff` 合入 `master` 并推送（`ee1976e`）。门禁核对：`develop` 上 `typecheck` 零错误 / `npm test` 57 文件 449 例全绿 / `npm run package` 成功且打包产物双通道实测；dmg 已产出并 `hdiutil verify` VALID；`PROGRESS`/`TODO` 已同步（TODO 中人工验收项与独立评审补做保留）；用户明确确认发布。合并后核对 `master..develop` 为空、`develop..master` 只有合并节点。**`master` 已包含到 `9ec3297`**（发布合并节点 `ee1976e`） | `develop` @ `9ec3297` → `master` @ `ee1976e` |

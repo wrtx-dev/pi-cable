@@ -26,20 +26,24 @@ export interface BashExecution {
  * bash 结果卡片。
  *
  * @param props.execution 当前执行。
- * @param props.onAbort 中止正在运行的命令。
- * @param props.onDismiss 关闭卡片。
+ * @param props.onAbort 中止正在运行的命令（历史消息不传）。
+ * @param props.onDismiss 关闭卡片（历史消息不传）。
+ * @param props.historical 是否为历史 / 已落盘消息（不显示关闭按钮与运行态属性）。
  */
 export function BashCard({
   execution,
   liveOutput = "",
   onAbort,
   onDismiss,
+  historical = false,
 }: {
   execution: BashExecution;
   /** 运行中由 `bash_execution_update` 累加的实时输出。 */
   liveOutput?: string;
-  onAbort: () => void;
-  onDismiss: () => void;
+  onAbort?: () => void;
+  onDismiss?: () => void;
+  /** 历史 / 已落盘消息：与实时卡片同一外观，但没有关闭按钮。 */
+  historical?: boolean;
 }): JSX.Element {
   const { t } = useSettings();
   const { command, running, result } = execution;
@@ -66,7 +70,8 @@ export function BashCard({
         // 无边框（§7.2）：失败态用左侧 2px 竖条 + 淡红底表达，不再画一圈红框。
         failed ? "border-l-2 border-l-destructive bg-destructive/5" : "bg-muted/40",
       )}
-      data-bash-card=""
+      data-bash-card={historical ? undefined : ""}
+      data-bash-history={historical ? "" : undefined}
     >
       <div className="flex items-center gap-2">
         <Terminal className="size-3.5 shrink-0 opacity-60" />
@@ -76,7 +81,7 @@ export function BashCard({
           {command}
         </code>
         <span className={cn("t-meta shrink-0", failed && "text-destructive")}>{status}</span>
-        {running ? (
+        {running && onAbort ? (
           <button
             type="button"
             onClick={onAbort}
@@ -86,7 +91,7 @@ export function BashCard({
           >
             {t("bash.abort")}
           </button>
-        ) : (
+        ) : !running && onDismiss ? (
           <button
             type="button"
             onClick={onDismiss}
@@ -96,7 +101,7 @@ export function BashCard({
           >
             ×
           </button>
-        )}
+        ) : null}
       </div>
 
       {(running ? liveOutput : result?.output ?? "") !== "" ? (
@@ -113,7 +118,10 @@ export function BashCard({
       )}
 
       {result?.truncated ? (
-        <p className="mt-1 text-2xs text-muted-foreground">{t("bash.truncated")}</p>
+        <p className="mt-1 text-2xs text-muted-foreground">
+          {t("bash.truncated")}
+          {result?.fullOutputPath ? ` ${result.fullOutputPath}` : ""}
+        </p>
       ) : null}
     </div>
   );

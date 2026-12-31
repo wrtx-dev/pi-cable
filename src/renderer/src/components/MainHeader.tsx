@@ -7,7 +7,8 @@
  *   Windows/Linux 再追加自绘的 `─ □ ✕`（macOS 用左栏顶部的原生红绿灯）。
  *
  * 这一行**不显示会话名，也不显示 workspace 名**：workspace 只体现在侧栏分组标题上，
- * 会话名只在侧栏条目里。顶行越空，品牌与内容才越显眼（§7.1）。
+ * 会话名只在侧栏条目里；中间保持留空，让品牌与内容更显眼（Git 分支显示在输入框右上方，
+ * §7.1）。
  *
  * `minimal` 是欢迎页专用形态：不画分割线，只保留右上角「设置」入口与
  * 窗口按钮（§7.10.1）——设置页要能从欢迎页进入（后端路径 / 主题 / 语言都靠它），
@@ -40,6 +41,24 @@ import { useWindowState } from "@renderer/hooks/useWindowState";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { nextWindowControlIndex } from "@renderer/lib/window-controls-nav";
 import { cn } from "@renderer/lib/utils";
+
+/**
+ * 顶栏图标动作按钮的统一命中区（44×40，与窗口按钮同高）。
+ *
+ * hover 背景不铺满命中区，而是由内部 28×28 的视觉面承担（见下一常量），
+ * 这样所有顶栏图标（含主题 / 语言菜单）的 hover 背景大小一致。
+ */
+const headerIconButtonClass =
+  "no-drag group flex h-11 w-10 items-center justify-center focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
+
+/**
+ * 顶栏图标动作按钮的统一视觉面：28×28 `rounded-md`。
+ *
+ * 与语言按钮的 hover 背景完全同尺寸（`size-7 rounded-md`），
+ * hover / 键盘聚焦的反馈都落在这块视觉面上，而不是外层 40×44 命中区。
+ */
+const headerIconSurfaceClass =
+  "flex size-7 items-center justify-center rounded-md transition-colors group-hover:bg-accent group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring";
 
 /**
  * 单个窗口按钮。
@@ -173,12 +192,11 @@ function IconAction({
         disabled={disabled}
         aria-label={label}
         className={cn(
-          "no-drag flex h-11 w-10 items-center justify-center transition-colors",
-          "hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
+          headerIconButtonClass,
           active ? "text-foreground" : "text-muted-foreground",
         )}
       >
-        {children}
+        <span className={headerIconSurfaceClass}>{children}</span>
       </button>
     </Tooltip>
   );
@@ -188,6 +206,7 @@ function IconAction({
  * 主区顶行。
  *
  * @param props.minimal 欢迎页形态：不画分割线，只保留设置入口与窗口按钮。
+ * @param props.borderless 隐藏自身的底部结构线（由紧随其后的会话 tab 栏在底部画线，§7.16）。
  * @param props.view 当前视图，决定左侧按钮是「折叠侧栏」还是「返回对话」。
  * @param props.sidebarCollapsed 侧栏是否已折叠（决定折叠按钮图标与 tooltip 文案）。
  * @param props.hasLeftColumn 左侧是否存在栏内容；macOS 无左栏时要给红绿灯让位。
@@ -196,11 +215,12 @@ function IconAction({
  * @param props.onBackToChat 从设置页返回对话。
  * @param props.onOpenSettings 打开设置页。
  * @param props.onInspectPrompt 打开 System Prompt 弹窗。
- * @param props.onOpenTerminal 在当前 workspace 打开终端。
+ * @param props.onOpenTerminal 在当前 workspace 打开系统终端。
  * @param props.onOpenFolder 在文件管理器中打开当前 workspace。
  */
 export function MainHeader({
   minimal = false,
+  borderless = false,
   view,
   sidebarCollapsed,
   hasLeftColumn,
@@ -215,6 +235,8 @@ export function MainHeader({
 }: {
   /** 欢迎页形态：无分割线，只留设置入口与窗口按钮。 */
   minimal?: boolean;
+  /** 会话 tab 栏可见时隐藏顶行自身底线（整条唯一结构线改画在 tab 栏底部）。 */
+  borderless?: boolean;
   view: "chat" | "settings";
   sidebarCollapsed: boolean;
   /** 左侧是否有栏内容（侧栏或设置导航）。macOS 折叠后需要给红绿灯留位。 */
@@ -269,8 +291,9 @@ export function MainHeader({
         "drag-region relative z-20 flex h-11 shrink-0 select-none items-center bg-background px-2",
         // 让位量也走过渡：否则侧栏收起时按钮会瞬移到 0，点击目标在动画期间跑掉。
         "transition-[padding] duration-200 ease-out",
-        // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线。
-        !minimal && "border-b border-border",
+        // 欢迎页不画分割线（§7.10.1）；其余情况这行必须有，它是唯一的结构线；
+        // 会话 tab 栏可见时把结构线让到 tab 栏底部（borderless），顶行与 tab 栏合为同一 top chrome。
+        !minimal && !borderless && "border-b border-border",
         // macOS 上没有左栏时（折叠 / 启动中 / 错误页），主区顶行会顶到窗口左缘，
         // 第一个按钮正好压在系统红绿灯上 —— 这里让出 92px（灯组右缘 ≈ 67px）。
         isMac && !hasLeftColumn && "pl-[92px]",
@@ -283,7 +306,7 @@ export function MainHeader({
           <button
             type="button"
             onClick={onBackToChat}
-            className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="no-drag flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             aria-label={t("titlebar.back")}
             title={t("titlebar.backTooltip")}
           >
@@ -304,7 +327,7 @@ export function MainHeader({
         )}
       </div>
 
-      {/* 中部留空：会话名与 workspace 都不进顶行（§7.5）。 */}
+      {/* 中部留空：会话名、workspace 与 Git 分支都不进顶行（§7.5）。 */}
       <div className="min-w-0 flex-1" />
 
       {/* ---- 右侧：文件夹 / 终端 / System Prompt / 设置 / 窗口按钮 ---- */}
@@ -317,25 +340,24 @@ export function MainHeader({
           </IconAction>
         ) : (
           <>
-            {/* 文件夹操作的是本机路径：远程会话里点了只会打开一个不存在的目录，
-                因此不渲染（§4.2、§7.8）。终端在远程保留：主进程自动走 `ssh -t`。 */}
-            {remote ? null : (
-              <IconAction
-                label={t("workspace.openFolder")}
-                disabled={!hasWorkspace}
-                onClick={onOpenFolder}
-              >
-                <FolderOpen className="size-4" />
-              </IconAction>
-            )}
-
-            <IconAction
-              label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
-              disabled={!hasWorkspace}
-              onClick={onOpenTerminal}
-            >
-              <Terminal className="size-4" />
-            </IconAction>
+            {/* 无 workspace 时整组不渲染（§7.8）：不显示点了没反应的禁用图标。
+                文件夹操作的是本机路径：远程会话里点了只会打开一个不存在的目录，
+                因此也不渲染（§4.2、§7.8）。终端在远程保留：主进程自动走 `ssh -t`。 */}
+            {hasWorkspace ? (
+              <>
+                {remote ? null : (
+                  <IconAction label={t("workspace.openFolder")} onClick={onOpenFolder}>
+                    <FolderOpen className="size-4" />
+                  </IconAction>
+                )}
+                <IconAction
+                  label={remote ? t("workspace.openRemoteTerminal") : t("workspace.openTerminal")}
+                  onClick={onOpenTerminal}
+                >
+                  <Terminal className="size-4" />
+                </IconAction>
+              </>
+            ) : null}
 
             {/* System Prompt 读的是**当前运行时**的 entry（RPC `get_entries`），
                 远端同样有，因此远程也保留。 */}
@@ -357,18 +379,17 @@ export function MainHeader({
                 <button
                   type="button"
                   aria-label={t("titlebar.theme")}
-                  className={cn(
-                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-                    "hover:bg-accent hover:text-foreground",
-                  )}
+                  className={cn(headerIconButtonClass, "text-muted-foreground")}
                 >
-                  {theme === "dark" ? (
-                    <Moon className="size-4" />
-                  ) : theme === "light" ? (
-                    <Sun className="size-4" />
-                  ) : (
-                    <Monitor className="size-4" />
-                  )}
+                  <span className={headerIconSurfaceClass}>
+                    {theme === "dark" ? (
+                      <Moon className="size-4" />
+                    ) : theme === "light" ? (
+                      <Sun className="size-4" />
+                    ) : (
+                      <Monitor className="size-4" />
+                    )}
+                  </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-40">
@@ -397,12 +418,11 @@ export function MainHeader({
                 <button
                   type="button"
                   aria-label={t("titlebar.language")}
-                  className={cn(
-                    "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-                    "hover:bg-accent hover:text-foreground",
-                  )}
+                  className={cn(headerIconButtonClass, "text-muted-foreground")}
                 >
-                  <Languages className="size-4" />
+                  <span className={headerIconSurfaceClass}>
+                    <Languages className="size-4" />
+                  </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">

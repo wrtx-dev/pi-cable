@@ -34,6 +34,16 @@ describe("pickTerminalCandidates", () => {
     expect(pickTerminalCandidates("linux", () => false, { pathDirs: ["/usr/bin"] })).toEqual([]);
   });
 
+  it("Windows 从 PATH 目录找 Windows Terminal（wt.exe）", () => {
+    const installed = new Set(["C:\\WindowsApps\\wt.exe"]);
+    const found = pickTerminalCandidates("win32", (path) => installed.has(path), {
+      pathDirs: ["C:\\WindowsApps"],
+    });
+    expect(found).toEqual([
+      { id: "wt", name: "Windows Terminal", value: "C:\\WindowsApps\\wt.exe" },
+    ]);
+  });
+
   it("保持声明顺序，不受文件系统顺序影响", () => {
     const installed = new Set(["/usr/bin/xterm", "/usr/bin/gnome-terminal"]);
     const found = pickTerminalCandidates("linux", (path) => installed.has(path), {

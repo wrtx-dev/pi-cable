@@ -50,6 +50,7 @@ import type {
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { trimEventPayload, truncateForDisplay } from "./display-payload";
+import { buildDisplayMessagesFromEntries } from "./session-history";
 import type { ExitInfo, PiRecord, PiTransport } from "./pi-transport";
 import { LocalProcessTransport } from "./pi-transport";
 import { tm } from "./i18n";
@@ -128,6 +129,36 @@ class TransportGoneError extends Error {
   }
 }
 
+/** 单条 RPC 请求在限定时间内没有响应所抛出的错误。 */
+class RequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RequestTimeoutError";
+  }
+}
+
+/**
+ * 判断错误是否只是「Pi 版本不支持 get_entries」。
+ *
+ * 只认命令响应明确拒绝（`rejectedCommand === "get_entries"`）且：
+ * - 错误原文以 `Unknown command` 开头（旧版 RPC 对未知命令的固定文案）；
+ * - 或响应完全缺少 `error` 字段（极旧版 success:false 形状）。
+ * 其它 unsupported / 权限 / 解析错误都视为真实失败，不能静默降级丢历史。
+ *
+ * @param error 捕获到的错误。
+ * @returns 可以安全退回 `get_messages` 时 true。
+ */
+function isUnsupportedEntriesError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const tagged = error as Error & {
+    rejectedCommand?: string;
+    rejectedErrorText?: string;
+  };
+  if (tagged.rejectedCommand !== "get_entries") return false;
+  if (tagged.rejectedErrorText === "") return true;
+  return /^unknown command\b/i.test(tagged.rejectedErrorText ?? error.message);
+}
+
 /**
  * 持有一个 Pi RPC 子进程，并对外暴露类型化操作。
  *
@@ -172,6 +203,20 @@ export class PiService {
 
   /** 当前传输层各个监听器的解绑函数。 */
   private detachers: Array<() => void> = [];
+
+  /** 正在运行的 `!command` 数量（`runBash` 通过 RPC 等待响应期间 > 0）。 */
+  private bashRunning = 0;
+
+  /**
+   * 启动代际计数：`stop()` 会递增它，使所有在途的 `start()` 立刻失效。
+   *
+   * 为什么必须有：`start()` 在 spawn 之前要等文件 stat / 配置目录校验（多个 await）。
+   * 退出清理正好发生在这些 await 之间时，`stop()` 看到 `transport === null`
+   * 会直接返回；随后 `start()` 继续执行并 spawn 出一个没人管的 pi 子进程 ——
+   * 主进程退出后它成为孤儿，macOS 会据此提示「应用仍在后台运行」。
+   * 每个 await 之后检查代际，失效就抛 `TransportGoneError`，绝不 spawn。
+   */
+  private startGeneration = 0;
 
   /**
    * `pi --version` 探测结果缓存（见 `health()`）。
@@ -233,7 +278,7 @@ export class PiService {
    * 启动子进程，并返回渲染进程所需的初始快照。
    *
    * 运行参数全部来自配置（§9.2）：可执行路径、工作目录、附加系统指令。
-   * 把 `get_state`、`get_messages`、`get_available_models`、
+   * 把 `get_state`、`getMessages()`（`get_entries` 重建完整历史）、`get_available_models`、
    * `get_available_thinking_levels` 四个请求合并，使首屏只需一轮往返。
    *
    * @param options.cwd 临时覆盖工作目录（§7.10）。不写配置，仅本次启动生效。
@@ -250,7 +295,12 @@ export class PiService {
       extraCliArgs?: string[];
     } = {},
   ): Promise<StartResult> {
-    await this.stop();
+    // 先取代际、再停旧进程：本方法自己触发的停止走 stopCurrent()，不会把自己作废；
+    // 但若这个 await 期间有外部 stop()（退出清理），代际会被递增，
+    // 下面的检查会发现并立刻放弃，绝不 spawn。
+    const generation = ++this.startGeneration;
+    await this.stopCurrent();
+    this.assertStartCurrent(generation);
 
     this.setStatus({ phase: "starting" });
 
@@ -263,6 +313,7 @@ export class PiService {
     // 附加指令只在文件存在时追加。`--append-system-prompt` 的语义是
     // 「文本或已存在的文件」，文件缺失时传路径可能被当成字面文本。
     const extraArgs = host ? [] : (await this.appendPromptArgs()).slice();
+    this.assertStartCurrent(generation);
     // 调用方追加的参数（`--approve` 等）：本地与远端都要带上。
     extraArgs.push(...(options.extraCliArgs ?? []));
 
@@ -283,6 +334,7 @@ export class PiService {
     // 远程不做这项校验：它保护的是**本机**的 Pi 配置目录，远端路径在这里无从 realpath。
     if (!host && effectiveCwd !== undefined) {
       const cwdGuard = await checkWritableTargetReal(effectiveCwd);
+      this.assertStartCurrent(generation);
       if (cwdGuard) {
         this.setStatus({ phase: "error", message: cwdGuard });
         throw new Error(cwdGuard);
@@ -305,6 +357,7 @@ export class PiService {
       // §0.2 第 1 条的例外：`--session-dir` 不得把 Pi 的写入目标指进它自己的配置目录
       //（唯一豁免：Pi 自己的 `<agentDir>/sessions`）。
       const guard = await checkWritableTargetReal(sessionDir, { allowDefaultSessions: true });
+      this.assertStartCurrent(generation);
       if (guard) {
         this.setStatus({ phase: "error", message: guard });
         throw new Error(guard);
@@ -319,12 +372,15 @@ export class PiService {
         (info) => info.isDirectory(),
         () => false,
       );
+      this.assertStartCurrent(generation);
       if (!isDirectory) {
         this.setStatus({ phase: "error", message: tm("main.cwdMissing", { path: target.cwd }) });
         throw new Error(tm("main.cwdMissing", { path: target.cwd }));
       }
     }
 
+    // 最后一处 await 之后、spawn 之前再确认一次：退出清理期间绝不留下新进程。
+    this.assertStartCurrent(generation);
     const transport = this.createTransport();
     this.transport = transport;
 
@@ -350,10 +406,22 @@ export class PiService {
       this.detachTransport();
       // 失败后不要把半启动的传输层留在字段里：isRunning() 虽然会是 false，
       // 但任何依赖「transport 即运行中」的代码都不该看到它。
-      this.transport = null;
+      if (this.transport === transport) this.transport = null;
+      // 若这轮启动已被 stop() 作废：保持 stop() 写入的 idle 状态，不再报错成 error。
+      if (generation !== this.startGeneration) {
+        throw new TransportGoneError(tm("main.transportNotRunning"));
+      }
       const message = error instanceof Error ? error.message : String(error);
       this.setStatus({ phase: "error", message });
       throw error;
+    }
+
+    // 进程刚启动就被 stop() 作废（退出清理 / 重启）：把刚拉起的传输层停掉。
+    if (generation !== this.startGeneration) {
+      this.detachTransport();
+      if (this.transport === transport) this.transport = null;
+      await transport.stop().catch(() => undefined);
+      throw new TransportGoneError(tm("main.transportNotRunning"));
     }
 
     // 记录真实生效的 workspace：临时覆盖时配置里还是旧值，不能从配置反推。
@@ -454,11 +522,35 @@ export class PiService {
   }
 
   /**
+   * 让本轮（或正在进行的）启动失效：退出清理与 stop() 据此拦住 spawn。
+   *
+   * @param generation `start()` 捕获的代际。
+   * @throws 代际已变（被 stop() 作废）时抛出 `TransportGoneError`。
+   */
+  private assertStartCurrent(generation: number): void {
+    if (generation === this.startGeneration) return;
+    throw new TransportGoneError(tm("main.transportNotRunning"));
+  }
+
+  /**
    * 停止子进程，并让所有在途请求失败。
    *
-   * 可重复调用；已停止时是空操作。
+   * 可重复调用；已停止时是空操作。即使还没 spawn（transport 为 null），
+   * 也会递增启动代际，让在途的 `start()` 在下一个 await 之后立刻放弃。
    */
   async stop(): Promise<void> {
+    // 无论当前有没有 transport，都作废在途的 start()（见 startGeneration 注释）。
+    this.startGeneration += 1;
+    await this.stopCurrent();
+  }
+
+  /**
+   * 停掉当前传输层（不递增启动代际）。
+   *
+   * 仅供 `stop()` 与 `start()` 开头复用：`start()` 需要停旧进程，但不能作废
+   * 自己刚捕获的代际；外部 `stop()` 仍通过递增代际使在途 `start()` 失效。
+   */
+  private async stopCurrent(): Promise<void> {
     const transport = this.transport;
     if (!transport) {
       this.setStatus({ phase: "idle" });
@@ -577,7 +669,18 @@ export class PiService {
     clearTimeout(pending.timer);
 
     if (record.success === false) {
-      pending.reject(new Error(String(record.error ?? tm("main.commandFailed", { command }))));
+      const errorText = typeof record.error === "string" ? record.error : "";
+      const error = new Error(
+        errorText || tm("main.commandFailed", { command }),
+      ) as Error & {
+        rejectedCommand?: string;
+        rejectedErrorText?: string;
+      };
+      // 标记拒绝来源命令与原始错误文本（缺失时为空串），供调用方精确区分
+      // 「旧版不支持该命令」与真实失败。
+      error.rejectedCommand = command;
+      error.rejectedErrorText = errorText;
+      pending.reject(error);
       return;
     }
 
@@ -610,7 +713,7 @@ export class PiService {
       // 先登记再发送：响应极快时不能与登记产生竞态。
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(tm("main.commandTimeout", { command, ms: timeoutMs })));
+        reject(new RequestTimeoutError(tm("main.commandTimeout", { command, ms: timeoutMs })));
       }, timeoutMs);
 
       this.pending.set(id, {
@@ -880,19 +983,40 @@ export class PiService {
    * @returns 输出、退出码与中止 / 截断标记。
    */
   async runBash(command: string): Promise<BashResult> {
-    const data = await this.request<{
-      output?: unknown;
-      exitCode?: unknown;
-      cancelled?: unknown;
-      truncated?: unknown;
-    }>("bash", { command }, BASH_TIMEOUT_MS);
+    this.bashRunning += 1;
+    try {
+      const data = await this.request<{
+        output?: unknown;
+        exitCode?: unknown;
+        cancelled?: unknown;
+        truncated?: unknown;
+        fullOutputPath?: unknown;
+      }>("bash", { command }, BASH_TIMEOUT_MS);
 
-    return {
-      output: typeof data?.output === "string" ? data.output : "",
-      exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
-      cancelled: data?.cancelled === true,
-      truncated: data?.truncated === true,
-    };
+      return {
+        output: typeof data?.output === "string" ? data.output : "",
+        exitCode: typeof data?.exitCode === "number" ? data.exitCode : undefined,
+        cancelled: data?.cancelled === true,
+        truncated: data?.truncated === true,
+        ...(typeof data?.fullOutputPath === "string"
+          ? { fullOutputPath: data.fullOutputPath }
+          : {}),
+      };
+    } finally {
+      this.bashRunning = Math.max(0, this.bashRunning - 1);
+    }
+  }
+
+  /**
+   * 是否有 `!command` 正在运行。
+   *
+   * 运行时管理器据此把会话视为「有任务」：切走时不能回收子进程，否则
+   * `!sleep …` 会被连带杀掉、结果丢失（§7.12 / §7.13）。
+   *
+   * @returns 正在运行 bash 时 true。
+   */
+  isBashRunning(): boolean {
+    return this.bashRunning > 0;
   }
 
   /**
@@ -946,13 +1070,38 @@ export class PiService {
   }
 
   /**
-   * 读取当前分支上的全部消息。
-   * @returns 按对话顺序排列的消息。
+   * 读取当前分支上的完整界面历史（含压缩前原始消息）。
+   *
+   * 不用 `get_messages` 作为主路径：它返回模型当前上下文，压缩后压缩前的消息
+   * 已被摘要替换，重开会话会只剩压缩点之后的内容（§7.9）。这里以 `get_entries`
+   * 的原始 entry 按当前 leaf 重建活动分支，`compaction` entry 还原成摘要卡片；
+   * 仅当响应缺少 `entries`（旧版 / 假传输层）或 Pi 明确不支持 `get_entries` 时退回
+   * `get_messages`（超时 / 传输层消失 / 普通协议错误原样上抛，不二次等待）。
+   *
+   * @returns 按对话顺序排列的消息；已做展示载荷裁剪（只影响 IPC，不改会话内容）。
    */
   async getMessages(): Promise<AgentMessage[]> {
+    try {
+      const data = await this.request<{ entries?: unknown; leafId?: unknown }>("get_entries");
+      if (Array.isArray(data?.entries)) {
+        const messages = buildDisplayMessagesFromEntries(
+          data.entries,
+          data.leafId,
+          (warning) => this.emitStderr(`[history] ${warning}\n`),
+        );
+        // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
+        // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
+        return truncateForDisplay(messages);
+      }
+      this.emitStderr("[history] get_entries 响应缺少 entries，回退 get_messages\n");
+    } catch (error) {
+      // 只对「旧版 Pi 不支持 get_entries」降级；超时、传输层消失、普通拒绝必须原样上抛，
+      // 否则会再等一轮 120s 超时并掩盖真实错误。
+      if (!isUnsupportedEntriesError(error)) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      this.emitStderr(`[history] get_entries 不可用，回退 get_messages：${detail}\n`);
+    }
     const data = await this.request<{ messages?: AgentMessage[] }>("get_messages");
-    // 裁剪只影响「传给界面」的这一份：历史会话里可能有几十 MB 的 base64 图片
-    // 与超长工具输出，而界面一次只显示一屏（§12 性能）。
     return truncateForDisplay(data?.messages ?? []);
   }
 

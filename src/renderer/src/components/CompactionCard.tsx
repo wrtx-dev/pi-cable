@@ -5,8 +5,8 @@
  * - 进行中：消息流末尾出现一张「正在压缩上下文…」的卡片（带呼吸点）；
  * - 完成后：变成一张可折叠的摘要卡片，展示压缩前后的 token 与摘要正文。
  *
- * 历史会话里的同类卡片来自 `get_messages` 的 `compactionSummary` 消息
- * （Pi 自己也会把压缩记录放进消息列表），两者用同一个组件渲染，样子一致。
+ * 历史会话里的同类卡片来自主进程按 `get_entries` 的 `compaction` entry 还原的
+ * `compactionSummary` 消息（§7.9），两者用同一个组件渲染，样子一致。
  */
 
 import { Archive, ChevronRight } from "lucide-react";

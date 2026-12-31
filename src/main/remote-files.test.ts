@@ -13,6 +13,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildRemoteFileListScript,
   buildRemoteMentionBatchScript,
+  buildWindowsRemoteFileListScript,
+  buildWindowsRemoteMentionBatchScript,
   parseRemoteFileList,
   parseRemoteMentionBatch,
 } from "./remote-files";
@@ -127,4 +129,23 @@ describe("buildRemoteMentionBatchScript / parseRemoteMentionBatch", () => {
       }
     },
   );
+});
+
+describe("Windows 远程文件脚本", () => {
+  it("PowerShell 列文件脚本：目录不存在退出 3、跳过 ReparsePoint 与依赖目录", () => {
+    const script = buildWindowsRemoteFileListScript("C:\\w", 100);
+    expect(script).toContain("exit 3");
+    expect(script).toContain("ReparsePoint");
+    expect(script).toContain("node_modules");
+    expect(script).toContain("4000".replace("4000", "100"));
+    expect(script).not.toContain('"C:\\w"');
+  });
+
+  it("PowerShell 批量 @ 脚本：边界 / ReparsePoint / 超限 / R TSV 格式", () => {
+    const script = buildWindowsRemoteMentionBatchScript("C:\\w", ["C:\\w\\a.ts"]);
+    expect(script).toContain("OrdinalIgnoreCase");
+    expect(script).toContain("ReparsePoint");
+    expect(script).toContain("tooLarge");
+    expect(script).toContain("`tok`t");
+  });
 });

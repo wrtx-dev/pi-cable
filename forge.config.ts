@@ -56,6 +56,22 @@ const config: ForgeConfig = {
         "Pi Cable 需要通过 SSH 连接你配置的远程 Pi 主机（通常在同一局域网内）。" +
         "Pi Cable uses SSH to reach the remote Pi hosts you configured, usually on your local network.",
     },
+    /*
+     * 只保留 Vite 产物与 node-pty 原生依赖（§7.15）。
+     *
+     * Forge 的 Vite 插件默认 `ignore` 掉除 `/.vite` 以外的全部文件，
+     * 但 node-pty 是 NAPI 原生模块（pty.node + spawn-helper），不能被 Rollup 打包，
+     * 必须在 `resources/app/node_modules/node-pty` 下按运行时 require 加载。
+     * 其余依赖都已打进上层前端 / 主进程 bundle，不额外复制。
+     */
+    ignore: (file) => {
+      if (!file) return false;
+      if (file.startsWith("/.vite")) return false;
+      // 目录本身必须放行，否则 copy filter 不会下钻到 node-pty。
+      if (file === "/node_modules") return false;
+      if (file.startsWith("/node_modules/node-pty")) return false;
+      return true;
+    },
   },
   hooks: {
     /**
@@ -82,7 +98,10 @@ const config: ForgeConfig = {
       }
     },
   },
-  rebuildConfig: {},
+  // node-pty 自带 N-API prebuild（darwin / win32）与 spawn-helper，无需也不应
+  // 在本机用 node-gyp 重编（@electron/rebuild 会因缺少 node-addon-api 等工具链失败）；
+  // Linux 无 prebuild 时仍由安装阶段 node-gyp 产出 build/Release 并随包复制。
+  rebuildConfig: { ignoreModules: ["node-pty"] },
   // 产物分两类（§11）：
   // - zip：三平台通用，用于自测（解压即用，不依赖 macOS 专有工具链）；
   // - dmg：macOS 安装包，双击挂载后把 Pi Cable 拖进 Applications 即可安装。

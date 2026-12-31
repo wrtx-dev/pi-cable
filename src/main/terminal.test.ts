@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   baseName,
+  defaultTerminalLaunch,
   knownTerminalArgs,
   knownTerminalCommandArgs,
   remoteTerminalArgv,
+  remoteTerminalCommand,
   resolveConfiguredTerminal,
   resolveConfiguredTerminalCommand,
   shellQuote,
@@ -92,6 +94,31 @@ describe("resolveConfiguredTerminal", () => {
   });
 });
 
+describe("defaultTerminalLaunch", () => {
+  it("Windows 默认 cmd 安全引用目录并用 verbatim 命令串启动", () => {
+    const dir = "C:\\w\\p&echo pwned";
+    expect(defaultTerminalLaunch("win32", dir)).toEqual({
+      file: "cmd.exe",
+      args: [
+        "/d",
+        "/e:on",
+        "/v:off",
+        "/s",
+        "/c",
+        `"start "" cmd /K cd /d "${dir}""`,
+      ],
+      windowsVerbatimArguments: true,
+    });
+    // `%` 必须阻断展开，`!` 依赖 /v:off 保持字面量。
+    expect(defaultTerminalLaunch("win32", "C:\\100%\\x")?.args.at(-1)).toContain("%cd:~,%");
+    expect(defaultTerminalLaunch("darwin", "/w")).toEqual({
+      file: "open",
+      args: ["-a", "Terminal", "/w"],
+    });
+    expect(defaultTerminalLaunch("linux", "/w")).toBeNull();
+  });
+});
+
 describe("shellQuote", () => {
   it("转义单引号", () => {
     expect(shellQuote("/a'b")).toBe(`'/a'\\''b'`);
@@ -109,6 +136,16 @@ describe("远程终端命令参数", () => {
     expect(remoteTerminalArgv("thinkpad", "/a\'b")[3]).toBe(
       'cd \'/a\'\\\'\'b\' && exec "${SHELL:-/bin/sh}" -l',
     );
+  });
+
+  it("Windows 远程 workspace 用交互 PowerShell 并定位到目录", () => {
+    const cmd = remoteTerminalCommand("C:\\Users\\u\\proj");
+    expect(cmd).toContain("powershell -NoLogo -NoExit");
+    expect(cmd).not.toContain("-NonInteractive");
+    const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)$/u.exec(cmd)?.[1] ?? "";
+    const script = Buffer.from(encoded, "base64").toString("utf16le");
+    expect(script).toContain("Set-Location -LiteralPath");
+    expect(remoteTerminalArgv("pc", "C:\\Users\\u\\proj")[3]).toBe(cmd);
   });
 
   it("已知终端映射运行命令参数，未知终端返回 undefined", () => {

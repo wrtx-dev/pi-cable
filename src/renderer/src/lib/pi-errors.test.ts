@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
+import {
+  isAlreadyProcessing,
+  isExtensionCommandCannotBeQueued,
+  readableIpcError,
+} from "@renderer/lib/pi-errors";
 
 describe("isAlreadyProcessing", () => {
   it("命中 Pi 的原始文案", () => {
@@ -17,6 +21,23 @@ describe("isAlreadyProcessing", () => {
   it("其它错误不误判", () => {
     expect(isAlreadyProcessing("No model selected")).toBe(false);
     expect(isAlreadyProcessing("")).toBe(false);
+  });
+});
+
+describe("isExtensionCommandCannotBeQueued", () => {
+  it("命中 Pi 的扩展命令排队拒绝文案", () => {
+    expect(
+      isExtensionCommandCannotBeQueued(
+        'Extension command "/goal-status" cannot be queued. Use prompt() or execute the command when not streaming.',
+      ),
+    ).toBe(true);
+    expect(isExtensionCommandCannotBeQueued("EXTENSION COMMAND /x CANNOT BE QUEUED")).toBe(true);
+  });
+
+  it("其它错误不误判", () => {
+    expect(isExtensionCommandCannotBeQueued("Agent is already processing.")).toBe(false);
+    expect(isExtensionCommandCannotBeQueued("No model selected")).toBe(false);
+    expect(isExtensionCommandCannotBeQueued("")).toBe(false);
   });
 });
 

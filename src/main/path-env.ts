@@ -17,6 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { delimiter } from "node:path";
+import { isTerminating, killChildProcessTree, trackChild } from "./child-registry";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -84,9 +85,17 @@ function candidateDirs(platform: NodeJS.Platform = process.platform): string[] {
     join(home, ".bun", "bin"),
     join(home, ".npm-global", "bin"),
   ];
-  // POSIX 专属目录只在 macOS / Linux 加：Windows 上塞 `C:` 之外的分隔符
-  // 只会污染 PATH（review 指出的整类问题）。
-  if (platform === "win32") return common;
+  // Windows：补上 npm 全局 bin（`npm i -g` 装的 pi 落在这里）与 Pi 自带 Node 目录。
+  // 这些都是本机绝对路径，不依赖 shell 的 PATH。
+  if (platform === "win32") {
+    const appData = process.env.APPDATA?.trim();
+    const localAppData = process.env.LOCALAPPDATA?.trim();
+    return [
+      ...common,
+      ...(appData ? [join(appData, "npm")] : []),
+      ...(localAppData ? [join(localAppData, "pi-node", "current")] : []),
+    ];
+  }
   return [...common, "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"];
 }
 
@@ -97,6 +106,7 @@ function candidateDirs(platform: NodeJS.Platform = process.platform): string[] {
  * @returns PATH 字符串；失败或超时返回 null。
  */
 function loginShellPath(shell: string): Promise<string | null> {
+  if (isTerminating()) return Promise.resolve(null);
   return new Promise((resolve) => {
     // `-i` 让 .zshrc / .bashrc 参与（nvm、fnm 大多装在这里）；
     // `2>/dev/null` 是 POSIX sh 语法，bash/zsh 同样可用。
@@ -104,13 +114,16 @@ function loginShellPath(shell: string): Promise<string | null> {
     // 而这里要跑的是 shell 内建命令（且输出可能带 rc 横幅，需要自己收集）。
     const child = spawn(shell, ["-ilc", 'printf "%s\\n" "$PATH" 2>/dev/null'], {
       stdio: ["ignore", "pipe", "ignore"],
+      // 独立进程组：rc 文件派生的子进程在超时 / 退出清理时也要一起终止。
+      detached: process.platform !== "win32",
     });
+    trackChild(child, { group: true });
 
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
 
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(null);
     }, LOGIN_SHELL_TIMEOUT_MS);
 
@@ -132,11 +145,21 @@ function loginShellPath(shell: string): Promise<string | null> {
  * 副作用：修改 `process.env.PATH`。必须在任何 `pi` / `ssh` / 终端子进程启动之前调用。
  */
 export async function ensureToolPath(): Promise<void> {
-  const shell = process.env.SHELL?.trim() || "/bin/sh";
-  const fromShell = await loginShellPath(shell);
+  // Windows 没有 POSIX 登录 shell（Git Bash 的 `$SHELL` 在这里也解析不到），
+  // 且 GUI 进程本就继承注册表里的用户 PATH；直接跳过 shell 探测，只合并候选目录。
+  const fromShell =
+    process.platform === "win32"
+      ? null
+      : await loginShellPath(process.env.SHELL?.trim() || "/bin/sh");
   // 顺序：登录 shell 的 PATH 在前（包含用户自己的工具链），
   // 其次是我们列出的常见目录，最后才是进程原有的 PATH。
-  process.env.PATH = mergePathValues([fromShell ?? undefined, candidateDirs().join(":"), process.env.PATH]);
+  // 注意候选目录之间必须用平台分隔符（Windows 是 `;`）：用 `:` 会把 `C:\…` 拼坏，
+  // 整段变成一条无效 PATH（system32 与 pi 都会从 PATH 里掉出去）。
+  process.env.PATH = mergePathValues([
+    fromShell ?? undefined,
+    candidateDirs().join(delimiter),
+    process.env.PATH,
+  ]);
 }
 
 /**
@@ -193,14 +216,17 @@ export async function ensureSshAgent(): Promise<void> {
  * @returns 是 agent 时 true。
  */
 function isSshAgent(socket: string): Promise<boolean> {
+  if (isTerminating()) return Promise.resolve(false);
   return new Promise((resolve) => {
     // 退出码：0 = 有密钥，1 = agent 在但没密钥（都算可用），2+ = 连不上。
     const child = spawn("/usr/bin/ssh-add", ["-l"], {
       stdio: ["ignore", "ignore", "ignore"],
       env: { ...process.env, SSH_AUTH_SOCK: socket },
+      detached: process.platform !== "win32",
     });
+    trackChild(child, { group: true });
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(false);
     }, 2000);
     child.on("error", () => {
@@ -221,14 +247,17 @@ function isSshAgent(socket: string): Promise<boolean> {
  * @returns 值；未设置或命令失败时 null。
  */
 function readLaunchctlEnv(name: string): Promise<string | null> {
+  if (isTerminating()) return Promise.resolve(null);
   return new Promise((resolve) => {
     const child = spawn("/bin/launchctl", ["getenv", name], {
       stdio: ["ignore", "pipe", "ignore"],
+      detached: process.platform !== "win32",
     });
+    trackChild(child, { group: true });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killChildProcessTree(child, "SIGKILL");
       resolve(null);
     }, 2000);
     child.on("error", () => {

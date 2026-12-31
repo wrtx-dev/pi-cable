@@ -35,6 +35,17 @@ describe("parseProbeOutput", () => {
     expect(result.arch).toBe("aarch64");
   });
 
+  it("解析 Windows 探测输出（Windows / x64 / pi.cmd）", () => {
+    expect(
+      parseProbeOutput("Windows\nx64\nC:\\Users\\u\\.pi\\agent\\bin\\pi.cmd\n\n"),
+    ).toEqual({
+      os: "Windows",
+      arch: "x64",
+      piPath: "C:\\Users\\u\\.pi\\agent\\bin\\pi.cmd",
+      pathPrefix: undefined,
+    });
+  });
+
   it("完全空的输出不会抛出", () => {
     expect(parseProbeOutput("")).toEqual({ os: undefined, arch: undefined, piPath: undefined });
   });

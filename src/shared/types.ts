@@ -221,7 +221,7 @@ export interface BashExecutionMessage {
 /**
  * 压缩摘要消息（Pi 的 `createCompactionSummaryMessage`）。
  *
- * 历史会话里它由 `get_messages` 直接给出（role 为 `compactionSummary`）；
+ * 历史会话里由主进程按 `get_entries` 活动分支的 `compaction` entry 还原（§7.9）；
  * 实时压缩结束后界面自己拼一条同样的结构，二者渲染一致。
  */
 export interface CompactionSummaryMessage {
@@ -818,6 +818,13 @@ export interface RuntimeApi {
   ): Promise<{ info: RuntimeInfo; state: SessionState }>;
   /** 标记当前活动运行时（主进程据此决定「当前 workspace」，供终端/技能/MCP 使用）。 */
   setActive(runtimeId: string | null): Promise<void>;
+  /**
+   * 标记需要保活的运行时（打开的会话 tab）。
+   *
+   * 主进程对列表内的运行时不做空闲回收（§7.16）；关闭 tab / 结束运行时释放。
+   * 渲染层每次 tabs 绑定变化时发送完整列表，主进程只接受当前真实存在的 id。
+   */
+  setPinned(runtimeIds: string[]): Promise<void>;
 
   /** 读取传输状态（首次绑定运行时补齐，避免界面显示「未连接」）。 */
   getStatus(runtimeId: string): Promise<TransportStatus>;
@@ -885,7 +892,12 @@ export interface RuntimeApi {
   cycleThinkingLevel(runtimeId: string): Promise<string | null>;
   getSessionStats(runtimeId: string): Promise<SessionStats>;
   getCommands(runtimeId: string): Promise<PiCommandInfo[]>;
-  listWorkspaceFiles(runtimeId: string): Promise<WorkspaceFileEntry[]>;
+  /**
+   * 列出当前 workspace 文件（`@` 补全数据源）。
+   *
+   * @param force 为 true 时跳过 5s 缓存强制重扫（打开 `@` 面板时保证看到新文件）。
+   */
+  listWorkspaceFiles(runtimeId: string, force?: boolean): Promise<WorkspaceFileEntry[]>;
   /**
    * 手动压缩上下文。
    *
@@ -916,7 +928,105 @@ export interface RuntimeApi {
   onExtensionUi(listener: (request: ExtensionUiRequest, runtimeId: string) => void): () => void;
 }
 
+// ---------------------------------------------------------------------------
+// 内嵌终端（xterm.js + node-pty）
+// ---------------------------------------------------------------------------
+
+/** 创建内嵌终端时的初始尺寸（字符列 / 行）。 */
+export interface EmbeddedTerminalCreateOptions {
+  /** 列数；主进程会夹到安全范围，缺省 80。 */
+  cols?: number;
+  /** 行数；主进程会夹到安全范围，缺省 24。 */
+  rows?: number;
+}
+
+/** 创建成功后返回的终端会话信息。 */
+export interface EmbeddedTerminalInfo {
+  /** 终端会话 id（PTY 交互的关联键）。 */
+  id: string;
+  /** 当前工作目录（本地绝对路径或远端 POSIX 路径，只供展示）。 */
+  workspace: string;
+  /** 远程主机别名 / 自定义主机名；本地终端省略。 */
+  host?: string;
+  /** 运行的 shell 名（本地为 basename，远程为 `ssh`）。 */
+  shell: string;
+}
+
+/** 终端输出推送给渲染层的载荷。 */
+export interface EmbeddedTerminalData {
+  /** 终端会话 id。 */
+  id: string;
+  /** UTF-8 文本块（已由 node-pty 按 UTF-8 解码）。 */
+  data: string;
+}
+
+/** 终端进程退出事件。 */
+export interface EmbeddedTerminalExit {
+  /** 终端会话 id。 */
+  id: string;
+  /** 退出码。 */
+  exitCode: number;
+  /** 退出信号（node-pty 数值；0 表示无信号）。 */
+  signal: number;
+}
+
+/**
+ * 内嵌终端桥（`window.terminalApi`）。
+ *
+ * 所有路径 / shell 由主进程从活动运行时解析，渲染层不传路径与可执行文件；
+ * 渲染层只能向已创建的 PTY 写输入、调整尺寸或关闭它（§10）。
+ */
+export interface TerminalApi {
+  /**
+   * 在当前 workspace 创建 PTY（本机登录 shell 或远程 `ssh -t`）。
+   *
+   * @param options 初始列 / 行数（可省略，主进程按缺省 80×24）。
+   */
+  create(options?: EmbeddedTerminalCreateOptions): Promise<EmbeddedTerminalInfo>;
+  /** 向 PTY 写入键盘输入（与 xterm 的 `onData` 对接）。 */
+  write(id: string, data: string): void;
+  /** 调整 PTY 尺寸（与 xterm `onResize` / FitAddon 对接）。 */
+  resize(id: string, cols: number, rows: number): void;
+  /**
+   * 确认已消费一批输出（xterm `write` 回调后调用）。
+   *
+   * 用于流控：主进程在输出超过高水位时暂停 PTY，收到 ack 才恢复，
+   * 避免 `yes` 这类命令把 IPC 队列和内存撑爆。
+   */
+  ack(id: string): void;
+  /** 结束并回收一个终端（幂等）。 */
+  dispose(id: string): Promise<void>;
+  /** 订阅终端输出。 */
+  onData(listener: (payload: EmbeddedTerminalData) => void): () => void;
+  /** 订阅终端进程退出。 */
+  onExit(listener: (payload: EmbeddedTerminalExit) => void): () => void;
+}
+
+/**
+ * 应用与运行环境信息（设置 › 关于，§7.6）。
+ *
+ * 全部来自主进程，渲染层在 sandbox 中拿不到 `process` 与 `app`。
+ */
+export interface AppInfo {
+  /** 产品名。 */
+  name: string;
+  /** 应用版本（package.json version）。 */
+  version: string;
+  /** Electron 版本。 */
+  electron: string;
+  /** Chromium 版本。 */
+  chrome: string;
+  /** Node.js 版本。 */
+  node: string;
+  /** `process.platform`：darwin / win32 / linux … */
+  platform: string;
+  /** `process.arch`：arm64 / x64 … */
+  arch: string;
+}
+
 export interface PiApi {
+  /** 读取应用与运行环境版本（设置 › 关于）。 */
+  appInfo(): Promise<AppInfo>;
   /** 检查 `pi` 是否已安装且可运行（预检；不涉及具体会话）。 */
   health(): Promise<HealthReport>;
   /**
@@ -1074,14 +1184,37 @@ export interface WorkspaceResolution {
 }
 
 /**
+ * 当前 workspace 的 Git 分支信息（只读，§7.5）。
+ *
+ * 只包含展示所需的最小字段：分支名（游离 HEAD 时为 7 位短 commit）
+ * 与是否处于 detached HEAD；读取失败 / 非 git 仓库时接口返回 null。
+ */
+export interface GitBranchInfo {
+  /** 分支名（如 `feat/ui-git-branch`）；游离 HEAD 时为 7 位短 commit。 */
+  name: string;
+  /** 是否游离 HEAD（没有指向任何本地分支）。 */
+  detached: boolean;
+}
+
+/**
  * 工作区桥（`window.workspaceApi`）。
  *
  * 路径选择与校验全部在主进程完成：渲染层既不能凭空构造工作目录，
  * 也不能绕过「必须是绝对路径且可写」的约束（§7.10、§10）。
+ * `gitBranch` 只读当前运行时 workspace 的 `.git/HEAD`（远程经只读 ssh），
+ * 不接受渲染层传入任意路径。
  */
 export interface WorkspaceApi {
   /** 打开系统目录选择器（含「新建文件夹」），用户取消时返回 null。 */
   pick(): Promise<string | null>;
+  /**
+   * 读取当前运行时 workspace 的 Git 分支（只读）。
+   *
+   * @param runtimeId 要查询的运行时 id；省略时用主进程记录的活动运行时。
+   * @param force 跳过远程短 TTL 缓存（窗口聚焦 / 回合结束 / `!command` 完成后强制刷新）。
+   * @returns 分支信息；无记录 / 非 git 仓库 / 探测失败时 null。
+   */
+  gitBranch(runtimeId?: string | null, force?: boolean): Promise<GitBranchInfo | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1190,6 +1323,8 @@ export interface BashResult {
   cancelled: boolean;
   /** 输出是否被截断（完整内容在 Pi 的临时文件里，界面只提示）。 */
   truncated: boolean;
+  /** 截断时完整输出的落盘路径（docs/rpc-commands.md `bash` 响应）。 */
+  fullOutputPath?: string;
   /**
    * 执行失败的原因（IPC 失败 / 超时 / 运行时已结束）。
    *
@@ -1249,7 +1384,7 @@ export type SendKey = "enter" | "ctrlEnter";
  * - `steer`：等当前这轮的工具调用跑完就插入，能让 agent 立刻改方向；
  * - `followUp`：等 agent 自己停下来之后才投递，适合补充后续任务。
  *
- * 两种都能用，设置项只决定「点发送时默认发哪一种」，输入区仍可临时切换。
+ * 两种都能用，设置项只决定「点发送时默认发哪一种」，输入区切换会写回配置。
  */
 export type StreamingSendMode = "steer" | "followUp";
 

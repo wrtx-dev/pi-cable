@@ -6,7 +6,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { isPiConfigPath, quoteRemotePath } from "./remote-workspace";
+import {
+  buildWindowsPrepareWorkspaceScript,
+  isPiConfigPath,
+  quoteRemotePath,
+} from "./remote-workspace";
 
 describe("quoteRemotePath", () => {
   it("`~` 交给远端展开", () => {
@@ -65,4 +69,24 @@ describe("$HOME 形式（验收发现）", () => {
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.error.includes("请填写绝对路径")).toBe(false);
   }, 30000);
+});
+
+describe("Windows workspace 支持", () => {
+  it("拦截 Windows 路径里的 .pi 段（含反斜杠）", () => {
+    expect(isPiConfigPath("C:\\Users\\u\\.pi\\agent")).toBe(true);
+    expect(isPiConfigPath("C:\\Users\\u\\proj")).toBe(false);
+  });
+
+  it("生成 PowerShell 准备脚本：mkdir 受 create 控制、退出码 3/4/6", () => {
+    const create = buildWindowsPrepareWorkspaceScript("C:\\w\\proj", true);
+    expect(create).toContain("$create = $true");
+    expect(create).toContain("Test-PiPath");
+    expect(create).toContain("exit 6");
+    expect(create).toContain("Write-Output $item.FullName");
+    expect(buildWindowsPrepareWorkspaceScript("C:\\w\\proj", false)).toContain(
+      "$create = $false",
+    );
+    // 原始路径经 Base64 传入。
+    expect(create).not.toContain("C:\\w\\proj");
+  });
 });

@@ -11,7 +11,7 @@ import { SessionItem } from "@renderer/components/SessionItem";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { UNKNOWN_WORKSPACE } from "@renderer/lib/session-groups";
-import { cn } from "@renderer/lib/utils";
+import { baseName, cn } from "@renderer/lib/utils";
 import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/session-groups";
 
 /**
@@ -25,6 +25,8 @@ import type { WorkspaceGroup as WorkspaceGroupModel } from "@renderer/lib/sessio
  * @param props.busy 正在切换 workspace 时禁用入口。
  * @param props.newSessionPending 当前 workspace 有一条尚未落盘的新会话（组内占位）。
  * @param props.currentAnchor 是否当前分组（供侧边栏滚动定位）。
+ * @param props.runningCount 该组运行中的会话数（>0 时标题显示绿色徽标，折叠也可见）。
+ * @param props.runningLabel 运行中徽标的 tooltip。
  * @param props.onSelectSession 选中会话。
  * @param props.onRenameCurrent 重命名当前会话（只有当前会话可改名）。
  * @param props.onCopyPath 复制会话文件路径。
@@ -38,6 +40,8 @@ export function WorkspaceGroup({
   busy,
   newSessionPending,
   currentAnchor,
+  runningCount = 0,
+  runningLabel,
   onSelectSession,
   onRenameCurrent,
   onCopyPath,
@@ -55,6 +59,10 @@ export function WorkspaceGroup({
   newSessionPending: boolean;
   /** 是否当前分组：侧边栏据此把它滚进可视区（`data-current-workspace`）。 */
   currentAnchor: boolean;
+  /** 该组运行中的会话数（>0 时标题显示绿色徽标）。 */
+  runningCount?: number;
+  /** 运行中徽标的 tooltip / aria-label。 */
+  runningLabel?: string;
   onSelectSession: (path: string) => void;
   onRenameCurrent: () => void;
   onCopyPath: (path: string) => void;
@@ -100,7 +108,10 @@ export function WorkspaceGroup({
           // 只靠 1px 粗细差在 1x 屏上分不出来，同列时展开后会连成
           // 「一条粗细不匀的线」（实测）。负偏移会被滚动容器裁掉，不能用。
           group.isCurrent &&
-            "before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:rounded-full before:bg-foreground/45",
+            // `z-10`：Tooltip 包裹层是 `relative`，其内的按钮 hover 底色会盖住
+            // 默认层级的 ::before 竖条（折叠当前目录后 hover 实测）；抬高一层让标记
+            // 始终可见，`pointer-events-none` 避免它抢走指针事件。
+            "before:pointer-events-none before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-[3px] before:rounded-full before:bg-foreground/45",
         )}
       >
         <Tooltip
@@ -114,15 +125,11 @@ export function WorkspaceGroup({
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            // 当前组恒展开（点击无效，§7.7）：不给 hover 底色，
-            // 否则按钮看起来可折叠、按下却什么都没发生。`aria-current` 补上语义。
+            // 当前组默认展开但也可点击收起；`aria-current` 保留语义。
             aria-current={group.isCurrent ? "true" : undefined}
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors",
+              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-accent",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              // `/50` 在白底上只有 1.06:1，等于没有 hover 反馈；
-              // 与右侧 `+`、顶部按钮统一用整档 accent。
-              !group.isCurrent && "hover:bg-accent",
             )}
           >
             <ChevronRight
@@ -144,6 +151,18 @@ export function WorkspaceGroup({
             >
               {group.label === UNKNOWN_WORKSPACE ? t("sidebar.unknownWorkspace") : group.label}
             </span>
+
+            {/* 运行中数量：折叠时也显示，提醒用户这组里有会话在跑（§7.7）。 */}
+            {runningCount > 0 ? (
+              <span
+                data-workspace-running={runningCount}
+                title={runningLabel}
+                className="flex shrink-0 items-center gap-0.5 font-mono text-2xs tabular-nums leading-none text-emerald-600 dark:text-emerald-400"
+              >
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {runningCount}
+              </span>
+            ) : null}
 
             {/* 计数不再画成带边框的小方块（看起来像输入框/按钮，和右侧 + 抢注意力）：
                 纯数字、等宽、偏弱；0 条会话时不显示，免得每行都挂一个 0。 */}
@@ -202,7 +221,10 @@ export function WorkspaceGroup({
           {newSessionPending ? (
             // 占位项用 `bg-muted` + 内描边：与选中行的 `bg-accent` 只差 2pp 亮度时
             // 根本看不出区别，而它恰恰是需要被注意的那一条。
-            <div className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs">
+            <div
+              data-current-session=""
+              className="ml-4 flex items-center gap-2 rounded-md bg-muted py-1.5 pl-2 pr-2 text-xs"
+            >
               <span className="size-1.5 shrink-0 rounded-full bg-foreground" />
               <span className="truncate">{t("sidebar.newSessionBadge")}</span>
             </div>
@@ -217,7 +239,7 @@ export function WorkspaceGroup({
               // 只有当前会话能被 Pi 重命名（set_session_name 作用于已加载会话）。
               onRename={session.path === currentSessionFile ? onRenameCurrent : undefined}
               onCopyPath={() => onCopyPath(session.path)}
-              running={running.has(session.path.slice(session.path.lastIndexOf("/") + 1))}
+              running={running.has(baseName(session.path))}
               onCloseRuntime={() => onCloseRuntime(session.path)}
             />
           ))}

@@ -14,6 +14,7 @@ import type {
   PiSettingsApi,
   SshApi,
   SkillsApi,
+  TerminalApi,
   TerminalCandidate,
   WindowApi,
   WorkspaceApi,
@@ -49,6 +50,8 @@ declare global {
     windowApi: WindowApi;
     /** 快捷操作（终端 / 文件管理器）。 */
     systemApi: SystemApi;
+    /** 内嵌终端（xterm.js + node-pty，§7.15）。 */
+    terminalApi: TerminalApi;
     /** 工作区选择与校验（§7.10）。 */
     workspaceApi: WorkspaceApi;
     /** Pi 运行时开关（§19）。 */

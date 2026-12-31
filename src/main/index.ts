@@ -32,6 +32,7 @@ import {
   IPC_SKILLS,
   IPC_SSH,
   IPC_SYSTEM,
+  IPC_TERMINAL,
   IPC_RUNTIME,
   IPC_RUNTIME_EVENT,
   IPC_WINDOW,
@@ -45,6 +46,7 @@ import type {
   SessionState,
 } from "../shared/types";
 import { checkWritableTargetReal } from "./pi-agent-config";
+import { killTrackedChildrenSync, terminateTrackedChildren } from "./child-registry";
 import { ConfigStore, resolveBackend } from "./config-store";
 import { defaultExportName } from "./export-path";
 import { performExport } from "./export-session";
@@ -74,11 +76,15 @@ import {
 } from "./remote-files";
 import { ensureSshAgent, ensureToolPath } from "./path-env";
 import { detectTerminals } from "./terminal";
+import { buildPowerShellCommand } from "./remote-platform";
 import { prepareRemoteWorkspace } from "./remote-workspace";
 import { cleanupRemoteTerminalTempDirs, openFolder, openRemoteTerminal, openTerminal } from "./system-actions";
+import { EmbeddedTerminalManager, MAX_TERMINAL_WRITE_BYTES } from "./embedded-terminal";
 import { tm } from "./i18n";
 import { loginMcp, logoutMcp, probeMcp, readMcp } from "./pi-mcp";
 import { installSkill, readSkills, removeSkill } from "./pi-skills";
+import { readGitBranch, readRemoteGitBranch } from "./git-branch";
+import { createGitBranchRequestCoordinator } from "./git-branch-request";
 import { prepareWorkspace } from "./workspace";
 import { validateCustomSshHost } from "./ssh-connections";
 import { SshCredentialStore, ensureSshAskpassHelper } from "./ssh-credentials";
@@ -112,6 +118,9 @@ let sshCredentials: SshCredentialStore | null = null;
 
 /** 多运行时管理器：每个并行会话一个 Pi 子进程（§7.12）。 */
 let runtimeManager: RuntimeManager | null = null;
+
+/** 内嵌终端管理器：每个终端面板一个 node-pty 进程（§7.15）。 */
+let embeddedTerminals: EmbeddedTerminalManager | null = null;
 
 /** 当前活动运行时 id；主进程据此决定「当前 workspace」（终端 / 技能 / MCP 用）。 */
 let activeRuntimeId: string | null = null;
@@ -171,8 +180,29 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
+  /**
+   * 释放该窗口拥有的内嵌终端。
+   *
+   * 整页 reload / 渲染进程崩溃时 React 卸载清理不会执行（preload 重建会触发
+   * `reload-renderers` 整页刷新），必须由主进程在导航 / 崩溃 / 窗口销毁时回收，
+   * 否则旧 shell 会一直留到应用退出。
+   */
+  const releaseTerminals = (): void => {
+    void embeddedTerminals?.disposeAll();
+  };
+  mainWindow.webContents.on(
+    "did-start-navigation",
+    (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) releaseTerminals();
+    },
+  );
+  mainWindow.webContents.on("render-process-gone", releaseTerminals);
+  mainWindow.webContents.on("destroyed", releaseTerminals);
+
   mainWindow.on("closed", () => {
     mainWindow = null;
+    // 窗口关闭后终端没有承载界面了：结束后台 PTY，避免 macOS 留在 Dock 时还挂着 shell。
+    releaseTerminals();
   });
 
   // 挂上窗口状态推送，供标题栏切换最大化图标。
@@ -337,6 +367,17 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CONFIG.GET, () => store.snapshot());
   ipcMain.handle(IPC_CONFIG.SET, (_event, patch: AppSettingsPatch) => store.update(patch));
 
+  // ---- 应用信息（设置 › 关于，§7.6）----
+  ipcMain.handle(IPC.APP_INFO, () => ({
+    name: "Pi Cable",
+    version: app.getVersion(),
+    electron: process.versions.electron ?? "",
+    chrome: process.versions.chrome ?? "",
+    node: process.versions.node ?? "",
+    platform: process.platform,
+    arch: process.arch,
+  }));
+
   // ---- 窗口控制（§7.5）----
   /**
    * 窗口操作统一走「消息来源所属窗口」，不接受窗口标识参数。
@@ -387,6 +428,33 @@ function registerIpcHandlers(): void {
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
 
+  /**
+   * 当前 workspace 的 Git 分支（只读，§7.5）。
+   *
+   * 分支读取是增强信息：非 git 目录 / 读取失败 / 远程探测失败都返回 null，
+   * 不把错误横幅打扰到界面。本地直接读 `.git/HEAD`（不 spawn git）；
+   * 远程经只读 ssh（短 TTL 缓存，避免切会话 / 聚焦时重复建连）。
+   */
+  const gitBranchRequests = createGitBranchRequestCoordinator();
+  ipcMain.handle(IPC_WORKSPACE.BRANCH, async (_event, runtimeId?: unknown, force?: unknown) => {
+    // 渲染层传的 id 只用于查已有运行时；不存在时返回 null（不创建任何运行时）。
+    const requested =
+      typeof runtimeId === "string" && runtimeId !== "" ? runtimeId : activeRuntimeId;
+    const entry = requested ? runtimeManager?.get(requested) : undefined;
+    if (!entry) return null;
+    const key = `${entry.host ?? ""}\u0000${entry.workspace}`;
+    // 只有远程走短 TTL；且只缓存成功结果（失败 / 无仓库下次立即重试）。
+    // force 刷新会绕过旧 in-flight 与缓存，避免 agent 刚切分支却拿到旧探测结果。
+    return gitBranchRequests.request(
+      key,
+      () =>
+        entry.host
+          ? readRemoteGitBranch(entry.host, entry.workspace)
+          : readGitBranch(entry.workspace),
+      { ttlMs: entry.host ? 5_000 : 0, force: force === true },
+    );
+  });
+
   // ---- 会话列表（全局扫描，与运行时无关）----
   ipcMain.handle(IPC.LIST_SESSIONS, () => sessionIndex!.list());
 
@@ -403,6 +471,46 @@ function registerIpcHandlers(): void {
     }
     return openTerminal(currentWorkspace(), store.current().backend.terminal);
   });
+  // ---- 内嵌终端（§7.15）----
+  ipcMain.handle(IPC_TERMINAL.CREATE, async (_event, options: unknown) => {
+    if (isQuitting) throw new Error(tm("terminal.appQuitting"));
+    if (!embeddedTerminals) throw new Error(tm("terminal.notReady"));
+    // 只接受对象形状；尺寸由管理器夹紧，路径 / 主机一律不来自渲染层。
+    const input =
+      options && typeof options === "object" ? (options as Record<string, unknown>) : {};
+    return embeddedTerminals.create({
+      cols: typeof input.cols === "number" ? input.cols : undefined,
+      rows: typeof input.rows === "number" ? input.rows : undefined,
+    });
+  });
+  ipcMain.on(IPC_TERMINAL.WRITE, (_event, id: unknown, data: unknown) => {
+    if (typeof id !== "string" || typeof data !== "string") return;
+    const bytes = Buffer.byteLength(data, "utf8");
+    if (bytes > MAX_TERMINAL_WRITE_BYTES) {
+      // 渲染层已按 64K 分片；走到这里说明调用方绕过桥接直接塞超长输入，
+      // 明确拒绝并留诊断，而不是无声吞掉。
+      process.stderr.write(
+        `[terminal] 忽略超长输入（${bytes} 字节 > ${MAX_TERMINAL_WRITE_BYTES}）\n`,
+      );
+      return;
+    }
+    embeddedTerminals?.write(id, data);
+  });
+  ipcMain.on(
+    IPC_TERMINAL.RESIZE,
+    (_event, id: unknown, cols: unknown, rows: unknown) => {
+      if (typeof id !== "string") return;
+      if (typeof cols !== "number" || typeof rows !== "number") return;
+      embeddedTerminals?.resize(id, cols, rows);
+    },
+  );
+  ipcMain.on(IPC_TERMINAL.ACK, (_event, id: unknown) => {
+    if (typeof id === "string") embeddedTerminals?.ack(id);
+  });
+  ipcMain.handle(IPC_TERMINAL.DISPOSE, async (_event, id: unknown) => {
+    if (typeof id === "string") await embeddedTerminals?.dispose(id);
+  });
+
   ipcMain.handle(IPC_SYSTEM.OPEN_FOLDER, () => openFolder(currentWorkspace()));
 
   // ---- 图片：按引用取回被裁剪的 base64（§7.9 性能）----
@@ -553,7 +661,7 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     // 渲染层只为活动运行时的会话状态服务（其余事件在渲染层被 `id !== runtimeId` 丢掉），
     // 所以后台运行时的增量广播过去只是一次白白的结构化克隆 —— 一次工具输出
     // 最多 64KB，几个后台会话同时跑就是数倍的 IPC 流量。
-    // 切回后台会话时读取的是快照（`get_messages` / `get_state`），不依赖这些增量。
+    // 切回后台会话时读取的是快照（`getMessages()` 的历史重建 / `get_state`），不依赖这些增量。
     if (runtimeId !== activeRuntimeId) return;
     broadcast(IPC_RUNTIME_EVENT.EVENT, { runtimeId, event });
   });
@@ -594,7 +702,9 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
       // 那种情况也算「有任务」，不能回收进程。
       runtimeManager?.update(runtimeId, {
         streaming: false,
-        busy: service.getPendingExtensionUi().length > 0,
+        busy:
+          service.getPendingExtensionUi().length > 0 ||
+          service.isBashRunning?.() === true,
       });
       // 后台会话跑完即回收：不把空闲子进程留在内存里（§7.12）。
       // 但「跑完」不等于「可以回收」：若还在等扩展提问的回答（busy），回收会连带
@@ -639,7 +749,9 @@ function wireRuntimeEvents(runtimeId: string, service: PiService): void {
     // notify / setStatus 这类一次性通知不阻塞扩展命令，不能拿它们点圆点 ——
     // 否则 notify 之后没有对应的回答事件，圆点会一直亮着（实测踩到过）。
     runtimeManager?.update(runtimeId, {
-      busy: service.getPendingExtensionUi().length > 0,
+      busy:
+        service.getPendingExtensionUi().length > 0 ||
+        service.isBashRunning?.() === true,
     });
   });
 }
@@ -726,11 +838,23 @@ function registerRuntimeHandlers(): void {
     await Promise.all(targets.map((info) => recycleIfIdle(info.id)));
   };
 
+  ipcMain.handle(IPC_RUNTIME.SET_PINNED, (_event, runtimeIds: unknown) => {
+    // 渲染层传来的列表不可信：只接受字符串数组，且 manager 内只保留真实存在的 id。
+    if (!Array.isArray(runtimeIds)) return;
+    manager.setPinnedRuntimeIds(
+      runtimeIds.slice(0, 1000).filter((id): id is string => typeof id === "string"),
+    );
+  });
+
   ipcMain.handle(IPC_RUNTIME.SET_ACTIVE, async (_event, runtimeId: string | null) => {
     // 渲染层传来的 id 不可信：不存在的 id **直接忽略**，不能当成「没有活动运行时」——
     // 那样会顺手把当前空闲的运行时全部回收，界面于是显示「未连接」（实测踩到过）。
-    if (runtimeId && !manager.get(runtimeId)) return;
+    const entry = runtimeId ? manager.get(runtimeId) : undefined;
+    if (runtimeId && !entry) return;
     activeRuntimeId = runtimeId;
+    // 活动会话面板直接 activate 已有运行时不经过 ensure；本机切 workspace 时
+    // 同步 lastWorkspace，否则下次启动仍回到旧 workspace（评审发现）。
+    if (entry && !entry.host) await store.setLastWorkspace(entry.workspace);
     // 认领即解除保护窗口：之后由「活动运行时」这层身份保护它（回收永远跳过活动项）。
     if (runtimeId) manager.acknowledge(runtimeId);
     await recycleIdleExcept(activeRuntimeId);
@@ -1105,6 +1229,35 @@ function registerRuntimeHandlers(): void {
         };
       }
       if (result.code !== 0) {
+        // Windows OpenSSH 的默认 shell 不支持 POSIX 测试命令（uname / printf），
+        // 但 SSH 连接本身可能已经成功：非 255（ssh 连接失败）时用 PowerShell 复测。
+        if (result.code !== 255) {
+          const windows = await runSshTarget(
+            target,
+            buildPowerShellCommand('Write-Output "Windows"'),
+            { timeoutMs: 8000, connectTimeoutSec: 8 },
+          );
+          if (windows.timedOut) {
+            return {
+              ok: false as const,
+              error: tm("main.sshTestTimeout", { seconds: 8 }),
+            };
+          }
+          if (windows.spawnError) {
+            return {
+              ok: false as const,
+              error: tm("main.sshTestFailed", { detail: windows.spawnError }),
+            };
+          }
+          const windowsInfo = windows.stdout
+            .split(/\r?\n/u)
+            .map((line) => line.trim())
+            .filter((line) => line !== "")
+            .pop();
+          if (windows.code === 0 && windowsInfo === "Windows") {
+            return { ok: true as const, info: windowsInfo };
+          }
+        }
         const detail =
           summarizeSshError(result.stderr) ||
           summarizeSshError(result.stdout) ||
@@ -1221,7 +1374,7 @@ function registerRuntimeHandlers(): void {
         // 远端行 → 会话摘要。缺 metadata 时由渲染层退回「按时间显示」（§7.7）。
         const sessions = listed.rows.map((row) => ({
           path: row.path,
-          id: row.path.split("/").pop()?.replace(/\.jsonl$/u, "") ?? row.path,
+          id: row.path.replace(/^.*[\\/]/u, "").replace(/\.jsonl$/u, ""),
           cwd: row.cwd ?? "",
           timestamp: new Date(row.updatedAt).toISOString(),
           updatedAt: new Date(row.updatedAt).toISOString(),
@@ -1450,7 +1603,7 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.ABORT_RETRY, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abortRetry(),
   );
-  ipcMain.handle(IPC_RUNTIME.BASH, (_event, runtimeId: string, command: unknown) => {
+  ipcMain.handle(IPC_RUNTIME.BASH, async (_event, runtimeId: string, command: unknown) => {
     // 渲染层不可信（§10）：命令必须是字符串，且给个长度上限
     // （误粘贴整份文件会变成一条超长命令行）。
     if (typeof command !== "string" || command.trim() === "") {
@@ -1461,7 +1614,15 @@ function registerRuntimeHandlers(): void {
     if (command.length > BASH_COMMAND_LIMIT) {
       throw new Error(tm("main.commandTooLong", { limit: BASH_COMMAND_LIMIT }));
     }
-    return requireRuntime(runtimeId).service.runBash(command);
+    const entry = requireRuntime(runtimeId);
+    const task = entry.service.runBash(command);
+    // 运行中标记为有任务：切到别的会话时 `canRecycle` 不能把这条 `!command` 回收杀掉。
+    manager.refreshBusy(runtimeId);
+    try {
+      return await task;
+    } finally {
+      manager.refreshBusy(runtimeId);
+    }
   });
   ipcMain.handle(IPC_RUNTIME.ABORT_BASH, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.abortBash(),
@@ -1529,6 +1690,35 @@ function registerRuntimeHandlers(): void {
   ipcMain.handle(IPC_RUNTIME.FORK_MESSAGES, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getForkMessages(),
   );
+  // 分叉 / 复制为新会话：Pi 切到新的 sessionFile，运行时描述必须同步并广播，
+  // 否则侧边栏会话键、运行中圆点与会话 tab 都会继续指着旧会话（§7.12、§7.16）。
+  ipcMain.handle(IPC_RUNTIME.FORK, async (_event, runtimeId: string, entryId: unknown) => {
+    // 渲染层不可信（§10）：entryId 必须是字符串，否则当作非法请求。
+    if (typeof entryId !== "string" || entryId === "") {
+      throw new Error(tm("main.invalidArgument"));
+    }
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.fork(entryId);
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      // fork 出来的是无名新会话：标题必须一起清掉，否则会挂着父会话名。
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null, title: null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
+  ipcMain.handle(IPC_RUNTIME.CLONE, async (_event, runtimeId: string) => {
+    const entry = requireRuntime(runtimeId);
+    const result = await entry.service.clone();
+    if (!result.cancelled) {
+      const state = await entry.service.getState();
+      manager.update(runtimeId, { sessionFile: state.sessionFile ?? null });
+      const info = manager.info(runtimeId);
+      if (info) broadcast(IPC_RUNTIME_EVENT.INFO, info);
+    }
+    return result;
+  });
   ipcMain.handle(IPC_RUNTIME.TREE, (_event, runtimeId: string) =>
     requireRuntime(runtimeId).service.getTree(),
   );
@@ -1572,15 +1762,18 @@ function registerRuntimeHandlers(): void {
   });
   // `@` 补全的文件列表：走带 TTL 的缓存。多会话并行下用户在会话之间来回切时，
   // 每次载入都会拉一次，而这个列表只在「目录真的变了」时才需要重扫。
-  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string) => {
+  ipcMain.handle(IPC_RUNTIME.LIST_FILES, async (_event, runtimeId: string, force?: unknown) => {
     const entry = manager.get(runtimeId);
     if (!entry) return [];
+    const refresh = force === true;
     // 远程 workspace 走 ssh 列文件：本机 `fs` 对远端路径只会返回空（§4.2）。
     if (entry.host) {
-      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace);
+      const files = await listRemoteWorkspaceFiles(entry.host, entry.workspace, {
+        force: refresh,
+      });
       return files.map((path) => ({ path, isDirectory: false }));
     }
-    return listWorkspaceFilesCached(entry.workspace);
+    return listWorkspaceFilesCached(entry.workspace, undefined, refresh);
   });
   ipcMain.handle(
     IPC_RUNTIME.COMPACT,
@@ -1879,6 +2072,19 @@ async function bootstrap(): Promise<void> {
     releaseCoalescer,
   );
 
+  // 内嵌终端（§7.15）：目标始终从活动运行时解析，渲染层不传路径 / host。
+  embeddedTerminals = new EmbeddedTerminalManager(
+    // 只使用活动运行时：无运行时绝不回退 process.cwd()（§7.8 / §7.15 安全边界）。
+    () => {
+      const active = activeRuntimeId ? runtimeManager?.get(activeRuntimeId) : undefined;
+      return active ? { host: active.host, workspace: active.workspace } : null;
+    },
+    {
+      onData: (payload) => broadcast(IPC_TERMINAL.DATA, payload),
+      onExit: (payload) => broadcast(IPC_TERMINAL.EXIT, payload),
+    },
+  );
+
   registerIpcHandlers();
 
   // 配置变化广播给渲染层（主题/语言等即时生效）。
@@ -1933,6 +2139,8 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
       // 启动阶段失败（配置损坏、目录打不开）此前会静默不建窗口 —— 用户只看到白屏。
       const message = error instanceof Error ? error.message : String(error);
       dialog.showErrorBox("Pi Cable 启动失败", message);
+      // 启动失败也不留孤儿（例如 PATH 探测的登录 shell 还没退出）。
+      killTrackedChildrenSync();
       app.exit(1);
     });
 
@@ -1942,26 +2150,49 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
   });
 
   /**
-   * 退出前停掉全部 Pi 子进程，避免留下一批孤儿。
+   * 退出清理状态机。
    *
-   * 必须 `preventDefault` + await：`void disposeAll()` 之后进程立刻退出，
-   * 子进程的 SIGTERM 来不及发完就成了孤儿（评审第 1 轮 #2）。
-   * 3s 兜底：某个子进程赖着不退时不能让应用永远关不掉。
+   * 第一次 `before-quit` 先拦住退出，等全部外部子进程停干净再放行：
+   * - Pi 运行时（`runtimeManager.disposeAll`）；
+   * - 登记在册的一次性进程（ssh 探测 / 会话扫描、`pi` CLI、`pi --version`），
+   *   它们不在运行时管理器里，早先退出后会以 PPID=1 存活，macOS 26/27
+   *   会据此弹「Pi Cable 仍在后台运行」；
+   * - 远程终端临时目录（可能含短命密码文件）。
+   *
+   * 反复按 Cmd+Q 时同样拦住并复用同一份清理，不允许绕过清理提前退出。
+   * 清理完成后再调一次 `app.quit()`；5s 硬兜底会先同步强杀剩余子进程再退出，
+   * 避免 `app.exit(0)` 把它们留成孤儿。
    */
-  let quitting = false;
+  let quitCleanup: "idle" | "running" | "done" = "idle";
   app.on("before-quit", (event) => {
     isQuitting = true;
-    // 远程终端临时脚本（可能含短命密码文件）兜底清理，不留到系统临时目录。
-    void cleanupRemoteTerminalTempDirs();
+    if (quitCleanup === "done") return;
+    event.preventDefault();
+    if (quitCleanup === "running") return;
+    quitCleanup = "running";
+
+    // 退出后不再需要监听会话目录变化；只关一次。
     sessionsWatcher?.close();
     sessionsWatcher = null;
-    if (sessionsBroadcastTimer !== null) clearTimeout(sessionsBroadcastTimer);
-    if (quitting || !runtimeManager) return;
-    quitting = true;
-    event.preventDefault();
-    const timer = setTimeout(() => app.exit(0), 3000);
-    void runtimeManager.disposeAll().finally(() => {
-      clearTimeout(timer);
+    if (sessionsBroadcastTimer !== null) {
+      clearTimeout(sessionsBroadcastTimer);
+      sessionsBroadcastTimer = null;
+    }
+
+    const hardExitTimer = setTimeout(() => {
+      embeddedTerminals?.killAllSync();
+      killTrackedChildrenSync();
+      app.exit(0);
+    }, 5_000);
+
+    void Promise.allSettled([
+      runtimeManager?.disposeAll() ?? Promise.resolve(),
+      embeddedTerminals?.disposeAll() ?? Promise.resolve(),
+      terminateTrackedChildren(),
+      cleanupRemoteTerminalTempDirs(),
+    ]).then(() => {
+      clearTimeout(hardExitTimer);
+      quitCleanup = "done";
       app.quit();
     });
   });

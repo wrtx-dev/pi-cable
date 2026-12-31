@@ -129,14 +129,18 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 - 模型切换（`set_model` + `get_available_models`）。
 - 主题：**极简风格，深浅色可切换**（默认跟随系统，可手动覆盖，持久化到配置文件）。
 - **无边框窗口 + 自绘顶区**：左栏品牌行（图标 + 名称）与主区 44px 顶行（收起侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 窗口控制）；支持拖拽区、双击最大化；Windows/Linux 无菜单栏，macOS 保留最小应用菜单。
-- **整页覆盖式设置页**：外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP 八类，
-  持久化到主进程配置文件；主题与语言入口在主区顶行（§7.5）与设置页「外观」。
+- **整页覆盖式设置页**：外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP / 关于九类，
+  持久化到主进程配置文件；主题与语言入口在主区顶行（§7.5）与设置页「外观」；
+  「关于」只读展示应用 / 运行环境 / Pi 版本、项目主页与复制诊断信息（§7.6）。
   - 其中「工具」页只是 Pi 的**运行时开关**（RPC，无需重启）；「技能 / MCP」页只做**只读清单 +
     允许的 CLI 动作**（`pi install/remove`、`pi mcp login/logout`）。按 §0 红线，
     应用**不写** Pi 的 `settings.json` / `models.json` / `mcp.json`。
 - **多会话并行**：每个会话一个 pi 子进程，可同时运行多个 workspace / 会话，
   侧边栏用圆点标出运行中的会话，点一下切过去（§7.12）。
-- **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 自动展开。
+- **会话列表按 Workspace 分组**：机器分区 → 工作目录 → 会话；组按最近活动时间倒序，当前 workspace 默认展开（也可点击收起）。
+- **内嵌终端（§7.15）**：主区底部用 `@xterm/xterm` + `node-pty`
+  内嵌一个交互式终端面板，输入框下方独立「终端」按钮开关；本机在当前 workspace 启动登录 shell，
+  远程复用 `ssh -t`（§7.15）；顶行 `⌨` 仍是打开系统终端，面板头部也保留系统终端入口。
 - **快捷操作**：在当前 workspace 打开终端 / 文件管理器、查看生效的 System Prompt。
 - **附加系统指令（仅追加）**：用户可在设置页写一段附加指令，通过 `--append-system-prompt` 注入 `addendum` 段，不动 Pi 原生 prompt。
 - **运行状态信息**：workspace 绝对路径、token 吞吐（tok/s）、上下文窗口占用、累计 token 与费用统计。
@@ -145,7 +149,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 
 - 文件树 / 文件浏览器（chat-first 布局，不引入 IDE 式工作台）。
 - 会话树可视化与**分支导航**（`/tree` 只读视图见 §7.13；RPC 没有移动 leaf 的能力）。
-- 多窗口 / 多标签页：并行以「侧边栏多选」承载（§7.12），不开第二个窗口。
+- 多窗口：仍不开第二个窗口；同一窗口内的多会话并行由顶部会话 tab 栏 + 侧边栏树承载（§7.16），不引入浏览器式独立窗口。
 - 图片输入、语音、扩展商店（本轮不做；「安装扩展」若只调用允许的 `pi install` 不违反 §0，但属产品范围）。
 - **在界面里直接写 Pi 配置的功能**（Provider 页 / 工具集 / 技能开关 / MCP 增删改，已按 §0 移除，不再实现）。
 - **发行级分发**（代码签名 / 公证 / 自动更新 / 商店上架）——本轮以 `npm start` 可运行、
@@ -163,6 +167,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 | Markdown | react-markdown + remark-gfm | 消息渲染 |
 | 代码高亮 | rehype-highlight（highlight.js） | 代码块 |
 | Diff | 不使用第三方 diff 库 | 直接消费 Pi `edit` 工具给出的 unified `patch`（§7.4） |
+| 内嵌终端 | `@xterm/xterm` + `@xterm/addon-fit` + `node-pty` | 前端 xterm.js 渲染，主进程 PTY；`node-pty` 原生模块在 Vite 主进程构建中 external，打包随 app 复制（§7.15、§11） |
 | 样式 | Tailwind CSS + shadcn/ui | shadcn/ui 组件（button/input/textarea/dialog/dropdown-menu/collapsible/switch/slider/select 等）+ CSS 变量做深浅色主题 |
 | 状态 | React hooks（无 Redux） | `usePiAgent` 管会话与流式，`useSettings` 管应用配置 |
 | 配置 | 主进程 JSON 文件 | `userData/config.json`，原子写入 + 字段校验（§9.2） |
@@ -202,7 +207,7 @@ fs 具名 import 别名等。它挡的是疏忽与顺手加写入口，**不是*
 │   ├─ StatusCard（连接态 / 吞吐 / 缓存 / ctx / 扩展状态）  │
 │   ├─ MainHeader（收起侧栏 / 文件夹 / 终端 / {} / 设置）     │
 │   ├─ Chat（消息流 / 流式渲染 / 工具卡片 / 思考块）      │
-│   ├─ SettingsView（整页覆盖：八类设置，含 SSH/技能/MCP） │
+│   ├─ SettingsView（整页覆盖：九类设置，含 SSH/技能/MCP/关于）│
 │   ├─ DiffPanel（edit 差异 / write 写入内容）           │
 │   └─ Composer（输入框 / 发送 / 停止 / 发送中 steer）   │
 └──────────────────────────────────────────────────────┘
@@ -262,12 +267,14 @@ interface PiTransport {
     用户离开），空闲连接被 NAT / 防火墙清掉会表现成「发消息没反应、几秒后进程退出」。
   - 前提校验：`ssh … pi --version` 探测，失败给出可读原因（密钥未配置 / 远端无 `pi` / 主机不可达）。
 - **核心约束：JSONL 帧协议（§6.2）与通道无关，SSH 传输零改动复用**——因此 `PiService` 与帧解析逻辑不得包含本地进程假设。
+- **Windows OpenSSH 服务器支持**：`probeRemote` 在 POSIX 探测失败（非 ssh 255）或 `os` 取不到（cmd 输出 unknown）时回退 PowerShell 探测，得到 `os: "Windows"` / 架构 / `pi.cmd` 路径；`remote-platform.ts` 把 PowerShell 脚本以 `-EncodedCommand`（UTF-16LE Base64，关闭 Progress、UTF-8 输出）执行，路径参数走 Base64 不进 shell。会话列表、workspace 校验与创建、文件列表与 `@` 批量读取、导出复制、Git 分支、交互终端（`powershell -NoLogo -NoExit`）与 Pi RPC（cmd `cd /d` + `pi.cmd` 双引号参数）都有 Windows 分支；PowerShell 脚本同样遵守 §0 红线（不写 Pi 配置目录）。`ssh-exec` 按 UTF-8 解码、遇替换符回退 GBK，避免 cmd 中文报错乱码；侧栏 workspace 分组与 `~` 缩写兼容 `/` 与 `\`。
 - 主机选择、自定义主机增删改与密码管理在 **设置 › SSH**（§7.6）；应用**不写** `~/.ssh/config`，渲染层也永远拿不到密码明文（§10）。
 
 ## 5. 目录结构
 
 ```
 pi-agent-gui/
+├─ .gitattributes       # 统一 LF 行尾（Windows 检出也不变成 CRLF，§13）
 ├─ .github/
 │  └─ workflows/
 │     └─ release-package.yml # release/* 分支自动打包（macOS / Windows / Linux + MSIX，§11.2）
@@ -290,6 +297,7 @@ pi-agent-gui/
 │  └─ pi-embedded-changes.md # 对 Pi 配置/工具/运行时的嵌入型更改清单（审核用）
 ├─ scripts/
 │  ├─ check-sandbox.mjs   # dev 前置检查：提示 chrome-sandbox 权限问题（仅 Linux 生效）
+│  ├─ ensure-pty-helper.mjs # 保证 node-pty 的 spawn-helper 有可执行位（POSIX）
 │  └─ generate-icons.cjs  # 图标栅格化（npm run icons）
 ├─ src/
 │  ├─ forge-env.d.ts    # Forge 注入的编译期常量（MAIN_WINDOW_VITE_*）
@@ -303,8 +311,10 @@ pi-agent-gui/
 │  │  ├─ i18n.ts             # 主进程侧 tm()：跟随配置语言输出错误文案
 │  │  ├─ window-controls.ts  # 窗口按钮 IPC + 最大化状态推送
 │  │  ├─ system-actions.ts   # 打开终端 / 文件管理器（平台适配 + 白名单）
+│  ├─ embedded-terminal.ts # 内嵌终端 PTY 管理器（node-pty；本地 shell / ssh；§7.15）
 │  │  ├─ system-prompt.ts    # 重放 system entry → SystemPromptView；附加指令文件读写
 │  │  ├─ pi-transport.ts     # PiTransport 接口 + LocalProcessTransport
+│  │  ├─ windows-spawn.ts    # Windows 可执行文件解析（pi.cmd）与批处理经 cmd.exe 启动（§6.1）
 │  │  ├─ pi-service.ts       # 面向 renderer 的高层操作封装（只依赖接口）
 │  │  ├─ pi-runtime-settings.ts # 运行时四开关的视图归一化（只读 get_state）
 │  │  ├─ pi-agent-config.ts  # 只读：定位/解析 Pi 的配置文件（§0 红线，不写）
@@ -313,6 +323,7 @@ pi-agent-gui/
 │  │  ├─ event-coalescer.ts   # 流式合帧（33ms，§6.2）
 │  │  ├─ stream-throttle.ts   # 工具快照在解析前节流（§6.2）
 │  │  ├─ display-payload.ts   # 展示载荷裁剪 + 图片 LRU（§7.9）
+│  │  ├─ session-history.ts   # 按 leafId 重建活动分支完整历史（含压缩前原文，§6.3、§7.9）
 │  │  ├─ image-store.ts       # 被裁剪图片的按需取回
 │  │  ├─ file-mentions.ts     # `@file` 展开与 workspace 文件列表（§7.1）
 │  │  ├─ session-name.ts      # 会话名清洗与限长
@@ -323,6 +334,7 @@ pi-agent-gui/
 │  │  ├─ ssh-connections.ts  # 自定义 SSH 主机字段校验 / 归一化（§4.2）
 │  │  ├─ ssh-credentials.ts  # 自定义主机密码 / 密钥口令 safeStorage 加密存储 + askpass 脚本
 │  │  ├─ ssh-targets.ts      # 统一 ssh 目标解析（选项 / askpass / 保活）
+│  │  ├─ remote-platform.ts  # Windows OpenSSH / PowerShell 远程脚本与路径辅助（§4.2）
 │  │  ├─ menu.ts              # macOS 最小应用菜单（§7.5）
 │  │  ├─ pi-cli.ts           # `pi` 子命令封装（白名单 + 超时 + 不用 shell）
 │  │  ├─ pi-mcp.ts           # MCP 只读清单 / 探测 / 登录登出（§20.2）
@@ -330,6 +342,7 @@ pi-agent-gui/
 │  │  ├─ session-dir.ts      # 会话目录绝对化（`--session-dir` 的守卫基准）
 │  │  ├─ export-path.ts / export-session.ts # 导出的默认名与写文件分流
 │  │  ├─ workspace.ts        # 启动 workspace 决议与校验（§7.10）
+│  │  ├─ git-branch.ts       # 当前 workspace 的 Git 分支只读探测（本地 .git/HEAD / 远程只读 ssh）
 │  │  ├─ redline.test.ts     # 红线守卫：源码扫描（§0）
 │  │  ├─ probe.ts            # `pi --version` 预检
 │  │  ├─ testing/
@@ -346,12 +359,15 @@ pi-agent-gui/
 │     │  ├─ hooks/
 │     │  │  ├─ usePiAgent.ts      # 单个运行时的会话与流式
 │     │  │  ├─ useRuntimes.ts     # 多运行时列表与切换（§7.12）
+│     │  │  ├─ useSessionTabs.ts  # 打开会话 tab 的状态与运行时同步（§7.16）
 │     │  │  ├─ useExtensionUi.ts  # 扩展 UI 子协议（§7.11）
 │     │  │  └─ useSettings.tsx     # 应用配置
 │     │  ├─ components/
 │     │  │  ├─ ui/           # shadcn/ui 生成的组件
+│     │  │  ├─ SessionTabs.tsx   # 消息区上方会话 tab 栏（§7.16）
 │     │  │  ├─ BrandBar.tsx      # 左栏顶部：图标 + 产品名 + 拖拽区（§7.5）
 │     │  │  ├─ MainHeader.tsx     # 主区 44px 顶行：收起侧栏 + 工具图标 + 窗口控制（§7.5）
+│     │  │  ├─ GitBranchBadge.tsx # 输入框右上方当前 Git 分支胶囊（§7.1、§7.5）
 │     │  │  ├─ StatusCard.tsx     # 左栏底部状态卡（§7.9）
 │     │  │  ├─ SettingsNav.tsx    # 设置页左栏分类导航（§7.6）
 │     │  │  ├─ MachineSection.tsx # 机器分区（本机 / 远程主机，可折叠，§7.7）
@@ -365,13 +381,15 @@ pi-agent-gui/
 │     │  │  │  ├─ SshSettings.tsx     # SSH 管理：ssh config 主机 + 自定义主机（§4.2、§7.6）
 │     │  │  │  ├─ ToolsSettings.tsx   # 仅运行时四开关（§19）
 │     │  │  │  ├─ SkillsSettings.tsx  # 只读清单 + pi install/remove
-│     │  │  │  └─ McpSettings.tsx     # 只读清单 + 探测 / 登录登出
+│     │  │  │  ├─ McpSettings.tsx     # 只读清单 + 探测 / 登录登出
+│     │  │  │  └─ AboutSettings.tsx   # 版本信息 / 项目主页 / 复制诊断（§7.6）
 │     │  │  ├─ Sidebar.tsx     # 外壳：新建 + 分组列表（重命名走会话 ⋯ 菜单）
 │     │  │  ├─ SessionItem.tsx    # 组内会话条目
 │     │  │  ├─ WorkspaceGroup.tsx # 单个 workspace 折叠组（§7.7）
 │     │  │  ├─ SystemPromptDialog.tsx # System Prompt 查看器（§7.8）
 │     │  │  ├─ UsagePopover.tsx   # token / 费用明细浮层（§7.9）
 │     │  │  ├─ ChatView.tsx
+│     │  │  ├─ UserMessageNav.tsx  # 用户消息快速导航（右侧上一条/目录/下一条；§7.1）
 │     │  │  ├─ MessageItem.tsx
 │     │  │  ├─ BashCard.tsx      # `!command` 直接执行的结果卡片（§7.13）
 │     │  │  ├─ RetryCard.tsx     # 自动重试状态卡片（§7.9.1）
@@ -379,6 +397,7 @@ pi-agent-gui/
 │     │  │  ├─ ToolCallCard.tsx
 │     │  │  ├─ ErrorBoundary.tsx # 渲染异常兜底（§13）
 │     │  │  ├─ DiffView.tsx
+│     │  │  ├─ EmbeddedTerminal.tsx # 内嵌终端面板（xterm.js；§7.15）
 │     │  │  ├─ ThinkingBlock.tsx
 │     │  │  ├─ Markdown.tsx
 │     │  │  ├─ ConfirmDialog.tsx # 通用确认框（关闭运行时等）
@@ -397,7 +416,7 @@ pi-agent-gui/
 │     │  │  ├─ ExtensionUiDrawer.tsx # 扩展提问抽屉（select/input/editor，§7.11）
 │     │  │  ├─ ExtensionUiDialog.tsx # 扩展告警模态（confirm，§7.11）
 │     │  │  ├─ ExtensionUiToasts.tsx # 扩展通知与 setWidget 文本块（§7.11）
-│     │  ├─ lib/            # chat-state / session-groups / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / utils
+│     │  ├─ lib/            # chat-state / session-groups / sidebar-activity / session-tabs / pi-snapshot-cache / welcome / settings-sections / system-prompt / throughput / diff / theme / settings-schema / workspace-prefs / utils
 │     │  └─ styles/         # 全局样式 + Tailwind 入口 + shadcn 主题变量
 └─ README.md
 ```
@@ -416,6 +435,15 @@ pi --mode rpc
   `~/.local/bin` 或 nvm 目录里 —— 于是「`npm start` 能跑、dmg 报找不到 pi」。
   修法是把登录 shell（`$SHELL -ilc 'printf %s "$PATH"'`，3s 超时）的 PATH 与一组常见
   工具目录合并前置进 `process.env.PATH`；只影响本进程与子进程，**不写任何配置文件**。
+  - Windows 不探测 POSIX 登录 shell（`$SHELL` 不可用），直接合并候选目录（含
+    `%USERPROFILE%\.pi\agent\bin`、`%APPDATA%\npm`、`%LOCALAPPDATA%\pi-node\current`），
+    候选目录之间必须用平台分隔符 `;`。
+- **Windows 可执行文件启动**（`windows-spawn.ts`）：Windows 版 `pi` 的官方启动器是
+  `pi.cmd`（裸名 `pi` 可能是不可执行的 POSIX 脚本）。Node 22 禁止直接 `spawn` `.cmd` / `.bat`
+  （同步 `EINVAL`），因此本地探测（`probe.ts`）、RPC 传输（`pi-transport.ts`）与 CLI（`pi-cli.ts`）
+  统一经 `spawnExecutable`：先按 PATH + PATHEXT 解析真实可执行文件（无扩展名的路径补 `.cmd` / `.exe`），
+  批处理再经 `cmd.exe /d /e:on /v:off /s /c` 启动，参数按批处理二次解析规则转义
+  （双引号包裹 + 双引号翻倍 + `%` 阻断展开；拒绝含换行的参数）。所有子进程默认 `windowsHide: true`。
 - **同样要补 `SSH_AUTH_SOCK`**：Finder 启动的应用不继承 ssh-agent 的 socket，
   私钥带口令、只加载在 agent 里时必然连不上。`ensureSshAgent()` 依次尝试
   `launchctl getenv SSH_AUTH_SOCK` 与 `/private/tmp/com.apple.launchd.*/Listeners`，
@@ -465,14 +493,14 @@ pi --mode rpc
 | `steer` / `follow_up` | 流式中追加指令 | Composer「发送中追加」 |
 | `abort` | 停止当前运行 | Composer「停止」 |
 | `get_state` | 模型/思考等级/流式态/会话名 | 初始化 + 状态卡 + 会话信息弹窗（§7.13） |
-| `get_messages` | 恢复当前会话消息 | 切换会话后回填 |
+| `get_messages` | 模型当前上下文消息（压缩后为摘要 + 保留段；仅兜底） | `get_entries` 缺 `entries` / Pi 不支持时回填 |
 | `new_session` | 新建会话 | Sidebar 新建 |
 | `switch_session` | 切换会话（传 .jsonl 路径） | Sidebar 点击 |
 | `set_session_name` | 重命名 | Sidebar 重命名 |
 | `get_available_models` / `set_model` | 模型列表与切换 | 输入框选择器（§7.1）+ 循环快捷键（§7.13） |
 | `get_available_thinking_levels` / `set_thinking_level` | 思考等级 | 输入框选择器 + 循环快捷键（§7.13） |
 | `get_session_stats` | 上下文占用、累计 token、费用 | StatusCard（§7.9）+ 会话信息弹窗（§7.13） |
-| `get_entries` | 读取会话 entry 以还原 system prompt | System Prompt 弹窗（§7.8） |
+| `get_entries` | 读取会话原始 entry（含压缩前历史与分支）：重建界面完整历史 + 还原 system prompt | 会话重开 / 切换回填（§7.9）+ System Prompt 弹窗（§7.8） |
 | `get_commands` | 列出可执行的斜杠命令（扩展 / 模板 / 技能） | `/` 补全面板（§7.1） |
 | `get_last_assistant_text` | 读取最后一条助手消息的纯文本 | `/` 面板「复制最后回复」（§7.13） |
 | `export_html` | 导出会话为单文件 HTML | `/` 面板「导出会话」（§7.13） |
@@ -520,8 +548,9 @@ pi --mode rpc
 │ ▾ 本机     13  │                                          │
 │   ▾ 📁 shop  1+│              消息流（白，46rem 居中）        │
 │      ● 满减规则 │                                          │
-│   ▸ 📁 percho  │        ┌ Composer ──────────────┐          │
-│ ▸ build-box SSH│        └────────────────────────┘          │
+│   ▸ 📁 percho  │                 ⎇ develop                 │
+│ ▸ build-box SSH│        ┌ Composer ──────────────┐          │
+│                │        └────────────────────────┘          │
 │ ▸ gpu-02   4   │        Enter 发送 · Shift+Enter 换行       │
 │ ┌─────────────┐ │                                          │
 │ │ ■ 未连接 —  — │ │  ← 状态卡（单行四格，§7.9）               │
@@ -532,35 +561,130 @@ pi --mode rpc
 
 - **两列到底**：左栏（240px，`--canvas` 灰）与主区（`--background` 白）都从窗口顶贯穿到底。
   两列的分界**只靠底色**，侧栏没有 `border-r`。
-- **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 28px + `Pi Cable` 18px）→
+- **左栏自上而下四段**：系统红绿灯留白（macOS 顶部 44px）→ 品牌行（图标 32px + `Pi Cable` 20px，
+  整组在侧栏剩余宽度内横向居中）→
   `＋新建工作区`（右侧带服务器图标；对话框内可选本机 / 已导入远程主机）→ 机器分区 / 工作区 / 会话列表 →
   底部状态卡。
-- **主区顶行 44px**：**左侧只放侧栏收起按钮**，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端` /
+- **主区顶行 44px**：**左侧只放侧栏收起按钮**，中间留空，右侧依次是 `🗀 打开文件夹` / `⌨ 打开终端`（系统终端，§7.8） /
   `{} System Prompt` / `⚙ 设置` / `☾ 主题`（菜单：浅色 / 深色 / 跟随系统）/ `🌐 语言`（菜单：
   跟随系统 / 简体中文 / English）；主题与语言排在设置**之后**（最右，窗口按钮之前）。Windows / Linux 的 `─ □ ✕` 排在其后（macOS 用左栏顶部的红绿灯）。
-  该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**。
-  顶行**不显示会话名，也不显示 workspace 名**（workspace 只体现在侧栏分组标题）。
+  无 tab 栏时该行下方有一条 1px 分割线（完整 `--border`），**只覆盖主区、不进入侧栏**；
+  会话 tab 栏可见（§7.16）时该线移到 tab 栏底部（顶行隐藏自身底线、tab 栏底部画线），
+  顶行与 tab 栏合为同一 top chrome，整块下方仍只有这一条结构线。
+  顶行**不显示会话名、workspace 名与 Git 分支**（workspace 只体现在侧栏分组标题）。
+- **会话 tab 栏（§7.16，`SessionTabs.tsx`）**：位于顶行下方、对话内容最上方，仅在 chat 视图且打开 tab ≥ 2 时显示，高 36px；横向滚动 pill tab；可见时与顶行共用底部分割线（不产生第二条线）；激活与侧栏定位联动；单会话时不显示、不占高度。
+- **当前 Git 分支胶囊（输入框右上方，`GitBranchBadge.tsx`）**：与工作指示同一行、右边缘与 Composer 卡片
+  右边缘对齐（`data-git-branch`；`GitBranch` 图标 + 等宽分支名，游离 HEAD 用 `GitCommitHorizontal`
+  图标 + 7 位短 commit、带 `data-git-detached`；空会话里随输入框一起居中移动）。无仓库 / 探测失败 /
+  欢迎页不渲染；分支名超长截断，tooltip 为「当前 Git 分支：{name}」/「游离 HEAD（detached）：{name}」
+  （`composer.gitBranch` / `composer.detachedHead`）。
+  - 本地由主进程直接读 `.git/HEAD`（向上查找仓库根，支持 `.git` 目录 / worktree 的 `gitdir:` 指针 /
+    bare 仓库；游离 HEAD 取 7 位短 commit），**不 spawn `git`、不写任何仓库文件**；
+  - 远程 workspace 经已有 `runSsh` 只读执行 `git symbolic-ref` / `rev-parse`（4s 超时、5s TTL），
+    失败静默；渲染层刷新时传 `force` **同时绕过 TTL 与旧 in-flight**，主进程按 key 维护探测序号
+    （`main/git-branch-request.ts`），旧探测晚到不得覆盖新缓存；
+  - 刷新时机：活动运行时 / workspace 变化、窗口重新获得焦点（用户外部切分支）、
+    **agent 的 `bash` 工具完成**（`tool_execution_end` → `usePiAgent.gitBranchRevision`，回合中途
+    `git switch/checkout` 立即刷新，不等 streaming 结束；本地每次 bash 都刷新，远程只对命令文本
+    含 `git` / `gh` 的 bash 立即刷新，脚本 / 别名间接切分支留到回合结束或聚焦兜底）、
+    生成结束（streaming `true→false`，作为兜底；开始生成不再额外探测）、
+    `!command` 完成（本地总是；远程仅 `git` / `gh` 命令）；
+    渲染层 effect 内按请求序号只接受最新响应，异步结果再按 `runtimeId + workspace` 绑定，
+    切会话那一帧不会显示上一个仓库的分支；
+  - 已知限制：远程 workspace 中 agent 通过不含 `git` / `gh` 字样的脚本或别名切分支时，
+    `bash` 结束后不会立即探测（避免每条 bash 启一次 ssh），回合结束 / 聚焦时更新；
+  - 非 git 仓库 / 探测失败 → 不渲染；隐藏或截断时不占位、不撑破 880px 最小宽度。
+- **用户消息快速导航（`UserMessageNav.tsx`，参考 ChatGPT / DeepSeek harness）**：对话区右侧悬浮，
+  用于快速跳转到历史用户输入位置。形态按**当前对话区高度**动态决定（`lib/user-message-nav.ts`
+  `userNavVariant(count, viewportHeight)` / `userNavTickCapacity`；容量公式：指示块 24px、
+  间距 2px、轨道上下内边距 8px、上下边缘留白共 16px，`floor((height − 24 + 2) / 26)`；
+  600px 高对话区约 22 条，880×600 默认约 14 条；高度尚未测量时先按指示块，测量后立即切换），
+  至少 2 条才渲染（`data-user-message-nav` + `data-user-message-nav-variant="ticks" | "capsule"`）：
+  - **放得下（数量 ≤ 当前高度容量）→ 纵向指示块**：不带卡片 / 边框 / 阴影 / 胶囊底色；一列
+    24×24 命中区的透明按钮（可点击、可聚焦），每个按钮内是 4px 宽的圆角竖块（当前项高 16px、
+    `foreground/70`，其余高 6px、`muted-foreground/35`，hover 加深）；当前项 `aria-current="true"`；
+    每项 Tooltip / `aria-label` 含「第 N 条 + 预览」（空文本用「（无文本消息）」兜底）；点击该项
+    立即跳转；整列居中右侧（高度 `26n + 6`，每条最多占满可用高度减去上下留白），不占容器、不遮气泡。
+  - **放不下 → 纵向窄胶囊**：保持纵向三段（上一条 / 计数 / 下一条），宽度再收窄：
+    高度约 87px（`px-0.5 py-1` + 上一条 24 + 计数块 25 + 下一条 24 + gap 4 + 边框 2）；
+    宽度 `min-w-8`（约 32px，比早先 `min-w-11` 的 44px 再窄一档），左右内边距 2px；
+    计数块**数字上下排列**：上面是当前第几个、中间 1px 细分隔线（`w-3 bg-border`，`aria-hidden`）、
+    下面是总数（`text-2xs leading-none tabular-nums`）；3 位数总数（如 `105`）仍收在 32px 内，
+    4 位以上按内容自然增宽（正文预留按 `1000` 起 34px 保守计算，实际胶囊宽度由等宽数字决定，
+    约 32–33px）；`ChevronUp` 上一条 / 计数按钮（`w-full`、
+    无图标，点击打开 DropdownMenu 目录）/ `ChevronDown` 下一条；上一条 / 下一条 24×24 命中区，
+    计数按钮约 26×25；边界按钮用 `aria-disabled` 保持焦点可停留、点击不跳转，且不使用 `pointer-events-none`
+    （保证禁用态 Tooltip 仍可悬停显示）；计数按钮带包含
+    当前/总数的完整 `aria-label`（如「跳转到用户消息（当前 105/105）」）与 Tooltip；
+    目录项显示序号 + 折叠空白后的 120 字符预览（最多 2 行，标题给完整预览；空文本显示
+    「（无文本消息）」），当前项 `aria-current="true"` + `Check`；目录仅在打开时渲染条目。
+    点击任一项立即跳转（停止自动贴底跟随）。胶囊与指示块各为独立分支（`CapsuleNav` 子组件持有
+    `menuOpen`），形态切换时菜单状态随卸载重置，切回胶囊不会自动弹出。
+  - **共同布局与边界**：固定在对话区右侧居中（不随内容滚动），外层撑满对话区高度；右侧偏移 =
+    经典滚动条宽度 + 8px，不遮挡滚动条；内容区右侧预留随形态切换：`pr-12`（指示块 / 0–1 条，
+    第 2 条出现不横向跳动）与胶囊的动态预留 `userNavCapsuleReservePx(total)`（按总数位数计算
+    胶囊宽 `max(32, 6 + 7×位数)` + 右侧偏移 8 + 间距 12：总数 ≤999 为最小 52px；1000–9999
+    为 54px；100000 为 68px，继续按位数加宽；880×600 实测气泡与导航无重叠）；
+    指示块 / 胶囊内轨都有 `max-h-full + overflow-y-auto`（滚动条隐藏），极端矮对话区也能滚动访问按钮。
+  - **激活跟踪**（`lib/user-message-nav.ts` `activeUserOrdinalAtScroll`）：滚动时用虚拟列表
+    `measurementsCache` 按「最后一条 `start <= scrollTop` 的 user 行」确定当前提问（不逐帧查询 DOM /
+    不强制同步布局），这样在两条提问之间的超长助手回答中段、视口内没有 user 行时仍停在本轮提问；
+    贴底时固定最新一条；切会话、新用户消息（仅在贴底跟随时）自动校正。
+  - **跳转与落点**：`virtualizer.scrollToIndex(sectionIndex, { align: "start", behavior: "auto" })`
+    （立即跳转；避免窗口未聚焦时平滑滚动被节流）；320ms 落点结算：真正到底（distance ≤ 4）才恢复
+    贴底跟随并激活最新一条，否则保持不跟随并按实际滚动位置推导激活项（中间行被 clamp 到底部也正确）；
+    跳转保护期不被中间 scroll 事件改写，`wheel` / `touchstart` / `pointerdown` / `keydown` 用户交互
+    立即取消保护；`回到底部` 点击同步激活最新一条。
+  - **性能**：用户消息预览按 entry 对象 WeakMap 缓存，生成时逐 code point 扫描到 120 即停；
+    目标列表引用在流式助手更新时保持稳定；`UserMessageNav` / `CapsuleNav` 轻量，目录条目仅在打开时挂载。
 - Sidebar 可折叠（默认展开 240px）；折叠后左栏整体消失（含状态卡）、主区铺满整窗，
   收起按钮原地变成展开按钮。**折叠状态持久化到 `localStorage`**（`pi-gui-sidebar-collapsed`）：
   dev 下每次 HMR 都会重置组件状态，不存的话用户会觉得「按钮时好时坏」。
 - Chat 居中，最大阅读宽度 ~46rem，长内容可滚动。
 - **空会话（新建后没有消息）时输入框在会话区垂直居中**（§7.1.1）。
 - 消息流自底向上滚动；用户滚动到上方时不强制跳底（「回到底部」按钮）。
+  「回到底部」按钮 `z-30` 压在展开后吸顶的过程折叠标题（`z-20`）之上，矮对话区也不被遮挡。
   **工具执行期间的输出增长同样保持贴底**：`tool_execution_update` 只改卡片内部文本、
   不改 `entries` 引用，只监听 entries 会停在旧位置；因此用 `ResizeObserver` 观察内容
   高度，跟随状态下内容一长就滚到底（与 TUI 行为一致）。
 - **直接执行命令**：输入框内容以 `!` 开头时进入 bash 模式（对齐 TUI）：不发给模型，
-  而是走 RPC `bash` 直接执行，输出**进入会话上下文**，并在消息流末尾显示一张
-  「直接执行」卡片（命令、运行中 / 退出码、输出、截断提示，运行中可中止）。
+  而是走 RPC `bash` 直接执行，输出**进入会话上下文**。运行中在消息流末尾显示临时
+  「直接执行」卡片（命令、运行中实时输出、可中止）；**正常结束后立即转为与 Pi 历史
+  同构的 `bashExecution` 消息条目**（同一 `BashCard` 外观、无关闭按钮），按时间顺序
+  留在消息流里，后续新消息排在它后面 —— 不再作为页尾临时卡片一直钉在输入框上方，
+  也避免新消息到来时在空态 / 非空两棵渲染树间切换造成闪烁。只有 IPC 失败才保留
+  可关闭的错误卡片。
   `!` 后面为空时不发送（文本回填输入框）；超过 8000 字符**拒绝执行**（截断会变成
-  另一条命令）。生成中按 `!` 会被拒绝并提示先停止 —— 否则命令会被当普通文本发给模型。
-- **输入框历史命令**：`↑` / `↓` 浏览本次运行内发送过的内容（含 `!command` 直接执行，
-  共用同一份历史）。语义与 shell 一致：`↑` 到最早一条停住、`↓` 越过最新一条回到
+  另一条命令）。**生成中仍可执行 `!command`**：提交分流时 bash 输入绕过 steer / follow-up
+  走普通发送通道（否则会被当普通文本发给模型），Pi 的 `bash` 与当前回合并行执行，
+  结果由 Pi 在 `agent_end` 后按顺序补入上下文。生成中空输入框的占位符会说明
+  `!command` 可直接执行；输入以 `!` 开头时右下提示切换为「直接执行、不打断本轮」。
+  `!` 必须在第 0 列（前导空白按普通文本，Composer 不得先 trim 再判 bash）。
+- **生成中执行扩展斜杠命令（M110）**：Pi 的 `/` 扩展命令（`get_commands` 中 `source: "extension"`）
+  在 `prompt()` 内先于流式检查执行，**不能**通过 `steer` / `follow_up` 排队（Pi 会报
+  `Extension command "/xxx" cannot be queued. Use prompt() or execute the command when not streaming.`，
+  见 Pi `docs/rpc-commands.md`）。因此生成中提交时按输入框原文第 0 列 `/name`（`name` 取第一个空格前、
+  区分大小写）匹配当前扩展命令列表，命中则绕过 steer / follow-up 走 `onSend` → `prompt`
+  （不传 `streamingBehavior`），让 Pi 立即执行；前导空白 / 未知斜杠 / prompt 模板 / 技能仍按普通消息
+  走 steer / follow-up。若命令列表过期漏判、`steer` / `follow_up` 仍返回上述错误，则 usePiAgent 自动
+  回退到 `prompt` 重试一次。输入以扩展 `/命令` 开头且生成中时，右下提示改为「扩展命令会在本轮运行中
+  立即执行，不影响当前生成」。发送给 Pi 的文本保留输入原文（发送入口只以 `trim()` 判空，
+  不 trim 后再发），保证前导空白 / 尾随换行与第 0 列识别规则在路由与 Pi 侧一致；引导 / 跟进
+  与回退 prompt 均在 `App` 发送入口记录到输入历史（M110 评审修复）。
+  `!command` 状态**按运行时保存**：在后台运行时里执行 `!command` 后切到别的会话，
+  运行中卡片 / 完成结果不会串到新会话；切回去仍能看到，中止按钮只作用于所属运行时。
+  运行时把「`!command` 正在执行」算作有任务，切走不会被回收杀掉。前台完成的结果
+  直接追加为当前会话的 `bashExecution` 消息；后台完成保留卡片兜底，切回加载历史时
+  若历史快照（`get_entries` 重建）已带回同一条结果（`bashExecutionMatchesResult`）则去重清除卡片。
+  同一个运行时同时只允许一条 `!command` 在跑，已有命令运行时再次提交仍拒绝并提示先中止或等待。
+- **输入框历史命令**：`↑` / `↓` 浏览本次运行内发送过的内容（含引导 / 跟进与 `!command` 直接执行，
+  共用同一份历史）。**历史保存发送原文**（只以 `trim()` 判空，不裁剪前后空白 / 换行；去重按原文完全相等），
+  保证 `↑` 重放与当时发给 Pi 的文本一致。语义与 shell 一致：`↑` 到最早一条停住、`↓` 越过最新一条回到
   进入浏览前的草稿；连续重复的内容不重复记录，上限 100 条。只有补全面板关闭、
   且（`↑` 时）草稿为空或光标在首位时才接管方向键，不抢多行草稿内部的移动。
   历史**只存内存**：跨重启的历史属于会话内容，由 Pi 的会话文件承载（§9.2 不允许
   把业务数据塞 localStorage）。
-- 键盘：`Enter` 发送（或 `Ctrl+Enter`，见设置）、`Shift+Enter` 换行、`Esc` 停止生成；
+- 键盘：`Enter` 发送（空闲时发送键设置决定 Enter / Cmd/Ctrl+Enter；生成中 **Enter 始终按当前引导 / 跟进选择发送，`Cmd/Ctrl+Enter` 发送相反语义**（当前跟进 → 引导、当前引导 → 跟进，不依赖发送键设置））、`Shift+Enter` 换行、`Esc` 停止生成（先 `clear_queue` 并按 TUI 规则把排队文本恢复到输入框，再中止）、**`Alt+Up` 召回全部排队消息到输入框**（对齐 TUI `app.message.dequeue`，优先于补全面板与历史 `↑`；Windows 上照用 `Alt+Up`，不额外绑定 TUI 的 `Alt+Q` —— Windows Terminal 的快捷键保留问题在 Electron 窗口内不存在）；
   `Ctrl/Cmd+P` 下一个模型、`Shift+Ctrl/Cmd+P` 上一个模型、`Shift+Tab` 循环思考等级
   （`Shift+Ctrl/Cmd+Tab` 反向）。`Shift+Tab` **只在输入框内生效**，其它位置保留平台的反向焦点导航；
 循环键在**模态（对话框 / 扩展提问抽屉）打开或设置页时不生效**，且已被内层消费的按键（如补全面板的
@@ -570,16 +694,36 @@ Tab）不再重复消费。
     末尾再附上「应用动作」——Pi 的内置 TUI 命令（`/settings`、`/hotkeys`…）在 RPC 下不可执行，
     与其列出来点了没反应，不如给出我们真能做的（清单与映射见 §7.13）。
     选中命令插入 `/name `，由用户补参数后回车发送（Pi 侧负责展开 skill 与模板）。
+    应用动作的**标签一律使用与 TUI 对应的英文斜杠命令名**（`/compact`、`/copy`、
+    `/export`、`/fork`、`/clone`、`/tree`、`/reload`、`/trust`、`/session`、`/new`、
+    `/name`），右侧说明才是当前语言的描述 +「应用动作（本机执行）」——中文界面下也能
+    直接敲 `/copy` 等英文命令用键盘筛选并回车执行。过滤同时匹配英文命令名、动作 id
+    （如 `rename`、`sessionInfo`）与本地化说明，不破坏原有中文搜索。提交时也识别键入的
+    应用动作命令（`parseAppActionInput`）：`/compact <说明>` 预填压缩指令，`/name <名称>`
+    预填重命名对话框，其他动作仅接受精确命令；与 Pi 命令同名时精确输入让应用动作排前，
+    避免回车插入同名 Pi 命令。
   - `@` 在行首或空白之后触发文件面板：候选是主进程列举的 workspace 文件
     （跳过 `node_modules`/`.git`/`dist` 等与二进制扩展名），选中插入 `@相对路径`；
     含空格的路径用 `@"…"` 形式。
+    **打开 `@` 面板（进入 mention 触发）时强制刷新**：渲染层补全触发把 kind 切换为 mention
+    时调用主进程 `listWorkspaceFiles(runtimeId, force=true)`，绕过 5s 缓存和在途旧扫描重扫
+    （本地与远程同步支持）；同一次面板打开内不逐字符重扫，旧扫描晚到不覆盖新结果，
+    保证刚加入当前目录的文件立即可见。
   - **`@` 的展开在主进程完成**（`file-mentions.ts`）：发送前把 `@路径` 换成 Pi TUI 同款的
     `<file name="绝对路径">\n内容\n</file>`。RPC 模式不接受 `@file` 命令行参数，
     所以这一步只能自己做；并且只有主进程能安全地做越界校验与大小上限。
     单文件 256KB、单次合计 512KB 为上限，越界 / 不存在 / 二进制一律**保留原 token**，
     原因写入 stderr 诊断。
   - 面板：`↑↓` 选择、`Tab`/`Enter` 确认、`Esc` 关闭（只关面板，不中止生成）；
-    无匹配时面板不出现（含应用动作也要一起过滤）。
+    面板只消费 `Tab` 与**无修饰键**的 `Enter`；`Cmd/Ctrl+Enter` 仍落到发送（生成中按相反语义），
+    `Shift+Enter` 仍落到换行。无匹配时面板不出现（含应用动作也要一起过滤）。
+  - **高亮项滚动**：`↑↓` 循环、过滤或鼠标悬停改变高亮后，若高亮项在列表可视区外，
+    自动调整列表自身 `scrollTop` 把它完整滚入可视区（在绘制前生效，首项 ↔ 末项循环时同样生效）；
+    列表可见高度变化（扩展抽屉 `dense` 切换、窗口缩放、字号变化）时也要重新滚入。
+    列表面板必须是外层 `max-h-[200px]/[130px]` 裁剪容器里的纵向 flex 子项
+    （`min-h-0 flex-1 overflow-y-auto`，不用固定的 `max-h-56` 当实际可视区），
+    使滚动容器的矩形等于真实可见区域；只滚列表面板自身，
+    **不得用 `scrollIntoView`** 带动外层对话区 / 输入区滚动（§7.11 空间分配）。
 - **输入区默认给两行高度**（`min-h-[46px]`）：一行高看起来像搜索框，不像「写任务」的地方。
   占位符用**常规字重**（`placeholder:font-normal`）与更浅的颜色（`muted-foreground/60`）——
   占位符加粗会让空白状态看起来像已经有内容。
@@ -594,7 +738,7 @@ Tab）不再重复消费。
   | 聚焦 | 描边转 `ring` 色 + `ring-[3px] ring-ring/15` 外圈光晕 + 阴影上浮到 `0 4px 14px .16`：**只改边框颜色不够，实测看不出来** |
   | 有内容 | 发送按钮变成实心 `primary`，轻微按下动效（`active:scale-95`） |
   | 生成中 | 元信息行出现「引导 / 跟进」**单胶囊**（图标 + 当前值，点击循环切换，tooltip 解释两种语义）；右侧变成「追加 ↑ + 停止 ■」；占位符同步说明当前语义 |
-  | 有排队 | 输入框上方一排 chips：模式图标 + 语义标签 + 截断文本，引导用强调色、跟进用弱色 |
+  | 有排队 | 输入框上方一排 chips：模式图标 + 语义标签 + 截断文本，引导用强调色、跟进用弱色；附「清空队列」与 `Alt+Up 召回编辑` 提示 |
   | 补全面板 | 与输入框**同宽**的浮层（`bg-popover` + 更强阴影，视觉上更「浮」）；选中行除底色外加**内嵌左缘强调条**（深色下 `--accent` 与卡片底色太接近，只靠底色看不出选中）；高度受限（常规 200px / 抽屉开着 130px）并内部滚动 |
   | 扩展提问抽屉 | 同样是输入框上方同宽卡片，边框用 `ring` 色提示「在等你回答」 |
 
@@ -605,19 +749,38 @@ Tab）不再重复消费。
   - **生成中的语义切换不做两段式控件**：它是「当前会把这条投递到哪儿」的状态，
     两段式在输入框里太抢眼（实测显得杂乱）。改成一个可点击循环的胶囊，
     位置在元信息行左侧，与模型 / 思考同属「这次会怎样」的信息层。
+- **发送提示与组合键（§7.1 页脚）**：输入框下方的发送提示固定为：
+  - 空闲：`Enter 发送 · Shift+Enter 换行`（发送键设为 `Cmd/Ctrl+Enter` 时沿用旧提示，空闲 Enter 只换行）；
+  - 生成中、模式=跟进：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 引导`；其他系统 `… · Ctrl+Enter 引导`；
+  - 生成中、模式=引导：macOS `Enter 发送 · Shift+Enter 换行 · Cmd+Enter 跟进`；其他系统 `… · Ctrl+Enter 跟进`。
+  生成中 `Enter` 始终发送当前选择，`Cmd/Ctrl+Enter` 发送**相反**语义（当前跟进 → 引导、当前引导 → 跟进），
+  不受发送键设置影响；空闲时发送键设置决定单独 `Enter` 是发送还是换行（`Cmd/Ctrl+Enter` 仍可发送）。
+  - 页脚右侧只保留 `!command` 直接执行 / 排队上下文提示（按需出现）与独立的「终端」按钮（§7.15）；
+    不再常驻 `Esc 停止` 或当前语义说明（含在左侧发送提示里）。
 - **生成中的发送（steer / follow-up）**：运行中 `prompt` 必须显式声明 `streamingBehavior`，
   否则 Pi 直接拒绝。输入区因此提供两种语义，靠一个小切换控制本次发送：
   - **引导（steer）**：本轮工具调用结束后立刻插入，能马上改方向（默认）；
   - **跟进（follow-up）**：等 agent 自己停下来后再投递，适合补充后续任务。
-  - 默认值来自设置（`interaction.streamingSendMode`），在输入区临时切换会**写回配置**，
+  - 默认值来自设置（`interaction.streamingSendMode`），在输入区切换会**写回配置**（沿用为默认），
     这样「我习惯哪种」只需表达一次。
   - 排队中的消息以 chip 挂在输入框上方，`引导` 用强调色、`跟进` 用弱色，
-    顺序与投递顺序一致（引导在前）。旁边有「清空队列」：协议只能整体清空，
-    因此被清掉的文本**回填到输入框**，不让用户的内容凭空消失。
-  - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），避免用户猜当前会走哪条。
-  - **输入框右下角的提示同样要随语义切换**：「生成中发送会立即引导本轮」/
-    「生成中发送会排队，等本轮结束再投递」。固定一句会让提示失真 ——
-    用户改的是「这条会不会立刻生效」，而提示还在说另一边（实测缺陷）。
+    顺序与投递顺序一致（引导在前）；旁边显示「清空队列」按钮与 `Alt+Up 召回编辑` 提示。
+  - **Alt+Up 召回编辑**（TUI `app.message.dequeue` 同逻辑，`clear_queue`）：清空全部排队消息并把
+    `steering`（先）与 `followUp`（后）逐条用空行 `\n\n` 连接，放在**当前草稿之前**（与草稿也用 `\n\n` 分隔；
+    纯空白草稿不参与拼接），光标落到末尾并退出历史浏览态；不中止当前生成。恢复后顶部轻提示
+    「已恢复 N 条排队消息到输入框」；无排队时提示「没有可恢复的排队消息」且不改草稿；
+    连按（`event.repeat`）与在途请求去重；无排队消息时原样返回草稿（纯空白草稿也不能被吞）。
+    该键在补全面板 / 普通历史 `↑` 之前消费（只认单独 Alt+Up，带 Shift/Ctrl/Cmd 的不触发）。
+    「清空队列」按钮复用同一 TUI 顺序与分隔规则，恢复请求的拒绝统一走 `catch` 兜底。
+  - **停止 / Esc 的收尾顺序**：先 `clear_queue`，再等 `abort` 响应（仅 `Unknown command` 之外的失败不阻断本地收尾；等待上限 1.5s），
+    并在入口 / 清队列后 / abort 后校验 runtimeId 与 `agent_start` 轮次守卫：被新轮或切运行时超越的迟到 stop
+    不 abort、不清 streaming、不回填旧队列；正常停止后仅在焦点空闲（body / 自身 / 停止按钮）时把焦点还给输入框，
+    已移到其它控件时不抢焦点。
+  - 生成中占位符随语义变化（「输入引导…」/「输入跟进…」），并提示 `!command` 可直接执行，
+    避免用户猜当前会走哪条；输入以 `!` 开头时右下提示改为「直接执行、不打断本轮」，
+    说明 `!command` 不进入 steer / follow-up；输入以扩展 `/命令` 开头时右下提示切换为
+    「扩展命令会在本轮运行中立即执行，不影响当前生成」（M110）。
+  - 发送提示（页脚左侧）随「空闲 / 生成中模式 / 系统平台」切换（见 §7.1 页脚三条）；不再单独显示常驻语义说明。
 - **工作指示**（`WorkIndicator`，输入框**外**的左上方，§7.1）：
   - 方形进度环：**与 Pi TUI 同款** —— 14px 圆角方框的**边框**上有一段高亮绕四边走
     （SVG `stroke-dasharray="8 42"` + `stroke-dashoffset` 动画，周长约 50，1.3s 一圈）；
@@ -630,7 +793,7 @@ Tab）不再重复消费。
   - 连着两轮不重复同一句；`prefers-reduced-motion` 下动画全关（文字退为静态弱色）。
   - 文案全部走 i18n 字典（`work.phrase1..28`），中英各一份（§18）。
 - 会话列表按 **机器分区 → Workspace → 会话** 三级（§7.7）；只有一台机器时机器分区整行不显示。
-- 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
+- 主区顶行图标：`🗀` 打开文件夹、`⌨` 打开系统终端（§7.8），`{}` 打开 System Prompt 弹窗（§7.8），
   `⚙` 打开设置页（§7.6）。图标语义见 §7.5，不重复复用。
 - **状态卡**（左栏底部）承载连接态、吞吐、缓存命中率、上下文占用与扩展 `setStatus` 文本（§7.9）；主题 / 语言入口在主区顶行（§7.5）；
   原来的 36px 状态栏已整条移除，**压缩按钮不再存在**（压缩入口只剩 `/` 面板的应用动作）。
@@ -669,7 +832,7 @@ Tab）不再重复消费。
 - **排版要分层次**（这轮优化的核心）：不允许「到处 12px + 同一字重」。
   | 角色 | 类名 / 用法 | 字号 / 字重 |
   |---|---|---|
-  | 左栏品牌行（图标 28px + 名称） | `.t-display` | **18 / 600**，字距 `-0.015em` |
+  | 左栏品牌行（图标 32px + 名称） | `.t-display` | **20 / 600**，字距 `-0.015em` |
   | 空态大标题 | `.t-display` | 15.5 / 600，字距 `-0.015em` |
   | 欢迎页品牌名（32px 图标旁） | `.t-display` | 18 / 600，字距 `-0.015em` |
   | 机器分区标题（本机 / 主机名） | `.t-section` | 11 / 600，字距 `0.06em` |
@@ -844,7 +1007,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - **品牌不再位于顶部横栏**：`▣ Pi Cable` 在左栏顶部，**与红绿灯同一列、位于其下方**
   （macOS 用 `pt-[44px]` 让位，不是横向错开），再往下才是 `＋新建工作区`。
   随侧栏一起移动；折叠侧栏时品牌隐藏。
-- 品牌尺寸比正文大两档：**图标 28px、名称 18px / 600**（`.t-display`）。
+- 品牌尺寸比正文大两档：**图标 32px、名称 20px / 600**（`.t-display`），整组在侧栏剩余宽度内横向居中。
 - **拖拽**：左栏顶部与主区顶行都声明 `-webkit-app-region: drag`；所有可交互元素 `no-drag`。
 - **双击**：双击顶区空白处切换最大化 / 还原（Electron 在 Linux 不自动提供，必须显式实现）。
 - **主区顶行左侧只有收起 / 展开侧栏按钮**（与 Sidebar 双向同步）。macOS 上**没有左栏时**
@@ -857,8 +1020,16 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
   右侧依次是 `🗀 打开文件夹`、`⌨ 打开终端`、`{} System Prompt`、`⚙ 设置`；
   Windows / Linux 在其后再放 `─ □ ✕`。
-- 顶行**不显示会话名也不显示 workspace 名**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现。
-- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**。
+- **顶栏按钮 hover 背景统一**：图标动作（收起侧栏 / 文件夹 / 终端 / System Prompt / 设置 / 主题 / 界面语言）
+  均以 40×44 外层作为命中区，实际 hover / 焦点视觉面是居中的 28×28 `rounded-md`
+  （`headerIconButtonClass` / `headerIconSurfaceClass`），与界面语言按钮完全一致
+  （不再出现 40×44 整块 hover 与 28×28 混用）；禁用态 `opacity-40`，焦点环 `ring-2` 落在 28×28
+  视觉面上；设置页「返回」为 28px 高文字按钮；Windows / Linux 窗口控制按钮仍保持 44×44 整格 hover。
+- `⌨` 是**系统终端入口**（§7.8：本机 / 远程 `ssh -t`）；内嵌终端的开关是输入框下方独立的「终端」按钮（§7.15），
+  面板头部也保留「在系统终端中打开」。
+- 顶行**不显示会话名、workspace 名与 Git 分支**（`§7.1`）；workspace 路径只在侧栏分组标题与状态卡里出现，
+  Git 分支显示在输入框右上方（§7.1）。
+- 顶行下方 1px 分割线：用**完整 `--border`**（`/60` 在白底上肉眼不可见，实测已退回完整色）；**只覆盖主区，不进入侧栏**；会话 tab 栏可见时改画在 tab 栏底部（`MainHeader borderless` + `SessionTabs` 的 `after` 底线，不占高度），顶行与 tab 栏形成同一 top chrome。
 
 - **tooltip**：图标按钮一律带 tooltip（`components/ui/tooltip.tsx`，悬停/聚焦即出），
   因为「只有图标的按钮」无法自解释；tooltip 文本必须与 `aria-label` 同源，避免两处文案漂移。
@@ -899,7 +1070,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   设置导航照常工作 —— 用户正是在「后端」页里修 `pi` 路径与会话目录；
   把设置一起挡住会让「找不到 pi」变成死局（打包版实测踩过）。
 - 实现方式：`App` 维护一个视图状态（`"chat" | "settings"`），**不引入路由库**；切回时聊天状态不丢（组件卸载需谨慎，对话区用 `display:none` 隐藏而非卸载，避免丢滚动位置与流式状态）。
-- 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP），右栏是表单；
+- 布局：**左栏仍是品牌行 + 分类导航**（外观 / 后端 / SSH / 模型 / 交互 / 工具 / 技能 / MCP / 关于），右栏是表单；
   内容区最大宽度 ~640px，左栏宽 240px（与 chat 态一致，切换视图时列宽不跳）。
 - 设置项生效方式分两类：外观 / 交互 / 工具（运行时开关）**即刻生效**；后端 / 模型采用
   **页内草稿 + 显式保存**（保存后提示「重启 Pi 后生效」并提供「保存并重启」）。
@@ -922,11 +1093,12 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 | 模型 | 默认模型（来自 `get_available_models`） | 空（不覆盖） | 下一个会话 / 重启后应用 |
 | 模型 | 默认思考等级（来自 `get_available_thinking_levels`） | 空（不覆盖） | 同上 |
 | 模型 | 附加系统指令（多行文本，仅追加） | 空 | 保存后需重启 Pi（§7.8） |
-| 交互 | 发送键：Enter / Ctrl+Enter | Enter | 立即 |
+| 交互 | 发送键：Enter / Cmd/Ctrl+Enter | Enter | 立即（仅影响空闲时 Enter；生成中 Enter 发当前语义、Cmd/Ctrl+Enter 发相反语义） |
 | 交互 | 生成中发送语义：引导（steer）/ 跟进（follow-up） | 引导 | 立即 |
 | 交互 | `Esc` 中止当前生成 | 开 | 立即 |
 | 交互 | 工具卡片默认展开 | 关 | 立即 |
 | 交互 | 思考块默认展开 | 关 | 立即 |
+| 关于 | 只读：应用版本 / Electron / Chromium / Node.js / 平台架构 / Pi 版本 / 项目主页 / 复制诊断信息 | 空 | 只读（无持久化，不依赖 Pi 运行；Pi 版本来自 `health()` 缓存） |
 
 - 后端类设置旁必须有「检测」按钮：调用 `pi --version` 并把结果（成功版本号 / 失败原因）就地展示，避免用户保存后才发现路径错。
 - 后端类设置变更时，底部提示「修改将在重启 Pi 后生效」并提供「保存并重启」按钮（调 `stop()` → `start()`）。
@@ -941,6 +1113,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
   - 深色主题下「开」的轨道是浅色，只靠颜色容易被读成「灰底 = 关」，因此开关态
     在圆点里加对勾（主题无关的明确信号）。
 - 设置页外观与主区顶行的主题菜单共享同一配置源（`config.theme`），不存在两套真源（§7.2）。
+- 设置 › 关于页：只读展示品牌块（图标 + 名称 + 版本 + MIT）、版本信息（应用 / Electron / Chromium / Node.js / 平台架构 / Pi 版本）与项目主页地址及「复制诊断信息」；不打开外部浏览器、不写配置，读取失败时就地显示原因并可重试（§10：`window.piApi.appInfo()` / `health()`）。
 - 设置 › SSH 页：① 来自 `~/.ssh/config` 的别名（与侧栏机器分区同源，状态/重试复用 `remoteSummaries`）；② 自定义主机列表（显示 `[user@]host[:port]`、密码 / 密钥口令是否已保存、证书路径、连接状态），支持新增 / 编辑 / 删除；对话框字段为名称、主机地址、端口、用户名、密码、私钥/证书（可用文件选择器）、密钥口令、跳板机（ProxyJump）与主机键校验（自动接受新键 / 严格校验）；编辑时名称锁定，密码与口令留空表示保持不变，可勾选清除已保存凭据；提供「测试连接」并就地显示成功（远端 OS）或失败原因；所有校验错误在对话框内就地显示。
 
 ### 7.7 会话列表：机器 → Workspace → 会话
@@ -954,7 +1127,7 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 │ ▣ Pi Cable                │  ← 品牌行（§7.5）
 │ ＋ 新建工作区         ⛁    │  ← ⛁ = 新建工作区（可选本机 / 已导入远程主机）
 │ ▾ 本机             13     │  ← 机器分区（可折叠、带会话总数）
-│   ▾ 📁 shop         1  ＋  │  ← 当前 workspace，自动展开；＋ 仅 hover 时显示
+│   ▾ 📁 shop         1  ＋  │  ← 当前 workspace，默认展开可收起；＋ 仅 hover 时显示
 │      ● 满减规则调整        │  ← 当前会话（白色 pill）
 │   ▸ 📁 percho      12     │
 │ ▾ build-box  SSH     7    │  ← 远程机器：主机名等宽小字 + SSH 标签
@@ -969,11 +1142,13 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 - 数据来源：本机一台 + 已导入的 `~/.ssh/config` Host 别名（只读解析）+ 应用内自定义主机（§4.2、§7.6）。
   `~/.ssh/config` 本身仍只读、不改写；自定义主机资料存应用 `config.json`，密码加密存 `userData/ssh-credentials.json`。
 - **只有一台机器时整行不渲染**：纯本地用户看不到这层额外元素。
-- 分区行可折叠（chevron + 主机名 + 会话总数），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
+- 分区行可折叠（chevron + 主机名 + 会话总数 + 运行中徽标），点击收起后其下所有工作区隐藏；折叠用 `grid-template-rows` 高度过渡（150ms，§7.2.1）。
 - 远程主机连接失败时，分区内显示错误原因与就地「重试」按钮（重发 `sshSessions`，不等 30s 轮询）。
 - 本地显示 `本机`（中文标签，不翻译成 `Local`/`localhost`）；远程显示主机名（等宽小字）+ `SSH` 标签。
 - 分区排序：本机置顶，其余按最近活动时间倒序。
 - 折叠状态持久化到 `localStorage`，键 `pi-gui-machine-expanded`（存「已展开」集合，同工作区规则）。
+- **运行中徽标**：机器分区与 workspace 分组标题右侧显示绿色圆点 + 运行中数量（`data-machine-running` / `data-workspace-running`，tooltip 为「N 个会话运行中」）；**折叠时也可见**，统计来自全部 `busy` 运行时（含尚未落盘的新会话），按机器键（本机 `local` / 远程主机名）与 `workspaceScopeKey(host, workspace)` 匹配。
+- **活动机器自动展开**：活动运行时换到另一台机器时（包括首次载入），自动把该机器分区加入展开集合；用户在同一次会话中手动收起当前机器不会被重新弹开（仅当再次切到别的机器再切回，或通过 tab 激活显式 reveal 时重新展开）。
 
 **三层之间的视觉区分**（240px 宽下不靠缩进、靠字号与结构）：
 
@@ -985,6 +1160,15 @@ Windows / Linux：无红绿灯，窗口按钮在主区顶行最右
 
 - **远程工作区行额外带主机名徽标**（10px 等宽、`dim`，位于计数左侧）：即使分区标题因滚动离开视野，
   每行也能自己说明在哪台机器上。本地行不带任何徽标。
+
+**与顶部会话 tab 栏的联动（§7.16）**
+
+- 顶部 tab 栏是并行会话的主要切换入口（替代此前侧边活动会话面板）；侧边栏不再重复列出活动会话，只保留完整历史导航与机器/工作区运行中徽标。
+- **Tab → 侧边栏定位**：激活 tab（含重复点击当前 tab、关闭后自动切相邻 tab）时，App 发出递增 `seq` 的 `SidebarRevealRequest`；侧边栏据此展开目标机器分区、展开目标 workspace 分组，并把活动会话行（`data-current-session`）滚入可视区。
+- **侧边栏 → Tab**：侧边栏点击打开/切换会话时，对应 tab 激活，tab 栏自动横向滚动使活动 tab 可见。
+- 侧边栏折叠时**不自动展开**；仍更新机器/分组展开状态，用户再次展开侧边栏时自动滚到活动会话。
+- 目标会话行尚未渲染（远程会话列表加载中）时保留 pending；列表更新出现活动行后自动补滚；加载失败则保持分区展开并显示错误/重试，重试成功后继续定位。
+- 用户手动收起当前机器/分组后不会被同机重复弹开；下一次显式 tab 激活的 reveal 会重新展开（详见 §7.16）。
 
 **数据结构（renderer 纯函数，`lib/session-groups.ts`）**
 
@@ -1008,8 +1192,8 @@ interface WorkspaceGroup {
 | 组内排序 | 按**最近活动时间**倒序（`updatedAt` = 会话文件 mtime，缺失时回退到创建时间） |
 | 组间排序 | 按组内最近活动时间倒序（**当前 workspace 不置顶**） |
 | 切换会话 | **不改变顺序**：切换不会写文件，列表保持不动；用户在某个会话里发出第一条消息后，该会话的活动时间才更新、才移到最前 |
-| 展开态 | 当前 workspace 自动展开且点击标题不改折叠状态；其余**默认折叠**，手动展开过的才展开 |
-| 折叠状态 | 持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键；存**已展开**集合（`pi-gui-workspace-expanded`），否则默认值会变成「全展开」 |
+| 展开态 | 当前 workspace 默认展开，但**可点击标题收起**（本次运行内记住）；其余**默认折叠**，手动展开过的才展开 |
+| 折叠状态 | 非当前分组的展开集合持久化到 `localStorage`（纯 UI 偏好，符合 §9.2），按 workspace 路径为键；存**已展开**集合（`pi-gui-workspace-expanded`），否则默认值会变成「全展开」。当前分组的收起状态只在内存里（重新启动仍默认展开） |
 | 计数 | 组标题右侧显示会话条数 |
 | 当前会话 | 在所属组内高亮；所属组处于折叠态时点击侧边栏折叠区不会自动展开其他组 |
 | 未命名新会话 | 新建后尚未落盘（无 `sessionFile`）时，在**当前 workspace 组**顶部插入一条「新会话」占位项（组内，不是整个列表顶部） |
@@ -1024,7 +1208,8 @@ interface WorkspaceGroup {
   不再需要「在其他项目新建」的下拉子菜单，也避免顶部按钮一次承载三个语义。
   - `+` 与折叠按钮是**兄弟节点**（不能把按钮套进折叠按钮，嵌套 `<button>` 是非法 DOM）。
   - 正在切换 / 启动运行时（`busy`）时禁用；未知工作区（`fullPath` 为空）不显示该入口。
-- 点击组标题：折叠 / 展开（不切换会话）。**当前 workspace 的组恒展开**：点击它不改折叠状态（否则会在 localStorage 留下一次「无效点击」，切走后该组莫名折叠）。
+- 点击组标题：折叠 / 展开（不切换会话）。**当前 workspace 的组也可收起**：点击后在本次运行内保持收起，
+  再次点击恢复展开；切到别的 workspace 后按普通分组规则（默认折叠，手动展开过的才展开）。
 - 点击会话：`switch_session`；若目标会话属于其他 workspace，切换后**侧栏分组高亮与空态展示的 workspace 随之更新**（Pi 会加载该会话的 cwd）。
 - 组标题悬停显示完整路径。
 - 组内条目提供 `⋯` 菜单：重命名（仅当前会话可重命名）、复制路径、结束运行（仅运行中的会话，§7.12）。
@@ -1040,7 +1225,7 @@ interface WorkspaceGroup {
 | 计数 | **纯数字**（等宽、偏弱）；不画带边框的小方块（看起来像输入框，且和 `+` 抢注意力）；`0` 不显示。用 `text-muted-foreground` 本体的对比度，不再叠 `/70`（11px 小字会掉到 AA 以下） |
 | 机器分区之间 | 细线 + `mt-3` 留白（**只有这一层**画线）：机器名是分组标题，纯字号区分在 240px 下不够（用户实图反馈「分不清机器 / 文件夹 / 会话」）；分区内的子层再缩进 4px |
 | 组间分隔 | **不画分隔线**：圆角容器上的 `border-t` 会在两端留出缺口，像表格断了；只用组容器的 `mt-2` 留白。列表容器**不能再套 `space-y-*`** —— 它特异性更高，会把留白压回 2px，组又粘成一片（实测踩过） |
-| 当前 workspace | 左侧 **3px** 竖条、贯穿整行、更淡（`foreground/45`），与会话级的 2px 竖条**不同列**（会话级内缩 6px）—— 同列只差 1px 时展开后会连成「一条粗细不匀的线」（实测）；负偏移会被滚动容器裁掉，不能用 + 更实的前景色；**不铺整块底色**（收起时那块底色比任何会话都显眼）。竖条只打在标题行上，展开后不划过会话；当前组标题**不加 hover 底色**（点了不折叠，不能暗示可折叠），并带 `aria-current` |
+| 当前 workspace | 左侧 **3px** 竖条、贯穿整行、更淡（`foreground/45`），与会话级的 2px 竖条**不同列**（会话级内缩 6px）—— 同列只差 1px 时展开后会连成「一条粗细不匀的线」（实测）；负偏移会被滚动容器裁掉，不能用 + 更实的前景色；**不铺整块底色**（收起时那块底色比任何会话都显眼）。竖条只打在标题行上，展开后不划过会话；当前组标题同样可点击折叠并有 `hover:bg-accent` 反馈，并带 `aria-current`；竖条自身 `z-10` 压在 hover 底色之上（否则折叠后的悬停底色会盖住竖条，实测） |
 | hover 与命中区 | 折叠行、`+`、顶部按钮统一用整档 `hover:bg-accent`（`/50` 在白底上只有 1.06:1，等于没有反馈）；`+` 的命中区至少 24×24（`size-4 p-1`），禁用态用 `opacity-60` 而不是「整颗消失」 |
 | 顶部「新建工作区」 | **无边框幽灵按钮** + 右侧服务器图标：canvas 灰底上靠文字与 tooltip 承担可点击线索，hover 时给整档 `hover:bg-accent`。不再画细边 —— 与主区顶行那条唯一的结构线冲突（同名按钮出现过两种画法） |
 
@@ -1052,7 +1237,9 @@ interface WorkspaceGroup {
 
 | 操作 | 入口 | 行为 |
 |---|---|---|
-| 在当前 workspace 打开终端 | 主区顶行右侧的 `⌨` 图标 | 本机：用系统终端打开 workspace 目录；**远程**：用系统终端执行 `ssh -t <host> 'cd … && exec $SHELL -l'`（host 与远端 workspace 由主进程从活动运行时读取） |
+| 在当前 workspace 打开系统终端 | 主区顶行右侧的 `⌨` 图标 | 本机用系统终端打开 workspace；远程用系统终端执行 `ssh -t <host> 'cd … && exec $SHELL -l'`（host / workspace 由主进程从活动运行时读取） |
+| 开关内嵌终端 | 输入框下方页脚右侧的「终端」按钮（`data-embedded-terminal-toggle`） | 切换主区底部的内嵌终端面板（§7.15，本机 shell 或远程 `ssh -t`）；无活动运行时 / workspace 时禁用 |
+| 在系统终端中打开（面板内） | 内嵌终端面板头部的 `↗` 图标 | 与顶行 `⌨` 相同的 `system:open-terminal` 行为，方便在终端面板里直接切到系统终端 |
 | 在文件管理器中打开 | 主区顶行右侧的 `🗀` 图标 | 本机 `shell.openPath(workspace)`；**远程不渲染**（本机文件管理器打不开远端目录） |
 | 查看 System Prompt | 主区顶行右侧的 `{}` 图标 | 打开展开式弹窗，可分段查看、复制全文 |
 
@@ -1066,7 +1253,7 @@ interface WorkspaceGroup {
   同理 `health.cwd` 也必须是决议后的目录，否则渲染层拿它兜底会显示错的路径。
 - 动作是否可用由「当前是否有 workspace」决定：无 workspace 时整组不渲染，而不是渲染出禁用按钮。
 
-**打开终端的实现（main）**
+**打开系统终端的实现（main）**
 
 - **解析顺序**：设置页 `backend.terminal`（用户显式指定）→ `$TERMINAL` → 已知终端列表 → 平台默认（macOS `Terminal.app` / Windows `cmd`）。
   - 设置值支持「命令 + 参数」（`kitty -1`）与绝对路径；macOS 可填 `.app` 路径（走 `open -a`）。
@@ -1077,6 +1264,8 @@ interface WorkspaceGroup {
 - **设置页提供「检测已安装」**（`system:detect-terminals`）：只读扫描 macOS 的
   `/Applications`、`~/Applications` 下的已知 `.app`，以及 PATH 里的已知可执行文件，
   列出真实存在的终端；点一项就填进 `backend.terminal`（仍可手改）。
+  Windows 上列出 Windows Terminal（PATH 中的 `wt.exe`；Store 应用执行别名用 `access(F_OK)`
+  检测，`existsSync`/`stat` 会因其重解析点属性报 EACCES）。
   扫描只在用户点开下拉时执行，不随设置页加载跑；一个都没找到时提示可直接填路径。
 - 各终端的「指定工作目录」参数不同，按已知类型映射（`ghostty`、`gnome-terminal`、`alacritty` 用 `--working-directory=`、`konsole --workdir`、`kitty --directory`、`wezterm start --cwd`）。
 - `x-terminal-emulator` 是 Debian 的符号链接封装，参数是否成立取决于它指向的真实终端：先 `realpath` 解析，命中已知终端就用它的专用参数，否则用通用的 `-e sh -c 'cd <dir> && exec $SHELL'`。
@@ -1237,8 +1426,18 @@ interface SystemPromptView {
     - `compaction_end` 成功 → 该卡片换成**摘要卡片**（默认展开，Markdown 渲染，可折叠，
       标题旁显示「压缩前 N tokens」）。摘要同时由归并器作为一条 `compactionSummary` 消息插入，
       因此会随消息流滚动、与历史会话里的同类卡片长得一样。
-    - 历史会话的摘要来自 `get_messages` 里 `role: "compactionSummary"` 的消息（Pi 自己会给），
-      所以切走再切回、重启应用后仍然看得到。
+    - **重开 / 切回后的完整历史**：`get_messages` 只返回模型当前上下文（压缩前消息已被摘要替换），
+      不能用于历史回填。主进程 `getMessages()` 改为 `get_entries` → `session-history.ts`
+      按当前 `leafId → parentId` 取活动分支（忽略废弃分支 / 非消息 entry / system），
+      把 `message` 原样还原并把 `compaction` entry 在原位转成 `compactionSummary` 卡片；
+      多次压缩各自保留摘要卡，压缩前原文全部保留，与实时压缩结束时看到的顺序一致。
+      仅当响应缺少 `entries` 或 Pi 明确不支持 `get_entries`（成功响应缺 field、拒绝原文以
+      `Unknown command` 开头，或极旧版 success:false 缺 `error`）时退回 `get_messages`，
+      并在 stderr 写一条降级诊断；超时、传输层消失与其它拒绝（含 unsupported 其它文案）原样上抛（不二次等待）。
+      `session-history` 对损坏数据（非对象 / 非法或重复 id / leafId 缺失或 null 但 entries 非空 /
+      parentId 缺失、类型异常或循环 / 链断）记录 stderr 诊断，并优先回退追加顺序全部 entry，
+      不静默丢压缩前历史。
+      所有快照路径（启动 / 切换 / 分叉克隆后重载 / 切回后台运行时）共用该结果（§8、§7.12）。
   - **压缩何时可用由 Pi 决定**：`prepareCompaction` 找不到切点（例如最近一条消息本身就撑满
     `keepRecentTokens`，或总量太小）就返回 `Nothing to compact (session too small)`。
     自测时若想稳定触发，需要在隔离的 agent 目录里把 `compaction.keepRecentTokens` 调小
@@ -1270,7 +1469,8 @@ interface SystemPromptView {
 |---|---|---|
 | 分帧 O(n) | 见 §6.2：分片数组 + 只在换行处 join | 50MB 一行 4.5s → 0.13s |
 | 展示载荷裁剪 | 主进程 `display-payload.ts`：图片 base64 清空 + 单个文本块上限 64KB（附 `truncated.fullChars`）；实时事件（`message_*` / `tool_execution_*`）走同一套规则 | IPC 载荷 50MB → 355KB |
-| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图 |
+| 图片按需取回 | 被裁掉的图片留在主进程 LRU 缓存（最多 8 张 / 24MB；只存 base64 + mimeType，`get()` 时才拼 data URL；单张 >24MB 不缓存），渲染层凭 `omitted.ref` 调 `piApi.getImage(ref)`；缩略图与大图都从这里取 | 载荷不变大，仍可看大图；不复制每张图片的 data URL |
+| 压缩后历史重建 | `getMessages()` 走 `get_entries` → 按当前 `leafId→parentId` 取活动分支，`message` 原样保留、`compaction` 原位转 `compactionSummary`；`display-payload` 仅裁剪生成给 IPC 的那份（图片/文本上限同上） | 重开会话仍显示压缩前全部原文 + 摘要卡；合成 30MB raw：JSON parse 45ms、重建/裁剪 <1ms、IPC 载荷 1.9MB（vite-node 本机实测）；代价：首次加载需传输并解析整份原始会话（含废弃分支与压缩前内容，远程经 ssh stdout），耗时 / 内存随 raw 体积线性增长且无额外体积上限（超大 / 远程会话仍显示「载入中」提示） |
 | 消息列表虚拟化 | `ChatView` 用 `@tanstack/react-virtual` 按滚动位置渲染分块（折叠区算一块），`measureElement` 校正高度 | 1849 条不再整体挂载；不再需要「载入更早」按钮，生成中也不会把正在回看的内容顶走 |
 | Markdown 记忆化 | `MarkdownContent` 用 `React.memo`，流式增量时只重解析变化的那条 | 流式期间不再整列重解析 |
 | 后台刷新 | 切换会话只阻塞到「消息渲染完」，会话列表/统计/补全数据源 `void` 并发刷新 | 首屏不等三次往返 |
@@ -1278,7 +1478,7 @@ interface SystemPromptView {
 | 流式合帧 | `event-coalescer.ts` 把 33ms 内的增量合成一条再广播 | 2000 条文本增量：IPC 事件 2006→7，渲染层 dispatch 同量级下降，文本完整（20889 字符） |
 | 后台运行时不上 IPC | 见 §7.12：只有活动运行时的事件过 IPC，其余在主进程就丢弃（连合帧器都不进） | 多会话并行时 IPC 量与「一个会话」相当，而不是乘以会话数 |
 | 版本探测缓存 | `PiService.health()` 的 `pi --version` 结果按「可执行路径 + 会话目录」缓存 30s；`running` / `cwd` / `workspace` 每次现算；设置页「检测」（`probePath`）成功时顺手刷新缓存 | 切一次会话少 spawn 两次进程（每次数百毫秒）；实测连调两次只 spawn 一次；「检测」通过后不会继续显示安装引导页 |
-| 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次 |
+| 补全数据源缓存 | `listWorkspaceFilesCached()`：`@` 文件列表按 workspace 缓存 5s，同一目录的并发请求共享一次扫描，最多缓存 8 个 workspace；打开 `@` 面板时 `force=true` 作废旧扫描/缓存并重扫（远程 `listRemoteWorkspaceFiles` 同步支持 force） | 切换会话不再整棵树重扫（上限 4000 条）；来回切同一对会话只扫一次；刚新增文件在打开 `@` 时立即可见 |
 | 会话列表扫描合并 | 渲染层 `refreshSessions` 同时只跑一轮，期间的请求记「脏」标记、结束后补扫一次；主进程 `SessionIndex.list()` 并发请求共享同一个 in-flight Promise | 多处同时刷新会话目录只扫一次 |
 | 会话索引增量刷新 | watcher 原始事件立即标脏文件路径；`list()` 只重读脏文件，未标脏条目直接复用缓存摘要；目录列表按目录 mtime 缓存；无 watcher / 丢文件名时退回全量 stat | 大量会话下内容刷新避免全量 stat / readdir；流式写盘不重复解析 |
 | 渲染层分包 | `SettingsView`、8 个设置分类、新建工作区 / 分支 / 导出 / 提示等对话框与扩展抽屉/模态按需 `lazy()` 加载；markdown 栈与 react 独立 vendor chunk | 主 chunk 484KB → 402KB（约 −17%）；设置页与对话框 chunk ≤16KB（按需加载，已双通道实测） |
@@ -1349,7 +1549,7 @@ Pi 的会话归属于一个工作目录（`cwd`）。当前实现只在子进程
 | 3 | 进程 cwd | 仅当它不是家目录、`/`、`/tmp` 等「不像工作目录」的路径 |
 | 4 | 无 | 候选为空；欢迎页照常显示（`health.workspace.path === null`） |
 
-判定「不像工作目录」的路径：`/`、`$HOME`、`/tmp`、`$HOME/.config` 等系统位置。
+判定「不像工作目录」的路径：`/`、`$HOME`、`/tmp`、`$HOME/.config` 等系统位置；Windows 上还包括盘符根目录（`C:\`）与 `%windir%`（路径比较大小写不敏感）。`prepareWorkspace` 支持 `~/` 与 `~\` 前缀展开到家目录。
 
 **两类候选的校验规则不同，不要合并**：
 
@@ -1533,18 +1733,40 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 
 #### 抽屉的交互规则
 
-- 抽屉头：来源（「扩展提问」）+ 进度（`1/2`）+ `‹` `›` 翻页 + 键盘提示；
-  只有 1 个问题时**不显示进度与翻页**（避免无意义的控件）。
+- 抽屉头：图标 + 来源（「扩展提问」）+ 队列提示（`total > 1` 时显示「还有 N 个请求排队」，
+  使用 `extUi.queued`）+ 进度（`1/2`）+ `‹` `›` 翻页 + 键盘提示；
+  只有 1 个问题时**不显示进度、翻页与队列提示**（避免无意义的控件）。
 - 多个「要数据」的请求**可以同时排队**（多个扩展，或扩展用 `Promise.all` 并发发问），
   用户可以任意顺序回答，翻页不改变队列顺序。
 - `select`：点选项即提交；键盘 `↑`/`↓`（或 `k`/`j`）移动高亮、`Enter` 选中，首尾循环。
+- **长题干预设折叠（M109）**：题干（或编号选项的 `intro`）超过 4 行或 320 字符时默认折叠为
+  4 行（`line-clamp-4`），下方显示「展开全部 / 收起」按钮（`aria-expanded`）；
+  展开后**只有题干区**滚动，选项 / 输入交互区固定在下方（常态不滚动、不被挤出；仅超过兜底上限或极矮窗口被压缩时才内部滚动，底栏固定不被隐藏）；短题干不显示按钮。
+  判定收在纯函数 `lib/ext-ui-prompt.ts` 并有单测。
+- **视觉层次（M109）**：抽屉卡片与 Composer 同一套浮起白卡语言（`rounded-[14px] border bg-card` + 轻阴影 +
+  `ring-1 ring-ring/40`，头部/底部用极淡分隔线与正文分层）；题干放在 `bg-muted/40` 圆角浅底块里，
+  正文 12.5px（`text-xs`）/ `leading-relaxed`，不再整段 `font-medium`；头部来源用 `t-label`，快捷键提示用 `t-meta`；
+  底部按钮使用标准 shadcn `Button size="sm"`（取消 `ghost`、提交 `default`，禁用态用 `disabled`）。
+- **选项样式（M109）**：选项行改为无边框圆角行（默认 `bg-muted/45`，hover `bg-accent`），
+  高亮项 `bg-accent` + `ring-1 ring-ring/40` + 轻微阴影；单选带 `Circle` / `CircleDot` 标记，
+  编号多选沿用 `Square` / `CheckSquare` 与编号 chip；高亮项右侧显示 `Check` 提示（键盘回车会选它）。
+  字体 12.5px / 行高 1.55，长选项可换行不截断。保留 `role=listbox/option`、`aria-activedescendant`、
+  `data-option-index` 等既有 ARIA / 自动化锚点。
+- **交互区固定（M109）**：选项列表（`select` / 编号多选）与 `input` / `editor` 的文本框放在题干滚动区之外；
+  常见 ≤6 项时不滚动、不被长题干挤出或裁剪；题干滚动区单独 `flex-1 min-h-0 max-h-[min(30vh,180px)] overflow-y-auto`。
+  交互区 `min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`：选项总高超上限或极矮窗口被 flex 压缩时内部滚动，
+  底栏 `shrink-0` 固定不被隐藏；编号选择的「已选 / 手动输入」汇总放在底栏左侧（不随选项滚动）；
+  键盘 ↑↓/j/k 改变高亮时只调整交互区 `scrollTop` 保持当前项可见（独立评审修复）。
+- **输入题样式（M109）**：`input` / `editor` 的 Textarea 包在圆角边框容器里
+  （`rounded-lg border border-input bg-background/60`，聚焦 `focus-within:border-ring` + ring 光晕），
+  单行最小高 34px、编辑器最小高 96px，内部滚动；不再直接裸露透明 Textarea。
 - **选项语义（ARIA）**：`select` 与编号选项都渲染为 `role="listbox"` + `role="option"`（不是普通按钮），
   容器 `tabIndex=0`、`aria-labelledby` 指向题干、`aria-activedescendant` 指向当前高亮项；
   编号多选加 `aria-multiselectable`，每项 `aria-selected` 反映勾选；打开 / 切到选项题时焦点落到 listbox，
   鼠标按下不抢焦点，保证方向键 / 空格 / Enter 始终有效。
 - `input`：`Enter` 提交；`editor`：`Ctrl/Cmd+Enter` 提交，`Enter` 换行。
 - `Esc` = 取消（扩展收到 `undefined`），与模态里 confirm 的 `false` 语义对应。
-- 换题时重置草稿与高亮；`editor` 的 `prefill` 作为初始草稿。
+- 换题时重置草稿、高亮、勾选与题干展开态；`editor` 的 `prefill` 作为初始草稿。
 - 元素带 `data-ext-ui="drawer"`：它是**语言无关**的定位锚点，
   自动化与快捷键都靠它（用 `aria-label` 定位会在切语言后失效，实测踩过）。
 
@@ -1563,21 +1785,29 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 
 | 块 | 规矩 |
 |---|---|
-| 抽屉 | 唯一「必须回答」的东西：`min-h-[150px]`（标题 + 至少一两个选项可见），正文区自己滚动；标题很长时标题跟着滚，**不许把选项压成 0 高** |
+| 抽屉 | 唯一「必须回答」的东西：`min-h-[150px]`、`max-h-[min(60vh,420px)]`；**题干区唯一常态滚动**（`flex-1 min-h-0 max-h-[min(30vh,180px)] overflow-y-auto`），选项 / 输入交互区固定在题干滚动区之外（`min-h-0 shrink max-h-[min(37vh,260px)] overflow-y-auto`）；常见 ≤6 项时选项区不滚动、不被隐藏；选项总高超视口兜底上限或极矮窗口被压缩时才内部滚动，底栏 `shrink-0` 固定不被顶出（M109） |
 | 输入框 | **始终 `shrink-0`**（整块不许被压扁，否则补全面板与发送按钮会被裁掉）；抽屉开着时用 `dense` 把输入框**自身**高度上限从 200px 降到 96px，草稿内部滚动 |
-| `widget` | 两块都可压缩，先于抽屉让位；各自 `max-h-32` 内部滚动 |
+| `widget` | 两块都可压缩，先于抽屉让位；各自 `max-h-32` 内部滚动；抽屉打开时 `compact` 压到 `max-h-12`（约两行）把高度让给题干与选项（M109） |
 | 对话区 | 平时 `min-h-[96px]`（至少两行）；抽屉开着时允许压到 0 |
 
 - 抽屉外层容器是 `flex`（行方向），让抽屉被拉伸到「压缩后的高度」；
   只写 `min-h-0` 的话抽屉仍按内容撑高，会溢出父容器并盖住输入框。
+- 空会话（还没有消息）但有抽屉 / widget 时不居中：标题块用 `flex-1 + justify-end`
+  吃掉上方剩余空间，抽屉仍紧贴输入框并一起停在窗口底部，不留底部空洞（M109）。
 - **输入区整体有视口上限**：`max-h = 100dvh − 176`（主区顶行 44 + 对话区最小 96 + 呼吸位 36）；
-  抽屉开着（`dense`）时是 `100dvh − 322`（再让出抽屉下限 150 − 4 的余量）。
+  会话 tab 栏可见（会话 tab ≥ 2 个，§7.16）时再扣 36px 为 `100dvh − 212`；
+  抽屉开着（`dense`）时是 `100dvh − 322`（tab 可见时 `100dvh − 358`，再让出抽屉下限 150 − 4 的余量）。
   触到上限时**先收缩补全面板**（它有内部滚动），绝不让整个输入区滚动 ——
   那样发送按钮会被滚出可视区（实测）。
 - 补全面板自身也限高：常规 200px、抽屉开着 130px；列表内部滚动。
-- 验收数值（CSS 像素）：880×600 + 两块 widget + 10 行草稿 + 长标题抽屉时，
-  抽屉底 302 ≤ 输入框顶 323、输入框底与窗口底间隙 145、草稿高度被限到 96 且 `overflow-y: auto`、
-  抽屉高 164；1180×820 同样全部为正（间隙 169、抽屉 225）。
+- 验收数值（CSS 像素，M109 打包产物 CDP 实测）：880×600 + 两块 widget（抽屉打开时各压到 36px）+
+  10 行草稿 + 长题干抽屉时，抽屉底 335 ≤ 输入框顶 366、抽屉高 225、选项全部落在抽屉内
+  （交互区无溢出 clientH=scrollH）、底栏底 334 ≤ 抽屉底 335、草稿高度被限到 96 且 `overflow-y: auto`、
+  `document.scrollWidth = 880`；1180×820 抽屉高 345–380（随题干展开），选项与底栏完整可见、无横向溢出。
+  6 个选项时 880×600 抽屉高 312（max-h 上限内）、6 项全部在交互区内（交互区 204px 无滚动）、底栏完整、输入框仍可操作；
+  12 个长选项时交互区触发兜底滚动（交互区 222/418px）、底栏仍完整在抽屉内、输入框不被顶出；
+  880×600 + 两块 widget + 补全面板打开 + 12 选项：抽屉高 186、交互区 98/398 内部滚动、底栏 240–281 完整在视口内、
+  输入框 430–476 可见；键盘 11 次 ↓ 后高亮 index 11、交互区 scrollTop 293 且当前项可见。
 
 #### 共同规则
 
@@ -1630,7 +1860,7 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 - **只有活动运行时的事件过 IPC**：`runtime:event` / `runtime:status` / `runtime:stderr`
   只发当前显示的那个运行时的数据，其余在主进程直接丢弃 —— 渲染层只为活动会话维护状态，
   后台事件到了那边也会按 `runtimeId` 丢掉，白付一次结构化克隆（一条工具输出最多 64KB）。
-  切回后台会话时读的是快照（`get_messages` / `get_state`），不依赖期间的增量。
+  切回后台会话时读的是快照（`getMessages()` 的 `get_entries` 历史重建 / `get_state`），不依赖期间的增量。
   运行时**列表**变化（新建 / 命名 / `busy` 变化 / 关闭）仍然广播，走 `runtime:info`；
   扩展 UI 请求（`runtime:ext-ui`）也照常广播，因为它是「需要回答」的子协议。
 - 每个运行时的事件仍然带 `runtimeId`，所以将来若要显示后台活动的细节，不必改协议。
@@ -1651,6 +1881,7 @@ Pi 侧对**未知 id 的迟到响应直接忽略**，所以超时后补发的取
 ```ts
 busy = streaming                                   // 正在生成
     || service.getPendingExtensionUi().length > 0  // 正在等用户回答扩展提问（ask_user_question 这类）
+    || service.isBashRunning()                     // `!command` 正在执行（切走不能回收杀掉）
 ```
 
 `streaming` 只表示模型正在输出。**等待回答同样是任务**：扩展命令会阻塞在那里，
@@ -1658,8 +1889,8 @@ busy = streaming                                   // 正在生成
 
 | 情况 | 处理 |
 |---|---|
-| 会话有任务在跑（`agent_start` 之后、`agent_settled` 之前，或正在等扩展 UI 回答） | 保持子进程；侧边栏打圆点；`⋯` 里可出现「结束运行」 |
-| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢） |
+| 会话有任务在跑（`agent_start` 之后、`agent_settled` 之前，正在等扩展 UI 回答，或 `!command` 正在执行） | 保持子进程；侧边栏打圆点；`⋯` 里可出现「结束运行」 |
+| 切走一个**空闲**会话 | 立即回收它的子进程（`ensure` 下次会重新起并重新载入会话文件，内容不丢）；**例外**：被打开 tab 保活的运行时（`runtime:set-pinned` 列表内，§7.16）不回收 |
 | 后台会话跑完（`agent_settled`）且不是当前活动 | 立即回收 |
 | 当前活动会话空闲 | 保留（用户随时可能继续发消息） |
 
@@ -1669,8 +1900,9 @@ busy = streaming                                   // 正在生成
     界面拿到的 `runtimeId` 立刻失效（实测：连点两个会话必现）。
   - 保护窗口（`PIN_MS = 5s`）覆盖「`ensure` 返回 → 渲染层 `set_active` 到达」这段 IPC 间隙；
     渲染层一 `set_active` 就解除，之后由「活动运行时」这层身份保护它。
-- 好处：不会攒一堆空闲的 `pi` 进程占内存；代价：切回一个空闲会话会有一次启动延迟
-  （通常几百毫秒，界面会显示「正在载入会话…」）。
+- 好处：不会攒一堆未打开的空闲 `pi` 进程占内存；代价：切回一个未保活的空闲会话会有一次启动延迟
+  （通常几百毫秒，界面会显示「正在载入会话…」）。打开的会话 tab 通过 `runtime:set-pinned`
+  保活其绑定运行时（§7.16），切 tab 不重启进程；内存随打开 tab 数增长，关闭 tab / 结束运行释放。
 - 回收后侧边栏条目仍在（会话已落盘），只是没有圆点。
 - **附属资源在所有摘除路径上释放**：流式合帧器（含它的 33ms 定时器）由
   `RuntimeManager` 的 `onDispose` 回调统一清理。显式关闭、空闲回收、进程退出、
@@ -1682,8 +1914,9 @@ busy = streaming                                   // 正在生成
 
 **界面**
 
-- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目（**不加标签栏**，用户选择的形态）。
-  切过去时 `usePiAgent` 会重新拉一次快照，因此后台期间生成的内容「切回即见」。
+- 同一时刻只显示一个运行时；切换 = 点击侧边栏里的会话条目或顶部会话 tab（§7.16）。
+  切过去时 `usePiAgent` 先用会话快照缓存同步上屏，再向主进程校验：缓存干净且
+  `sessionFile`/`messageCount` 未变时跳过 `getMessages`；否则重新拉取，后台期间生成的内容「切回即见」。
 - 「结束运行」掉**当前显示的**会话时，若还有别的运行时就直接切过去（后台可能正有任务在跑）；
   一个都不剩才回到「没有运行中的会话」。
 - 没有任何运行中的会话时（例如刚「结束运行」了最后一个），**输入框禁用**并说明原因：
@@ -1714,8 +1947,8 @@ busy = streaming                                   // 正在生成
 
 **已知边界**
 
-- 并发数取决于「有多少会话真的有任务在跑」，与打开过多少会话无关（空闲即回收）。
-- 没有任务却想保留子进程（例如为了更快切回）目前不支持 —— 这是有意的取舍。
+- 并发进程数 = 有任务的会话 + 被打开 tab 保活的会话（§7.16）；未绑定 tab 的历史会话空闲即回收，点开时才重新起进程。
+- 为更快切回而保活仅对「打开的 tab」生效（`runtime:set-pinned`）；关闭 tab / 「结束运行」后回到普通空闲回收策略。
 - 后端类配置（pi 路径 / 会话目录 / 附加指令）是进程级参数：设置页的「保存并重启」
   会**先关掉全部运行时再重建一个**，重建目标是渲染层认为的活动运行时所在 workspace
   （不是列表第一个）；若重启后 `health().cwd` 与它不同，则**不恢复原会话**，开新会话
@@ -1731,6 +1964,13 @@ busy = streaming                                   // 正在生成
 **判定口径**：只复刻**能用 RPC 完成**的命令。需要读写 Pi 配置文件（`/trust`、`/scoped-models`）
 或依赖 Pi 服务端（`/share`、`/bug`、`/changelog`）的一律**不做**（§0 红线：应用不写 Pi 配置）；
 调用交互式 CLI 的（`/login`）只提供**复制命令**。
+
+面板里的应用动作**一律以 TUI 对应的英文斜杠命令名显示**（见下表第一列：
+`/compact`、`/copy`、`/export`、`/fork`、`/clone`、`/tree`、`/reload`、`/trust`、
+`/session`、`/new`、`/name`）；本地化只用于右侧说明，方便中文界面下用英文键盘操作。
+在输入框直接键入这些命令并回车也会执行（不依赖先打开面板）：`/compact <说明>`
+预填压缩指令、`/name <名称>` 预填重命名框，其他动作只接受精确命令名；与 Pi 命令
+同名时，精确输入的匹配让应用动作排前。
 
 **映射与实现状态**
 
@@ -1749,7 +1989,7 @@ busy = streaming                                   // 正在生成
 | `/trust` | 同 `/reload`，但重启时追加 **`--approve`**（`pi --help`：Trust project-local files for this run） | `/` 面板「信任项目文件并重启」 | 已实现（仅本次运行生效，不写任何配置） |
 | 取消自动重试 | `abort_retry`（只覆盖助手回合重试） | 重试卡片上的「取消重试」 | 已实现 |
 | 模型 / 思考等级循环 | `cycle_model`、`cycle_thinking_level`（反向无 RPC：取列表前一项 + `set_model` / `set_thinking_level`） | 快捷键 `Ctrl/Cmd+P`、`Shift+Ctrl/Cmd+P`、`Shift+Tab`、`Shift+Ctrl/Cmd+Tab` | 已实现 |
-| `!command`（bash 模式） | `bash`、`abort_bash` | 输入框以 `!` 开头 + 消息流里的结果卡片 | 已实现（无流式更新） |
+| `!command`（bash 模式） | `bash`、`abort_bash` | 输入框以 `!` 开头 + 运行中 `BashCard`，完成后转为 `bashExecution` 消息条目 | 已实现（实时输出；生成中也可执行；完成后进入消息流顺序） |
 
 **做不了的部分（协议层缺失，不是没做）**
 
@@ -1797,6 +2037,157 @@ busy = streaming                                   // 正在生成
 | **主进程解析不缓存 / 不设上限** | 每轮全量扫会话、`cat` 大文件进内存 | 首尾窗口 + TTL + 并发上限（§7.9 的性能表） |
 | **只修一处调用点** | 同一个 API 有多处调用（如「回到底部」），只改了一处 | 改完 `grep` 一遍该 API 的全部调用点 |
 
+### 7.15 内嵌终端
+
+**定位**：用 xterm.js + node-pty 在应用内提供交互式终端，避免切到外部终端窗口。
+原为实验分支 `feat/embedded-terminal`；M101 已显式取消「实验分支不得合入 develop」的限制，
+按功能拆分为多个特性分支并合入 `develop`（人工验收清单仍见 `TODO.md` P0）。
+
+**入口与布局**
+- 入口是**输入框下方页脚右侧的独立「终端」按钮**（`data-embedded-terminal-toggle`，`aria-pressed`，tooltip/aria-label 为「打开/关闭内嵌终端」），切换主区底部终端面板；有活动运行时且存在 workspace 时才可用。主区顶行 `⌨` 仍只打开系统终端，不触发内嵌终端。
+- 面板固定高度 **240px**（`h-60`），与主区同宽，位于主区最底部（Composer 下方）；打开时对话区与输入区自动让出空间。
+  - 设置页打开时随 `<main>` 的 `hidden` 一起隐藏但**不卸载**，返回后 PTY 与 xterm 滚动内容保留。
+  - 欢迎页（无运行时）不渲染面板；`terminalOpen` 回到欢迎页时自动关闭并回收。
+  - 扩展提问抽屉打开（`dense`）时终端面板 `display:none` 让出高度（组件不卸载，PTY 保留），
+    抽屉关闭后恢复；Composer 视口上限与草稿高度上限在终端打开时扣除 240px（`100dvh-416px`；
+    会话 tab 栏可见时再扣 36px 为 `100dvh-452px`），保证 880×600 下输入框与页脚不被终端顶出窗口。
+- 面板头（32px）：`Terminal` 图标 +「终端」+ shell 徽标（本地 shell basename / 远程 `ssh`）+ workspace 路径
+  （本地 `~` 缩写、远程完整 POSIX 路径，tooltip 全路径）+ 退出状态（`终端已退出（{code}）` / 信号）；
+  右侧依次是「重启终端」「在系统终端中打开」「关闭终端」图标按钮（带 tooltip 与 `aria-label`，`data-embedded-terminal` 为语言无关锚点）。
+- 面板主体：xterm.js `Terminal` + `FitAddon`，`scrollback: 5000`、`macOptionIsMeta: true`；启动时 `fit()`，
+  `ResizeObserver` 跟随容器尺寸变化（窗口缩放、设置页返回、抽屉打开）并把 `onResize` 同步给 PTY。
+- 状态：`connecting`（「正在启动终端…」覆盖层）/ `ready` / `exited`（保留最后输出，头部显示退出码或信号，可重启）/
+  `error`（可选中错误原文 + 重试按钮，不重复拼接前缀）。
+
+**主进程后端（`src/main/embedded-terminal.ts`）**
+- `EmbeddedTerminalManager`：`create / write / resize / ack / dispose / disposeAll / killAllSync`，每终端一个 `node-pty` 进程（id `term-N`）。
+- 目标**只从主进程活动运行时解析** `(host, workspace)`；无活动运行时返回 null（报 `terminal.noWorkspace`），
+  **绝不回退 `process.cwd()`**。渲染层不传路径、shell、命令或主机（§10）。
+- 本机：校验 workspace 目录存在；`resolveLocalShell` 取 `$SHELL -l`（macOS 缺省 `/bin/zsh`，Linux `/bin/bash`，Windows `ComSpec`），
+  `cwd = workspace`，`TERM=xterm-256color`、`COLORTERM=truecolor`。
+- 远程：复用 `buildSshInvocation(host, remoteTerminalCommand(workspace), { tty: true, keepalive: true })`
+  （端口 / 用户 / 证书 / 密码 askpass / ProxyJump / 保活与 §4.2 完全一致），在 PTY 里跑 `ssh`；
+  远端命令执行 `cd '<workspace>' && exec "${SHELL:-/bin/sh}" -l`；Windows workspace 执行
+  `powershell -NoLogo -NoExit -EncodedCommand …`（`Set-Location` 到 workspace 后保留提示符）。
+- 尺寸 `normalizeTerminalSize` 夹紧到 `cols 20–400 / rows 5–200`（缺省 80×24）；单次 `write` 上限 1MiB（UTF-8 字节；渲染层先按 64K 码元分片并避免劈开代理对 / CRLF；主进程仍校验并写 stderr 诊断）。
+- workspace 校验区分 `ENOENT` / `ENOTDIR`（目录不存在）、非文件夹（`terminal.dirNotDirectory`）与权限 / I/O 失败（`terminal.dirAccessFailed` 带 errno），不把一切 stat 失败都报成不存在。
+- 生命周期：
+  - 渲染层关闭面板 / 切换 workspace（React `key = host|workspace`）/ 重启时 `dispose`；
+  - 窗口关闭、`webContents` 整页 reload（`did-start-navigation` 主帧）、`render-process-gone`、应用退出
+    （`before-quit`）由主进程 `disposeAll()` 统一回收（5s 硬兜底 `killAllSync()`），避免旧 shell 成为孤儿；
+  - `disposeAll` / `killAllSync` 递增 generation，`create()` 在 `await stat` 后若代际变化则放弃 spawn
+    （防止「点开瞬间关窗」留下无人管理的进程）；
+  - 输出按 16ms 合帧；单批 ≥64KB 时暂停 PTY，渲染层 `xterm.write` 回调后发 `ack` 再恢复（流控，防 `yes` 洪泛）；
+    暂停后 5s 等不到 ack 自动恢复兜底（渲染层重载 / 丢 ack 不卡死）；合帧定时器不覆盖已有定时器；
+  - 主动 dispose 的 id 已被摘除，不向界面推送「退出」；进程自行退出 / `exit` 命令发送 exit 事件；
+  - POSIX 只用安全组信号（先 `kill(-pid, 0)` 探活避免 pid 复用误伤；`forceKillProcessTreeByPid` 在进程组消失时
+    不再补裸 pid SIGKILL）；Windows `pty.kill()` 不带信号，强制结束走 `taskkill /T /F`（§7.15 评审修复）；
+  - `terminate` 的 600ms 升级定时器与 1.5s 等待定时器都 `unref` 并在 `finally` 清理。
+
+**渲染层交互与边界**
+- `window.terminalApi`：`create(options?)` / `write(id, data)` / `resize(id, cols, rows)` / `ack(id)` / `dispose(id)`
+  + `onData` / `onExit` 订阅；`WRITE` / `RESIZE` / `ACK` 走 `ipcRenderer.send`（不等回执），其余 invoke。
+- 创建响应前到达的输出 / 快速退出按 id 缓冲，`create` 成功后按顺序交付，避免首屏提示符或立即退出的 shell 丢失；
+  输出写入 callback 内发 ack（流控）。创建期间布局变化会让 `terminal.cols/rows` 与 create 请求尺寸不同：
+  响应返回后若 fit 本身改变了尺寸由 onResize 同步，若 fit 无变化但尺寸已过期则补发一次 resize（不重复 IPC）。
+- 组件挂载目标用最近一次有效 `{host, workspace}`：切换会话 / 运行时的短暂 workspace 空档不卸载终端（PTY 不被误杀），
+  只有真正拿到新目标（React key = host|workspace）才重挂；回欢迎页 / 关闭面板才卸载。
+- 焦点：创建完成时只有焦点仍在原处（或面板内 / body）且不在其它输入框时才聚焦 xterm，
+  防止异步启动抢占用户在 Composer 正在输入的内容；重启按钮聚焦终端。
+- 主题：从 `--background` / `--foreground` 等 CSS 变量解析背景 / 前景 / 光标 / 选区（隐藏探针转 hex），
+  ANSI 16 色浅 / 深两套；`MutationObserver` 监听 `<html>` 的 class/style（主题、字号切换）并 `fit()`。
+- `prefers-reduced-motion: reduce` 时 `cursorBlink = false`，并监听媒体查询变化。
+- 快捷键：终端聚焦时 App 不抢 `Ctrl/Cmd+P`、`Shift+Tab`（目标位于 `[data-embedded-terminal]` 内直接 return）；
+  `Esc` 由 xterm 自身处理，不触发停止生成。
+
+**已知限制**
+- 固定高度（暂无拖拽调整 / 多标签 / 分屏 / 搜索）；无 shell / 终端程序设置项（使用系统 `$SHELL`）；
+- 远程真实主机与 Windows / Linux 打包尚未人工验收，已列入 `TODO.md` P0；
+- 文件链接识别、图片粘贴等 xterm 增强未接入。
+
+### 7.16 会话 tab 栏（多运行时并行与侧栏联动）
+
+**定位**：消息区上方的会话 tab 栏是并行会话的主要切换入口；侧边栏保留历史导航与机器/工作区运行中徽标，不再重复列活动会话面板（原 `ActiveSessionsPanel` 已移除）。目标是本机 + 多台远程主机同时运行时，一眼看到并一键切到活动会话，且侧边栏自动定位到对应 session。
+
+**Tab 语义（生命周期与运行时解耦）**
+
+- 一个 tab = 一个已打开的会话：`host? + workspace + sessionFile?` + 当前绑定的 `runtimeId?`。
+- tab 是**渲染层内存状态**（`useSessionTabs` + `lib/session-tabs.ts` 纯函数），**不写 localStorage**；应用重启回到欢迎页；渲染层重载（dev HMR / preload 重建）时根据主进程仍存活的运行时重建 tab。
+- **打开的 tab 保活其绑定运行时**：`useSessionTabs` 在 tabs/runtime 绑定变化时调用 `runtime:set-pinned`（完整存活运行时 id 列表），主进程 `RuntimeManager` 对列表内的运行时不做空闲回收；切 tab 直接 `activate`，不重启 pi 进程。关闭 tab / 侧边栏「结束运行」/ 运行时退出后解除保活并回收。
+- **不为 detached tab 保活**：运行时被手动结束时 tab 变 detached（元数据保留），点击时重新 `ensure`（与侧边栏点历史会话同一路径，显示「正在载入会话…」）；tab 元数据不持久化，不写 localStorage。
+- 去重：同一 `host + sessionFile`（符号链接差异用文件名 basename 兜底）只对应一个 tab；未落盘新会话用当前 `runtimeId` 绑定，首次生成落盘后更新同一个 tab 的 `sessionFile`。
+- 从已有 sessionFile 切换到另一个 session（fork / clone / `/new` / `switch_session`）时：旧 tab 保留为 detached（可点击重新 ensure），新会话建新 tab。
+- 运行时被回收 / 结束 / 崩溃：已落盘 tab 保留为 detached；未落盘新会话无法恢复，移除 tab；没有任何运行时且回到欢迎页（非重启 Pi 的过渡态）时清空 tabs。
+- tab 标题/主机徽标从本地与远程会话摘要取（`sessionLabel` 等），回退 `runtime.title` →「新会话」；重命名后随会话列表刷新自动更新。
+
+**布局与视觉**
+
+- 位置：`MainHeader` 下方、chat 区（含错误横幅/对话/输入区）上方；设置页隐藏 `<main>` 时随之一同隐藏但保留状态；欢迎页不渲染。
+- 显示条件：**打开的 tab ≥ 2 时显示**；只剩 1 个 tab 时收起 tab 栏（单会话保持极简与高度）。
+- 高度 **36px**（`py-1` + tab `h-7`）；与顶行合为同一 top chrome：tab 栏可见时 `MainHeader` 隐藏自身底线（`borderless`），由 tab 栏底部 `after` 绝对定位 1px 线（完整 `--border`，不占高度）画整条唯一结构线；不可见时顶行保持原底线。仍不新增第二条分割线。
+- 行内容：状态点（运行中 `emerald-500`、当前空闲弱化前景色、切换/载入中旋转图标）、多机时主机徽标（等宽小字、超长截断）、会话名（单行截断）、workspace 短名（弱化小字）、关闭按钮 `×`（独立按钮，不嵌套在 tab button 里；命中区 24×24）。
+- tab：`h-7`、`min-w-[120px] max-w-[200px]`、`shrink-0`、`rounded-md`；当前 tab 用 `bg-accent` + 底部 2px 强调条 + `aria-selected="true"`；非当前 hover `bg-accent/60`。
+- tab 栏 `overflow-x-auto`（隐藏滚动条，支持滚轮横向滚动）；活动 tab 变化时 `scrollIntoView({ inline: "nearest", block: "nearest" })`。
+- tooltip：完整 `host · workspace` 与会话文件路径。
+- **高度约束**：tab 栏可见时 Composer 视口上限与草稿上限按 §7.11/§7.15 再扣 36px（常规 `100dvh-212`、抽屉 `100dvh-358`、终端 `100dvh-452`）；不可见时不扣。
+
+**打开 / 激活 / 关闭**
+
+- 所有会话打开入口（侧边栏会话、欢迎页继续/最近工作区、新建工作区、组标题 `+`、`/new`、fork、clone、ensure 返回）统一同步为 tab；不重复创建。
+- 点击 tab：绑定运行时存活则 `runtimes.activate(runtimeId)`；detached 则用 `{host, workspace, sessionFile, createDirectory:false}` 重新 `ensure`（进行中 tab 显示 loading 并去重连点）；失败走错误横幅并保留 tab。
+- **关闭 tab（`×`）**：
+  - 运行中（busy）的绑定运行时：弹与侧边栏「结束运行」相同的确认框，确认后 abort + dispose + 移除 tab；取消不改状态。
+  - active 且空闲，且关闭后还有其他 tab：优先选右侧相邻 tab，否则左侧；切换/ensure 相邻 tab 后停止旧运行时并移除旧 tab。
+  - 关闭到只剩 1 个 tab 时 tab 栏自动收起（单会话保持极简）；最后一个会话的结束/回收走侧边栏「结束运行」，回到欢迎页时清空 tabs。
+  - 非 active 且空闲（或 detached）：先停止绑定空闲运行时再移除 tab；detached 直接移除 tab。
+- 侧边栏「结束运行」不清除已落盘 tab（变 detached，可点击重开）；未落盘新会话则移除 tab。
+
+**侧栏定位联动（Tab ↔ Sidebar）**
+
+- App 维护 `SidebarRevealRequest = { seq, host?, workspace, sessionFile? }`；每次 tab 激活（含重复点击当前 tab、关闭后自动切相邻 tab、ensure 成功切过去）递增 `seq` 发出请求。
+- Sidebar 收到请求：
+  1. 机器键 `host ?? "local"` 无条件加入 `expandedMachines`（显式定位覆盖手动收起；用户之后再次手动收起仍生效，直到下次定位/切机器）。
+  2. workspace 作用域键 `workspaceScopeKey(host, workspace)` 从 `collapsedCurrent` 移除并加入 `expanded`（`revealWorkspaceGroupState` 纯函数；兼容远程列表尚未加载完/暂非 current 的兜底）。
+  3. 在状态提交后的 `requestAnimationFrame` 中滚动 `listRef` 内的活动会话行（`SessionItem` 当前行与未落盘「新会话」占位行都带 `data-current-session=""`），使用 `scrollIntoView({ block: "nearest", inline: "nearest" })`；连续请求取消上一个 rAF 只执行最后一次。
+- 目标行尚未出现在 DOM（远程会话列表 loading）时保留 pending；`sessions` / `remoteHosts` 更新出现活动行后自动补滚；列表加载失败则保持分区展开并显示错误/重试，不报错；目标始终不存在时静默结束。
+- Sidebar 接收 `sidebarCollapsed`：折叠时不滚动，但照常更新展开集合；当 `true → false` 展开时自动滚动到活动会话。
+- 反向联动：侧边栏点击会话 → tab 激活 + tab 栏把活动 tab 滚入可视区；同一份 active 状态不两边不同步。
+- 保留现有 `nextAutoExpandMachine` 作为普通活动机器切换的兜底；显式 reveal 优先级更高，可强制展开同机/同分组。
+
+**无障碍与键盘**
+
+- 容器 `role="tablist"` + `aria-label`（走 i18n）；每个 tab `role="tab"` + `aria-selected`；关闭按钮 `aria-label` 含会话名；焦点环 `focus-visible:ring-1`。
+- `←` / `→` 在 tab 间移动并激活，`Home` / `End` 跳首尾（roving tabindex / 焦点跟随）；不劫持 `Ctrl+W`；`Ctrl+Tab` 后续可选。
+- tab 栏不接收流式 `entries` / token 数据，只依赖 `runtimes`、tabs 元数据与会话摘要；`memo` 比较忽略回调引用，确保流式 33ms 重渲染不重绘 tab 栏。
+
+**性能约束**
+
+- 不新增 pi/ssh 子进程（保活的打开 tab 沿用其已有进程，关闭 tab 释放）；只新增低频 `runtime:set-pinned` IPC（tabs/runtime 绑定变化时且签名变化才发），**不转发后台运行时事件**，保持 §7.9/§7.12「只有活动运行时过 IPC」的优化；只渲染活动运行时的一份 `usePiAgent`/ChatView，不挂载隐藏的其它会话视图。
+- **会话快照缓存（`lib/pi-snapshot-cache.ts`）**：切走时在 layout cleanup 同步写入当前会话快照（messages/state/streaming/compacting/dirty/status/models/levels/stats）；切回时 `useLayoutEffect` 在绘制前提交缓存，后台再向主进程确认。缓存键统一按 `host + 文件名`（未落盘新会话无稳定键，不写缓存）；恢复时流式态取活动运行时的权威 `streaming`，`stats` 无条件随缓存恢复（缓存为 null 也清旧值）。缓存干净（离开时无任务、非流式/压缩）且 `get_state` 的 `sessionFile` / `messageCount` 未变、非流式时**跳过 `getMessages`**（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿主因）；否则重新拉取并 reset；缓存写入放在 `refreshStats()` 之后避免把上一会话统计写进新快照。缓存仅内存 LRU 6 个会话，不写 localStorage/Pi 配置。
+- 切换 tab 的加载成本：保活运行时为 `get_state`/`getModels`/`getThinkingLevels` 轻量校验（命中干净缓存时无 `getMessages`）；detached tab 重新 `ensure`。
+- 联动只发生在激活时：O(1) 查询 + 一次 rAF 滚动，不监听 scroll 事件、不做持续 DOM 查询。
+
+**实现文件**
+
+- `src/renderer/src/lib/session-tabs.ts`（+ `.test.ts`）：tab 模型、与运行时同步/合并/去重、detached 处理、关闭后选相邻 tab、reveal 状态辅助
+- `src/renderer/src/hooks/useSessionTabs.ts`：tab 状态、与 `runtimes`/会话摘要同步、`openTab` / `activateTab` / `closeTab`
+- `src/renderer/src/components/SessionTabs.tsx`：tablist UI、横向滚动、键盘与 ARIA
+- `App.tsx`：接入 tab 栏、统一所有打开会话入口绑定 tab、关闭/确认协调、`SidebarRevealRequest`、Composer `tabsVisible` 高度补偿
+- `Sidebar.tsx` / `SessionItem.tsx` / `WorkspaceGroup.tsx`：移除活动会话面板；reveal 请求展开机器/分组并滚动 `data-current-session`；保留运行中徽标与 `nextAutoExpandMachine`
+- `lib/workspace-prefs.ts`：新增 `revealWorkspaceGroupState` 纯函数
+- `lib/sidebar-activity.ts`：保留 `countRunningRuntimes` / `nextAutoExpandMachine`；删除活动面板专用的 `selectActiveRuntimes`
+- `src/shared/i18n.ts`：新增 `tabs.*`（区域名、关闭、运行中/载入中等）中英成对文案
+
+**验收要点**
+
+1. 本机 + 多台远程机器多个打开/运行中会话时，tab 栏显示全部已打开会话及运行状态点/主机徽标，点击 tab 立即切换（存活运行时 activate、detached 重新 ensure）。
+2. 点击 tab 后侧边栏自动展开对应机器与 workspace 分组并滚动到活动会话，活动行高亮；重复点击当前 tab 也能重新定位。
+3. 侧边栏折叠时点 tab 不自动展开侧栏；展开侧边栏后自动定位到活动会话。
+4. 关闭 idle tab 切相邻 tab；关闭 busy tab 先确认；关闭到只剩 1 个 tab 时 tab 栏收起；侧边栏结束最后一个运行时回到欢迎页并清空 tabs；关闭后无残留进程。
+5. 远程会话列表加载中/失败后重试，出现目标行后自动完成侧栏定位；未落盘新会话可定位到占位行。
+6. tab 栏只在 ≥2 tab 显示；单会话无额外高度；880×600 + 终端/抽屉/补全面板/多行草稿不把输入框顶出窗口。
+7. 流式输出期间 tab 栏不随 token 重渲染；不产生后台事件 IPC；不改动空闲回收。
+
 ## 8. 状态管理（Renderer）
 
 三个 hook，职责互不重叠：
@@ -1811,11 +2202,17 @@ busy = streaming                                   // 正在生成
 - `health` 是首屏唯一必拉的数据（欢迎页也要用它判断 `pi` 是否可用与家目录）；
   `App` 因此优先读这一份，`usePiAgent` 在 `runtimeId === ""` 时不再重复拉。
 
+**`useSessionTabs`（会话 tab 状态，§7.16）**
+
+- 状态：`tabs`（打开会话的有序元数据：id / host / workspace / sessionFile / runtimeId / title）、`activeTabId`、`openingTabId`（detached tab 重新 ensure 期间的加载态）。
+- 同步：`runtimes` 变化时根据 `runtimeId` / `host+sessionFile` 去重并绑定/解绑，未落盘新会话首条消息落盘后原地更新 tab；从已落盘会话切到新会话（fork/clone/`new`/`switch_session`）时旧 tab detached、新会话建新 tab；没有运行时且回到欢迎页时清空 tabs。
+- 动作：`openTarget`（打开/激活会话并建/绑定 tab）、`activateTab`（存活运行时 activate，detached 则 ensure）、`closeTab`（busy 走确认，idle 切相邻或回欢迎页）；`tabs`/`runtimes` 变化时把存活绑定 id 列表经 `runtimeApi.setPinned` 发给主进程保活（§7.16）；不持久化、不转发后台事件。
+
 **`usePiAgent(runtimeId)`（单个运行时的会话与流式）**
 
 - 状态：`messages`（含流式重建）、`toolCalls`（`Map<toolCallId, …>`）、`session`（当前会话信息）、`models` / `currentModel` / `thinkingLevel`、`isStreaming`、`pendingQueue`。
 - 统计状态（§7.9）：`stats`（`get_session_stats` 结果）、`throughput`（tok/s）、`workspace`（由 `sessions` 推导的当前 cwd）。
-- 初始化：`start()` → `get_state` + `get_messages` + `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
+- 初始化：`start()` → `get_state` + `getMessages()`（主进程以 `get_entries` 重建完整历史，含压缩前原文，§7.9）+ `get_available_models` + `sessionIndex.list()`；随后按 §7.6 应用默认模型 / 思考等级。
 - 订阅：main 通过 IPC push 事件，preload 转发，hook 内按 §6.4 归并。
 - 统计刷新：`agent_settled` / 会话切换后调 `getSessionStats()`；流式中用 `message_update.usage` 本地计算吞吐，不每帧请求。
 - 命令：`send` / `steer` / `followUp` / `clearQueue` / `stop` / `abortRetry` / `newSession` /
@@ -1878,12 +2275,13 @@ busy = streaming                                   // 正在生成
 
   | 命名空间 | 职责 |
   |---|---|
-  | `window.piApi` | 全局能力：健康检查、`pi --version` 探测、会话列表扫描、System Prompt（按活动运行时）、被裁剪图片按需取回、附加指令读写 |
+  | `window.piApi` | 全局能力：应用信息（版本 / Electron / Chromium / Node / 平台，关于页用）、健康检查、`pi --version` 探测、会话列表扫描、System Prompt（按活动运行时）、被裁剪图片按需取回、附加指令读写 |
   | `window.runtimeApi` | 会话级命令（全部带 `runtimeId`）：prompt / steer / abort / 消息 / 统计 / 压缩 / 扩展 UI 应答，以及 `onEvent` / `onStatus` / `onStderr` / `onRuntime` / `onExtensionUi` 订阅 |
   | `window.configApi` | `config.json` 读写与变更订阅（§9.2） |
   | `window.windowApi` | 最小化 / 最大化 / 关闭 + 窗口状态订阅与查询（§7.5） |
   | `window.systemApi` | 在当前 workspace 打开终端 / 文件管理器（不接受路径参数，§7.8）；终端按活动运行时自动走本机目录或远程 `ssh -t` |
-  | `window.workspaceApi` | 目录选择器与路径校验（§7.10） |
+  | `window.terminalApi` | 内嵌终端桥：`create / write / resize / ack / dispose` + `onData / onExit`（§7.15）；目标由主进程从活动运行时解析，渲染层不能传路径 / shell / 主机 |
+  | `window.workspaceApi` | 目录选择器与路径校验（§7.10）、当前 workspace 的 Git 分支只读查询（§7.5） |
   | `window.piSettingsApi` | Pi 运行时四开关读写（§19，不写 Pi 配置文件本体；由 Pi 经 RPC 自行落盘） |
   | `window.skillsApi` | 技能只读清单 + 安装/卸载（`pi install/remove`，§20.1） |
   | `window.mcpApi` | MCP 只读清单 + 探测 / 登录/登出（§20.2） |
@@ -1891,7 +2289,9 @@ busy = streaming                                   // 正在生成
 - 窗口控制不接受渲染层传入的窗口标识，只操作消息来源所属窗口（§7.5）。
 - 快捷操作（§7.8）的特殊约束：
   - `system:open-terminal` / `system:open-folder` **不接受任意路径参数**，只使用主进程已解析的当前 workspace；渲染层无法借此执行任意程序。
-  - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释。
+  - 终端进程做白名单选择（§7.8），不拼接用户可控字符串到 shell；参数以数组形式传给 `spawn`，不经过 shell 解释（Windows 上用户配置的 `.cmd`/`.bat` 终端经 `cmd.exe` 启动时也按批处理转义规则处理参数，§6.1）。
+  - 内嵌终端（§7.15）：`terminal:write` 只接受已创建的 id 与字符串（≤1MiB UTF-8 字节），`resize` 尺寸夹紧；`create` 不接受路径 /
+    shell / 主机，只从活动运行时取目标；PTY 本身是用户显式打开的交互式 shell（可输入任意命令是终端语义，不是额外授权）。
   - 附加系统指令的文件名固定为 `userData/system-prompt-append.md`，不接受渲染层传路径；文本原样写入，不做解释与模板展开。
 - `webPreferences.webSecurity` 保持开启；无边框窗口**不得**为拖动而开启 `nodeIntegration` 或降级 `sandbox`。
 - 渲染层永远拿不到文件系统与 shell：读配置走 `config:*`，执行命令走 Pi 的 `bash` 工具。
@@ -1947,6 +2347,12 @@ npm run clean:all        # 连 node_modules/ 一起删（重装依赖时用）
   `.vite/build/main.cjs`、`.vite/build/preload.cjs`、`.vite/renderer/main_window/index.html`；
   打包后的 app 里这些路径不变，因此主进程用相对 `__dirname` 定位 preload 与 index.html。
 - 要求 Node ≥ 20、`pi` 在 PATH 上（或 `PI_GUI_PI_PATH` 指定）。
+- **内嵌终端的原生依赖**（§7.15）：`node-pty` 必须保持运行时 `require`，不能被打进主进程 bundle ——
+  `vite.main.config.ts` 把它加入 `rollupOptions.external`；Forge 的 Vite 插件默认只复制 `/.vite`，
+  `forge.config.ts` 的自定义 `ignore` 额外放行 `/node_modules` 与 `/node_modules/node-pty`（含 prebuilds 与 `spawn-helper`），
+  `rebuildConfig.ignoreModules = ["node-pty"]` 跳过 node-gyp 重编并使用 N-API prebuild。
+  `scripts/ensure-pty-helper.mjs` 在 `postinstall` / `prestart` / `predev` / `prepackage` / `premake` 修正 POSIX `spawn-helper` 可执行位；
+  Linux 没有 prebuild 时仍需安装阶段的 node-gyp 工具链编译 `build/Release`。
 - 首次运行前执行 `pi --version` 校验可用性。
 - 本节只讲「怎么构建」。功能改完必须按 §16 自测，并把结果记到 §14 的进度文档。
 

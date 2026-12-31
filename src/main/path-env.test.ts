@@ -5,16 +5,25 @@
  * 而终端里 `npm start` 正常。这里覆盖两个纯函数（PATH 合并与登录 shell 输出解析）。
  */
 
+import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mergePathValues, parseLoginShellPath } from "./path-env";
 
+/** 把若干段用当前平台分隔符拼起来（Windows 是 `;`）。 */
+function pathValue(...parts: string[]): string {
+  return parts.join(delimiter);
+}
+
 describe("mergePathValues", () => {
   it("按顺序合并并去重", () => {
-    expect(mergePathValues(["/a:/b", "/b:/c", "/d"])).toBe("/a:/b:/c:/d");
+    expect(
+      mergePathValues([pathValue("/a", "/b"), pathValue("/b", "/c"), "/d"]),
+    ).toBe(pathValue("/a", "/b", "/c", "/d"));
   });
 
   it("忽略空段与空值", () => {
-    expect(mergePathValues([undefined, "", ":/a::/b:"])).toBe("/a:/b");
+    const withEmpties = `${delimiter}${pathValue("/a", "", "/b")}${delimiter}`;
+    expect(mergePathValues([undefined, "", withEmpties])).toBe(pathValue("/a", "/b"));
   });
 });
 

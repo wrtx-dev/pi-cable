@@ -11,9 +11,19 @@
  * 这样 IPC 细节与事件时序都收敛在一处。
  */
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { pickPreviousModel, pickPreviousValue } from "@renderer/lib/cycle";
-import { isAlreadyProcessing, readableIpcError } from "@renderer/lib/pi-errors";
+import { shouldRefreshGitBranchAfterTool } from "@renderer/lib/git-branch-refresh";
+import {
+  isAlreadyProcessing,
+  isExtensionCommandCannotBeQueued,
+  readableIpcError,
+} from "@renderer/lib/pi-errors";
+import {
+  getSessionSnapshot,
+  sessionSnapshotKey,
+  setSessionSnapshot,
+} from "@renderer/lib/pi-snapshot-cache";
 import type {
   BashResult,
   ExportResult,
@@ -48,6 +58,9 @@ import {
 
 /** `!command` 实时输出最多保留的尾部字符数（与主进程文本块裁剪上限一致）。 */
 const BASH_LIVE_LIMIT = 64 * 1024;
+
+/** 停止生成时等待 Pi `abort` 响应的上限（毫秒）；超时后本地先恢复空闲。 */
+const STOP_ABORT_TIMEOUT_MS = 1_500;
 
 /** `window` 上由 preload 注入的桥接对象。 */
 declare global {
@@ -106,12 +119,25 @@ export interface PiAgentController {
   bashLive: string;
   /** stderr 诊断文本尾部。 */
   stderrTail: string;
+  /**
+   * agent 的 `bash` 工具完成时递增（`tool_execution_end`）。
+   *
+   * App 依赖它即时刷新 Git 分支胶囊：agent 在回合中途 `git switch/checkout`
+   * 后不用等整轮结束；远程按 command 文本过滤，避免每条 bash 都 ssh。
+   */
+  gitBranchRevision: number;
 
   /** 发送消息；运行中自动转为跟进消息。 */
   /** 可执行的斜杠命令（扩展 / prompt 模板 / 技能）。 */
   commands: PiCommandInfo[];
   /** 当前 workspace 的文件列表，供 `@` 补全。 */
   files: WorkspaceFileEntry[];
+  /**
+   * 重新拉取 workspace 文件列表（`@` 面板打开时强制刷新，看到新加入的文件）。
+   *
+   * @param force true 跳过主进程 5s 缓存强制重扫。
+   */
+  refreshFiles: (force?: boolean) => Promise<void>;
   /**
    * 导出当前会话（斜杠动作「导出会话」）。
    *
@@ -140,10 +166,19 @@ export interface PiAgentController {
   steer: (text: string) => Promise<void>;
   /** 生成中排队一条跟进（本轮结束后投递）。 */
   followUp: (text: string) => Promise<void>;
-  /** 清空两条队列，并把被清掉的文本返回给调用方（用于回填输入框）。 */
-  clearQueue: () => Promise<QueuedMessages>;
-  /** 中止当前运行，并丢弃排队消息。 */
-  stop: () => Promise<void>;
+  /**
+   * 清空两条队列，并把被清掉的文本返回给调用方（用于回填输入框）。
+   *
+   * 失败时返回 null（错误已写入横幅），调用方不能把失败当成「没有排队消息」。
+   */
+  clearQueue: () => Promise<QueuedMessages | null>;
+  /**
+   * 中止当前运行；先清空排队消息并返回给调用方恢复到输入框（TUI 同逻辑）。
+   *
+   * 清除失败时返回空队列；等待 abort 完成（或失败）后再把界面置为空闲，
+   * 避免用户立刻发送时 Pi 仍处于运行态而拒绝 prompt。
+   */
+  stop: () => Promise<QueuedMessages>;
   /**
    * 取消正在等待的自动重试（`abort_retry`）。
    *
@@ -157,6 +192,12 @@ export interface PiAgentController {
    * @returns 输出 / 退出码 / 中止与截断标记。
    */
   runBash: (command: string) => Promise<BashResult>;
+  /**
+   * 把一条已完成的 `!command` 结果追加到消息流（`bashExecution` entry）。
+   *
+   * 只能由当前活动运行时调用：dispatch 作用于本 hook 当前显示的会话。
+   */
+  appendBashExecution: (command: string, result: BashResult) => void;
   /** 中止正在运行的 bash。 */
   abortBash: () => Promise<void>;
   /** 新建会话。 */
@@ -218,8 +259,8 @@ export interface PiAgentController {
   cycleThinkingLevel: (direction: CycleDirection) => Promise<CycleLevelResult>;
   /** 重新扫描会话列表。 */
   refreshSessions: () => Promise<void>;
-  /** 重新读取会话统计（切换会话、压缩后）。 */
-  refreshStats: () => Promise<void>;
+  /** 重新读取会话统计（切换会话、压缩后）；返回最新值供缓存写入。 */
+  refreshStats: () => Promise<SessionStats | null>;
   /** 清除错误提示。 */
   clearError: () => void;
   /** 读取工具执行状态，供工具卡片使用。 */
@@ -233,9 +274,15 @@ export interface PiAgentController {
  * 主进程里跑**；切回来时本 hook 会重新拉一次状态与消息，因此「切回即见」。
  *
  * @param runtimeId 运行时 id（由 `runtimeApi.ensure` 创建）。
+ * @param remote 当前运行时是否远程（用于控制 Git 分支刷新的远程过滤）。
+ * @param runtimeInfo 活动运行时描述（取 host / sessionFile 做快照缓存键，busy 判定离开时是否脏）。
  * @returns 控制器对象；组件通过它读取状态与触发操作。
  */
-export function usePiAgent(runtimeId: string): PiAgentController {
+export function usePiAgent(
+  runtimeId: string,
+  remote = false,
+  runtimeInfo?: { host?: string; sessionFile?: string; busy?: boolean; streaming?: boolean },
+): PiAgentController {
   const [chat, dispatch] = useReducer(chatReducer, initialChatState);
   const [status, setStatus] = useState<TransportStatus>({ phase: "idle" });
   const [health, setHealth] = useState<HealthReport | null>(null);
@@ -246,6 +293,8 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [commands, setCommands] = useState<PiCommandInfo[]>([]);
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
+  /** 文件列表请求序号：旧请求晚到时不能覆盖新列表（例如启动加载 vs 打开 @ 强制刷新）。 */
+  const filesRequestSeqRef = useRef(0);
   const [throughput, setThroughput] = useState<ThroughputState>(idleThroughput);
   const [booting, setBooting] = useState(true);
   /**
@@ -266,8 +315,18 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    */
   const [bashLive, setBashLive] = useState("");
   const [stderrTail, setStderrTail] = useState("");
+  /** agent 的 bash 工具完成计数：供 App 即时刷新 Git 分支（回合中途切分支也能更新）。 */
+  const [gitBranchRevision, setGitBranchRevision] = useState(0);
+  /** 进行中的 bash 工具命令文本（`tool_execution_start` 记、`end` 取并删，供远程过滤）。 */
+  const bashCommandRef = useRef(new Map<string, unknown>());
+  /**
+   * 会话快照加载中：此时到达的 `!command` 结果先排队，等 `reset` 落地后再追加，
+   * 否则会被随后返回的旧快照整体覆盖掉（切走再切回时容易撞上）。
+   */
+  const loadInFlightRef = useRef(false);
+  const pendingBashResultsRef = useRef<Array<{ command: string; result: BashResult }>>([]);
 
-  // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（App 会清空卡片）。
+  // 切换会话/运行时后丢弃上一条 `!command` 的实时输出（卡片状态按 runtimeId 保留在 App）。
   useEffect(() => {
     setBashLive("");
   }, [runtimeId]);
@@ -290,9 +349,32 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   /** 最新会话状态的镜像，供事件回调读取（避免重建订阅）。 */
   const sessionRef = useRef<SessionState | null>(null);
   sessionRef.current = session;
+  /** 最新界面状态镜像：运行时切换 cleanup 用它写会话快照缓存。 */
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
+  const thinkingLevelsRef = useRef(thinkingLevels);
+  thinkingLevelsRef.current = thinkingLevels;
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  /** 已成功载入快照的运行时 id：layout cleanup 据此决定是否写缓存（防止半启动状态覆盖）。 */
+  const loadedRuntimeRef = useRef<string | null>(null);
+  /** 当前运行时是否 busy（用 effect 更新：runtimeId 变化时 cleanup 仍看到旧值）。 */
+  const runtimeBusyRef = useRef(false);
+  useEffect(() => {
+    runtimeBusyRef.current = runtimeInfo?.busy === true;
+  }, [runtimeId, runtimeInfo?.busy]);
+  /** 当前 runtimeId 的镜像：丢弃跨运行时切换的迟到异步收尾。 */
+  const runtimeIdRef = useRef(runtimeId);
+  runtimeIdRef.current = runtimeId;
 
   /** 本轮运行的真实起点，用于 `durationMs` 缺失时兜底。 */
   const turnStartedAtRef = useRef<number | null>(null);
+  /** 每次 `agent_start` 递增：用于丢弃迟到的 stop 收尾，避免误清随后开始的新轮。 */
+  const runSeqRef = useRef(0);
 
   /**
    * 会话扫描的并发控制。
@@ -340,12 +422,15 @@ export function usePiAgent(runtimeId: string): PiAgentController {
   /**
    * 读取并同步会话统计（§7.9）。
    */
-  const refreshStats = useCallback(async () => {
-    if (runtimeId === "") return;
+  const refreshStats = useCallback(async (): Promise<SessionStats | null> => {
+    if (runtimeId === "") return null;
     try {
-      setStats(await window.runtimeApi.getSessionStats(runtimeId));
+      const next = await window.runtimeApi.getSessionStats(runtimeId);
+      setStats(next);
+      return next;
     } catch {
       // 统计失败不影响主流程，保留上一次的值。
+      return null;
     }
     // `runtimeId` 必须进依赖：少了它，闭包停在挂载时那个 id（启动瞬间是空串），
     // 于是 `if (runtimeId === "") return` 永远命中 —— 状态栏的 ctx / 缓存 / 累计 token
@@ -358,15 +443,36 @@ export function usePiAgent(runtimeId: string): PiAgentController {
    * 两者都随会话 / workspace 变化：技能与模板可能只在某个项目里存在，
    * 因此切换会话、切换 workspace 后都要重取。
    */
+  const refreshFiles = useCallback(
+    async (force = false): Promise<void> => {
+      const seq = ++filesRequestSeqRef.current;
+      const requestRuntimeId = runtimeId;
+      if (runtimeId === "") {
+        setFiles([]);
+        return;
+      }
+      const nextFiles = await window.runtimeApi
+        .listWorkspaceFiles(runtimeId, force)
+        .catch(() => []);
+      // 只接受最新一次请求且仍是同一运行时；旧运行时 / 旧扫描晚到不能污染新列表。
+      if (
+        seq === filesRequestSeqRef.current &&
+        runtimeIdRef.current === requestRuntimeId
+      ) {
+        setFiles(nextFiles);
+      }
+    },
+    [runtimeId],
+  );
+
   const refreshPaletteSources = useCallback(async () => {
     if (runtimeId === "") return;
-    const [nextCommands, nextFiles] = await Promise.all([
+    const [nextCommands] = await Promise.all([
       window.runtimeApi.getCommands(runtimeId).catch(() => []),
-      window.runtimeApi.listWorkspaceFiles(runtimeId).catch(() => []),
+      refreshFiles(false),
     ]);
     setCommands(nextCommands);
-    setFiles(nextFiles);
-  }, [runtimeId]);
+  }, [refreshFiles, runtimeId]);
 
   /**
    * 拉取一次会话状态并同步到界面。
@@ -380,8 +486,72 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     return next;
   }, [runtimeId]);
 
-  // ---- 载入：运行时已由 App 确保存在，这里只拉一次完整快照 ----
+  // ---- 离开运行时前同步写入快照缓存（layout cleanup 在新 runtime 绘制前执行，§7.16）----
+  useLayoutEffect(() => {
+    const leaveRuntimeId = runtimeId;
+    const leaveHost = runtimeInfo?.host;
+    const leaveSessionFile = runtimeInfo?.sessionFile;
+    return () => {
+      if (leaveRuntimeId === "" || loadedRuntimeRef.current !== leaveRuntimeId) return;
+      loadedRuntimeRef.current = null;
+      const latestSession = sessionRef.current;
+      if (!latestSession) return;
+      const file = latestSession.sessionFile ?? leaveSessionFile;
+      const key = sessionSnapshotKey(leaveHost, file);
+      // 未落盘新会话没有稳定会话标识，不写缓存（避免永久占用 LRU 槽位）。
+      if (key === null) return;
+      setSessionSnapshot(key, {
+        messages: chatRef.current.entries.map((entry) => entry.message),
+        state: latestSession,
+        streaming: chatRef.current.streaming,
+        compacting: chatRef.current.compacting,
+        // 离开时仍有任务（生成 / 等扩展提问 / !command）或界面仍在流式：后台可能继续写，
+        // 下次回来先用缓存上屏，但必须重新拉取消息。
+        dirty: runtimeBusyRef.current || chatRef.current.streaming || chatRef.current.compacting,
+        status: statusRef.current,
+        models: modelsRef.current,
+        thinkingLevels: thinkingLevelsRef.current,
+        stats: statsRef.current,
+      });
+    };
+    // 只在 runtimeId 变化时保存/切换；具体数据从 ref 读最新值。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runtimeId]);
+
+  // ---- 快照缓存：切换运行时先用缓存同步渲染，避免大会话切 tab 卡顿（§7.16）----
+  useLayoutEffect(() => {
+    if (runtimeId === "") return;
+    const key = sessionSnapshotKey(runtimeInfo?.host, runtimeInfo?.sessionFile);
+    if (key === null) return;
+    const cached = getSessionSnapshot(key);
+    if (!cached) return;
+    // 在绘制前提交，避免先闪一帧上一个会话的消息。
+    // 流式态用活动运行时的权威 streaming（缓存里的值可能是离开时的旧态：
+    // 例如后台跑完后切回，若沿用旧 streaming=true，输入框会误走 steer）。
+    dispatch({
+      type: "reset",
+      entries: cached.messages,
+      streaming: runtimeInfo?.streaming === true,
+      compacting: cached.compacting,
+    });
+    setStatus(cached.status);
+    setSession(cached.state);
+    setModels(cached.models);
+    setThinkingLevels(cached.thinkingLevels);
+    // 必须无条件设置：缓存 stats 为 null 时也要清掉上一个会话的统计，
+    // 否则快速切到首次载入的会话会短暂显示上一个会话的数据。
+    setStats(cached.stats);
+    setThroughput(idleThroughput);
+    turnStartedAtRef.current = null;
+    // 仅在 runtimeId 变化时应用；缓存键变化（新会话落盘）由后续加载/清理处理。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runtimeId]);
+
+  // ---- 载入：运行时已由 App 确保存在，这里拉快照并校验缓存 ----
   useEffect(() => {
+    const loadRuntimeId = runtimeId;
+    const loadHost = runtimeInfo?.host;
+    const initialSessionFile = runtimeInfo?.sessionFile;
     // 还没有活动运行时（启动瞬间 / 刚结束）：不请求任何会话级接口，
     // 同时把上一个运行时的残留状态清掉 —— 否则它的「生成中 / tok/s」会挂在状态栏上，
     // 明明进程已经没了（实测：杀掉最后一个 pi 进程后状态栏仍显示「生成中」）。
@@ -402,47 +572,97 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       return;
     }
     let cancelled = false;
+    loadInFlightRef.current = true;
+    pendingBashResultsRef.current = [];
+    const loadKey = sessionSnapshotKey(loadHost, initialSessionFile);
 
     /**
      * 拉取该运行时的完整快照。
      *
      * 切换运行时（多会话并行时切回某个会话）也会走这条路径 ——
      * 期间后台可能已经生成了一大段内容，重新拉取就能「切回即见」。
+     * 如果已有干净的快照缓存且主进程确认 `sessionFile` / `messageCount` 未变，
+     * 则跳过 `getMessages`（大会话整段历史传输 + 重建 ChatView 是切 tab 卡顿的主要来源）。
      */
     const load = async (): Promise<void> => {
-      // 先清掉上一个运行时的统计：否则切换运行时的那一刻，界面会把
-      // 「新会话的身份」与「旧会话的数字」摆在一起，看起来像数据错位（§7.12）。
-      setStats(null);
+      const cachedAtStart = loadKey === null ? undefined : getSessionSnapshot(loadKey);
+      // 没有缓存才先清旧统计；有缓存时保留缓存里的统计直到刷新完成，避免状态卡闪空。
+      if (!cachedAtStart) setStats(null);
       try {
         const report = await window.piApi.health();
         if (cancelled) return;
         setHealth(report);
 
-        const [currentStatus, state, messages, nextModels, levels] = await Promise.all([
-          window.runtimeApi.getStatus(runtimeId).catch(() => ({ phase: "idle" }) as TransportStatus),
-          window.runtimeApi.getState(runtimeId),
-          window.runtimeApi.getMessages(runtimeId),
-          window.runtimeApi.getModels(runtimeId),
-          window.runtimeApi.getThinkingLevels(runtimeId),
+        const [currentStatus, state, nextModels, levels] = await Promise.all([
+          window.runtimeApi.getStatus(loadRuntimeId).catch(() => ({ phase: "idle" }) as TransportStatus),
+          window.runtimeApi.getState(loadRuntimeId),
+          window.runtimeApi.getModels(loadRuntimeId),
+          window.runtimeApi.getThinkingLevels(loadRuntimeId),
         ]);
         if (cancelled) return;
 
-        // 会话可能在后台还在跑（切回一个正在生成的会话）：运行态必须取自 get_state，
-        // 否则 composer 会以为空闲、发送走 prompt，被 Pi 拒掉（§7.12）。
-        dispatch({
-          type: "reset",
-          entries: messages,
-          streaming: state.isStreaming,
-          compacting: state.isCompacting === true,
-        });
+        const cached = loadKey === null ? undefined : getSessionSnapshot(loadKey);
+        // 只有「离开时无任务、界面未在流式/压缩、状态未变」的干净缓存才能跳过
+        // getMessages；其余（后台跑过 / 正在生成 / 刚 fork 等）必须重新拉取。
+        const canReuseCached =
+          cached !== undefined &&
+          cached.dirty === false &&
+          cached.streaming === false &&
+          cached.compacting === false &&
+          state.isStreaming !== true &&
+          state.isCompacting !== true &&
+          cached.state.sessionFile === state.sessionFile &&
+          cached.state.messageCount === state.messageCount;
+        let messages = canReuseCached ? cached.messages : null;
+        if (!canReuseCached) {
+          messages = await window.runtimeApi.getMessages(loadRuntimeId);
+          if (cancelled) return;
+          // 会话可能在后台还在跑（切回一个正在生成的会话）：运行态必须取自 get_state，
+          // 否则 composer 会以为空闲、发送走 prompt，被 Pi 拒掉（§7.12）。
+          dispatch({
+            type: "reset",
+            entries: messages,
+            streaming: state.isStreaming,
+            compacting: state.isCompacting === true,
+          });
+        }
         setStatus(currentStatus);
         setSession(state);
         setModels(nextModels);
         setThinkingLevels(levels);
         setThroughput(idleThroughput);
         turnStartedAtRef.current = null;
+        loadedRuntimeRef.current = loadRuntimeId;
 
-        await Promise.all([refreshSessions(), refreshStats(), refreshPaletteSources()]);
+        // 加载期间完成的 `!command` 在 `reset` 之后按顺序补进新列表。
+        const pendingBash = pendingBashResultsRef.current.splice(0);
+        loadInFlightRef.current = false;
+        for (const item of pendingBash) {
+          dispatch({
+            type: "appendBashExecution",
+            command: item.command,
+            result: item.result,
+            timestamp: Date.now(),
+          });
+        }
+
+        // 先刷统计再写缓存：避免把上一个会话的 statsRef 写进新会话的快照。
+        const freshStats = await refreshStats();
+        if (cancelled) return;
+        if (loadKey !== null && state.sessionFile !== undefined) {
+          setSessionSnapshot(loadKey, {
+            messages: messages ?? cached?.messages ?? [],
+            state,
+            streaming: state.isStreaming,
+            compacting: state.isCompacting === true,
+            dirty: false,
+            status: currentStatus,
+            models: nextModels,
+            thinkingLevels: levels,
+            stats: freshStats,
+          });
+        }
+        await Promise.all([refreshSessions(), refreshPaletteSources()]);
       } catch (error) {
         if (cancelled) return;
         setStatus({
@@ -451,6 +671,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         });
       } finally {
         if (!cancelled) {
+          loadInFlightRef.current = false;
           bootedRef.current = true;
           setBooting(false);
         }
@@ -462,14 +683,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     void load();
 
     /*
-     * 切换运行时 / 卸载时把旧的一轮结果丢弃：快速点 A 再点 B 时，
-     * A 的 5 个 IPC 可能晚于 B 落地，若照收会把消息、会话与状态全部覆盖成 A 的
-     * （界面 activeId 是 B、内容却是 A）。
+     * 切换运行时 / 卸载时：
+     * 1. 把旧的一轮异步结果丢弃（避免快速切 A→B 时 A 的响应覆盖 B）；
+     * 2. 把离开时的界面快照写入缓存，供下次切回同步上屏。
      *
-     * 只作废**渲染层状态**，不碰子进程：后台会话要继续跑（§7.12）。
+     * 只作废**渲染层状态**，不碰子进程：后台会话继续跑（§7.12）。
      */
     return () => {
       cancelled = true;
+      loadInFlightRef.current = false;
+      pendingBashResultsRef.current = [];
     };
   }, [refreshPaletteSources, refreshSessions, refreshStats, runtimeId]);
 
@@ -488,6 +711,24 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       dispatch({ type: "event", event, at: Date.now() });
 
       switch (event.type) {
+        case "tool_execution_start": {
+          // 记录 bash 命令原文：`tool_execution_end` 事件本身不带 args，
+          // 远程需要靠这条文本判断是否值得为它起一次 ssh。
+          if (event.toolName === "bash") {
+            bashCommandRef.current.set(event.toolCallId, event.args?.command);
+          }
+          break;
+        }
+
+        case "tool_execution_end": {
+          const command = bashCommandRef.current.get(event.toolCallId);
+          bashCommandRef.current.delete(event.toolCallId);
+          if (shouldRefreshGitBranchAfterTool({ toolName: event.toolName, command, remote })) {
+            setGitBranchRevision((value) => value + 1);
+          }
+          break;
+        }
+
         case "bash_execution_update": {
           if (event.delta === "") break;
           setBashLive((previous) => {
@@ -511,6 +752,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         }
 
         case "agent_start": {
+          runSeqRef.current += 1;
           // 记录真实起点，供 `durationMs` 缺失时计算吞吐。
           turnStartedAtRef.current = Date.now();
           setThroughput(startThroughput());
@@ -601,8 +843,9 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       unsubscribeEvent();
       unsubscribeStatus();
       unsubscribeStderr();
+      bashCommandRef.current.clear();
     };
-  }, [refreshSessions, refreshStats, runtimeId, syncSessionState]);
+  }, [refreshSessions, refreshStats, remote, runtimeId, syncSessionState]);
 
   // ---- 操作 ----
   /**
@@ -625,13 +868,16 @@ export function usePiAgent(runtimeId: string): PiAgentController {
 
   const send = useCallback(
     async (text: string) => {
-      const trimmed = text.trim();
-      if (runtimeId === "" || !trimmed) return;
+      // 只以 trim 判空；发送给 Pi 的原文保留前后空白/换行 —— 扩展命令与
+      // prompt 模板的识别以第 0 列为准，trim 后再发给 Pi 会让 ` /goal-status`
+      // 这类普通文本被误认成扩展命令（M110 独立评审）。
+      if (runtimeId === "" || text.trim() === "") return;
 
       try {
         // 运行中必须显式声明排队语义（docs/rpc-commands.md#prompt），
         // 这里只处理「没在运行」的情况；生成中由 steer / followUp 负责。
-        await window.runtimeApi.prompt(runtimeId, trimmed);
+        // 扩展命令例外：Composer 路由到 send 后走 prompt（Pi 先执行扩展命令再判流式）。
+        await window.runtimeApi.prompt(runtimeId, text);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         // 兜底：本地以为空闲、Pi 其实还在跑（后台生成 / 事件丢失 / 刚切回会话）。
@@ -639,7 +885,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
         // 正常路径不该走到这里：运行态已由 `get_state` 同步（见 switchSession / load）。
         if (isAlreadyProcessing(message)) {
           try {
-            await window.runtimeApi.steer(runtimeId, trimmed);
+            await window.runtimeApi.steer(runtimeId, text);
             dispatch({ type: "setRunState", streaming: true });
             reportError(new Error("error.sentAsSteer"));
             return;
@@ -655,40 +901,65 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     [reportError, runtimeId],
   );
 
-  const steer = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      try {
-        await window.runtimeApi.steer(runtimeId, trimmed);
-      } catch (error) {
-        reportError(error);
+  /**
+   * 生成中排队发送（steer / follow-up）。
+   *
+   * 兜底：如果命令列表没赶上扩展命令注册（或扩展刚卸载），Pi 对扩展命令的
+   * 排队调用会返回 `Extension command ... cannot be queued`；此时改走无
+   * `streamingBehavior` 的 `prompt` 重试（扩展命令在 Pi 侧先于流式检查执行，见 M110）。
+   */
+  const queueOrExecuteExtension = useCallback(
+    async (text: string, error: unknown): Promise<void> => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isExtensionCommandCannotBeQueued(message)) {
+        try {
+          // 保留原文（不 trim）：只有原文确实以 `/命令` 开头时 Pi 才会执行扩展命令；
+          // 前导空白 / 尾随换行属于普通文本，不应因 trim 回退而被当成扩展命令。
+          await window.runtimeApi.prompt(runtimeId, text);
+          return;
+        } catch (retryError) {
+          reportError(retryError);
+          return;
+        }
       }
+      reportError(error);
     },
     [reportError, runtimeId],
+  );
+
+  const steer = useCallback(
+    async (text: string) => {
+      if (text.trim() === "") return;
+      try {
+        await window.runtimeApi.steer(runtimeId, text);
+      } catch (error) {
+        await queueOrExecuteExtension(text, error);
+      }
+    },
+    [queueOrExecuteExtension, runtimeId],
   );
 
   const followUp = useCallback(
     async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
+      if (text.trim() === "") return;
       try {
-        await window.runtimeApi.followUp(runtimeId, trimmed);
+        await window.runtimeApi.followUp(runtimeId, text);
       } catch (error) {
-        reportError(error);
+        await queueOrExecuteExtension(text, error);
       }
     },
-    [reportError, runtimeId],
+    [queueOrExecuteExtension, runtimeId],
   );
 
-  const clearQueue = useCallback(async () => {
-    if (runtimeId === "") return emptyQueue;
+  const clearQueue = useCallback(async (): Promise<QueuedMessages | null> => {
+    if (runtimeId === "") return null;
     try {
       // 主进程返回被清掉的文本（协议本身只回数组，顺序即投递顺序）。
       return await window.runtimeApi.clearQueue(runtimeId);
     } catch (error) {
+      // 失败必须与「空队列」区分：返回 null，界面不弹「没有可恢复」成功提示。
       reportError(error);
-      return emptyQueue;
+      return null;
     }
   }, [reportError, runtimeId]);
 
@@ -753,21 +1024,45 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     }
   }, [refreshStats, runtimeId]);
 
-  const stop = useCallback(async () => {
-    if (runtimeId === "") return;
+  const stop = useCallback(async (): Promise<QueuedMessages> => {
+    if (runtimeId === "") return emptyQueue;
+    // 在任何 await 之前记下当前轮次：清队列期间旧轮可能已结束并开始新轮，
+    // 之后若拿新序号做比较，迟到的 markStopped 就会误清新轮。
+    const runSeq = runSeqRef.current;
+    let cleared: QueuedMessages = emptyQueue;
     try {
-      // 先清队列再中止：文档建议的顺序，
-      // 使中止后不会立刻被排队消息继续驱动（docs/rpc-commands.md#clear_queue）。
-      await window.runtimeApi.clearQueue(runtimeId);
-      await window.runtimeApi.abort(runtimeId);
+      // 先清队列再中止（docs/rpc-commands.md#clear_queue）：返回文本供编辑框恢复，
+      // 与 TUI `restoreQueuedMessagesToEditor({ abort: true })` 一致。
+      cleared = await window.runtimeApi.clearQueue(runtimeId);
     } catch {
-      // 中止失败通常意味着进程已退出，继续走本地状态收尾。
-    } finally {
-      dispatch({ type: "markStopped" });
-      turnStartedAtRef.current = null;
-      // 中止后用量已定稿，刷新一次统计。
-      void refreshStats();
+      // 清队列失败（进程可能已退出）：仍继续 abort 与本地收尾，避免卡在生成态。
     }
+    // 先等 abort 响应（失败不阻断本地收尾）：若立刻把界面置为空闲并恢复文本，
+    // 用户马上发送会走 prompt，而 Pi 仍在运行，返回 Agent is already processing。
+    // 给等待设上限：Pi 卡死时不能把队列恢复与本地空闲拖住 120s。
+    // 清队列期间若旧轮已结束 / 切了运行时：迟到的 stop 不能再 abort、清态，
+    // 也不能把旧会话的排队文本恢复到新输入框。
+    if (runtimeIdRef.current !== runtimeId || runSeqRef.current !== runSeq) {
+      return emptyQueue;
+    }
+    const abortPromise = window.runtimeApi.abort(runtimeId).catch(() => undefined);
+    let timeout: number | null = null;
+    await Promise.race([
+      abortPromise,
+      new Promise<void>((resolve) => {
+        timeout = window.setTimeout(resolve, STOP_ABORT_TIMEOUT_MS);
+      }),
+    ]);
+    if (timeout !== null) window.clearTimeout(timeout);
+    // 若等待期间已开始新一轮（例如 agent_settled 先到、用户立即发送），
+    // 迟到的 stop 收尾不能把新轮误标为已停止，也不能回填旧队列。
+    if (runtimeIdRef.current !== runtimeId || runSeqRef.current !== runSeq) {
+      return emptyQueue;
+    }
+    dispatch({ type: "markStopped" });
+    turnStartedAtRef.current = null;
+    void refreshStats();
+    return cleared;
   }, [refreshStats, runtimeId]);
 
   /**
@@ -797,6 +1092,21 @@ export function usePiAgent(runtimeId: string): PiAgentController {
     },
     [reportError, runtimeId],
   );
+
+  /**
+   * 把已完成的 `!command` 追加为 `bashExecution` 消息条目。
+   *
+   * 卡片的短命 `BashCard` 只在运行中 / 失败时需要；正常结束后转成消息流条目，
+   * 由 `MessageItem` 的 `BashBubble` 按历史会话同一形态渲染，后续消息排在后面。
+   */
+  const appendBashExecution = useCallback((command: string, result: BashResult): void => {
+    if (result.error !== undefined) return;
+    if (loadInFlightRef.current) {
+      pendingBashResultsRef.current.push({ command, result });
+      return;
+    }
+    dispatch({ type: "appendBashExecution", command, result, timestamp: Date.now() });
+  }, []);
 
   const abortBash = useCallback(async () => {
     if (runtimeId === "") return;
@@ -1144,6 +1454,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      refreshFiles,
       exportSession,
       readLastReply,
       compact,
@@ -1152,12 +1463,14 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       loadingSession,
       bashLive,
       stderrTail,
+      gitBranchRevision,
       send,
       steer,
       followUp,
       clearQueue,
       stop,
       runBash,
+      appendBashExecution,
       abortBash,
       abortRetry,
       newSession,
@@ -1189,6 +1502,7 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       stats,
       commands,
       files,
+      refreshFiles,
       exportSession,
       readLastReply,
       compact,
@@ -1197,12 +1511,14 @@ export function usePiAgent(runtimeId: string): PiAgentController {
       loadingSession,
       bashLive,
       stderrTail,
+      gitBranchRevision,
       send,
       steer,
       followUp,
       clearQueue,
       stop,
       runBash,
+      appendBashExecution,
       abortBash,
       abortRetry,
       newSession,

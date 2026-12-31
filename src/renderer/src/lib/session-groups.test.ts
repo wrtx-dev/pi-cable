@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupByWorkspace, pickLatestSession } from "./session-groups";
+import { groupByWorkspace, localMachineScope, pickLatestSession } from "./session-groups";
 import type { SessionSummary } from "@shared/types";
 
 const session = (over: Partial<SessionSummary>): SessionSummary => ({
@@ -74,6 +74,23 @@ describe("groupByWorkspace", () => {
     expect(new Set(labels).size).toBe(2);
   });
 
+  it("Windows 路径按反斜杠取末段、家目录缩写与同名消歧", () => {
+    const groups = groupByWorkspace(
+      [
+        session({ path: "C:\\s1", cwd: "C:\\Users\\chenk\\projects\\api" }),
+        session({ path: "C:\\s2", cwd: "D:\\work\\api" }),
+        session({ path: "C:\\s3", cwd: "C:\\Users\\chenk" }),
+      ],
+      undefined,
+      "C:\\Users\\chenk",
+      undefined,
+    );
+    const labels = groups.map((g) => g.label);
+    expect(labels).toContain("~");
+    expect(labels).toContain("projects/api");
+    expect(labels).toContain("work/api");
+  });
+
   it("组内按时间倒序", () => {
     const groups = groupByWorkspace(
       [
@@ -143,6 +160,36 @@ describe("当前会话文件不在列表里（自定义会话目录 / 未落盘�
       "/work/beta",
     );
     expect(groups.filter((group) => group.isCurrent).map((group) => group.key)).toEqual(["/work/alpha"]);
+  });
+});
+
+describe("localMachineScope（远程活动运行时不影响本机分组，M104）", () => {
+  it("远程活动时不把远端 workspace / sessionFile 传给本机分组，不补出远端空组", () => {
+    const scope = localMachineScope(
+      "PC",
+      "C:\\Users\\chenk\\.pi\\agent\\sessions\\s.jsonl",
+      "C:\\Users\\chenk\\project\\pi-projects\\pi-cable",
+    );
+    expect(scope).toEqual({});
+    const groups = groupByWorkspace(
+      [session({ path: "/local/s.jsonl", cwd: "/Users/me/project/pi-cable" })],
+      scope.currentSessionFile,
+      "/Users/me",
+      scope.activeWorkspace,
+    );
+    expect(groups.map((group) => group.key)).toEqual(["/Users/me/project/pi-cable"]);
+    expect(groups[0]?.isCurrent).toBe(false);
+  });
+
+  it("本机活动时保留 currentSessionFile 与 activeWorkspace 用于补组与高亮", () => {
+    const scope = localMachineScope(undefined, "/local/s.jsonl", "/Users/me/project/new");
+    expect(scope).toEqual({
+      currentSessionFile: "/local/s.jsonl",
+      activeWorkspace: "/Users/me/project/new",
+    });
+    const groups = groupByWorkspace([], scope.currentSessionFile, "/Users/me", scope.activeWorkspace);
+    expect(groups.map((group) => group.key)).toEqual(["/Users/me/project/new"]);
+    expect(groups[0]?.isCurrent).toBe(true);
   });
 });
 

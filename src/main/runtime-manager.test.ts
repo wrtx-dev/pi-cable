@@ -33,6 +33,9 @@ interface FakeService {
   stopped: boolean;
   /** 是否已经「启动」（仅用于断言不应该在启动前拉状态）。 */
   started: boolean;
+  /** 模拟 `!command` 是否正在跑。 */
+  bashRunning: boolean;
+  isBashRunning(): boolean;
   getState(): Promise<SessionState>;
   stop(): Promise<void>;
   getPendingExtensionUi(): unknown[];
@@ -62,6 +65,8 @@ function setup(options: { sessionFile?: string } = {}): {
       const service: FakeService = {
         stopped: false,
         started: false,
+        bashRunning: false,
+        isBashRunning: () => service.bashRunning,
         getState: async () => {
           // 真实实现里 transport 还没起来时 `getState()` 会抛「Pi 未运行」，
           // 这里用同一语义模拟：调用方（ensure）必须在启动完成之后才拉状态。
@@ -209,6 +214,37 @@ describe("RuntimeManager.ensure", () => {
     }
   });
 
+  it("tab 保活的运行时不会被空闲回收；取消保活后恢复可回收", async () => {
+    const { manager, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    manager.acknowledge(info.id);
+    expect(manager.canRecycle(info.id)).toBe(true);
+
+    manager.setPinnedRuntimeIds([info.id, "rt-unknown", 123 as unknown as string]);
+    expect(manager.isPinned(info.id)).toBe(true);
+    expect(manager.canRecycle(info.id)).toBe(false);
+
+    manager.setPinnedRuntimeIds([]);
+    expect(manager.isPinned(info.id)).toBe(false);
+    expect(manager.canRecycle(info.id)).toBe(true);
+  });
+
+  it("有 `!command` 在跑时不能按空闲回收", async () => {
+    const { manager, created, start } = setup();
+    const { info } = await manager.ensure({ workspace: "/w" }, start);
+    manager.acknowledge(info.id);
+    // 刚 ensure 完仍在保护窗口；这里直接构造一个已过保护窗口的条目验证 bash 判据。
+    const fake = created[0] as FakeService;
+    fake.bashRunning = true;
+    expect(manager.canRecycle(info.id)).toBe(false);
+    // 即使 busy 未同步，也要动态检查 service.isBashRunning()。
+    manager.update(info.id, { busy: false });
+    expect(manager.canRecycle(info.id)).toBe(false);
+    fake.bashRunning = false;
+    manager.refreshBusy(info.id);
+    expect(manager.canRecycle(info.id)).toBe(true);
+  });
+
   it("复用失败（进程刚好退出）时摘掉重建，而不是把报错抛给界面", async () => {
     // 用「新建未落盘」的会话：会话键停在 `<workspace>#new`，第二次 ensure 会走复用分支。
     const { manager, created, start } = setup({ sessionFile: undefined });
@@ -253,6 +289,56 @@ describe("RuntimeManager.ensure", () => {
     release?.(state({ sessionFile: undefined }));
     await expect(pending).rejects.toThrow();
     expect(created).toHaveLength(1);
+  });
+
+  it("复用等待 getState 期间被 disposeAll 且 getState 失败：不重建进程", async () => {
+    // 真实的 `PiService.stop()` 会用 TransportGoneError 拒掉在途 getState；
+    // 旧实现把这次失败当成「进程刚好死掉」，随即在 disposeAll 之后重建一个。
+    const { manager, created, start } = setup({ sessionFile: undefined });
+    await manager.ensure({ workspace: "/w" }, start);
+    const first = created[0]!;
+    let fail: ((error: Error) => void) | undefined;
+    first.getState = () =>
+      new Promise<SessionState>((_resolve, reject) => {
+        fail = reject;
+      });
+
+    const pending = manager.ensure({ workspace: "/w" }, start);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.disposeAll();
+    fail?.(new Error("Pi 未运行"));
+
+    await expect(pending).rejects.toThrow();
+    expect(created).toHaveLength(1);
+  });
+
+  it("disposeAll 之后再 ensure 直接拒绝，不再起新进程", async () => {
+    const { manager, created, start } = setup();
+    await manager.disposeAll();
+
+    await expect(manager.ensure({ workspace: "/w" }, start)).rejects.toThrow();
+    expect(created).toHaveLength(0);
+  });
+
+  it("create 正在启动时 disposeAll：启动完成后不放回索引也不重建", async () => {
+    const { manager, created, start } = setup();
+    let releaseStart: (() => void) | undefined;
+    const slowStart: typeof start = async (service, options) => {
+      await new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      return start(service, options);
+    };
+
+    const pending = manager.ensure({ workspace: "/w" }, slowStart);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.disposeAll();
+    releaseStart?.();
+
+    await expect(pending).rejects.toThrow();
+    expect(created).toHaveLength(1);
+    expect(created[0]?.stopped).toBe(true);
+    expect(manager.list()).toHaveLength(0);
   });
 
   it("同一会话复用已有进程，不重复启动", async () => {

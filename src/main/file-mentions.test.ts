@@ -53,6 +53,43 @@ describe("listWorkspaceFilesCached", () => {
     }
   });
 
+  it("force 绕过 TTL 立即看到新文件（@ 面板打开时）", async () => {
+    const dir = mkdtempSync(join(root, "force-"));
+    writeFileSync(join(dir, "old.txt"), "1");
+    try {
+      await listWorkspaceFilesCached(dir, 60_000);
+      writeFileSync(join(dir, "new.txt"), "2");
+      expect(
+        (await listWorkspaceFilesCached(dir, 60_000)).map((f) => f.path),
+      ).not.toContain("new.txt");
+      expect(
+        (await listWorkspaceFilesCached(dir, 60_000, true)).map((f) => f.path),
+      ).toContain("new.txt");
+    } finally {
+      invalidateWorkspaceFiles(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("force 一个 workspace 不影响另一个 workspace 的缓存", async () => {
+    const a = mkdtempSync(join(root, "iso-a-"));
+    const b = mkdtempSync(join(root, "iso-b-"));
+    writeFileSync(join(a, "a.txt"), "a");
+    writeFileSync(join(b, "b.txt"), "b");
+    try {
+      await listWorkspaceFilesCached(a, 60_000);
+      const bFirst = await listWorkspaceFilesCached(b, 60_000);
+      await listWorkspaceFilesCached(a, 60_000, true);
+      const bSecond = await listWorkspaceFilesCached(b, 60_000);
+      expect(bSecond).toBe(bFirst);
+    } finally {
+      invalidateWorkspaceFiles(a);
+      invalidateWorkspaceFiles(b);
+      rmSync(a, { recursive: true, force: true });
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
   it("TTL 到期后重新扫描", async () => {
     const dir = mkdtempSync(join(root, "ttl-"));
     writeFileSync(join(dir, "a.txt"), "a");

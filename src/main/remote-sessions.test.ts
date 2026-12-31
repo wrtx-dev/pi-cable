@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildListSessionsScript,
+  buildWindowsListSessionsScript,
   DEFAULT_REMOTE_SESSION_SUBDIR,
   parseRemoteSessionRows,
 } from "./remote-sessions";
@@ -256,4 +257,16 @@ describe("listSessions 脚本实跑（本机 sh）", () => {
       }
     },
   );
+});
+
+describe("buildWindowsListSessionsScript", () => {
+  it("PowerShell 脚本检测目录并输出同形 TSV（含 session_info / user 提取）", () => {
+    const script = buildWindowsListSessionsScript("C:\\Users\\u\\.pi\\agent\\sessions");
+    expect(script).toContain("exit 3");
+    expect(script).toContain('"type":"session_info"');
+    expect(script).toContain('"role":"user"');
+    expect(script).toContain("ToUnixTimeSeconds");
+    // 路径经 Base64 传入，不直接拼进脚本。
+    expect(script).not.toContain("C:\\Users\\u\\.pi\\agent\\sessions");
+  });
 });

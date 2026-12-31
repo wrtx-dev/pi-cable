@@ -19,6 +19,7 @@
  * 一条记录损坏就整片消失。
  */
 
+import { buildPowerShellCommand, isWindowsRemoteOs, psUtf8Expression } from "./remote-platform";
 import { quoteRemotePath } from "./remote-workspace";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 
@@ -268,6 +269,46 @@ export function buildListSessionsScript(
   ].join("\n");
 }
 
+/**
+ * 构造 Windows 远程列会话的 PowerShell 脚本。
+ *
+ * 与 POSIX 版本输出同形 TSV：`mtime(秒)\tsize\tpath\theader\tsession_info\t首条user`。
+ * 逐文件顺序读 JSONL（UTF-8），解析失败则把对应字段留空，不因单文件损坏让整列表失败。
+ *
+ * @param sessionDir 远端会话目录；省略时按 `PI_CODING_AGENT_DIR` → `~/.pi/agent/sessions`。
+ * @returns PowerShell 脚本正文（由 `buildPowerShellCommand` 包装）。
+ */
+export function buildWindowsListSessionsScript(sessionDir: string | undefined): string {
+  const dirLine =
+    sessionDir === undefined
+      ? '$d = if ($env:PI_CODING_AGENT_DIR) { Join-Path $env:PI_CODING_AGENT_DIR "sessions" } else { Join-Path $env:USERPROFILE ".pi\\agent\\sessions" }'
+      : `$d = ${psUtf8Expression(sessionDir)}`;
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    dirLine,
+    'if (-not (Test-Path -LiteralPath $d -PathType Container)) { exit 3 }',
+    'foreach ($f in (Get-ChildItem -LiteralPath $d -Recurse -File -Filter "*.jsonl")) {',
+    '  $h = ""; $n = ""; $u = ""',
+    '  try {',
+    '    foreach ($line in [IO.File]::ReadLines($f.FullName, [Text.Encoding]::UTF8)) {',
+    '      if ($line.Length -eq 0) { continue }',
+    '      if ($h -eq "") { $h = $line }',
+    "      if ($line.Contains('\"type\":\"session_info\"')) { $n = $line }",
+    "      if ($u -eq '' -and $line.Contains('\"role\":\"user\"')) {",
+    "        $lim = if ($line.IndexOf('\"text\"') -ge 0) { 4096 } else { 1024 }",
+    '        $u = $line.Substring(0, [Math]::Min($line.Length, $lim))',
+    '      }',
+    '    }',
+    '  } catch { }',
+    '  $h = $h -replace "[`r`n`t]", " "',
+    '  $n = $n -replace "[`r`n`t]", " "',
+    '  $u = $u -replace "[`r`n`t]", " "',
+    '  $m = [DateTimeOffset]::new($f.LastWriteTimeUtc).ToUnixTimeSeconds()',
+    '  Write-Output ("{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $m, $f.Length, $f.FullName, $h, $n, $u)',
+    '}',
+  ].join("\n");
+}
+
 /** 远程列会话的结果。 */
 export interface RemoteSessionsResult {
   /** 是否成功（目录不存在也算失败，附带可读原因）。 */
@@ -294,7 +335,9 @@ export async function listRemoteSessions(
 ): Promise<RemoteSessionsResult> {
   // 不传目录时由远端脚本自己决议（`PI_CODING_AGENT_DIR` → `$HOME/.pi/agent/sessions`），
   // 避免应用猜测远端的家目录，也能跟随用户自己的 agent 目录设置。
-  const script = buildListSessionsScript(options.sessionDir, os);
+  const script = isWindowsRemoteOs(os)
+    ? buildPowerShellCommand(buildWindowsListSessionsScript(options.sessionDir))
+    : buildListSessionsScript(options.sessionDir, os);
 
   const result = await runSsh(host, script, { timeoutMs: options.timeoutMs ?? 20_000 });
 

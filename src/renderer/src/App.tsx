@@ -9,9 +9,11 @@
 import { AlertTriangle, Check, Terminal, X } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView } from "@renderer/components/ChatView";
+import { GitBranchBadge } from "@renderer/components/GitBranchBadge";
 import { Composer } from "@renderer/components/Composer";
 import type { BashExecution } from "@renderer/components/BashCard";
 import { parseComposerInput } from "@renderer/lib/bash-input";
+import { bashExecutionMatchesResult } from "@renderer/lib/chat-state";
 import type { CreateWorkspaceResult } from "@renderer/components/NewWorkspaceDialog";
 import type { AppActionId } from "@renderer/lib/composer-palette";
 import { ComposerSelectors } from "@renderer/components/ComposerSelectors";
@@ -20,6 +22,7 @@ import {
   ExtensionUiWidget,
 } from "@renderer/components/ExtensionUiToasts";
 import { MainHeader } from "@renderer/components/MainHeader";
+import { SessionTabs } from "@renderer/components/SessionTabs";
 import { ConnectionToast, type ConnectionToastState } from "@renderer/components/ConnectionToast";
 import { SettingsNav } from "@renderer/components/SettingsNav";
 import { Sidebar } from "@renderer/components/Sidebar";
@@ -29,15 +32,18 @@ import { WorkIndicator } from "@renderer/components/WorkIndicator";
 import { useExtensionUi } from "@renderer/hooks/useExtensionUi";
 import { usePiAgent } from "@renderer/hooks/usePiAgent";
 import { useRuntimes } from "@renderer/hooks/useRuntimes";
+import { useSessionTabs } from "@renderer/hooks/useSessionTabs";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { useWindowState } from "@renderer/hooks/useWindowState";
 import { describeExportResult } from "@renderer/lib/export-feedback";
+import { shouldRefreshGitBranchAfterCommand } from "@renderer/lib/git-branch-refresh";
 import { readableIpcError } from "@renderer/lib/pi-errors";
-import { cn, tilde } from "@renderer/lib/utils";
+import { baseName, cn, tilde } from "@renderer/lib/utils";
 import { buildWelcomeWorkspaces, type WelcomeSessionRef } from "@renderer/lib/welcome";
 import { computePollStaggerMs } from "@renderer/lib/poll-schedule";
 import type { SettingsPane } from "@renderer/lib/settings-sections";
-import type { RemoteHostSessions, SessionSummary } from "@shared/types";
+import type { SidebarRevealRequest } from "@renderer/lib/sidebar-activity";
+import type { GitBranchInfo, RemoteHostSessions, SessionSummary } from "@shared/types";
 
 /** 视图类型：对话或设置。 */
 type View = "chat" | "settings";
@@ -48,6 +54,11 @@ const SIDEBAR_COLLAPSED_KEY = "pi-gui-sidebar-collapsed";
 // 对话框 / 设置页按需加载：首屏只需要 App + 对话区 + 输入区，它们不进主 chunk。
 const SettingsView = lazy(() =>
   import("@renderer/components/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
+const EmbeddedTerminal = lazy(() =>
+  import("@renderer/components/EmbeddedTerminal").then((m) => ({
+    default: m.EmbeddedTerminal,
+  })),
 );
 const ForkDialog = lazy(() =>
   import("@renderer/components/ForkDialog").then((m) => ({ default: m.ForkDialog })),
@@ -159,8 +170,13 @@ function HealthError({
 export function App(): JSX.Element {
   // 多运行时（§7.12）：这里只关心「有哪些会话在跑、当前是哪个」。
   const runtimes = useRuntimes();
+  const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 界面只显示当前运行时；其他运行时的进程继续在主进程里跑。
-  const controller = usePiAgent(runtimes.activeId ?? "");
+  const controller = usePiAgent(
+    runtimes.activeId ?? "",
+    Boolean(activeRuntime?.host),
+    activeRuntime,
+  );
   const extUi = useExtensionUi(runtimes.activeId ?? "");
   const { settings, update, error: settingsError, clearError: clearSettingsError, t } = useSettings();
   const { chat, session, status, booting } = controller;
@@ -173,7 +189,6 @@ export function App(): JSX.Element {
   // 新会话尚未落盘时 `sessions` 里还找不到它，此时按「当前运行时的实际 workspace」兜底，
   // 再用配置的工作目录兜底 —— 保证侧栏分组高亮与空态说明不会在「刚开一个新会话」时
   // 显示成上一条会话/配置里的旧目录（§7.10：切换 workspace 后必须立刻反映）。
-  const activeRuntime = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
   // 运行时的 workspace 由主进程在 ensure / switch_session 时维护，是最新鲜的真值；
   // `controller.workspace` 靠会话文件反查，切换运行时的那一帧可能还是旧会话的值。
   const workspace =
@@ -183,6 +198,23 @@ export function App(): JSX.Element {
     (settings?.backend.cwd.trim() || undefined);
 
   const [view, setView] = useState<View>("chat");
+  /** 内嵌终端面板开关（§7.15）；默认收起。 */
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  /**
+   * 内嵌终端最近一次有效目标（host + workspace）。
+   *
+   * 切换会话 / 运行时的瞬间 `workspace` 可能短暂为空；若直接按当前值条件渲染，
+   * 终端会被卸载并杀掉 PTY、输出全丢。这里保留上一帧目标，只有真正拿到新目标
+   * （key = host|workspace）时才按新目标重挂。
+   */
+  const terminalTargetRef = useRef<{ host?: string; workspace: string } | null>(null);
+  const terminalTarget =
+    activeRuntime && workspace
+      ? { host: activeRuntime.host, workspace }
+      : terminalTargetRef.current;
+  if (activeRuntime && workspace) {
+    terminalTargetRef.current = { host: activeRuntime.host, workspace };
+  }
 
   /**
    * 设置页选中的分类。
@@ -208,12 +240,82 @@ export function App(): JSX.Element {
   // `booted`：主进程里可能已有活着的运行时（渲染层重载 / dev HMR），
   // 而 boot 要等两次 IPC。不等它落定就渲染，会先闪一帧欢迎页再跳回会话。
   const showWelcome = booted && runtimes.activeId === null && view === "chat";
+
+  /** 当前 workspace 的 Git 分支（只读展示在输入框右上方，§7.1）。 */
+  const [gitBranch, setGitBranch] = useState<{ key: string; info: GitBranchInfo | null } | null>(
+    null,
+  );
+  /** 本地 `!command` 完成时递增：`!git switch` 不改 streaming 也要刷新分支胶囊。 */
+  const [gitBranchNonce, setGitBranchNonce] = useState(0);
+  /** 生成结束（true→false）时递增：脚本 / 别名的切分支在回合结束兜底刷新一次。 */
+  const [streamingEndNonce, setStreamingEndNonce] = useState(0);
+  const previousStreamingRef = useRef(chat.streaming);
+  useEffect(() => {
+    const wasStreaming = previousStreamingRef.current;
+    previousStreamingRef.current = chat.streaming;
+    // 只在 true→false 时刷新：开始生成时刷新没有意义（分支还没被改），
+    // 远程下还会白白多一次 ssh 探测。
+    if (wasStreaming && !chat.streaming) setStreamingEndNonce((value) => value + 1);
+  }, [chat.streaming]);
+  const branchKey = `${runtimes.activeId ?? ""}|${workspace ?? ""}`;
+  /**
+   * 输入框右上方 Git 分支探测。
+   *
+   * 刷新时机：workspace / 活动运行时变化；窗口重新获得焦点（用户在终端切了分支）；
+   * 生成态切换（回合结束兜底）；agent 的 bash 工具完成（`gitBranchRevision`，
+   * 回合中途切换分支也会立刻重读）；本地 `!command` 完成（`gitBranchNonce`）。
+   * 结果按 `branchKey` 绑定，切 workspace 的那一帧不会显示上一个仓库的分支。
+   */
+  useEffect(() => {
+    if (showWelcome || runtimes.activeId === null || !workspace) return;
+    let cancelled = false;
+    /** 同一 effect 内（初始 / focus）多次加载按序号取最新响应，旧响应晚到不覆盖新分支。 */
+    let requestSeq = 0;
+    const key = branchKey;
+    const runtimeId = runtimes.activeId;
+    /** 拉一次分支；失败静默（分支只是增强信息，不弹错误横幅）。 */
+    const load = async (): Promise<void> => {
+      const seq = ++requestSeq;
+      try {
+        // 强制绕过主进程的远程短 TTL 缓存与旧 in-flight：焦点 / 工具完成 /
+        // `!command` 完成都要拿最新分支（主进程内部保证旧请求不会覆盖新结果）。
+        const info = await window.workspaceApi.gitBranch(runtimeId, true);
+        if (!cancelled && seq === requestSeq) setGitBranch({ key, info });
+      } catch {
+        if (!cancelled && seq === requestSeq) setGitBranch({ key, info: null });
+      }
+    };
+    void load();
+    const onFocus = (): void => {
+      void load();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [
+    branchKey,
+    controller.gitBranchRevision,
+    gitBranchNonce,
+    runtimes.activeId,
+    showWelcome,
+    streamingEndNonce,
+    workspace,
+  ]);
+  const visibleGitBranch = gitBranch?.key === branchKey ? gitBranch.info : null;
   // 进入某个运行时后清掉欢迎页的失败原因；**不要**在「跳到设置页」或「重新进入欢迎页」时清：
   // 从欢迎页切到设置页再回来，若把错误清掉、而横幅在欢迎页又被抑制，
   // 那次失败就彻底无声了（评审记录 + 独立评审第 2 条）。
   useEffect(() => {
     if (runtimes.activeId !== null) setWelcomeError(null);
   }, [runtimes.activeId]);
+  // 回到欢迎页（没有任何运行时）时收起内嵌终端：没有可路由的 workspace，
+  // 同时让组件卸载回收 PTY。
+  useEffect(() => {
+    if (showWelcome) setTerminalOpen(false);
+  }, [showWelcome]);
+
   useEffect(() => {
     if (!showWelcome) return;
     let cancelled = false;
@@ -290,19 +392,116 @@ export function App(): JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null);
 
   /**
-   * 在 workspace 打开终端，失败时用错误横幅提示。
+   * 会话 tab 栏与侧边栏定位联动（§7.16）。
+   *
+   * `sidebarReveal` 每次显式 tab 激活递增 seq；侧边栏据此展开目标机器/分组并滚动到活动行。
+   */
+  const [sidebarReveal, setSidebarReveal] = useState<SidebarRevealRequest | null>(null);
+  const revealSeqRef = useRef(0);
+  const requestSidebarReveal = useCallback(
+    (target: { host?: string; workspace: string; sessionFile?: string }) => {
+      revealSeqRef.current += 1;
+      setSidebarReveal({
+        seq: revealSeqRef.current,
+        ...(target.host !== undefined ? { host: target.host } : {}),
+        workspace: target.workspace,
+        ...(target.sessionFile !== undefined ? { sessionFile: target.sessionFile } : {}),
+      });
+    },
+    [],
+  );
+
+  /** 打开会话 tab 的状态与运行时同步（§7.16，不持久化、不保活进程）。 */
+  const sessionTabs = useSessionTabs({
+    runtimes: runtimes.runtimes,
+    activeRuntimeId: runtimes.activeId,
+    ensure: runtimes.ensure,
+    dispose: runtimes.dispose,
+    activate: runtimes.activate,
+    onReveal: requestSidebarReveal,
+    onError: setActionError,
+    // 回到欢迎页（且非重启 Pi 的切换中）清空 tabs。
+    clearWhen: showWelcome && !switching,
+  });
+  /** tab 栏高度补偿条件（Composer 视口上限）：非欢迎页且打开 tab ≥ 2（§7.16）。 */
+  const tabsVisible = !showWelcome && sessionTabs.tabs.length >= 2;
+  /** tab 栏实际渲染条件：仅 chat 视图（设置页隐藏，状态保留）。 */
+  const showTabs = view === "chat" && tabsVisible;
+  /** 正在等待用户确认关闭的 busy tab id（复用结束运行确认框）。 */
+  const [closingTabId, setClosingTabId] = useState<string | null>(null);
+
+  /**
+   * 关闭 tab 后归还焦点：优先新的活动 tab，其次输入框（tab 栏因只剩 1 个 tab 而收起时）。
+   */
+  const restoreFocusAfterTabClose = useCallback((): void => {
+    requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"]')) return;
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      const tab = document.querySelector<HTMLElement>('[data-session-tab][tabindex="0"]');
+      (tab ?? document.querySelector<HTMLElement>("textarea"))?.focus();
+    });
+  }, []);
+
+  /**
+   * 关闭 tab：busy 时弹确认框，其余直接交给 useSessionTabs 处理。
+   */
+  const handleCloseTab = useCallback(
+    (tabId: string): void => {
+      void sessionTabs
+        .closeTab(tabId)
+        .then((result) => {
+          if ("needsConfirm" in result) setClosingTabId(tabId);
+          else restoreFocusAfterTabClose();
+        })
+        .catch(() => undefined);
+    },
+    [restoreFocusAfterTabClose, sessionTabs],
+  );
+
+  /** 确认关闭 busy tab（跳过 busy 检查，直接 abort + dispose + 移除）。 */
+  const confirmCloseTab = useCallback(async (): Promise<void> => {
+    const tabId = closingTabId;
+    setClosingTabId(null);
+    if (!tabId) return;
+    await sessionTabs.closeTab(tabId, { skipBusyCheck: true }).catch(() => undefined);
+    restoreFocusAfterTabClose();
+  }, [closingTabId, restoreFocusAfterTabClose, sessionTabs]);
+
+  /**
+   * 在系统终端打开当前 workspace（顶行终端按钮 / 内嵌终端面板头部共用），
+   * 失败时用错误横幅提示。
    */
   const openTerminal = useCallback(async () => {
-    const error = await window.systemApi.openTerminal();
-    setActionError(error);
+    try {
+      setActionError(await window.systemApi.openTerminal());
+    } catch (cause) {
+      // IPC 自身失败（通道异常 / 主进程拒绝）也必须走同一错误横幅，不能变未处理 rejection。
+      setActionError(readableIpcError(cause));
+    }
   }, []);
+
+  /**
+   * 输入框下方的内嵌终端按钮：切换主区底部终端面板（§7.15）。
+   */
+  const toggleEmbeddedTerminal = useCallback(() => {
+    setTerminalOpen((open) => !open);
+  }, []);
+
+  /** 打开 `@` 面板时强制重扫 workspace 文件（跳过 5s 缓存，立即看到新文件）。 */
+  const refreshComposerFiles = useCallback(() => {
+    void controller.refreshFiles(true);
+  }, [controller.refreshFiles]);
 
   /**
    * 在文件管理器打开 workspace。
    */
   const openFolder = useCallback(async () => {
-    const error = await window.systemApi.openFolder();
-    setActionError(error);
+    try {
+      setActionError(await window.systemApi.openFolder());
+    } catch (cause) {
+      setActionError(readableIpcError(cause));
+    }
   }, []);
 
   /**
@@ -348,13 +547,75 @@ export function App(): JSX.Element {
   const newSessionRef = useRef(false);
   /** `freshKey` 的自增序号：同一毫秒内连点也不会撞键。 */
   const newSessionSeqRef = useRef(0);
-  /** 直接执行的 shell 命令（`!command`）。 */
-  const [bash, setBash] = useState<BashExecution | null>(null);
-  // 切换运行时 / 会话后清掉：卡片属于上一个会话，留着会让「中止」打到新进程上，
-  // 而且切回来时会与持久化的 bashExecution 气泡重复显示。
+  /**
+   * 各运行时自己的 `!command` 卡片状态（按 runtimeId 索引）。
+   *
+   * 不能做成全局单例：生成中的运行时会留在后台，用户切到别的会话后它的 bash
+   * 仍在执行；若结果写回全局卡片，就会串到新会话，卡片上的「中止」也会打到
+   * 当前会话而不是发起命令的那个运行时。切换会话只切换显示的条目，切回原会话
+   * 时卡片仍在（实时输出不重放，最终结果仍按所属 runtimeId 落入）。
+   */
+  const [bashByRuntime, setBashByRuntime] = useState<Record<string, BashExecution | undefined>>({});
+  const activeRuntimeId = runtimes.activeId ?? "";
+  /** 当前显示会话的 `!command` 状态。 */
+  const bash = activeRuntimeId === "" ? null : bashByRuntime[activeRuntimeId] ?? null;
+  /** 当前活动运行时的 ref：异步 `!command` 完成时据此判断结果是否属于前台会话。 */
+  const activeRuntimeRef = useRef<string | null>(runtimes.activeId);
+  activeRuntimeRef.current = runtimes.activeId;
+
+  /**
+   * 更新某个运行时的 `!command` 状态；传 null 清除该运行时的卡片。
+   *
+   * @param runtimeId 所属运行时 id。
+   * @param execution 新状态；null 表示关闭卡片。
+   */
+  const setBashFor = useCallback((runtimeId: string, execution: BashExecution | null): void => {
+    setBashByRuntime((previous) => {
+      if (execution === null) {
+        if (!(runtimeId in previous)) return previous;
+        const next = { ...previous };
+        delete next[runtimeId];
+        return next;
+      }
+      return { ...previous, [runtimeId]: execution };
+    });
+  }, []);
+
+  /**
+   * 真正显示的 `!command` 卡片。
+   *
+   * 后台完成的卡片与切回后历史快照带回的 `bashExecution` 历史可能重合：
+   * 若历史里已经有同一条结果，就不再显示临时卡片，避免同一命令出现两张。
+   */
+  const visibleBash = useMemo(() => {
+    if (!bash || bash.running || !bash.result || bash.result.error !== undefined) return bash;
+    const shown = chat.entries.some(
+      (entry) =>
+        entry.message.role === "bashExecution" &&
+        bashExecutionMatchesResult(entry.message, bash.command, bash.result!),
+    );
+    return shown ? null : bash;
+  }, [bash, chat.entries]);
+
+  // 历史已包含该结果时清掉残留的临时卡片状态，避免之后再次切入又冒出来。
   useEffect(() => {
-    setBash(null);
-  }, [runtimes.activeId]);
+    if (activeRuntimeId === "" || !bash || bash.running || bash.result?.error !== undefined) return;
+    if (visibleBash === null) setBashFor(activeRuntimeId, null);
+  }, [activeRuntimeId, bash, setBashFor, visibleBash]);
+
+  // 运行时被关闭后清掉对应卡片，避免 Map 留垃圾；切到后台但仍在列表里的会话保留。
+  useEffect(() => {
+    const alive = new Set(runtimes.runtimes.map((item) => item.id));
+    setBashByRuntime((previous) => {
+      const kept: Record<string, BashExecution | undefined> = {};
+      let changed = false;
+      for (const [id, value] of Object.entries(previous)) {
+        if (alive.has(id)) kept[id] = value;
+        else changed = true;
+      }
+      return changed ? kept : previous;
+    });
+  }, [runtimes.runtimes]);
 
   /** 分叉选择框。 */
   const [forkOpen, setForkOpen] = useState(false);
@@ -395,8 +656,22 @@ export function App(): JSX.Element {
 
   /** 重命名会话弹窗（斜杠面板的「重命名会话」动作也走这里）。 */
   const [renaming, setRenaming] = useState(false);
-  /** 压缩上下文确认框（入口只有 `/` 面板的应用动作，§7.9）。 */
+  /** 压缩上下文确认框（入口只有 `/` 面板的应用动作与 `/compact` 键盘命令，§7.9）。 */
   const [compactingOpen, setCompactingOpen] = useState(false);
+  /** 打开压缩确认框时的预填自定义指令（`/compact <说明>` 用；普通打开为空串）。 */
+  const [compactSeed, setCompactSeed] = useState("");
+  /** 打开重命名对话框时的名称预填（`/name <名称>` 用；null 表示用当前会话名）。 */
+  const [renameSeed, setRenameSeed] = useState<string | null>(null);
+
+  /**
+   * 打开压缩确认框，可选预填自定义指令（对齐 TUI `/compact [instructions]`）。
+   *
+   * @param instructions 预填指令；省略表示空白。
+   */
+  const openCompact = useCallback((instructions = ""): void => {
+    setCompactSeed(instructions);
+    setCompactingOpen(true);
+  }, []);
 
   /**
    * 侧栏宽度过渡期间内容仍然挂载，因此折叠时必须 `inert`：
@@ -434,7 +709,7 @@ export function App(): JSX.Element {
       new Set(
         runtimes.runtimes.flatMap((item) =>
           item.busy && item.sessionFile
-            ? [item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1)]
+            ? [baseName(item.sessionFile)]
             : [],
         ),
       ),
@@ -494,6 +769,10 @@ export function App(): JSX.Element {
       const withModifier = event.ctrlKey || event.metaKey;
       const inComposer =
         event.target instanceof HTMLElement && Boolean(event.target.closest("[data-composer-input]"));
+      // 内嵌终端聚焦时不抢 Ctrl/Cmd+P / Shift+Tab：这些键属于 shell（例如 Ctrl+P 上一条命令）。
+      if (event.target instanceof HTMLElement && event.target.closest("[data-embedded-terminal]")) {
+        return;
+      }
 
       /** 把结果翻译成一条轻提示（出错已经由控制器写进错误横幅）。 */
       const notifyModel = (result: Awaited<ReturnType<typeof controller.cycleModel>>): void => {
@@ -538,17 +817,9 @@ export function App(): JSX.Element {
    *
    * 解析放在纯函数里（`lib/bash-input.ts`）：`!` 前缀是 bash 模式，
    * 其余照常发给模型。`!` 后面为空时不发送、也不清空输入框（由 Composer 回填）。
+   * 生成中的 `!command` 由 Composer 分流到本函数（不经过 steer / follow-up），
+   * 因此也可以在回合运行期间直接执行。
    */
-  /**
-   * 生成中收到 `!command`：明确拒绝，而不是把命令当普通文本发给模型。
-   *
-   * 抛错是为了让 Composer 把文本回填到输入框（否则用户的命令会凭空消失）。
-   */
-  const rejectBashWhileStreaming = useCallback(() => {
-    setActionError(t("bash.blockedWhileStreaming"));
-    throw new Error(t("bash.blockedWhileStreaming"));
-  }, [t]);
-
   /**
    * 历史发送记录（旧 → 新）：↑ / ↓ 在输入框里翻，含 `!command` 直接执行的命令。
    *
@@ -563,10 +834,12 @@ export function App(): JSX.Element {
    * @param text 用户提交的原文。
    */
   const recordHistory = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (trimmed === "") return;
+    // 只以 trim 判空，但存原文：发送给 Pi 的文本保留前后空白/换行（§7.1），
+    // 历史重放必须与当时实际发送的文本完全一致，否则 `" /goal-status"` 取回后
+    // 会被 trim 成扩展命令（M110 评审修复）。
+    if (text.trim() === "") return;
     setPromptHistory((previous) =>
-      previous[previous.length - 1] === trimmed ? previous : [...previous.slice(-99), trimmed],
+      previous[previous.length - 1] === text ? previous : [...previous.slice(-99), text],
     );
   }, []);
 
@@ -585,8 +858,12 @@ export function App(): JSX.Element {
         throw new Error(t("bash.emptyCommand"));
       }
 
-      if (bash?.running) {
-        // 同时只跑一条 `!command`：多条并发时实时输出无法按卡片归属，
+      // 卡片按运行时保存：以发起命令时的活动运行时为准，切走也不会串到新会话。
+      const runtimeId = runtimes.activeId;
+      if (runtimeId === null) throw new Error(t("main.runtimeGone"));
+      const currentBash = bashByRuntime[runtimeId];
+      if (currentBash?.running) {
+        // 同一运行时同时只跑一条 `!command`：多条并发时实时输出无法按卡片归属，
         // 中止按钮也会指错；抛出后 Composer 把文本回填输入框。
         setActionError(t("bash.alreadyRunning"));
         throw new Error(t("bash.alreadyRunning"));
@@ -595,43 +872,54 @@ export function App(): JSX.Element {
       const command = parsed.command;
       // `!command` 与普通 prompt 共用同一份历史（用户要的就是「刚执行过什么」）。
       recordHistory(text);
-      setBash({ command, running: true });
+      setBashFor(runtimeId, { command, running: true });
       // 不 await：命令可能跑很久，await 会把输入框锁到命令结束
-      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再更新卡片。
+      // （Composer 的 `busy` 在 submit 期间为 true）。结果到了再按所属运行时更新卡片。
       void controller.runBash(command).then((result) => {
-        setBash({ command, running: false, result });
+        // 命令结束：正常结果转成与 Pi 历史同构的 `bashExecution` 消息条目，
+        // 卡片按时间顺序留在消息流里；否则完成后的临时卡片会一直钉在输入框上方，
+        // 新消息只能插在它前面，还会让 ChatView 在空态 / 非空两棵根节点间切换闪烁。
+        // 只有仍在显示该运行时的前台（且无 IPC 错误）才能安全写入当前 chat reducer。
+        if (result.error === undefined && activeRuntimeRef.current === runtimeId) {
+          controller.appendBashExecution(command, result);
+          setBashFor(runtimeId, null);
+        } else {
+          // 后台完成或 IPC 失败：保留卡片（失败可手动关闭；后台成功在切回时可见）。
+          setBashFor(runtimeId, { command, running: false, result });
+        }
+        // `!git switch` / `!git checkout` 不会改变 streaming / workspace，单独刷新顶行分支；
+        // 远程只在命令文本涉及 git / gh 时刷新（避免 `!ls` 也起一次 ssh）。
+        if (shouldRefreshGitBranchAfterCommand(command, Boolean(activeRuntime?.host))) {
+          setGitBranchNonce((value) => value + 1);
+        }
         // 输出已进入会话上下文（Pi 侧），侧边栏的活动时间会变。
         void controller.refreshSessions();
       });
     },
-    [bash, controller, t],
+    [activeRuntime?.host, bashByRuntime, controller, recordHistory, runtimes.activeId, setBashFor, t],
   );
 
   /**
    * 生成中发送引导 / 跟进。
    *
-   * 与 `sendMessage` 一样先解析 `!`：否则命令会被当成普通文本发给模型。
+   * 只收普通文本：`!command` 在 Composer 分流时就走 `sendMessage` 直接执行
+   * RPC `bash`，不会进入这里（不会作为引导/跟进发给模型）。
    */
   const sendSteer = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
+      // 与 sendMessage 一致：发送前记历史（含命令列表过期回退到 prompt 的扩展命令）。
+      recordHistory(text);
       await controller.steer(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller, recordHistory],
   );
 
   const sendFollowUp = useCallback(
     async (text: string) => {
-      if (parseComposerInput(text).kind !== "prompt") {
-        rejectBashWhileStreaming();
-        return;
-      }
+      recordHistory(text);
       await controller.followUp(text);
     },
-    [controller, rejectBashWhileStreaming],
+    [controller, recordHistory],
   );
 
   /**
@@ -667,13 +955,13 @@ export function App(): JSX.Element {
    * @param id 动作标识。
    */
   const runAppAction = useCallback(
-    (id: AppActionId) => {
+    (id: AppActionId, argument?: string) => {
       // 用 switch 而不是 if/else 链：新增动作时若漏了分支，`default` 里的
       // `satisfies never` 会直接编译失败，而不是默默掉进最后一个分支（曾把
       // 「未实现的动作」变成「弹重命名框」）。
       switch (id) {
         case "compact":
-          setCompactingOpen(true);
+          openCompact(argument?.trim() ? argument.trim() : "");
           return;
         case "copy":
           void copyLastReply();
@@ -704,7 +992,7 @@ export function App(): JSX.Element {
           return;
         }
         case "fork":
-          if (chat.streaming) {
+          if (chat.streaming || bash?.running) {
             setActionError(t("error.branchWhileStreaming"));
             return;
           }
@@ -741,8 +1029,9 @@ export function App(): JSX.Element {
           setTreeOpen(true);
           return;
         case "clone": {
-          // 生成中不做这类操作：它会换掉会话文件并整体回填，把在途的流丢掉。
-          if (chat.streaming) {
+          // 生成中或 `!command` 运行中不做这类操作：它会换掉会话文件并整体回填，
+          // 把在途的流 / bash 结果丢进错误的会话。
+          if (chat.streaming || bash?.running) {
             setActionError(t("error.branchWhileStreaming"));
             return;
           }
@@ -776,6 +1065,8 @@ export function App(): JSX.Element {
           }
           return;
         case "renameSession":
+          // `/name <名称>`：打开重命名对话框并预填参数；`/name` 无参数沿用当前名称。
+          setRenameSeed(argument?.trim() ? argument.trim() : null);
           setRenaming(true);
           return;
         default: {
@@ -785,7 +1076,7 @@ export function App(): JSX.Element {
       }
     },
     // `bash` 必须在依赖里：重载 / 信任要判断「`!command` 正在跑」，漏了它判定会过期。
-    [bash, chat.streaming, controller, copyLastReply, runtimes, showNotice, t, workspace],
+    [bash, chat.streaming, controller, copyLastReply, openCompact, runtimes, showNotice, t, workspace],
   );
 
   /**
@@ -1337,9 +1628,9 @@ export function App(): JSX.Element {
    */
   const closeRuntime = useCallback(
     async (path: string) => {
-      const name = path.slice(path.lastIndexOf("/") + 1);
+      const name = baseName(path);
       const target = runtimes.runtimes.find(
-        (item) => item.sessionFile && item.sessionFile.slice(item.sessionFile.lastIndexOf("/") + 1) === name,
+        (item) => item.sessionFile && baseName(item.sessionFile) === name,
       );
       setClosingSession(null);
       if (target) await runtimes.dispose(target.id);
@@ -1495,7 +1786,7 @@ export function App(): JSX.Element {
     !chat.streaming &&
     chat.retry === null &&
     !chat.compacting &&
-    bash === null;
+    visibleBash === null;
 
   /**
    * 空会话居中布局是否生效。
@@ -1541,10 +1832,10 @@ export function App(): JSX.Element {
             onNewWorkspace={() => setNewWorkspaceOpen(true)}
             onSwitch={openSession}
             remoteHosts={remoteSummaries}
-            activeRuntime={(() => {
-              const info = runtimes.runtimes.find((item) => item.id === runtimes.activeId);
-              return info ? { host: info.host, workspace: info.workspace, sessionFile: info.sessionFile } : undefined;
-            })()}
+            activeRuntime={activeRuntime}
+            runtimes={runtimes.runtimes}
+            sidebarCollapsed={sidebarCollapsed}
+            revealRequest={sidebarReveal}
             onExpandMachine={(host, force) => void loadHostSessions(host, force)}
             onChooseHosts={() => setHostsDialogOpen(true)}
             onRefreshMachine={(host) => void loadHostSessions(host, true)}
@@ -1619,6 +1910,7 @@ export function App(): JSX.Element {
             <MainHeader
             remote={Boolean(runtimes.runtimes.find((item) => item.id === runtimes.activeId)?.host)}
             view={view}
+            borderless={showTabs}
             sidebarCollapsed={sidebarCollapsed}
             hasLeftColumn={view === "settings" || !sidebarCollapsed}
             hasWorkspace={!showWelcome && Boolean(workspace)}
@@ -1630,6 +1922,24 @@ export function App(): JSX.Element {
             onOpenFolder={() => void openFolder()}
           />
           )}
+
+        {/* 会话 tab 栏（§7.16）：仅 chat 态且打开 tab ≥ 2 时显示，位于顶行与 main 之间，
+            与顶行共用一条底部分割线（MainHeader borderless + SessionTabs 底部线）；
+            设置页打开时随下方 main 一起隐藏（不渲染）但状态保留。 */}
+        {showTabs ? (
+          <SessionTabs
+            tabs={sessionTabs.tabs}
+            activeTabId={sessionTabs.activeTabId}
+            openingTabId={sessionTabs.openingTabId}
+            runtimes={runtimes.runtimes}
+            localSessions={controller.sessions}
+            remoteHosts={remoteSummaries}
+            homeDir={health?.homeDir}
+            multiMachine={remoteSummaries.length > 0}
+            onActivate={(tabId) => void sessionTabs.activateTab(tabId)}
+            onClose={handleCloseTab}
+          />
+        ) : null}
 
         <main
           className={cn("relative flex min-h-0 flex-1 flex-col", view === "settings" && "hidden")}
@@ -1711,7 +2021,14 @@ export function App(): JSX.Element {
                切换会话时**不整块替换**成占位：那样窗口会闪一下（实测），
                改为在顶部挂一条轻提示，现有内容保持可见。
                空会话时把整块垂直居中：输入框在上手位置而不是贴在窗口底（§7.1.1）。 */
-            <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              id="session-tabpanel"
+              role="tabpanel"
+              aria-labelledby={
+                sessionTabs.activeTabId ? `session-tab-${sessionTabs.activeTabId}` : undefined
+              }
+              className="relative flex min-h-0 flex-1 flex-col"
+            >
               {switching ? (
                 <div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2">
                   <span className="flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 py-1 text-2xs text-muted-foreground shadow-sm">
@@ -1739,12 +2056,16 @@ export function App(): JSX.Element {
                     </div>
                   </div>
                 ) : (
-                  <div className="mb-6 text-center">
-                    <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
-                    <p className="mt-1.5 text-2xs text-muted-foreground">
-                      {workspaceBase ? `${workspaceBase} · ` : ""}
-                      {t("chat.newSessionHint")}
-                    </p>
+                  // 有抽屉 / widget 时不居中：标题块用 flex-1 + 底部对齐，
+                  // 空间由标题上方让出，抽屉与输入框仍贴窗口底部（M109）。
+                  <div className="flex min-h-0 flex-1 flex-col justify-end pb-6 text-center">
+                    <div>
+                      <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
+                      <p className="mt-1.5 text-2xs text-muted-foreground">
+                        {workspaceBase ? `${workspaceBase} · ` : ""}
+                        {t("chat.newSessionHint")}
+                      </p>
+                    </div>
                   </div>
                 )
               ) : (
@@ -1759,9 +2080,11 @@ export function App(): JSX.Element {
                     workspace={workspace}
                     streaming={chat.streaming}
                     retry={chat.retry}
-                    bash={bash}
+                    bash={visibleBash}
                     onAbortBash={() => void controller.abortBash()}
-                    onDismissBash={() => setBash(null)}
+                    onDismissBash={() => {
+                      if (activeRuntimeId !== "") setBashFor(activeRuntimeId, null);
+                    }}
                     onCancelRetry={() => {
                       // 卡片会立即卸载：先把焦点还给输入框，避免焦点掉到 body 上
                       // （仓库里所有「操作后消失」的控件都做这件事）。
@@ -1773,12 +2096,17 @@ export function App(): JSX.Element {
                 </div>
               )}
 
-              {/* 工作状态：输入框**外**的左上方（§7.1）。
+              {/* 输入框上方一行：左侧工作状态，右侧当前 Git 分支胶囊（§7.1）。
                   外层刻意套用与 Composer 完全相同的 `px-6` + `max-w-[46rem]`，
                   否则进度环的左边缘会比输入框偏几像素（用户实测发现）。 */}
               <div className="px-6">
-                <div className="mx-auto w-full max-w-[46rem]">
+                <div className="mx-auto flex w-full max-w-[46rem] items-end gap-3">
                   <WorkIndicator active={chat.streaming || chat.compacting} />
+                  {visibleGitBranch ? (
+                    <div className="flex min-w-0 flex-1 justify-end pb-1.5">
+                      <GitBranchBadge branch={visibleGitBranch} />
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -1789,12 +2117,13 @@ export function App(): JSX.Element {
                   lines={extUi.widget.above}
                   placement="above"
                   label={t("extUi.widgetLabel")}
+                  compact={Boolean(extUi.drawer)}
                 />
               </div>
 
               {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。
-                  这里**不写 shrink-0**：窗口矮 + 选项多时抽屉要能让位并内部滚动，
-                  否则它会把下面的输入框顶出窗口（实测 880×600 时溢出 160px）。 */}
+                  这里**不写 shrink-0**：窗口矮 + 选项多时抽屉的题干区要让位并内部滚动，
+                  否则它会把下面的输入框顶出窗口（实测 880×600 时溢出 160px；M109 交互区兜底滚动）。 */}
               {extUi.drawer ? (
                 // 外层用 `flex`（行方向）：抽屉作为子项会被拉伸到「被压缩后的高度」，
                 // 内部再按需滚动。只写 min-h-0 的话抽屉仍按内容撑高，会盖住输入框（实测）。
@@ -1820,12 +2149,18 @@ export function App(): JSX.Element {
                 prefill={composerPrefill}
                 commands={controller.commands}
                 files={controller.files}
+                onRefreshFiles={refreshComposerFiles}
                 onAppAction={runAppAction}
                 history={promptHistory}
                 dense={Boolean(extUi.drawer)}
                 // 没有任何运行中的会话（例如刚「结束运行」了最后一个）：
                 // 发送没有可路由的 runtimeId，只能禁用并说明原因。
                 disabled={runtimes.activeId === null || switching}
+                terminalOpen={terminalOpen}
+                terminalAvailable={!showWelcome && runtimes.activeId !== null && Boolean(workspace)}
+                tabsVisible={tabsVisible}
+                onToggleTerminal={toggleEmbeddedTerminal}
+                onNotice={showNotice}
                 toolbar={
                   <ComposerSelectors
                     models={controller.models}
@@ -1844,6 +2179,7 @@ export function App(): JSX.Element {
                   lines={extUi.widget.below}
                   placement="below"
                   label={t("extUi.widgetLabel")}
+                  compact={Boolean(extUi.drawer)}
                 />
               </div>
 
@@ -1858,6 +2194,25 @@ export function App(): JSX.Element {
               />
             </div>
           )}
+
+          {/* 内嵌终端面板（§7.15）：位于主区底部；切到设置页时随 main 一起隐藏
+              （display:none，不卸载 PTY / xterm 状态），回到对话仍在。 */}
+          {terminalOpen && !showWelcome && terminalTarget ? (
+            // 扩展提问抽屉打开时（dense）先让出终端高度：抽屉必须能完整显示，
+            // 但组件保持挂载（仅 display:none），PTY 与输出不丢，抽屉关闭后恢复。
+            <div className={cn("shrink-0", extUi.drawer && "hidden")}>
+              <Suspense fallback={<div className="h-60 shrink-0 border-t border-border" />}>
+                <EmbeddedTerminal
+                  key={`${terminalTarget.host ?? ""}|${terminalTarget.workspace}`}
+                  workspace={terminalTarget.workspace}
+                  host={terminalTarget.host}
+                  homeDir={health?.homeDir}
+                  onClose={() => setTerminalOpen(false)}
+                  onOpenExternal={() => void openTerminal()}
+                />
+              </Suspense>
+            </div>
+          ) : null}
         </main>
 
         {/* 设置页：整页覆盖右侧区域。 */}
@@ -1885,26 +2240,38 @@ export function App(): JSX.Element {
       />
 
       <ConfirmDialog
-        open={closingSession !== null}
+        open={closingSession !== null || closingTabId !== null}
         title={t("sidebar.closeRuntimeTitle")}
         description={t("sidebar.closeRuntimeDesc")}
         confirmLabel={t("sidebar.closeRuntimeConfirm")}
-        onOpenChange={(open) => (!open ? setClosingSession(null) : undefined)}
-        onConfirm={() => closingSession && void closeRuntime(closingSession)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setClosingSession(null);
+            setClosingTabId(null);
+          }
+        }}
+        onConfirm={() => {
+          if (closingTabId !== null) void confirmCloseTab();
+          else if (closingSession !== null) void closeRuntime(closingSession);
+        }}
       />
 
       <CompactDialog
         open={compactingOpen}
         stats={controller.stats}
         compacting={chat.compacting}
-        onOpenChange={setCompactingOpen}
+        initialInstructions={compactSeed}
+        onOpenChange={(open) => {
+          setCompactingOpen(open);
+          if (!open) setCompactSeed("");
+        }}
         onConfirm={(customInstructions) => void controller.compact(customInstructions)}
       />
 
       <TreeDialog
         open={treeOpen}
         onOpenChange={setTreeOpen}
-        forkDisabled={chat.streaming}
+        forkDisabled={chat.streaming || Boolean(bash?.running)}
         load={controller.getTree}
         onFork={async (entryId) => {
           const outcome = await controller.forkFrom(entryId);
@@ -1952,7 +2319,9 @@ export function App(): JSX.Element {
         stats={controller.stats}
         workspace={workspace}
         homeDir={health?.homeDir}
-        onRefresh={controller.refreshStats}
+        onRefresh={async () => {
+          await controller.refreshStats();
+        }}
         onCopyError={() => setActionError(t("error.clipboardFailed"))}
       />
 
@@ -1982,8 +2351,11 @@ export function App(): JSX.Element {
 
       <RenameSessionDialog
         open={renaming}
-        initial={session?.sessionName ?? ""}
-        onOpenChange={setRenaming}
+        initial={renameSeed ?? session?.sessionName ?? ""}
+        onOpenChange={(open) => {
+          setRenaming(open);
+          if (!open) setRenameSeed(null);
+        }}
         onSubmit={renameSession}
       />
 

@@ -145,6 +145,10 @@ const fileListCache = new Map<string, FileListCacheEntry>();
 
 /** workspace 路径 → 正在进行的扫描（同一目录不并行走两遍）。 */
 const fileListInflight = new Map<string, Promise<WorkspaceFileEntry[]>>();
+/** 每个 workspace 的作废版本（按 root），阻止旧扫描写回过期快照且不误伤其它 workspace。 */
+const fileListGenerations = new Map<string, number>();
+/** 全局作废版本（清空全部缓存时递增）。 */
+let globalFileListGeneration = 0;
 
 /** 最多缓存几个 workspace：用户很少同时活跃在更多项目里，下限留一点余量。 */
 const MAX_CACHED_WORKSPACES = 8;
@@ -158,20 +162,33 @@ const MAX_CACHED_WORKSPACES = 8;
  *
  * @param root workspace 绝对路径。
  * @param ttlMs 缓存时长，默认 `WORKSPACE_FILES_TTL_MS`。
+ * @param force 为 true 时绕过 TTL 与在途旧扫描，强制重新遍历（`@` 面板打开时用）。
  * @returns 相对路径列表。
  */
 export async function listWorkspaceFilesCached(
   root: string,
   ttlMs: number = WORKSPACE_FILES_TTL_MS,
+  force = false,
 ): Promise<WorkspaceFileEntry[]> {
+  if (force) invalidateWorkspaceFiles(root);
+
   const cached = fileListCache.get(root);
   if (cached && Date.now() - cached.at < ttlMs) return cached.files;
 
   const inflight = fileListInflight.get(root);
   if (inflight) return inflight;
 
+  const rootGeneration = fileListGenerations.get(root) ?? 0;
+  const globalGeneration = globalFileListGeneration;
   const task = listWorkspaceFiles(root)
     .then((files) => {
+      // 作废前启动的旧扫描不能把过期快照写回缓存（尤其会覆盖新一次 force 的结果）。
+      if (
+        (fileListGenerations.get(root) ?? 0) !== rootGeneration ||
+        globalFileListGeneration !== globalGeneration
+      ) {
+        return files;
+      }
       // 简单 FIFO 淘汰：超过上限时丢掉最早插入的那一个（Map 保持插入顺序）。
       if (fileListCache.size >= MAX_CACHED_WORKSPACES) {
         const oldest = fileListCache.keys().next().value;
@@ -181,7 +198,7 @@ export async function listWorkspaceFilesCached(
       return files;
     })
     .finally(() => {
-      fileListInflight.delete(root);
+      if (fileListInflight.get(root) === task) fileListInflight.delete(root);
     });
 
   fileListInflight.set(root, task);
@@ -194,8 +211,15 @@ export async function listWorkspaceFilesCached(
  * @param root workspace 绝对路径；省略时清空全部。
  */
 export function invalidateWorkspaceFiles(root?: string): void {
-  if (root === undefined) fileListCache.clear();
-  else fileListCache.delete(root);
+  if (root === undefined) {
+    globalFileListGeneration += 1;
+    fileListCache.clear();
+    fileListInflight.clear();
+    return;
+  }
+  fileListGenerations.set(root, (fileListGenerations.get(root) ?? 0) + 1);
+  fileListCache.delete(root);
+  fileListInflight.delete(root);
 }
 
 /** 展开结果。 */

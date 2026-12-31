@@ -20,6 +20,8 @@
  * 全部删除，不要再加回来。
  */
 export const IPC = {
+  /** 应用与运行环境版本（设置 › 关于）。 */
+  APP_INFO: "app:info",
   /** 列出磁盘上已持久化的会话（全局扫描，与运行时无关）。 */
   LIST_SESSIONS: "pi:list-sessions",
   /** 在展示界面之前探测 `pi` 可执行文件是否可用。 */
@@ -57,6 +59,8 @@ export const IPC_RUNTIME = {
   RELOAD: "runtime:reload",
   /** 标记当前活动运行时。 */
   SET_ACTIVE: "runtime:set-active",
+  /** 标记哪些运行时应保活（打开的会话 tab），空闲时也不回收，§7.16。 */
+  SET_PINNED: "runtime:set-pinned",
   /** 读取某个运行时的当前传输状态（首次订阅时补齐）。 */
   GET_STATUS: "runtime:get-status",
   /** 按运行时发送消息。 */
@@ -150,6 +154,29 @@ export const IPC_WINDOW = {
 } as const;
 
 /**
+ * 内嵌终端通道（xterm.js + node-pty）。
+ *
+ * `CREATE` / `DISPOSE` 走 invoke（需要回执）；`WRITE` / `RESIZE` 走 send
+ * （每次按键都等回执会让输入明显发涩）；`DATA` / `EXIT` 是主进程推送。
+ */
+export const IPC_TERMINAL = {
+  /** 在当前 workspace 创建 PTY。 */
+  CREATE: "terminal:create",
+  /** 写入键盘输入。 */
+  WRITE: "terminal:write",
+  /** 调整 PTY 列 / 行。 */
+  RESIZE: "terminal:resize",
+  /** 渲染层消费完一批输出后的流控确认。 */
+  ACK: "terminal:ack",
+  /** 结束并回收 PTY。 */
+  DISPOSE: "terminal:dispose",
+  /** 推送 PTY 输出 `{ id, data }`。 */
+  DATA: "terminal:data",
+  /** 推送 PTY 退出 `{ id, exitCode, signal }`。 */
+  EXIT: "terminal:exit",
+} as const;
+
+/**
  * 快捷操作通道（AGENTS.md §7.8）。
  *
  * 路径由主进程自己解析，渲染层**不传路径**，避免变成任意程序执行入口。
@@ -202,6 +229,8 @@ export const IPC_WORKSPACE = {
   PICK: "workspace:pick",
   /** 列出当前 workspace 内的文件与目录（`@` 补全）。 */
   LIST_FILES: "workspace:list-files",
+  /** 读取当前 workspace 的 Git 分支（只读，§7.5）。 */
+  BRANCH: "workspace:git-branch",
 } as const;
 
 /**

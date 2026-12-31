@@ -13,7 +13,7 @@
 import { constants, statSync } from "node:fs";
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, normalize, resolve as resolvePath, sep } from "node:path";
+import { isAbsolute, join, normalize, parse as parsePath, resolve as resolvePath, sep } from "node:path";
 import type { AppSettings, WorkspaceResolution } from "../shared/types";
 import { tm } from "./i18n";
 import { checkWritableTargetReal } from "./pi-agent-config";
@@ -30,18 +30,32 @@ import { checkWritableTargetReal } from "./pi-agent-config";
 export function isNotAWorkspace(path: string): boolean {
   const home = homedir();
   const normalized = normalize(resolvePath(path));
+  // Windows 路径大小写不敏感：`%windir%` 常见为 `C:\\WINDOWS`，而进程 cwd 可能是
+  // `C:\\Windows\\System32`；家目录用 `c:\\users\\...` 时同样要能匹配。
+  const fold = (value: string): string =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  const folded = fold(normalized);
+  const isSame = (candidate: string): boolean => folded === fold(candidate);
+  const isSameOrChild = (candidate: string): boolean => {
+    const foldedCandidate = fold(candidate);
+    return folded === foldedCandidate || folded.startsWith(foldedCandidate + sep);
+  };
 
-  // 根目录与家目录本身。
-  if (normalized === sep || normalized === normalize(home)) return true;
+  // 根目录（POSIX 是 `/`，Windows 是 `C:\\`）与家目录本身（只有相等才排除，
+  // 家目录下的项目目录是合法 workspace）。不能用 `normalized === sep`：
+  // Windows 上 `sep` 是 `\\`，而根目录是 `C:\\`。
+  if (normalized === parsePath(normalized).root || isSame(normalize(home))) return true;
+
+  // Windows 系统目录（桌面/开始菜单启动时进程 cwd 可能是 System32 等）。
+  const windir = process.platform === "win32" ? process.env.windir?.trim() : undefined;
+  if (windir && isSameOrChild(normalize(resolvePath(windir)))) return true;
 
   // 临时目录及其子目录（例如 /tmp/xyz）。
-  const tmp = normalize(tmpdir());
-  if (normalized === tmp || normalized.startsWith(tmp + sep)) return true;
+  if (isSameOrChild(normalize(tmpdir()))) return true;
 
   // 家目录下的系统级位置：配置、缓存、下载 —— 它们不是代码项目。
   for (const name of [".config", ".cache", ".local", "Downloads", "下载"]) {
-    const candidate = normalize(resolvePath(home, name));
-    if (normalized === candidate || normalized.startsWith(candidate + sep)) return true;
+    if (isSameOrChild(normalize(resolvePath(home, name)))) return true;
   }
 
   return false;
@@ -136,7 +150,8 @@ export async function prepareWorkspace(
 
   // 支持 `~/…`：侧边栏处处用 `~` 缩写路径，用户手输时自然会照抄。
   if (raw === "~" ) raw = homedir();
-  else if (raw.startsWith("~/")) raw = join(homedir(), raw.slice(2));
+  // Windows 用户会写 `~\project`，两种分隔符都展开。
+  else if (raw.startsWith("~/") || raw.startsWith("~\\")) raw = join(homedir(), raw.slice(2));
 
   if (!isAbsolute(raw)) {
     return { ok: false, error: tm("main.wsNotAbsolute") };

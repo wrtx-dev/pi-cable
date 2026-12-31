@@ -82,6 +82,30 @@ describe("listRemoteWorkspaceFiles 缓存", () => {
     await expect(listRemoteWorkspaceFiles("prod", "/w")).resolves.toEqual(["new.ts"]);
   });
 
+  it("force 跳过缓存立即重扫（@ 面板打开时看到新文件）", async () => {
+    runSshMock
+      .mockResolvedValueOnce(okResult("./old.ts\n"))
+      .mockResolvedValueOnce(okResult("./new.ts\n"));
+    expect(await listRemoteWorkspaceFiles("prod", "/w")).toEqual(["old.ts"]);
+    expect(await listRemoteWorkspaceFiles("prod", "/w", { force: true })).toEqual(["new.ts"]);
+    expect(runSshMock).toHaveBeenCalledTimes(2);
+    // 后续普通请求命中 force 写入的新缓存。
+    expect(await listRemoteWorkspaceFiles("prod", "/w")).toEqual(["new.ts"]);
+    expect(runSshMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("force 一个 workspace 不误伤同主机其它 workspace 缓存", async () => {
+    runSshMock.mockResolvedValue(okResult("./x.ts\n"));
+    await listRemoteWorkspaceFiles("prod", "/w1");
+    await listRemoteWorkspaceFiles("prod", "/w2");
+    expect(runSshMock).toHaveBeenCalledTimes(2);
+    runSshMock.mockResolvedValueOnce(okResult("./new.ts\n"));
+    await listRemoteWorkspaceFiles("prod", "/w1", { force: true });
+    expect(runSshMock).toHaveBeenCalledTimes(3);
+    await listRemoteWorkspaceFiles("prod", "/w2");
+    expect(runSshMock).toHaveBeenCalledTimes(3);
+  });
+
   it("invalidate 不误伤其它主机的缓存", async () => {
     runSshMock.mockResolvedValue(okResult("./a.ts\n"));
     await listRemoteWorkspaceFiles("prod", "/w");

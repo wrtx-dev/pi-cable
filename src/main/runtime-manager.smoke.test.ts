@@ -11,40 +11,28 @@
  * 而这里要验证的是进程管理而不是模型输出。
  */
 
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { defaultSettings } from "./config-store";
 import { PiService } from "./pi-service";
+import { runPiVersion } from "./probe";
 import { RuntimeManager, type EnsureRuntimeOperation } from "./runtime-manager";
 import type { SessionIndex } from "./session-index";
 
-/**
- * 本机是否装了 `pi`。
- *
- * 路径与传输层一致（默认走 PATH，可用 `PI_GUI_PI_PATH` 覆盖）。
- */
-function hasPi(): boolean {
-  try {
-    execFileSync(process.env.PI_GUI_PI_PATH?.trim() || "pi", ["--version"], {
-      stdio: "ignore",
-      timeout: 10_000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const available = hasPi();
+// 本机是否装了 `pi`：复用探针（Windows 上必须经 windows-spawn 解析 pi.cmd，
+// 直接 execFileSync("pi") 会得到 ENOENT/EINVAL，导致整组冒烟在 Windows 上静默跳过）。
+const available = (
+  await runPiVersion("", process.cwd(), process.env.PI_GUI_PI_PATH?.trim() || undefined)
+).ok;
 const base = available ? await mkdtemp(join(tmpdir(), "pi-cable-smoke-")) : "";
 const sessionDir = join(base, "sessions");
 const userData = join(base, "userdata");
 
 afterAll(async () => {
-  if (base) await rm(base, { recursive: true, force: true });
+  // Windows 上刚被 taskkill 的子进程可能还短暂占用 workspace 目录（EBUSY）。
+  if (base) await rm(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 });
 
 describe.skipIf(!available)("多运行时冒烟（真实 pi 子进程）", () => {

@@ -34,9 +34,10 @@ export interface WorkspaceGroup {
  * @returns 缩写后的路径。
  */
 export function tildePath(path: string, home?: string): string {
-  if (!home || home === "/") return path;
+  if (!home || home === "/" || home === "\\") return path;
   if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  const prefix = home.endsWith("\\") || home.endsWith("/") ? home : `${home}${path.includes("\\") ? "\\" : "/"}`;
+  return path.startsWith(prefix) ? `~${path.slice(home.length)}` : path;
 }
 
 /**
@@ -46,9 +47,9 @@ export function tildePath(path: string, home?: string): string {
  * @returns 末段目录名；根路径返回 `/`。
  */
 function baseNameOf(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
+  const trimmed = path.replace(/[\\/]+$/u, "");
   if (trimmed === "") return "/";
-  const index = trimmed.lastIndexOf("/");
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   return index === -1 ? trimmed : trimmed.slice(index + 1);
 }
 
@@ -60,8 +61,8 @@ function baseNameOf(path: string): string {
  * @returns 在目录内时返回 true。
  */
 function isUnder(path: string, directory: string): boolean {
-  const normalized = directory.replace(/\/+$/, "");
-  return path === normalized || path.startsWith(`${normalized}/`);
+  const normalized = directory.replace(/[\\/]+$/u, "");
+  return path === normalized || path.startsWith(`${normalized}/`) || path.startsWith(`${normalized}\\`);
 }
 
 /**
@@ -89,6 +90,28 @@ export function pickLatestSession(sessions: SessionSummary[]): SessionSummary | 
     if (!latest || sortTime(session) > sortTime(latest)) latest = session;
   }
   return latest;
+}
+
+/**
+ * 解析本机分区可用的「当前会话」与「当前 workspace」。
+ *
+ * 活动运行时在远程主机时，全局的 sessionFile / workspace 都属于远端：
+ * 若仍传给本机分组，`groupByWorkspace` 会在本机会话列表找不到该路径时
+ * 补出一个远端 workspace 的空组并标成当前（M104 缺陷），或把本机同名会话
+ * 错当成当前会话。因此远程活动时本机分区只按本机会话列表分组。
+ *
+ * @param activeHost 活动运行时的远程主机别名；本机运行时为 undefined。
+ * @param currentSessionFile 活动运行时的当前会话文件。
+ * @param activeWorkspace 活动运行时的当前 workspace。
+ * @returns 仅属于本机分区的当前会话 / workspace 作用域。
+ */
+export function localMachineScope(
+  activeHost: string | undefined,
+  currentSessionFile: string | undefined,
+  activeWorkspace: string | undefined,
+): { currentSessionFile?: string; activeWorkspace?: string } {
+  if (activeHost) return {};
+  return { currentSessionFile, activeWorkspace };
 }
 
 /**
@@ -237,9 +260,9 @@ function disambiguateLabels(groups: WorkspaceGroup[], homeDir?: string): void {
 
     // 取「家目录相对路径」的末两段，形如 `projects/api`。
     const relative = homeDir && isUnder(group.key, homeDir)
-      ? group.key.slice(homeDir.replace(/\/+$/, "").length + 1)
-      : group.key.replace(/^\/+/, "");
-    const segments = relative.split("/").filter(Boolean);
+      ? group.key.slice(homeDir.replace(/[\\/]+$/u, "").length + 1)
+      : group.key.replace(/^[\\/]+/u, "");
+    const segments = relative.split(/[\\/]/u).filter(Boolean);
     const tail = segments.slice(-2).join("/");
     group.label = tail || group.label;
   }

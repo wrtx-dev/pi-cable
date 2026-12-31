@@ -2,7 +2,8 @@
  * 侧边栏：左栏的全部内容（品牌行 / 新建入口 / 机器分区与工作区列表 / 底部状态卡插槽）。
  *
  * 列表按 workspace 分组：组间始终按最近活动排序（当前 workspace 不置顶），
- * 当前 workspace 自动展开，其余默认折叠。折叠状态是纯 UI 偏好，存在 localStorage（符合 §9.2 的允许范围）。
+ * 当前 workspace 默认展开但可手动收起，其余默认折叠。折叠状态是纯 UI 偏好，
+ * 非当前分组的展开集合存在 localStorage（符合 §9.2 的允许范围）。
  * 整列底色是 canvas 灰（§7.2 三层明度），与主区的白只靠明度区分，不画分隔线。
  */
 
@@ -22,8 +23,22 @@ import { Input } from "@renderer/components/ui/input";
 import { Tooltip } from "@renderer/components/ui/tooltip";
 import { useSettings } from "@renderer/hooks/useSettings";
 import { readExpandedMachines, saveExpandedMachines } from "@renderer/lib/machine-prefs";
-import { groupByWorkspace } from "@renderer/lib/session-groups";
-import type { RemoteHostSummary } from "@shared/types";
+import { sameSessionFile } from "@renderer/lib/session-tabs";
+import { groupByWorkspace, localMachineScope } from "@renderer/lib/session-groups";
+import {
+  countRunningRuntimes,
+  nextAutoExpandMachine,
+  type SidebarRevealRequest,
+} from "@renderer/lib/sidebar-activity";
+import {
+  expandWorkspaceGroupState,
+  isWorkspaceGroupOpen,
+  revealWorkspaceGroupState,
+  toggleWorkspaceGroupState,
+  workspaceScopeKey,
+  type WorkspaceGroupPrefs,
+} from "@renderer/lib/workspace-prefs";
+import type { RemoteHostSummary, RuntimeInfo } from "@shared/types";
 import type { SessionState, SessionSummary } from "@shared/types";
 
 /**
@@ -83,6 +98,9 @@ function SidebarInner({
   onNewInWorkspace,
   running,
   onCloseRuntime,
+  runtimes,
+  sidebarCollapsed,
+  revealRequest,
   busy,
   platform,
 }: {
@@ -146,24 +164,47 @@ function SidebarInner({
   running: Set<string>;
   /** 结束某个会话的运行（先确认再中止）。 */
   onCloseRuntime: (path: string) => void;
+  /** 全部运行时（含本机与远程），用于分区运行中徽标（§7.7）。 */
+  runtimes: RuntimeInfo[];
+  /** 侧边栏是否折叠（折叠时 tab 激活不滚动，展开后补定位，§7.16）。 */
+  sidebarCollapsed: boolean;
+  /** tab 激活发出的侧栏定位请求（§7.16）。 */
+  revealRequest?: SidebarRevealRequest | null;
   busy: boolean;
   platform: string | undefined;
 }): JSX.Element {
   const { t } = useSettings();
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => readExpanded());
+  /**
+   * 分组折叠状态：`expanded`（非当前组，持久化）+ `collapsedCurrent`（当前组，本次运行内）。
+   * 合并为一个状态，切换时同步清理冲突集合（同一键不会既是展开又是收起）。
+   */
+  const [prefs, setPrefs] = useState<WorkspaceGroupPrefs>(() => ({
+    expanded: readExpanded(),
+    collapsedCurrent: new Set(),
+  }));
 
-  // 展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
+  /** 运行中会话按机器 / 工作区的计数，用于分区标题徽标。 */
+  const runtimeCounts = useMemo(() => countRunningRuntimes(runtimes), [runtimes]);
+
+  // 非当前分组的展开状态持久化：纯 UI 偏好，允许放 localStorage（§7.7）。
   useEffect(() => {
     try {
-      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded]));
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...prefs.expanded]));
     } catch {
       // 配额 / 禁用存储时不要冒到 ErrorBoundary：折叠偏好丢掉不影响功能。
     }
-  }, [expanded]);
+  }, [prefs.expanded]);
 
   const currentSessionFile = session?.sessionFile;
+  /**
+   * 本机分区可用的当前会话 / workspace（M104）。
+   *
+   * 远程活动运行时不能把远端 workspace / 会话文件传给本机分组：
+   * 否则本机分区会补出远端 workspace 的空组并标成当前。
+   */
+  const localScope = localMachineScope(activeRuntime?.host, currentSessionFile, workspace);
   /** 是否有活动运行时：没有时输入框已禁用，相关占位/强调不该再出现。 */
   const hasActiveRuntime = session !== null;
 
@@ -176,8 +217,14 @@ function SidebarInner({
   const listRef = useRef<HTMLDivElement>(null);
 
   const groups = useMemo(
-    () => groupByWorkspace(sessions, currentSessionFile, homeDir, workspace),
-    [sessions, currentSessionFile, homeDir, workspace],
+    () =>
+      groupByWorkspace(
+        sessions,
+        localScope.currentSessionFile,
+        homeDir,
+        localScope.activeWorkspace,
+      ),
+    [sessions, localScope.currentSessionFile, localScope.activeWorkspace, homeDir],
   );
 
   // 当前 workspace 变化（新建工作区 / 切会话）后，把它的分组滚进可视区。
@@ -189,29 +236,32 @@ function SidebarInner({
   /**
    * 判断某组是否展开。
    *
-   * 当前 workspace 强制展开（否则用户切到别的组时自己的项目会消失）；
-   * 其余分组**默认折叠**，只有用户手动展开过的才展开（§7.7）。
+   * 当前 workspace 默认展开但允许手动收起（`collapsedCurrent`）；其余分组
+   * **默认折叠**，只有用户手动展开过的才展开（§7.7）。
    *
-   * @param key 分组键。
+   * @param key 带主机作用域的状态键。
    * @param isCurrent 该组是否包含当前会话。
    * @returns 是否展开。
    */
   const isOpen = (key: string, isCurrent: boolean): boolean =>
-    isCurrent ? true : expanded.has(key);
+    isWorkspaceGroupOpen(key, isCurrent, prefs.expanded, prefs.collapsedCurrent);
 
   /**
    * 切换分组展开状态。
    *
-   * @param key 分组键。
+   * @param key 带主机作用域的状态键。
+   * @param isCurrent 是否当前分组。
    */
-  const toggleGroup = (key: string): void => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const toggleGroup = (key: string, isCurrent: boolean): void => {
+    setPrefs((previous) => toggleWorkspaceGroupState(key, isCurrent, previous));
   };
+
+  // 新会话尚未落盘时，若当前分组被收起，自动展开以免「新会话」占位被折叠隐藏。
+  useEffect(() => {
+    if (!hasActiveRuntime || currentSessionFile || !workspace) return;
+    const key = workspaceScopeKey(activeRuntime?.host, workspace);
+    setPrefs((previous) => expandWorkspaceGroupState(key, previous));
+  }, [activeRuntime?.host, currentSessionFile, hasActiveRuntime, workspace]);
 
   /**
    * 打开重命名对话框并预填当前名称。
@@ -247,7 +297,20 @@ function SidebarInner({
       loading?: boolean;
       /** 该机器下「当前会话文件」（远程只有在活动主机上才有）。 */
       currentFile?: string;
-    }> = [{ key: "local", label: t("sidebar.localHost"), remote: false, groups }];
+      /** 该机器下正在运行的会话数（折叠时也能在标题看到）。 */
+      runningCount: number;
+    }> = [
+      {
+        key: "local",
+        label: t("sidebar.localHost"),
+        remote: false,
+        groups,
+        // 本机分区的当前会话文件同样只取本机作用域：远程活动时传 undefined，
+        // 否则多机渲染会拿远端 sessionFile 去比对本机会话条目。
+        currentFile: localScope.currentSessionFile,
+        runningCount: runtimeCounts.byMachine.get("local") ?? 0,
+      },
+    ];
 
     for (const remote of remoteHosts) {
       const isActiveHost = activeRuntime?.host === remote.host;
@@ -267,18 +330,133 @@ function SidebarInner({
         currentFile: isActiveHost ? activeRuntime?.sessionFile : undefined,
         error: remote.ok === false ? remote.error : undefined,
         loading: remote.loading === true,
+        runningCount: runtimeCounts.byMachine.get(remote.host) ?? 0,
       });
     }
 
     return list;
-  }, [activeRuntime?.host, activeRuntime?.sessionFile, activeRuntime?.workspace, groups, homeDir, remoteHosts, t]);
+  }, [
+    activeRuntime?.host,
+    activeRuntime?.sessionFile,
+    activeRuntime?.workspace,
+    groups,
+    homeDir,
+    localScope.currentSessionFile,
+    remoteHosts,
+    runtimeCounts,
+    t,
+  ]);
   const multiMachine = machines.length > 1;
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(() => readExpandedMachines());
+  /** 上一次活动运行时所在的机器键：仅在真正换机器时自动展开，不干扰手动收起。 */
+  const lastActiveMachineRef = useRef<string | null>(null);
+  /** 待滚入视口的 reveal 目标（远程列表未到达时保留，后续更新补滚，§7.16）。 */
+  const revealTargetRef = useRef<SidebarRevealRequest | null>(null);
+  /** reveal 滚动的 rAF 句柄（连续请求只保留最后一次）。 */
+  const revealRafRef = useRef<number | null>(null);
 
   // 机器分区的展开状态也是纯 UI 偏好，同样存 localStorage（§7.7）。
   useEffect(() => {
     saveExpandedMachines(expandedMachines);
   }, [expandedMachines]);
+
+  // 活动运行时换到另一台机器时，自动展开那台机器的分区（§7.7）。
+  // 依赖只有 activeMachineKey：用户在同一次会话中手动收起当前机器区块时不会被重新弹开；
+  // 切到其它机器再切回来才重新展开。
+  const activeMachineKey = activeRuntime ? activeRuntime.host ?? "local" : null;
+  useEffect(() => {
+    const transition = nextAutoExpandMachine(lastActiveMachineRef.current, activeMachineKey);
+    lastActiveMachineRef.current = transition.nextKey;
+    if (!transition.expand || activeMachineKey === null) return;
+    setExpandedMachines((previous) =>
+      previous.has(activeMachineKey) ? previous : new Set(previous).add(activeMachineKey),
+    );
+  }, [activeMachineKey]);
+
+  /**
+   * 把侧栏滚动容器内的活动会话行滚入视口。
+   *
+   * 只查询 `listRef` 内部的 `[data-current-session]`（当前会话行或未落盘新会话占位），
+   * 不会触发主区滚动；返回是否找到并滚动。
+   *
+   * @returns 找到目标行并执行滚动时 true。
+   */
+  const scrollToCurrentSession = (): boolean => {
+    if (sidebarCollapsed) return false;
+    const pending = revealTargetRef.current;
+    if (pending === null) return false;
+    // 远程主机列表失败时目标行永远不会出现：清掉 pending，避免后续会话刷新时滚到别的行。
+    if (pending.host) {
+      const remote = remoteHosts?.find((item) => item.host === pending.host);
+      if (remote?.ok === false) {
+        revealTargetRef.current = null;
+        return false;
+      }
+    }
+    const container = listRef.current;
+    if (!container) return false;
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-current-session]")];
+    // 按 host/workspace/sessionFile 精确匹配目标行（不能用泛化的第一个 active 行：
+    // 远程列表晚到时可能已经切到别的会话）。
+    const row = rows.find((item) => {
+      if (pending.sessionFile === undefined) {
+        return (
+          (activeRuntime?.host ?? undefined) === (pending.host ?? undefined) &&
+          activeRuntime?.workspace === pending.workspace &&
+          item.dataset.sessionPath === undefined
+        );
+      }
+      return sameSessionFile(item.dataset.sessionPath, pending.sessionFile);
+    });
+    if (!row) return false;
+    row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
+  };
+
+  /**
+   * 计划一次 reveal 滚动（双 rAF 等展开状态提交到 DOM）。
+   */
+  const scheduleRevealScroll = (): void => {
+    if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    revealRafRef.current = requestAnimationFrame(() => {
+      revealRafRef.current = requestAnimationFrame(() => {
+        revealRafRef.current = null;
+        if (revealTargetRef.current === null) return;
+        if (scrollToCurrentSession()) revealTargetRef.current = null;
+      });
+    });
+  };
+
+  // 显式定位请求（tab 激活 / 关闭后切相邻 tab，§7.16）：
+  // 展开目标机器分区与 workspace 分组，并滚动到活动会话行。
+  useEffect(() => {
+    if (!revealRequest) return;
+    revealTargetRef.current = revealRequest;
+    const machineKey = revealRequest.host ?? "local";
+    setExpandedMachines((previous) =>
+      previous.has(machineKey) ? previous : new Set(previous).add(machineKey),
+    );
+    const scopeKey = workspaceScopeKey(revealRequest.host, revealRequest.workspace);
+    setPrefs((previous) => revealWorkspaceGroupState(scopeKey, previous));
+    scheduleRevealScroll();
+    // scheduleRevealScroll 使用当次渲染的 sidebarCollapsed；仅在 seq 变化时触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest]);
+
+  // 目标行晚到（远程列表加载完成 / 会话刷新）或侧栏从折叠恢复时补滚。
+  useEffect(() => {
+    if (sidebarCollapsed || revealTargetRef.current === null) return;
+    scheduleRevealScroll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, remoteHosts, sidebarCollapsed]);
+
+  // 卸载时取一次 rAF。
+  useEffect(
+    () => () => {
+      if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    },
+    [],
+  );
 
   /**
    * 渲染一组工作区分组（抽出来是因为单机 / 多机两种形态共用）。
@@ -289,30 +467,37 @@ function SidebarInner({
   const renderGroups = (
     items: ReturnType<typeof groupByWorkspace>,
     host?: string,
-    currentFile: string | undefined = currentSessionFile,
+    currentFile?: string,
   ): JSX.Element => (
     <div>
-      {items.map((group) => (
+      {items.map((group) => {
+        // 状态键带主机作用域：不同机器上的同路径分组互不影响（本机保持纯路径兼容旧偏好）。
+        const prefKey = workspaceScopeKey(host, group.key);
+        return (
         <WorkspaceGroup
           key={group.key}
           group={group}
           // 供「滚进可视区」定位：只在当前分组上打标记。
           currentAnchor={group.isCurrent}
-          open={isOpen(group.key, group.isCurrent)}
+          open={isOpen(prefKey, group.isCurrent)}
+          runningCount={runtimeCounts.byWorkspace.get(prefKey) ?? 0}
+          runningLabel={t("sidebar.runningCount", {
+            count: String(runtimeCounts.byWorkspace.get(prefKey) ?? 0),
+          })}
           currentSessionFile={currentFile}
-          // 当前组恒展开：点击标题不改折叠状态，否则会留下一条「无效点击」
-          // 记录，切走后该组莫名折叠。
-          onToggle={() => {
-            if (group.isCurrent) return;
-            toggleGroup(group.key);
-          }}
+          // 当前组默认展开，也允许点击收起（切走后按普通分组的展开集合处理）。
+          onToggle={() => toggleGroup(prefKey, group.isCurrent)}
           // 本机组走本机的「新建会话」；远程组必须走远程路径，否则主进程会拿
           // 远端路径去本机校验（要么报「目录不存在」，要么在本机同路径静默起进程）。
-          onNewSession={() =>
-            host !== undefined && onNewRemoteWorkspace
-              ? void onNewRemoteWorkspace(host, group.fullPath)
-              : void onNewInWorkspace(group.fullPath)
-          }
+          onNewSession={() => {
+            // 新建会话占位要落在展开的组里：先展开当前（或目标）分组。
+            setPrefs((previous) => expandWorkspaceGroupState(prefKey, previous));
+            if (host !== undefined && onNewRemoteWorkspace) {
+              void onNewRemoteWorkspace(host, group.fullPath);
+            } else {
+              void onNewInWorkspace(group.fullPath);
+            }
+          }}
           busy={busy || (host !== undefined && onNewRemoteWorkspace === undefined)}
           // 没有活动运行时时输入框已禁用，再显示「新会话」占位会自相矛盾。
           newSessionPending={!currentFile && group.isCurrent && hasActiveRuntime}
@@ -324,7 +509,8 @@ function SidebarInner({
           running={running}
           onCloseRuntime={onCloseRuntime}
         />
-      ))}
+        );
+      })}
     </div>
   );
 
@@ -379,6 +565,10 @@ function SidebarInner({
                 label={machine.label}
                 remote={machine.remote}
                 count={machine.groups.reduce((sum, group) => sum + group.sessions.length, 0)}
+                runningCount={machine.runningCount}
+                runningLabel={t("sidebar.runningCount", {
+                  count: String(machine.runningCount),
+                })}
                 open={expandedMachines.has(machine.key)}
                 onAdd={
                   machine.host && onNewRemoteWorkspace
@@ -438,7 +628,7 @@ function SidebarInner({
         ) : (
           // 组间距由 WorkspaceGroup 的 `mt-2` 负责：这里再套 `space-y-*`
           // 会以更高特异性覆盖它，把分组留白压回 2px（组又粘成一片）。
-          renderGroups(groups)
+          renderGroups(groups, undefined, localScope.currentSessionFile)
         )}
       </div>
 

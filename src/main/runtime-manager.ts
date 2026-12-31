@@ -131,7 +131,25 @@ export class RuntimeManager {
    */
   private readonly inflight = new Map<string, Promise<EnsureRuntimeResult>>();
 
+  /**
+   * 需要保活的运行时 id（打开的会话 tab，§7.16）。
+   *
+   * 列表内的运行时即使空闲也不回收；tab 关闭 / 结束运行时后由渲染层更新列表。
+   */
+  private readonly pinnedIds = new Set<string>();
+
   private nextId = 1;
+
+  /**
+   * 是否已执行「全部关闭」（应用退出）。
+   *
+   * 置位后 `ensure()` 一律拒绝：退出清理期间渲染层可能还有在途的
+   * `runtime:ensure`（例如刚点完会话就按 Cmd+Q），若允许它继续走到 `create()`，
+   * 就会在 `disposeAll()` 的快照之外新起一个 pi 子进程 —— 主进程退出后成为孤儿，
+   * macOS 会据此提示「应用仍在后台运行」。只用于退出，不是临时的「重启」状态：
+   * 设置页的「保存并重启」走的是逐个 `dispose(id)`，不调用 `disposeAll()`。
+   */
+  private disposed = false;
 
   /**
    * @param createService 创建 `PiService` 的工厂（注入以便测试）。
@@ -231,6 +249,7 @@ export class RuntimeManager {
     options: EnsureRuntimeOptions,
     start: EnsureRuntimeOperation,
   ): Promise<EnsureRuntimeResult> {
+    if (this.disposed) throw new Error(tm("main.runtimeGone"));
     const key = RuntimeManager.keyOf(options);
 
     // ① 同一次会话已经有 ensure 在进行：复用它，绝不再起第二个进程。
@@ -240,6 +259,7 @@ export class RuntimeManager {
     // 整个 ensure（复用 + 失败后重建）都在同一个 in-flight Promise 里：
     // 只保护「新建」会让并发的复用同时失败后各建一个进程（评审第 1 轮 #4）。
     const task = (async (): Promise<EnsureRuntimeResult> => {
+      if (this.disposed) throw new Error(tm("main.runtimeGone"));
       // ② 复用已存在的运行时；它已经死了（进程刚退出）就摘掉重建。
       const existingId = this.byKey.get(key);
       const existing = existingId ? this.entries.get(existingId) : undefined;
@@ -247,6 +267,8 @@ export class RuntimeManager {
         const reused = await this.reuse(existing);
         if (reused) return reused;
       }
+      // 等待复用期间可能已经开始退出清理：不能再新建进程。
+      if (this.disposed) throw new Error(tm("main.runtimeGone"));
       // ③ 新起一个进程。
       return this.create(key, options, start);
     })();
@@ -276,12 +298,20 @@ export class RuntimeManager {
     try {
       state = await entry.service.getState();
     } catch {
+      // 退出清理已经摘除它 / 已开始退出：不能走「复用失败就重建」，
+      // 否则会在 disposeAll 之后重新 spawn 一个进程。
+      if (this.disposed || !this.entries.has(entry.id)) {
+        throw new Error(tm("main.runtimeGone"));
+      }
+      // 进程刚好自己死掉：摘掉死条目，由调用方重建一个新进程。
       await this.dispose(entry.id);
       return null;
     }
     // 等待 getState 期间运行时可能已被显式关闭 / disposeAll 摘除：
     // 不能把已摘除的 runtimeId 交回渲染层，也不应重新建一个新进程。
-    if (!this.entries.has(entry.id)) throw new Error(tm("main.runtimeGone"));
+    if (this.disposed || !this.entries.has(entry.id)) {
+      throw new Error(tm("main.runtimeGone"));
+    }
     this.refreshFlags(entry, state.isStreaming);
     return { info: this.toInfo(entry), state };
   }
@@ -299,6 +329,7 @@ export class RuntimeManager {
     options: EnsureRuntimeOptions,
     start: EnsureRuntimeOperation,
   ): Promise<EnsureRuntimeResult> {
+    if (this.disposed) throw new Error(tm("main.runtimeGone"));
     const host = options.host?.trim() || undefined;
     const workspace = host ? options.workspace : normalize(resolve(options.workspace));
     const service = this.createService(workspace, host);
@@ -325,7 +356,9 @@ export class RuntimeManager {
       // 启动期间整个运行时可能已被一并关闭（「保存并重启」/ 退出 / 显式的结束运行）：
       // 这时**不能**把它登记回索引，否则会把一个已经不存在的 runtimeId 交给渲染层，
       // 之后每条命令都只能报「运行时已结束」。
-      if (!this.entries.has(entry.id)) throw new Error(tm("main.runtimeGone"));
+      if (this.disposed || !this.entries.has(entry.id)) {
+        throw new Error(tm("main.runtimeGone"));
+      }
       entry.sessionFile = state.sessionFile ?? entry.sessionFile;
       entry.starting = false;
       this.reindex(entry);
@@ -365,6 +398,30 @@ export class RuntimeManager {
   }
 
   /**
+   * 设置需要保活的运行时 id 集合（打开的会话 tab）。
+   *
+   * 只接受当前真实存在的 id（渲染层不可信）；不存在 / 非字符串被忽略。
+   *
+   * @param runtimeIds 完整保活列表。
+   */
+  setPinnedRuntimeIds(runtimeIds: readonly string[]): void {
+    this.pinnedIds.clear();
+    for (const id of runtimeIds) {
+      if (typeof id === "string" && this.entries.has(id)) this.pinnedIds.add(id);
+    }
+  }
+
+  /**
+   * 某个运行时是否被 tab 保活。
+   *
+   * @param runtimeId 运行时 id。
+   * @returns 在保活集合中时 true。
+   */
+  isPinned(runtimeId: string): boolean {
+    return this.pinnedIds.has(runtimeId);
+  }
+
+  /**
    * 现在可以把这个运行时按「空闲」回收吗？
    *
    * 三个条件缺一不可（§7.12）：没有任务、不在启动中、不在被认领后的保护窗口里。
@@ -375,9 +432,32 @@ export class RuntimeManager {
   canRecycle(runtimeId: string): boolean {
     const entry = this.entries.get(runtimeId);
     if (!entry) return false;
+    // 打开的 tab 绑定运行时保活：切走不回收（§7.16），关闭 tab / 结束运行才释放。
+    if (this.pinnedIds.has(runtimeId)) return false;
     if (entry.starting) return false;
     if (entry.streaming || entry.busy) return false;
+    // `!command` 正在执行也算有任务（空闲会话切走时不能把它的 shell 一起回收杀）。
+    if (entry.service.isBashRunning?.() === true) return false;
     return Date.now() >= entry.pinnedUntil;
+  }
+
+  /**
+   * 重新计算并广播某个运行时的 `busy` 标记（例如 `!command` 开始 / 结束时）。
+   *
+   * 只有真的变化才通知，避免侧边栏圆点与 `runtime:info` 抖动。
+   *
+   * @param runtimeId 运行时 id。
+   */
+  refreshBusy(runtimeId: string): void {
+    const entry = this.entries.get(runtimeId);
+    if (!entry) return;
+    const busy =
+      entry.streaming ||
+      entry.service.getPendingExtensionUi().length > 0 ||
+      entry.service.isBashRunning?.() === true;
+    if (busy === entry.busy) return;
+    entry.busy = busy;
+    this.onStatus(runtimeId, busy);
   }
 
   /**
@@ -437,7 +517,10 @@ export class RuntimeManager {
    */
   private refreshFlags(entry: RuntimeEntry, streaming: boolean): void {
     entry.streaming = streaming;
-    entry.busy = streaming || entry.service.getPendingExtensionUi().length > 0;
+    entry.busy =
+      streaming ||
+      entry.service.getPendingExtensionUi().length > 0 ||
+      entry.service.isBashRunning?.() === true;
   }
 
   /**
@@ -449,6 +532,7 @@ export class RuntimeManager {
   async dispose(runtimeId: string): Promise<boolean> {
     const entry = this.find(runtimeId);
     if (!entry) return false;
+    this.pinnedIds.delete(entry.id);
     this.entries.delete(entry.id);
     for (const [key, id] of this.byKey) if (id === entry.id) this.byKey.delete(key);
     // 附属资源（合帧器及其定时器）必须在这里一次清干净：所有摘除路径都经过本方法。
@@ -466,10 +550,14 @@ export class RuntimeManager {
    * 开过五六个会话时串行会让「保存并重启」卡上十多秒。
    */
   async disposeAll(): Promise<void> {
+    // 先置位再摘表：在途的 ensure / reuse 看到 disposed 后只会抛「运行时已结束」，
+    // 不会走「复用失败就重建」分支再 spawn 一个新进程。
+    this.disposed = true;
     const entries = [...this.entries.values()];
     this.entries.clear();
     this.byKey.clear();
     this.inflight.clear();
+    this.pinnedIds.clear();
     await Promise.all(
       entries.map((entry) => {
         this.onDispose?.(entry.id);

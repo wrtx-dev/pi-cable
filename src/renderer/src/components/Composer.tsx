@@ -2,23 +2,41 @@
  * 输入区。
  *
  * 交互约定（AGENTS.md §7.1、§7.6）：
- * - 发送键由设置决定（Enter 或 Ctrl+Enter），Shift+Enter 始终换行；
- * - **生成中**发送不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
+ * - 空闲时发送键由设置决定（Enter / Cmd/Ctrl+Enter），Shift+Enter 始终换行；
+ *   生成中 Enter 始终发送当前引导/跟进选择，Cmd/Ctrl+Enter 发送相反语义；
+ * - **生成中**发送普通文本不再走 `prompt`，而是二选一（docs/rpc-commands.md）：
  *   `引导（steer）` 在本轮工具调用后立刻插入，`跟进（follow-up）` 等本轮结束；
- *   默认语义来自设置，输入区可临时切换，切换只影响这一次发送；
+ *   默认语义来自设置，输入区切换会写回配置（后续沿用）；
+ *   `!command` 例外：生成中仍直接走 RPC `bash`，不进入 steer / follow-up；
  * - 已排队的消息以 chip 形式挂在输入框上方，可一键清空（清掉的文本回填输入框）；
  * - 输入框随内容自动增高，但设有上限，避免挤占对话空间。
  */
 
-import { ArrowUp, ArrowUpRight, CornerDownRight, Loader2, Square } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  CornerDownRight,
+  Loader2,
+  Square,
+  SquareTerminal,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigateHistory } from "@renderer/lib/prompt-history";
+import {
+  isComposerSubmitEnter,
+  isQueueDequeueKey,
+  streamingEnterMode,
+} from "@renderer/lib/composer-send-key";
+import { composerSendHint } from "@renderer/lib/composer-hints";
+import { useWindowState } from "@renderer/hooks/useWindowState";
+import { isExtensionCommandInput, routeComposerInput } from "@renderer/lib/bash-input";
 import { ComposerPalette } from "@renderer/components/ComposerPalette";
 import {
   type PaletteItem,
   type PaletteMode,
   buildFileItems,
   buildSlashItems,
+  parseAppActionInput,
 } from "@renderer/lib/composer-palette";
 import { Textarea } from "@renderer/components/ui/textarea";
 import { useSettings } from "@renderer/hooks/useSettings";
@@ -26,7 +44,7 @@ import {
   type QueuedMessages,
   flattenQueue,
   hasQueued,
-  mergeClearedIntoDraft,
+  restoreQueuedToDraft,
 } from "@renderer/lib/queue";
 import {
   applyCompletion,
@@ -63,9 +81,16 @@ const DENSE_MAX_HEIGHT_PX = 96;
  * @param props.toolbar 输入框内的顶部控件行（模型 / 思考等级选择器）。
  * @param props.commands 可执行的斜杠命令（来自 `get_commands`）。
  * @param props.files workspace 文件列表，供 `@` 补全。
- * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调。
+ * @param props.onRefreshFiles 打开 `@` 补全时强制刷新文件列表（看到刚新增的文件）。
+ * @param props.onAppAction 选中「应用动作」（压缩上下文 / 复制最后回复 / 导出会话 / 会话信息 / 新建会话 / 重命名）时的回调；
+ *   第二个参数是键盘直输 `/compact <说明>`、`/name <名称>` 时的可选参数。
  * @param props.disabled 是否禁用输入与发送（没有任何运行中的会话时）。
  * @param props.history 历史发送记录（旧 → 新），用 ↑ / ↓ 浏览；含 `!command`。
+ * @param props.terminalOpen 内嵌终端面板是否打开（输入框下方的终端按钮）。
+ * @param props.terminalAvailable 当前是否有可启动内嵌终端的活动运行时 / workspace。
+ * @param props.tabsVisible 顶部会话 tab 栏是否可见（可见时视口上限多扣 36px，§7.16）。
+ * @param props.onToggleTerminal 切换内嵌终端面板。
+ * @param props.onNotice 一次性轻提示（恢复排队消息 / 无排队可恢复）。
  */
 export function Composer({
   onSend,
@@ -83,16 +108,22 @@ export function Composer({
   toolbar,
   commands,
   files,
+  onRefreshFiles,
   onAppAction,
   dense = false,
   disabled = false,
   history = [],
+  terminalOpen = false,
+  terminalAvailable = true,
+  tabsVisible = false,
+  onToggleTerminal,
+  onNotice,
 }: {
   onSend: (text: string) => Promise<void>;
   onSteer: (text: string) => Promise<void>;
   onFollowUp: (text: string) => Promise<void>;
-  onClearQueue: () => Promise<QueuedMessages>;
-  onStop: () => Promise<void>;
+  onClearQueue: () => Promise<QueuedMessages | null>;
+  onStop: () => Promise<QueuedMessages>;
   streaming: boolean;
   queue: QueuedMessages;
   streamingMode: StreamingSendMode;
@@ -103,7 +134,9 @@ export function Composer({
   toolbar?: React.ReactNode;
   commands: PiCommandInfo[];
   files: WorkspaceFileEntry[];
-  onAppAction: (id: AppActionId) => void;
+  /** 打开 `@` 补全时触发强制刷新（省略则不刷新）。 */
+  onRefreshFiles?: () => void;
+  onAppAction: (id: AppActionId, argument?: string) => void;
   /**
    * 是否允许被压缩（扩展抽屉打开时置 true）。
    *
@@ -120,13 +153,33 @@ export function Composer({
   disabled?: boolean;
   /** 历史发送内容（旧 → 新），含 `!command` 直接执行的命令。 */
   history?: string[];
+  /** 内嵌终端面板是否打开。 */
+  terminalOpen?: boolean;
+  /** 当前是否可启动内嵌终端。 */
+  terminalAvailable?: boolean;
+  /** 顶部会话 tab 栏是否可见（可见时输入区视口上限多扣 36px）。 */
+  tabsVisible?: boolean;
+  /** 切换内嵌终端面板；省略时不显示按钮。 */
+  onToggleTerminal?: () => void;
+  /** 轻提示回调（与 App 顶部成功提示同一入口）。 */
+  onNotice?: (text: string) => void;
 }): JSX.Element {
   const { t } = useSettings();
+  const windowState = useWindowState();
+  const isMac = windowState?.platform
+    ? windowState.platform === "darwin"
+    : /Mac/i.test(navigator.platform);
+  const sendHint = composerSendHint({ streaming, mode: streamingMode, sendKey, isMac });
   const [value, setValue] = useState("");
   /** 历史浏览下标：null = 不在浏览历史（正在写新内容）。 */
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   /** 进入历史浏览前的草稿：按 ↓ 越到底部时还原它，避免把用户写了一半的内容弄丢。 */
   const historyDraftRef = useRef("");
+  /** 最新输入文本的同步镜像：异步 `clear_queue` 返回时用它拼接当前草稿。 */
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  /** Alt+Up 恢复在途标记：连按只处理一次，避免重复 clear_queue。 */
+  const restoringQueueRef = useRef(false);
   const [busy, setBusy] = useState(false);
   /** 指向 textarea 的引用，用于自动调整高度与重新聚焦。 */
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -190,6 +243,18 @@ export function Composer({
     setTrigger(detectTrigger(value, at));
     setPaletteIndex(0);
   }, [caret, value]);
+
+  /** 打开 `@` 补全时刷新文件列表：只在新进入 mention 时触发，避免每个字符重扫。 */
+  const previousTriggerKindRef = useRef<TriggerMatch["kind"] | null>(null);
+  const onRefreshFilesRef = useRef(onRefreshFiles);
+  onRefreshFilesRef.current = onRefreshFiles;
+  const triggerKind = trigger?.kind ?? null;
+  useEffect(() => {
+    if (triggerKind === "mention" && previousTriggerKindRef.current !== "mention") {
+      onRefreshFilesRef.current?.();
+    }
+    previousTriggerKindRef.current = triggerKind;
+  }, [triggerKind]);
 
   /** 关闭面板并记住位置，直到文本或光标再次变化。 */
   const dismissPalette = useCallback(() => {
@@ -281,28 +346,50 @@ export function Composer({
   const resize = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
-    // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方，
-    // 草稿仍可滚动查看，不会被裁掉。
-    const limit = dense ? DENSE_MAX_HEIGHT_PX : MAX_HEIGHT_PX;
+    // 扩展抽屉开着时（`dense`）把上限压到 4 行左右：给「必须回答」的抽屉腾地方；
+    // 内嵌终端打开时按剩余视口动态限制草稿高度，保证输入框不会被终端顶出窗口（§7.11 / §7.15）。
+    const terminalLimit = terminalOpen
+      ? Math.max(46, Math.min(MAX_HEIGHT_PX, window.innerHeight - 416 - (tabsVisible ? 36 : 0) - 140))
+      : MAX_HEIGHT_PX;
+    const limit = dense ? DENSE_MAX_HEIGHT_PX : terminalLimit;
     element.style.height = "0px";
     const next = Math.min(element.scrollHeight, limit);
     element.style.height = `${next}px`;
     // 内容超过上限时允许内部滚动。
     element.style.overflowY = element.scrollHeight > limit ? "auto" : "hidden";
-  }, [dense]);
+  }, [dense, tabsVisible, terminalOpen]);
 
-  // 内容变化后重算高度，保证粘贴大段文本时也能正确伸缩。
+  // 内容变化 / 窗口高度变化后重算高度，保证粘贴大段文本时也能正确伸缩。
   useEffect(() => {
     resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
   }, [value, resize]);
+
+  /**
+   * 当前可用的扩展斜杠命令名（`get_commands` 的 `source: "extension"`）。
+   *
+   * 生成中扩展命令不能进 steer / follow-up 队列（Pi 会拒绝），必须走 `prompt` 立即执行；
+   * 判定收在纯函数 `routeComposerInput` 里，这里只维护集合。
+   */
+  const extensionCommands = useMemo(
+    () =>
+      new Set(
+        commands.filter((command) => command.source === "extension").map((command) => command.name),
+      ),
+    [commands],
+  );
 
   /**
    * 提交当前输入。
    *
    * 空内容不发送；发送期间禁用重复提交，避免同一条消息被提交两次。
    */
-  const submit = useCallback(async () => {
-    const text = value.trim();
+  const submit = useCallback(async (modeOverride?: StreamingSendMode) => {
+    // 保留原始文本：`!command` 必须位于第 0 列（前导空白按普通文本），
+    // 若先 trim 再解析，粘贴的缩进 `!` 片段会被误当成 shell 执行。
+    const raw = value;
+    const text = raw.trim();
     if (!text || busy) return;
 
     setBusy(true);
@@ -313,42 +400,127 @@ export function Composer({
     setHistoryIndex(null);
     historyDraftRef.current = "";
     try {
-      // 生成中必须显式声明语义，否则 Pi 会直接拒绝这条 prompt。
-      if (streaming) await (streamingMode === "steer" ? onSteer : onFollowUp)(text);
-      else await onSend(text);
+      // 应用动作的英文斜杠命令可以直接键盘输入并回车执行（含 `/compact <说明>`、
+      // `/name <名称>` 的参数形式）；面板选中时走 pickPaletteItem，这里补上参数路径。
+      const appCommand = parseAppActionInput(raw);
+      if (appCommand) {
+        onAppAction(appCommand.action, appCommand.argument);
+        return;
+      }
+      // 生成中必须显式声明语义，否则 Pi 会直接拒绝普通 prompt；
+      // 但 `!command` 例外：它走 onSend（RPC `bash`），可以在本轮运行中直接执行。
+      const route = routeComposerInput(
+        raw,
+        streaming,
+        modeOverride ?? streamingMode,
+        extensionCommands,
+      );
+      if (route === "steer") await onSteer(raw);
+      else if (route === "followUp") await onFollowUp(raw);
+      else await onSend(raw);
     } catch {
       // 发送失败时把文本还给用户，避免内容丢失 —— 但**只在输入框仍为空时**回填：
       // await 期间用户可能已经敲了新内容，无条件 setValue 会把新草稿整块抹掉
-      //（评审第 4 轮 #1）。
-      setValue((current) => (current === "" ? text : current));
+      //（评审第 4 轮 #1）。回填原始文本，保持前导空白与 `!` 语义不变。
+      setValue((current) => (current === "" ? raw : current));
     } finally {
       setBusy(false);
       // 提交后重新聚焦，保持连续输入的节奏。
       textareaRef.current?.focus();
     }
-  }, [busy, onFollowUp, onSend, onSteer, streaming, streamingMode, value]);
+  }, [
+    busy,
+    extensionCommands,
+    onAppAction,
+    onFollowUp,
+    onSend,
+    onSteer,
+    streaming,
+    streamingMode,
+    value,
+  ]);
 
   /**
-   * 清空排队消息，并把被清掉的文本回填到输入框。
+   * 把 `clear_queue` 取回的排队消息写入输入框（TUI 同逻辑）。
    *
-   * 协议没有「删其中一条」，只能整体清空；回填保证用户的内容不会凭空消失。
+   * @param cleared 被清掉的队列。
+   * @returns 恢复的条数（0 表示没有排队消息，不改草稿）。
    */
-  const clearQueue = useCallback(async () => {
-    const cleared = await onClearQueue();
-    setValue((previous) => mergeClearedIntoDraft(previous, cleared));
-    textareaRef.current?.focus();
-  }, [onClearQueue]);
+  const applyRestoredQueue = useCallback((cleared: QueuedMessages): number => {
+    const count = cleared.steering.length + cleared.followUp.length;
+    if (count === 0) return 0;
+    const restored = restoreQueuedToDraft(valueRef.current, cleared);
+    // 光标落到恢复后的末尾（pendingCaretRef 由 value/caret effect 在提交后落位）。
+    pendingCaretRef.current = restored.length;
+    setHistoryIndex(null);
+    setCaret(restored.length);
+    setValue(restored);
+    return count;
+  }, []);
+
+  /**
+   * 清空排队消息，并把被清掉的文本恢复到输入框（Alt+Up / 清空队列按钮共用）。
+   *
+   * 对齐 TUI `restoreQueuedMessagesToEditor`：引导在前、跟进在后，逐条与当前草稿
+   * 之间用空行分隔；排队文本在草稿之前。无排队时给出轻提示；请求失败返回 null，
+   * 错误已由横幅展示，不能再弹「没有可恢复」轻提示。
+   */
+  const restoreQueuedMessages = useCallback(async () => {
+    if (restoringQueueRef.current) return;
+    restoringQueueRef.current = true;
+    try {
+      const cleared = await onClearQueue();
+      if (cleared === null) return;
+      const count = applyRestoredQueue(cleared);
+      onNotice?.(count === 0 ? t("composer.queueEmpty") : t("composer.queueRestored", { count }));
+    } finally {
+      restoringQueueRef.current = false;
+    }
+  }, [applyRestoredQueue, onClearQueue, onNotice, t]);
+
+  /**
+   * 停止当前运行并把被清掉的排队消息恢复到输入框（Esc / 停止按钮）。
+   *
+   * 与 TUI `restoreQueuedMessagesToEditor({ abort: true })` 一致：不弹恢复数量提示。
+   */
+  const stopAndRestoreQueued = useCallback(async () => {
+    try {
+      const cleared = await onStop();
+      applyRestoredQueue(cleared);
+    } catch {
+      // onStop 自身已兜底；这里不把异常抛给事件处理器。
+    } finally {
+      // 点击「停止」按钮时焦点原本在按钮上；停止后按钮消失，必须把焦点还给输入框。
+      // 但 await 期间用户若已主动聚焦别的输入框 / 对话框，不能把焦点抢回来。
+      const active = document.activeElement;
+      const focusIsFree =
+        active === null ||
+        active === document.body ||
+        active === textareaRef.current ||
+        (active instanceof HTMLElement && active.closest("[data-composer-stop]") !== null);
+      if (focusIsFree) textareaRef.current?.focus();
+    }
+  }, [applyRestoredQueue, onStop]);
 
   /**
    * 处理键盘事件。
    *
-   * - 按配置决定 Enter 还是 Ctrl/Cmd+Enter 提交，Shift+Enter 始终换行；
+   * - 空闲时按配置决定 Enter 还是 Ctrl/Cmd+Enter 提交，Shift+Enter 始终换行；
+   * - 生成中 Enter 发当前语义，Cmd/Ctrl+Enter 发相反语义；
    * - Esc：生成中且允许时中止当前运行。
    */
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       // 输入法组合期间的 Enter 属于候选词确认，不能当作发送。
       if (event.nativeEvent.isComposing) return;
+
+      // ---- Alt+Up：召回全部排队消息到输入框（对齐 TUI `app.message.dequeue`） ----
+      // 必须在补全面板 / 历史浏览之前消费：队列恢复优先于面板移动与普通 ↑。
+      if (isQueueDequeueKey(event)) {
+        event.preventDefault();
+        if (!event.repeat) void restoreQueuedMessages().catch(() => undefined);
+        return;
+      }
 
       // ---- 补全面板打开时，先由面板消费方向键 / Tab / Enter / Esc ----
       if (trigger && paletteItems.length > 0) {
@@ -362,7 +534,15 @@ export function Composer({
           setPaletteIndex((previous) => (previous - 1 + paletteItems.length) % paletteItems.length);
           return;
         }
-        if (event.key === "Tab" || event.key === "Enter") {
+        // 只拦无修饰键的 Enter / Tab：带 Cmd/Ctrl 的 Enter 必须落到发送
+        // （生成中按引导 / 跟进语义），Shift+Enter 必须落到换行，不能被面板抢走。
+        const plainEnter =
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey;
+        if (event.key === "Tab" || plainEnter) {
           event.preventDefault();
           const item = paletteItems[paletteIndex];
           if (item) pickPaletteItem(item);
@@ -406,14 +586,18 @@ export function Composer({
         // Shift+Enter 无条件换行，两种发送模式一致。
         if (event.shiftKey) return;
 
-        const wantsSend =
-          sendKey === "enter"
-            ? // Enter 模式下，带修饰键的 Enter 不发送（留给系统/编辑器语义）。
-              !event.ctrlKey && !event.metaKey && !event.altKey
-            : // Ctrl+Enter 模式下才发送，单独 Enter 用于换行。
-              event.ctrlKey || event.metaKey;
+        if (streaming) {
+          // 生成中：Enter 发当前语义，Cmd/Ctrl+Enter 发相反语义（§7.1）。
+          const mode = streamingEnterMode(event, streamingMode);
+          if (mode !== null) {
+            event.preventDefault();
+            void submit(mode);
+          }
+          return;
+        }
 
-        if (wantsSend) {
+        // 空闲时按发送键设置：Enter 模式两种 Enter 都发；Ctrl+Enter 模式仅修饰键发。
+        if (isComposerSubmitEnter(event, sendKey)) {
           event.preventDefault();
           void submit();
         }
@@ -422,7 +606,7 @@ export function Composer({
 
       if (event.key === "Escape" && streaming && escStops) {
         event.preventDefault();
-        void onStop().catch(() => undefined);
+        void stopAndRestoreQueued();
       }
     },
     [
@@ -430,12 +614,14 @@ export function Composer({
       escStops,
       history,
       historyIndex,
-      onStop,
       paletteIndex,
       paletteItems,
       pickPaletteItem,
+      restoreQueuedMessages,
       sendKey,
+      stopAndRestoreQueued,
       streaming,
+      streamingMode,
       submit,
       trigger,
     ],
@@ -478,7 +664,18 @@ export function Composer({
         // （状态栏已整条移除）。
         // 达到上限时由**补全面板**先收缩（它内部可滚动），输入框与发送按钮保持可见 ——
         // 让整个输入区滚动会把发送按钮滚出可视区（实测）。
-        dense ? "max-h-[calc(100dvh-322px)]" : "max-h-[calc(100dvh-176px)]",
+        // 内嵌终端打开（且抽屉未开）时再扣掉 240px 终端高度，避免输入区被终端盖住。
+        dense
+          ? tabsVisible
+            ? "max-h-[calc(100dvh-358px)]"
+            : "max-h-[calc(100dvh-322px)]"
+          : terminalOpen
+            ? tabsVisible
+              ? "max-h-[calc(100dvh-452px)]"
+              : "max-h-[calc(100dvh-416px)]"
+            : tabsVisible
+              ? "max-h-[calc(100dvh-212px)]"
+              : "max-h-[calc(100dvh-176px)]",
       )}
     >
       <div className="mx-auto flex min-h-0 w-full max-w-[46rem] flex-col">
@@ -488,7 +685,7 @@ export function Composer({
         {paletteOpen ? (
           <div
             className={cn(
-              "mb-2 min-h-0 shrink overflow-hidden",
+              "mb-2 flex min-h-0 shrink flex-col overflow-hidden",
               // 上限按「最坏情况」定死：输入框自己最高 200px，补全面板再高就会把它们
               // 一起挤出窗口（880×600 实测）。列表自带滚动，压矮不影响使用。
               // 抽屉开着时再压低一档：抽屉自己有 150px 的下限，补全面板必须让位于它。
@@ -531,12 +728,15 @@ export function Composer({
             })}
             <button
               type="button"
-              onClick={() => void clearQueue()}
+              onClick={() => void restoreQueuedMessages().catch(() => undefined)}
               className="rounded-md px-2 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               title={t("composer.clearQueueHint")}
             >
               {t("composer.clearQueue")}
             </button>
+            <span className="text-2xs text-muted-foreground/70">
+              {t("composer.queueDequeueHint")}
+            </span>
           </div>
         ) : null}
 
@@ -635,7 +835,8 @@ export function Composer({
 
                   <button
                     type="button"
-                    onClick={() => void onStop()}
+                    data-composer-stop=""
+                    onClick={() => void stopAndRestoreQueued()}
                     className={cn(
                       "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border transition-colors",
                       "text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
@@ -662,28 +863,42 @@ export function Composer({
           </div>
         </div>
 
-        {/* 快捷键提示：随配置变化，不用用户去设置页确认。 */}
-        <div className="mt-1.5 flex items-center justify-between px-1 text-2xs text-muted-foreground">
-          <span>
-            {t("composer.hintSend", {
-              key:
-                sendKey === "enter" ? t("composer.sendKeyEnter") : t("composer.sendKeyCtrlEnter"),
-            })}
+        {/* 发送提示（§7.1）：空闲 / 生成中按模式与系统显示（macOS Cmd / 其它 Ctrl）。
+            页脚右侧仅保留 `!` 直接执行 / 排队上下文提示与内嵌终端入口（§7.15）。 */}
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-2xs text-muted-foreground">
+          <span className="min-w-0">
+            {t(sendHint.key, sendHint.params)}
           </span>
-          <span>
-            {streaming
-              ? [
-                  escStops ? t("composer.hintStop") : "",
-                  // 这句必须跟着模式走：切换引导/跟进后，用户需要从提示确认
-                  // 「这条会立刻生效还是排队」，固定一句等于让提示失真（用户实测）。
-                  t(streamingMode === "steer" ? "composer.hintSteer" : "composer.hintFollowUp"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : hasQueued(queue)
-                ? t("composer.hintQueued")
-                : ""}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {streaming && value.startsWith("!") ? (
+              <span>{t("composer.hintBashStreaming")}</span>
+            ) : streaming && isExtensionCommandInput(value, extensionCommands) ? (
+              <span>{t("composer.hintExtensionStreaming")}</span>
+            ) : !streaming && hasQueued(queue) ? (
+              <span>{t("composer.hintQueued")}</span>
+            ) : null}
+            {onToggleTerminal ? (
+              <button
+                type="button"
+                data-embedded-terminal-toggle=""
+                aria-pressed={terminalOpen}
+                aria-label={terminalOpen ? t("terminal.hide") : t("terminal.show")}
+                title={terminalOpen ? t("terminal.hide") : t("terminal.show")}
+                disabled={!terminalAvailable}
+                onClick={onToggleTerminal}
+                className={cn(
+                  "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors",
+                  terminalOpen
+                    ? "bg-accent text-foreground"
+                    : "hover:bg-accent hover:text-foreground",
+                  "disabled:pointer-events-none disabled:opacity-40",
+                )}
+              >
+                <SquareTerminal className="size-3.5" aria-hidden />
+                <span>{t("terminal.title")}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

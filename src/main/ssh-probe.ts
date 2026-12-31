@@ -8,6 +8,7 @@
  * 执行逻辑复用 `ssh-exec.ts`：超时、`BatchMode=yes`、错误摘要三处只写一遍。
  */
 
+import { buildPowerShellCommand } from "./remote-platform";
 import { runSsh, summarizeSshError } from "./ssh-exec";
 
 /** 一次探测的结果。 */
@@ -75,6 +76,44 @@ const PROBE_SCRIPT = [
 const PROBE_TIMEOUT_MS = 8000;
 
 /**
+ * Windows OpenSSH 探测脚本（PowerShell）：
+ * 输出 4 行：`Windows` / 架构 / pi 路径 / 空 PATH 前缀。
+ *
+ * Windows 默认 shell（cmd / PowerShell）不支持上面的 POSIX 脚本；
+ * 探测到 Windows 后由各模块按 `os === "Windows"` 走 PowerShell 远程命令。
+ */
+const WINDOWS_PROBE_SCRIPT = [
+  '$ErrorActionPreference = "SilentlyContinue"',
+  'Write-Output "Windows"',
+  '$arch = $env:PROCESSOR_ARCHITECTURE',
+  'switch ($arch) {',
+  '  "AMD64" { Write-Output "x64" }',
+  '  "ARM64" { Write-Output "arm64" }',
+  '  "x86" { Write-Output "x86" }',
+  '  default { Write-Output $arch }',
+  '}',
+  '$found = ""',
+  '$candidates = @(',
+  '  (Join-Path $env:USERPROFILE ".pi\\agent\\bin\\pi.cmd"),',
+  '  (Join-Path $env:APPDATA "npm\\pi.cmd")',
+  ')',
+  'foreach ($c in $candidates) {',
+  '  if (Test-Path -LiteralPath $c -PathType Leaf) { $found = $c; break }',
+  '}',
+  'if ($found -eq "") {',
+  '  $cmd = Get-Command pi.cmd -ErrorAction SilentlyContinue',
+  '  if ($cmd -and $cmd.Source) { $found = $cmd.Source }',
+  '}',
+  'if ($found -eq "") {',
+  '  $cmd = Get-Command pi -ErrorAction SilentlyContinue',
+  '  if ($cmd -and $cmd.Source) { $found = $cmd.Source }',
+  '}',
+  'Write-Output $found',
+  'Write-Output ""',
+].join("\n");
+
+
+/**
  * 解析探测脚本的输出。
  *
  * 纯函数，便于单测：远端可能输出空行、`unknown` 占位或 CRLF。
@@ -116,11 +155,39 @@ export async function probeRemote(
   if (result.timedOut) {
     return { ok: false, error: `连接超时（${Math.round(timeoutMs / 1000)}s）：${host}` };
   }
-  if (result.code !== 0) {
-    // stderr 里是 ssh 自己的报错（权限 / 主机不可达），原样回给用户最有用。
-    const detail = summarizeSshError(result.stderr);
-    return { ok: false, error: detail === "" ? `ssh 退出码 ${result.code}` : detail };
+  const parsedPosix = parseProbeOutput(result.stdout);
+  // Windows cmd 执行多行 POSIX 脚本时最后一条 `echo` 仍可能返回 0，但 `uname`
+  // 输出 `unknown`（parse 后 os 为 undefined）；因此「code 0 但拿不到 os」也按
+  // POSIX 不可用处理，继续尝试 PowerShell。
+  const posixUsable = result.code === 0 && parsedPosix.os !== undefined;
+  if (posixUsable) return { ok: true, ...parsedPosix };
+  let windowsFailure = "";
+  if (!posixUsable && result.code !== 255) {
+    const windowsResult = await runSsh(host, buildPowerShellCommand(WINDOWS_PROBE_SCRIPT), {
+      timeoutMs,
+    });
+    if (windowsResult.timedOut) {
+      return { ok: false, error: `连接超时（${Math.round(timeoutMs / 1000)}s）：${host}` };
+    }
+    if (windowsResult.spawnError !== undefined) {
+      return { ok: false, error: windowsResult.spawnError };
+    }
+    const parsed = parseProbeOutput(windowsResult.stdout);
+    if (windowsResult.code === 0 && parsed.os === "Windows") {
+      return { ok: true, ...parsed };
+    }
+    windowsFailure =
+      summarizeSshError(windowsResult.stderr) ||
+      summarizeSshError(windowsResult.stdout) ||
+      `PowerShell 探测退出码 ${windowsResult.code ?? "?"}`;
+  }
+  if (result.code === 0) {
+    // code 0 但 os 为空说明既不是可用 POSIX（uname 失败）也没通过 PowerShell 探测：
+    // 不能假装 ok 让调用方按 POSIX 继续跑。
+    return { ok: false, error: windowsFailure || "无法识别远端系统类型（POSIX / Windows 探测均失败）" };
   }
 
-  return { ok: true, ...parseProbeOutput(result.stdout) };
+  // stderr 里是 ssh 自己的报错（权限 / 主机不可达）或远端 shell 拒绝，原样回给用户。
+  const detail = summarizeSshError(result.stderr) || summarizeSshError(result.stdout);
+  return { ok: false, error: detail === "" ? `ssh 退出码 ${result.code}` : detail };
 }

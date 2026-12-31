@@ -22,10 +22,12 @@ import {
   IPC_SSH,
   IPC_PUSH,
   IPC_SYSTEM,
+  IPC_TERMINAL,
   IPC_WINDOW,
   IPC_WORKSPACE,
 } from "../shared/ipc-channels";
 import type {
+  AppInfo,
   AppSettingsPatch,
   ConfigApi,
   ConfigSnapshot,
@@ -46,6 +48,7 @@ import type {
   PiSkillsView,
   SkillsApi,
   SshApi,
+  TerminalApi,
   WindowApi,
   WindowState,
   WorkspaceApi,
@@ -77,6 +80,7 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
  * 参数与返回值类型全部来自 `src/shared/types.ts`，保证三端一致。
  */
 const piApi: PiApi = {
+  appInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IPC.APP_INFO),
   health: (): Promise<HealthReport> => ipcRenderer.invoke(IPC.HEALTH),
   probePi: (piPath: string): Promise<HealthReport> =>
     ipcRenderer.invoke(IPC.PROBE_PATH, piPath),
@@ -124,6 +128,8 @@ const runtimeApi: RuntimeApi = {
     ipcRenderer.invoke(IPC_RUNTIME.RELOAD, runtimeId, options),
   setActive: (runtimeId: string | null): Promise<void> =>
     ipcRenderer.invoke(IPC_RUNTIME.SET_ACTIVE, runtimeId),
+  setPinned: (runtimeIds: string[]): Promise<void> =>
+    ipcRenderer.invoke(IPC_RUNTIME.SET_PINNED, runtimeIds),
 
   getStatus: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATUS, runtimeId),
   getState: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.GET_STATE, runtimeId),
@@ -167,8 +173,8 @@ const runtimeApi: RuntimeApi = {
   getSessionStats: (runtimeId: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.SESSION_STATS, runtimeId),
   getCommands: (runtimeId: string) => ipcRenderer.invoke(IPC_RUNTIME.COMMANDS, runtimeId),
-  listWorkspaceFiles: (runtimeId: string) =>
-    ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId),
+  listWorkspaceFiles: (runtimeId: string, force?: boolean) =>
+    ipcRenderer.invoke(IPC_RUNTIME.LIST_FILES, runtimeId, force === true),
   compact: (runtimeId: string, customInstructions?: string) =>
     ipcRenderer.invoke(IPC_RUNTIME.COMPACT, runtimeId, customInstructions),
   getSystemPrompt: (runtimeId: string) =>
@@ -279,6 +285,11 @@ const mcpApi: McpApi = {
  */
 const workspaceApi: WorkspaceApi = {
   pick: (): Promise<string | null> => ipcRenderer.invoke(IPC_WORKSPACE.PICK),
+  gitBranch: (
+    runtimeId?: string | null,
+    force?: boolean,
+  ): Promise<import("../shared/types").GitBranchInfo | null> =>
+    ipcRenderer.invoke(IPC_WORKSPACE.BRANCH, runtimeId ?? null, force === true),
 };
 
 /**
@@ -292,6 +303,28 @@ const systemApi = {
     ipcRenderer.invoke(IPC_SYSTEM.DETECT_TERMINALS),
   openTerminal: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_TERMINAL),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC_SYSTEM.OPEN_FOLDER),
+};
+
+/**
+ * 内嵌终端桥：`window.terminalApi`（§7.15）。
+ *
+ * 只转发 PTY 输入 / 尺寸 / 输出；创建目标（workspace / host）由主进程解析，
+ * 渲染层不传任何路径或可执行文件。
+ */
+const terminalApi: TerminalApi = {
+  create: (options) => ipcRenderer.invoke(IPC_TERMINAL.CREATE, options),
+  write: (id, data): void => {
+    ipcRenderer.send(IPC_TERMINAL.WRITE, id, data);
+  },
+  resize: (id, cols, rows): void => {
+    ipcRenderer.send(IPC_TERMINAL.RESIZE, id, cols, rows);
+  },
+  ack: (id): void => {
+    ipcRenderer.send(IPC_TERMINAL.ACK, id);
+  },
+  dispose: (id) => ipcRenderer.invoke(IPC_TERMINAL.DISPOSE, id),
+  onData: (listener) => subscribe<import("../shared/types").EmbeddedTerminalData>(IPC_TERMINAL.DATA, listener),
+  onExit: (listener) => subscribe<import("../shared/types").EmbeddedTerminalExit>(IPC_TERMINAL.EXIT, listener),
 };
 
 /**
@@ -312,6 +345,7 @@ contextBridge.exposeInMainWorld("runtimeApi", runtimeApi);
 contextBridge.exposeInMainWorld("configApi", configApi);
 contextBridge.exposeInMainWorld("windowApi", windowApi);
 contextBridge.exposeInMainWorld("systemApi", systemApi);
+contextBridge.exposeInMainWorld("terminalApi", terminalApi);
 contextBridge.exposeInMainWorld("workspaceApi", workspaceApi);
 contextBridge.exposeInMainWorld("piSettingsApi", piSettingsApi);
 contextBridge.exposeInMainWorld("skillsApi", skillsApi);
