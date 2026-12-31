@@ -12,11 +12,24 @@
  * - `Esc` 等价于「取消」，扩展收到 `undefined`。
  */
 
-import { CheckSquare, ChevronLeft, ChevronRight, Circle, CircleDot, MessageSquare, Square } from "lucide-react";
+import {
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Circle,
+  CircleDot,
+  MessageSquare,
+  Square,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@renderer/components/ui/button";
 import { Textarea } from "@renderer/components/ui/textarea";
 import type { ExtensionUiController } from "@renderer/hooks/useExtensionUi";
 import { useSettings } from "@renderer/hooks/useSettings";
+import { isLongPrompt } from "@renderer/lib/ext-ui-prompt";
 import {
   composeChoiceAnswer,
   isMultiSelectHint,
@@ -24,18 +37,6 @@ import {
   type ChoiceOption,
 } from "@renderer/lib/option-list";
 import { cn } from "@renderer/lib/utils";
-
-/** 主按钮样式（提交）。 */
-const PRIMARY_BUTTON = cn(
-  "rounded-md bg-primary px-2.5 py-1 text-2xs font-medium text-primary-foreground",
-  "transition-colors hover:bg-primary/90",
-);
-
-/** 次按钮样式（取消）。 */
-const SECONDARY_BUTTON = cn(
-  "rounded-md border border-border px-2.5 py-1 text-2xs",
-  "transition-colors hover:bg-accent",
-);
 
 /** 选项 DOM id：aria-activedescendant 指向当前高亮项（每次只有一条当前问题）。 */
 function optionId(index: number): string {
@@ -47,7 +48,7 @@ const QUESTION_TITLE_ID = "ext-ui-question-title";
 
 /** 翻页按钮样式。 */
 const PAGER_BUTTON = cn(
-  "flex size-5 items-center justify-center rounded text-muted-foreground",
+  "flex size-6 items-center justify-center rounded-md text-muted-foreground",
   "transition-colors hover:bg-accent hover:text-foreground",
   "disabled:pointer-events-none disabled:opacity-30",
 );
@@ -82,7 +83,7 @@ function OptionList({
       aria-activedescendant={options.length > 0 ? optionId(active) : undefined}
       // 键盘焦点落在 listbox 上，高亮由 aria-activedescendant 指向子选项；
       // 子选项本身不可聚焦，鼠标按下也不抢焦点，避免点击后方向键失效。
-      className="mt-2 space-y-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      className="space-y-1 rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       {options.map((option, index) => (
         <div
@@ -90,19 +91,29 @@ function OptionList({
           id={optionId(index)}
           role="option"
           aria-selected={index === active}
-          // 键盘上下移动时要能把它滚进可视区（题干区整体滚动，见下方 effect）。
+          // 语言无关的自动化锚点（与 data-ext-ui 同一约定）；交互区兜底滚动时键盘导航据此保持高亮项可见。
           data-option-index={index}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(option)}
-          // 高亮项加边框与底色：键盘操作时用户需要看到「回车会选哪个」。
+          // 无边框圆角行：高亮项用 accent 底 + ring 描出「回车会选哪个」。
           className={cn(
-            "w-full cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+            "flex w-full cursor-pointer items-start gap-2 rounded-lg px-3 py-1 text-left text-xs leading-relaxed transition-all",
             index === active
-              ? "border-ring bg-accent text-accent-foreground"
-              : "border-border hover:border-ring hover:bg-accent/60",
+              ? "bg-accent text-accent-foreground shadow-sm ring-1 ring-ring/40"
+              : "bg-muted/45 hover:bg-accent/70",
           )}
         >
-          <span className="block whitespace-pre-wrap break-words">{option}</span>
+          <span className="mt-0.5 shrink-0">
+            {index === active ? (
+              <CircleDot className="size-3.5 text-foreground/80" />
+            ) : (
+              <Circle className="size-3.5 text-muted-foreground/55" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{option}</span>
+          {index === active ? (
+            <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70" />
+          ) : null}
         </div>
       ))}
     </div>
@@ -120,7 +131,7 @@ function OptionList({
  * @param props.highlight 当前高亮下标。
  * @param props.multi 是否多选。
  * @param props.onToggle 勾选 / 取消一个编号。
- * @param props.listRef 容器引用（用于把高亮项滚进可视区）。
+ * @param props.listRef 容器引用（用于打开/切题时聚焦 listbox）。
  */
 function ChoiceList({
   options,
@@ -148,7 +159,7 @@ function ChoiceList({
       aria-multiselectable={multi ? true : undefined}
       aria-labelledby={labelledBy}
       aria-activedescendant={options.length > 0 ? optionId(active) : undefined}
-      className="mt-2 space-y-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      className="space-y-1 rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       {options.map((option, index) => {
         const checked = selected.includes(option.key);
@@ -169,19 +180,21 @@ function ChoiceList({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onToggle(option.key)}
             className={cn(
-              "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+              "flex w-full cursor-pointer items-start gap-2 rounded-lg px-3 py-1 text-left text-xs leading-relaxed transition-all",
               index === active
-                ? "border-ring bg-accent text-accent-foreground"
-                : "border-border hover:border-ring hover:bg-accent/60",
+                ? "bg-accent text-accent-foreground shadow-sm ring-1 ring-ring/40"
+                : checked
+                  ? "bg-accent/60"
+                  : "bg-muted/45 hover:bg-accent/70",
             )}
           >
             <Marker
               className={cn(
-                "size-3.5 shrink-0",
-                checked ? "text-foreground" : "text-muted-foreground/70",
+                "mt-0.5 size-3.5 shrink-0",
+                checked ? "text-foreground" : "text-muted-foreground/60",
               )}
             />
-            <span className="shrink-0 rounded bg-muted px-1 font-mono text-2xs text-muted-foreground">
+            <span className="mt-px shrink-0 rounded bg-background/70 px-1 font-mono text-2xs text-muted-foreground">
               {option.key}
             </span>
             <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{option.label}</span>
@@ -213,9 +226,13 @@ export function ExtensionUiDrawer({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   /** 编号多选：是否退回手动输入。 */
   const [manual, setManual] = useState(false);
+  /** 长题干是否展开（默认折叠 4 行，M109）。 */
+  const [promptExpanded, setPromptExpanded] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  /** 选项容器：键盘移动高亮时用它把目标项滚进可视区。 */
+  /** 选项容器：打开 / 切题时把焦点落到 listbox（键盘操作入口）。 */
   const listRef = useRef<HTMLDivElement>(null);
+  /** 交互区滚动容器：选项超出兜底上限时只滚它，保证键盘高亮项可见（M109 评审修复）。 */
+  const interactionRef = useRef<HTMLDivElement>(null);
 
   const question = drawer?.request ?? null;
   const questionId = question?.id ?? null;
@@ -226,6 +243,7 @@ export function ExtensionUiDrawer({
     setHighlight(0);
     setSelectedKeys([]);
     setManual(false);
+    setPromptExpanded(false);
     setDraft(question.method === "editor" ? (question.prefill ?? "") : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionId]);
@@ -248,18 +266,23 @@ export function ExtensionUiDrawer({
     listRef.current?.focus();
   }, [questionId, manual]);
 
-  // 键盘移动高亮后把它滚进可视区：题干区是整体滚动的，
-  // 选项多、抽屉矮时高亮项会跑到可视区外，用户看不到「回车会选哪个」（实测）。
+  // 键盘移动高亮后只调整交互区自身的 scrollTop（选项内部滚动兜底时保持高亮可见）；
+  // 不用 scrollIntoView，避免把外层对话区/输入区带动。
   useEffect(() => {
-    const scrollable =
-      question?.method === "select" ||
-      (question?.method === "input" && !manual && parseNumberedOptions(question.title) !== null);
-    if (!scrollable) return;
-    const node = listRef.current?.querySelector<HTMLElement>(
+    if (!question) return;
+    const numbered = question.method === "input" && parseNumberedOptions(question.title) !== null;
+    const hasOptions = question.method === "select" || (numbered && !manual);
+    if (!hasOptions) return;
+    const container = interactionRef.current;
+    const active = listRef.current?.querySelector<HTMLElement>(
       `[data-option-index="${highlight}"]`,
     );
-    node?.scrollIntoView({ block: "nearest" });
-  }, [highlight, question?.id, question?.method]);
+    if (!container || !active) return;
+    const box = container.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.top < box.top) container.scrollTop -= box.top - item.top;
+    else if (item.bottom > box.bottom) container.scrollTop += item.bottom - box.bottom;
+  }, [highlight, questionId, manual, promptExpanded, question]);
 
   if (!drawer || !question) return null;
 
@@ -277,6 +300,12 @@ export function ExtensionUiDrawer({
       )
     : false;
   const choiceMode = choiceSet !== null && !manual;
+  /** 题干正文：编号选项模式只显示 intro，其它情况显示原始题干。 */
+  const promptText =
+    (choiceSet && !manual ? choiceSet.intro : "") || question.title || t("extUi.untitled");
+  /** 长题干默认折叠，避免把抽屉撑成文字墙（M109）。 */
+  const promptLong = isLongPrompt(promptText);
+  const promptCollapsed = promptLong && !promptExpanded;
   /** 按选项原始顺序拼接已选编号，保证扩展拿到的顺序稳定。 */
   const orderedSelection = choiceSet
     ? choiceSet.options.map((item) => item.key).filter((key) => selectedKeys.includes(key))
@@ -392,6 +421,8 @@ export function ExtensionUiDrawer({
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
+      // 阻止冒泡到抽屉外层 handleKeyDown，避免同一请求连续发两条取消响应。
+      event.stopPropagation();
       cancelDrawer();
       return;
     }
@@ -408,10 +439,11 @@ export function ExtensionUiDrawer({
     <div
       className={cn(
         // 抽屉是「输入区」里唯一可收缩的块：窗口矮（最小 880×600）时有多个选项 +
-        // 上下 widget + 多行草稿一起出现，抽屉必须让位并内部滚动，
+        // 上下 widget + 多行草稿一起出现时，抽屉的题干区可滚动让位，
         // 否则会把输入框顶出窗口（实测溢出 160px）。
-        "flex min-h-[150px] w-full flex-col overflow-hidden rounded-xl border border-border",
-        "bg-card shadow-sm",
+        "flex min-h-[150px] w-full flex-col overflow-hidden rounded-[14px] border border-border",
+        // 高度上限：题干区先让位；极矮窗口时交互区被 flex 压缩并内部滚动，底栏 shrink-0 固定不被隐藏（M109）。
+        "max-h-[min(60vh,420px)] bg-card shadow-[0_2px_6px_rgba(24,20,16,0.08)]",
         "mb-1.5",
         // 边框用主题 ring 色：让用户一眼看出「这里在等你回答」，但不抢视觉。
         "ring-1 ring-ring/40",
@@ -426,103 +458,124 @@ export function ExtensionUiDrawer({
       data-ext-ui="drawer"
       aria-label={t("extUi.drawerLabel")}
     >
-        {/* 头部：来源 + 进度 + 翻页 */}
-        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5">
-          <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="text-2xs font-medium text-muted-foreground">
-            {t("extUi.drawerFrom")}
-          </span>
-          {drawer.total > 1 ? (
-            <>
-              <span className="font-mono text-2xs text-muted-foreground">
-                {drawer.index + 1}/{drawer.total}
-              </span>
-              <span className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={prevDrawer}
-                  disabled={drawer.index === 0}
-                  className={PAGER_BUTTON}
-                  title={t("extUi.prevQuestion")}
-                  aria-label={t("extUi.prevQuestion")}
-                >
-                  <ChevronLeft className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={nextDrawer}
-                  disabled={drawer.index >= drawer.total - 1}
-                  className={PAGER_BUTTON}
-                  title={t("extUi.nextQuestion")}
-                  aria-label={t("extUi.nextQuestion")}
-                >
-                  <ChevronRight className="size-3.5" />
-                </button>
-              </span>
-            </>
-          ) : null}
-          <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
-            {isSelect
-              ? t("extUi.selectHint")
-              : choiceMode
-                ? multi
-                  ? t("extUi.choiceMultiHint")
-                  : t("extUi.choiceSingleHint")
-                : isEditor
-                  ? t("extUi.editorHint")
-                  : t("extUi.inputHint")}
-          </span>
-        </div>
+      {/* 头部：图标 + 来源 + 队列提示 + 进度/翻页 + 快捷键提示 */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/50 px-4 py-1">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-accent/60 text-muted-foreground">
+          <MessageSquare className="size-3.5" />
+        </span>
+        <span className="t-label shrink-0 text-muted-foreground">{t("extUi.drawerFrom")}</span>
+        {drawer.total > 1 ? (
+          <>
+            <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground/80">
+              {t("extUi.queued", { n: drawer.total - 1 })}
+            </span>
+            <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+              {drawer.index + 1}/{drawer.total}
+            </span>
+            <span className="flex shrink-0 items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
+              <button
+                type="button"
+                onClick={prevDrawer}
+                disabled={drawer.index === 0}
+                className={PAGER_BUTTON}
+                title={t("extUi.prevQuestion")}
+                aria-label={t("extUi.prevQuestion")}
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={nextDrawer}
+                disabled={drawer.index >= drawer.total - 1}
+                className={PAGER_BUTTON}
+                title={t("extUi.nextQuestion")}
+                aria-label={t("extUi.nextQuestion")}
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </span>
+          </>
+        ) : (
+          <span className="flex-1" />
+        )}
+        <span className="t-meta shrink-0 text-muted-foreground">
+          {isSelect
+            ? t("extUi.selectHint")
+            : choiceMode
+              ? multi
+                ? t("extUi.choiceMultiHint")
+                : t("extUi.choiceSingleHint")
+              : isEditor
+                ? t("extUi.editorHint")
+                : t("extUi.inputHint")}
+        </span>
+      </div>
 
-        {/* 题干区：可压缩且**可滚动**。
-            窗口矮 + 标题很长时，如果把滚动放在选项列表上，列表会被压成 0 高 ——
-            用户连选项都看不到（实测）。改成整块滚动：标题滚走，选项仍在。 */}
-        <div className="selectable min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
+      {/* 题干区：长题干展开时只滚动题干；选项 / 输入交互区固定在下方，
+          仅在超过兜底上限或极矮窗口被压缩时才内部滚动，底栏固定不被隐藏。 */}
+      <div className="selectable min-h-0 max-h-[min(30vh,180px)] flex-1 overflow-y-auto px-4 pb-1 pt-2">
+        <div className="rounded-lg bg-muted/40 px-3 py-2.5">
           <p
             id={QUESTION_TITLE_ID}
-            className="whitespace-pre-wrap break-words text-xs font-medium"
+            className={cn(
+              "whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90",
+              promptCollapsed && "line-clamp-4",
+            )}
           >
-            {(choiceSet && !manual ? choiceSet.intro : "") ||
-              question.title ||
-              t("extUi.untitled")}
+            {promptText}
           </p>
+          {promptLong ? (
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((previous) => !previous)}
+              aria-expanded={promptExpanded}
+              className="mt-2 inline-flex items-center gap-1 rounded text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {promptExpanded ? (
+                <ChevronUp className="size-3" />
+              ) : (
+                <ChevronDown className="size-3" />
+              )}
+              {promptExpanded ? t("extUi.collapsePrompt") : t("extUi.expandPrompt")}
+            </button>
+          ) : null}
+        </div>
+      </div>
 
-          {isSelect ? (
-            <OptionList
-              options={question.options}
+      {/* 选项 / 输入交互区：固定在题干滚动区之外；常见 ≤6 项不滚动、始终可见。
+          超过视口兜底上限或极矮窗口被压缩时由 flex 压缩该区并内部滚动，底栏 shrink-0 固定不被隐藏。 */}
+      <div
+        ref={interactionRef}
+        className="selectable min-h-0 max-h-[min(37vh,260px)] shrink overflow-y-auto px-4 pb-2 pt-1.5"
+      >
+        {isSelect ? (
+          <OptionList
+            options={question.options}
+            highlight={highlight}
+            onPick={respondDrawer}
+            listRef={listRef}
+            labelledBy={QUESTION_TITLE_ID}
+          />
+        ) : choiceMode && choiceSet ? (
+          <>
+            <ChoiceList
+              options={choiceSet.options}
+              selected={selectedKeys}
               highlight={highlight}
-              onPick={respondDrawer}
+              multi={multi}
+              onToggle={clickChoice}
               listRef={listRef}
               labelledBy={QUESTION_TITLE_ID}
             />
-          ) : choiceMode && choiceSet ? (
-            <>
-              <ChoiceList
-                options={choiceSet.options}
-                selected={selectedKeys}
-                highlight={highlight}
-                multi={multi}
-                onToggle={clickChoice}
-                listRef={listRef}
-                labelledBy={QUESTION_TITLE_ID}
-              />
-              <div className="mt-2 flex items-center gap-2 text-2xs text-muted-foreground">
-                <span className="min-w-0 flex-1 truncate font-mono">
-                  {orderedSelection.length > 0
-                    ? t("extUi.choiceSelected", { values: orderedSelection.join(multi ? "," : "") })
-                    : t("extUi.choiceNone")}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setManual(true)}
-                  className="shrink-0 underline underline-offset-2 transition-colors hover:text-foreground"
-                >
-                  {t("extUi.choiceManual")}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
+          </>
+        ) : (
+          <>
+            <div
+              className={cn(
+                "rounded-lg border border-input bg-background/60 transition-[border-color,box-shadow] duration-150",
+                "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15",
+              )}
+            >
               <Textarea
                 ref={textareaRef}
                 value={draft}
@@ -530,53 +583,77 @@ export function ExtensionUiDrawer({
                 onKeyDown={handleInputKeyDown}
                 placeholder={question.method === "input" ? question.placeholder : undefined}
                 rows={isEditor ? 6 : 1}
-                className={cn("mt-2 resize-none", isEditor ? "min-h-[88px]" : "min-h-[32px]")}
+                className={cn(
+                  "resize-none px-3 py-2 text-xs leading-relaxed",
+                  isEditor ? "min-h-[96px]" : "min-h-[34px]",
+                )}
               />
-              {/* 从勾选界面退回手动输入时，给一条回得去的路（扩展也可能要补文字）。 */}
-              {choiceSet && manual ? (
-                <button
-                  type="button"
-                  onClick={() => setManual(false)}
-                  className="mt-1.5 text-2xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
-                >
-                  {t("extUi.choiceBackToOptions")}
-                </button>
-              ) : null}
-            </>
-          )}
-        </div>
+            </div>
+            {/* 从勾选界面退回手动输入时，给一条回得去的路（扩展也可能要补文字）。 */}
+            {choiceSet && manual ? (
+              <button
+                type="button"
+                onClick={() => setManual(false)}
+                className="mt-2 text-2xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                {t("extUi.choiceBackToOptions")}
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
 
-        {/* 底部操作 */}
-        <div className="flex items-center justify-end gap-2 border-t border-border/60 px-3 py-1.5">
-          <button type="button" onClick={cancelDrawer} className={SECONDARY_BUTTON}>
-            {t("common.cancel")}
-          </button>
-          {isSelect ? (
-            // 选择题点选项即提交，但仍给一个显式按钮：键盘用户与「我不确定点哪」的人。
-            <button
-              type="button"
-              onClick={() => {
-                if (question.method === "select") respondDrawer(question.options[highlight]);
-              }}
-              className={PRIMARY_BUTTON}
-            >
-              {t("extUi.submit")}
-            </button>
-          ) : choiceMode ? (
-            <button
-              type="button"
-              onClick={submitChoice}
-              disabled={(multi ? orderedSelection : selectedKeys).length === 0}
-              className={cn(PRIMARY_BUTTON, "disabled:cursor-default disabled:opacity-40")}
-            >
-              {t("extUi.submit")}
-            </button>
-          ) : (
-            <button type="button" onClick={submitDraft} className={PRIMARY_BUTTON}>
-              {isEditor ? t("common.save") : t("extUi.submit")}
-            </button>
-          )}
+      {/* 底部操作：左侧放编号选择的已选汇总 / 手动输入入口（固定在滚动区外），右侧动作按钮 */}
+      <div className="flex shrink-0 items-center gap-2 border-t border-border/50 bg-muted/20 px-4 py-1">
+        <div className="min-w-0 flex-1">
+          {choiceMode ? (
+            <div className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate font-mono">
+                {orderedSelection.length > 0
+                  ? t("extUi.choiceSelected", { values: orderedSelection.join(multi ? "," : "") })
+                  : t("extUi.choiceNone")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setManual(true)}
+                className="shrink-0 underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                {t("extUi.choiceManual")}
+              </button>
+            </div>
+          ) : null}
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={cancelDrawer}>
+          {t("common.cancel")}
+        </Button>
+        {isSelect ? (
+          // 选择题点选项即提交，但仍给一个显式按钮：键盘用户与「我不确定点哪」的人。
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              if (question.method === "select") respondDrawer(question.options[highlight]);
+            }}
+          >
+            {t("extUi.submit")}
+          </Button>
+        ) : choiceMode ? (
+          <Button
+            type="button"
+            size="sm"
+            onClick={submitChoice}
+            disabled={(multi ? orderedSelection : selectedKeys).length === 0}
+          >
+            {t("extUi.submit")}
+          </Button>
+        ) : (
+          <Button type="button" size="sm" onClick={submitDraft}>
+            {isEditor ? t("common.save") : t("extUi.submit")}
+          </Button>
+        )}
+        </div>
+      </div>
     </div>
   );
 }

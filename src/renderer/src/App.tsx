@@ -2051,12 +2051,16 @@ export function App(): JSX.Element {
                     </div>
                   </div>
                 ) : (
-                  <div className="mb-6 text-center">
-                    <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
-                    <p className="mt-1.5 text-2xs text-muted-foreground">
-                      {workspaceBase ? `${workspaceBase} · ` : ""}
-                      {t("chat.newSessionHint")}
-                    </p>
+                  // 有抽屉 / widget 时不居中：标题块用 flex-1 + 底部对齐，
+                  // 空间由标题上方让出，抽屉与输入框仍贴窗口底部（M109）。
+                  <div className="flex min-h-0 flex-1 flex-col justify-end pb-6 text-center">
+                    <div>
+                      <h2 className="t-display text-base">{t("chat.newSessionTitle")}</h2>
+                      <p className="mt-1.5 text-2xs text-muted-foreground">
+                        {workspaceBase ? `${workspaceBase} · ` : ""}
+                        {t("chat.newSessionHint")}
+                      </p>
+                    </div>
                   </div>
                 )
               ) : (
@@ -2108,12 +2112,13 @@ export function App(): JSX.Element {
                   lines={extUi.widget.above}
                   placement="above"
                   label={t("extUi.widgetLabel")}
+                  compact={Boolean(extUi.drawer)}
                 />
               </div>
 
               {/* 扩展提问抽屉：紧贴输入框上方展开，不遮挡对话（§7.11）。
-                  这里**不写 shrink-0**：窗口矮 + 选项多时抽屉要能让位并内部滚动，
-                  否则它会把下面的输入框顶出窗口（实测 880×600 时溢出 160px）。 */}
+                  这里**不写 shrink-0**：窗口矮 + 选项多时抽屉的题干区要让位并内部滚动，
+                  否则它会把下面的输入框顶出窗口（实测 880×600 时溢出 160px；M109 交互区兜底滚动）。 */}
               {extUi.drawer ? (
                 // 外层用 `flex`（行方向）：抽屉作为子项会被拉伸到「被压缩后的高度」，
                 // 内部再按需滚动。只写 min-h-0 的话抽屉仍按内容撑高，会盖住输入框（实测）。
@@ -2169,6 +2174,7 @@ export function App(): JSX.Element {
                   lines={extUi.widget.below}
                   placement="below"
                   label={t("extUi.widgetLabel")}
+                  compact={Boolean(extUi.drawer)}
                 />
               </div>
 

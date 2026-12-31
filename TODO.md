@@ -19,7 +19,6 @@
 | 目录选择对话框 | 原生 `dialog.showOpenDialog` 在 Wayland 下是否可用未确认 | 在 Wayland 与 X11 各点一次「选择项目文件夹」 |
 | 窗口管理器图标 | 任务栏 / Alt-Tab 图标与 WM Class | 在 GNOME / KDE / Hyprland 各看一眼 |
 | 打开文件夹 | 代码路径已有；未真正拉起过系统文件管理器 | 点一次标题栏「在文件管理器中打开」，确认弹出当前 workspace |
-| 扩展 UI 队列提示 | 两个 `extension_ui_request` 排队时副标题应显示「还有 N 个请求排队」 | 测试扩展一次性发起两个 `ctx.ui.select`（第二个不回答），核对副标题 |
 | 扩展 UI 超时自动收起 | 带 `timeout` 的请求到点应自动关闭并补发取消 | 观察是否在 `timeout + 250ms` 后消失且不留错误 |
 | 扩展 UI 重载补回 | dev HMR/窗口刷新后仍在等待的对话框应恢复 | 打开对话框后触发 renderer 热更新，观察是否复现 |
 | 扩展 UI 非法载荷 | 缺 `id` / 未知 `method` / 空选项应被丢弃且不崩 | 用测试扩展发畸形 `extension_ui_request` |
