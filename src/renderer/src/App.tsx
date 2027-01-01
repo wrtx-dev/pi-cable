@@ -488,10 +488,15 @@ export function App(): JSX.Element {
     setTerminalOpen((open) => !open);
   }, []);
 
-  /** 打开 `@` 面板时强制重扫 workspace 文件（跳过 5s 缓存，立即看到新文件）。 */
-  const refreshComposerFiles = useCallback(() => {
-    void controller.refreshFiles(true);
-  }, [controller.refreshFiles]);
+  /**
+   * 刷新 `@` 面板的 workspace 文件（force 跳过 5s 缓存；M112：打开 / 查询防抖 / 面板保持打开轮询）。
+   *
+   * @returns 刷新完成的 Promise（Composer 用于在途去重）。
+   */
+  const refreshComposerFiles = useCallback(
+    () => controller.refreshFiles(true),
+    [controller.refreshFiles],
+  );
 
   /**
    * 在文件管理器打开 workspace。
